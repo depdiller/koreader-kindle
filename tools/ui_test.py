@@ -79,13 +79,17 @@ def exercise(args, output, core, source, digest):
         if (application / "git-rev").read_text().strip() != core["version"]:
             raise ValueError("Desktop and KindleHF core versions differ")
 
-        original_vocab = Path(core["path"]) / build.VOCAB_BUILDER
-        expected = ((build.ROOT / original_vocab).read_bytes() if args.worktree
-                    else git("show", f"{source}:{original_vocab.as_posix()}"))
-        desktop_vocab = application / build.VOCAB_BUILDER.relative_to("koreader")
-        if desktop_vocab.read_bytes() != expected:
-            raise ValueError("Desktop Vocab Builder differs from the patch's KindleHF base")
-        shutil.copyfile(staged / build.VOCAB_BUILDER.relative_to("koreader"), desktop_vocab)
+        for path in build.VOCAB_BUILDER_FILES:
+            relative = path.relative_to("koreader")
+            if not (staged / relative).is_file():
+                continue
+            original = Path(core["path"]) / path
+            expected = ((build.ROOT / original).read_bytes() if args.worktree
+                        else git("show", f"{source}:{original.as_posix()}"))
+            desktop = application / relative
+            if desktop.read_bytes() != expected:
+                raise ValueError(f"Desktop {relative} differs from the patch's KindleHF base")
+            shutil.copyfile(staged / relative, desktop)
 
         home = workspace / "profile"
         home.mkdir()

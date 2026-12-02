@@ -1,6 +1,101 @@
 --- a/koreader/plugins/vocabbuilder.koplugin/main.lua
 +++ b/koreader/plugins/vocabbuilder.koplugin/main.lua
-@@ -2063,7 +2063,16 @@
+@@ -63,6 +63,18 @@
+     G_reader_settings:saveSetting("vocabulary_builder", settings)
+ end
+
++local function syncVocabulary(local_path, cached_path, income_path)
++    local ok, conflict = DB.onSync(local_path, cached_path, income_path)
++    if conflict then
++        UIManager:nextTick(function()
++            UIManager:show(InfoMessage:new{
++                text = T(_("The definition for \"%1\" differs between devices. Make the definitions match, then sync again."), conflict),
++            })
++        end)
++    end
++    return ok
++end
++
+ --[[--
+ Menu dialogue widget
+ --]]--
+@@ -219,7 +231,7 @@
+                 settings.server = server
+                 saveSettings()
+                 DB:batchUpdateItems(self.vocabbuilder.item_table)
+-                SyncService.sync(server, DB.path, DB.onSync, false)
++                SyncService.sync(server, DB.path, syncVocabulary, false)
+                 self.vocabbuilder:reloadItems()
+             end
+             UIManager:close(self.sync_dialogue)
+@@ -265,7 +277,7 @@
+                         UIManager:close(self.sync_dialogue)
+                         UIManager:close(self)
+                         DB:batchUpdateItems(self.vocabbuilder.item_table)
+-                        SyncService.sync(server, DB.path, DB.onSync, false)
++                        SyncService.sync(server, DB.path, syncVocabulary, false)
+                         self.vocabbuilder:reloadItems()
+                     end
+                 }
+@@ -632,6 +644,7 @@
+     self:mergeLayoutInVertical(focus_button)
+
+     local has_context = self.prev_context or self.next_context
++    local has_note = self.note and self.note ~= ""
+     self[1] = CenterContainer:new{
+         dimen = Screen:getSize(),
+         MovableContainer:new{
+@@ -667,7 +680,14 @@
+                                 alignment = self.title_align or "left",
+                             }
+                             or VerticalSpan:new{ width = Size.padding.default },
+-                            VerticalSpan:new{ width = has_context and Size.padding.default or 0},
++                            VerticalSpan:new{ width = (has_context or has_note) and Size.padding.default or 0},
++                            has_note and TextBoxWidget:new{
++                                text = self.note,
++                                width = width,
++                                face = Font:getFace("cfont", 16),
++                                alignment = self.title_align or "left",
++                            } or VerticalSpan:new{ width = 0 },
++                            VerticalSpan:new{ width = has_note and Size.padding.default or 0 },
+                             TextBoxWidget:new{
+                                 text = self.dates,
+                                 width = width,
+@@ -1062,6 +1082,7 @@
+     local date_str = T(_("Added on %1"), os.date("%Y-%m-%d", self.item.create_time))
+     -- @translators Used in vocabbuilder: %1 time
+     local time_str = T(_("Review scheduled at %1"), os.date("%Y-%m-%d %H:%M", self.item.due_time))
++    local vocab_notes = package.loaded["vocab_notes"]
+     local dialogue = WordInfoDialog:new{
+         title = self.item.word,
+         highlighted_word = self.item.highlight,
+@@ -1069,6 +1090,7 @@
+         dates = date_str .. " | " .. time_str,
+         prev_context = self.item.prev_context,
+         next_context = self.item.next_context,
++        note = vocab_notes and vocab_notes.getDefinition(self.item.word),
+         remove_callback = function()
+             self:remover()
+         end,
+@@ -1511,7 +1533,7 @@
+                     settings.server = server
+                     saveSettings()
+                     DB:batchUpdateItems(self.item_table)
+-                    SyncService.sync(server, DB.path, DB.onSync, false)
++                    SyncService.sync(server, DB.path, syncVocabulary, false)
+                     self:reloadItems()
+                 end
+                 UIManager:show(sync_settings)
+@@ -1519,7 +1541,7 @@
+                 -- manual sync
+                 DB:batchUpdateItems(self.item_table)
+                 UIManager:nextTick(function()
+-                    SyncService.sync(settings.server, DB.path, DB.onSync, false)
++                    SyncService.sync(settings.server, DB.path, syncVocabulary, false)
+                     self:reloadItems()
+                 end)
+             end
+@@ -2063,7 +2085,16 @@
              if not button then return end
              if is_adding then
                  is_adding = false
@@ -18,7 +113,7 @@
                  dict_popup.ui:handleEvent(Event:new("WordLookedUp", dict_popup.lookupword, book_title, true)) -- is_manual: true
                  button:setText(_("Remove from vocabulary builder"), button.width)
                  UIManager:setDirty(dict_popup, function()
-@@ -2105,6 +2114,7 @@
+@@ -2105,6 +2136,7 @@
  function VocabBuilder:onWordLookedUp(word, title, is_manual)
      if not settings.enabled and not is_manual then return end
      if self.widget and self.widget.current_lookup_word == word then return true end
@@ -26,3 +121,245 @@
      local prev_context
      local next_context
      local highlight
+--- a/koreader/plugins/vocabbuilder.koplugin/db.lua
++++ b/koreader/plugins/vocabbuilder.koplugin/db.lua
+@@ -414,105 +414,143 @@
+ end
+
+
++local function attachVocabulary(conn, path, schema)
++    local stmt = conn:prepare("ATTACH DATABASE ? AS " .. schema)
++    stmt:bind(path)
++    stmt:step()
++    stmt:close()
++    return tonumber(conn:rowexec("PRAGMA " .. schema .. ".schema_version")) ~= 0
++end
++
++local function vocabularyColumns(conn, schema)
++    local columns = conn:exec("PRAGMA " .. schema .. ".table_info(vocabulary)")
++    local present = {}
++    for _, name in ipairs(columns and columns.name or {}) do
++        present[name] = true
++    end
++    return present
++end
++
++local function definitionConflict(conn, cached_notes)
++    local join = cached_notes and [[
++        LEFT JOIN cached_db.vocabulary AS base ON base.word = existing.word
++    ]] or ""
++    local changed = cached_notes and [[
++        AND base.note IS NOT existing.note AND base.note IS NOT incoming.note
++    ]] or ""
++    return conn:rowexec([[
++        SELECT existing.word FROM main.vocabulary AS existing
++        JOIN income_db.vocabulary AS incoming ON existing.word = incoming.word
++    ]] .. join .. [[
++        WHERE existing.note IS NOT NULL AND incoming.note IS NOT NULL
++            AND existing.note IS NOT incoming.note
++    ]] .. changed .. " LIMIT 1")
++end
++
+ -- Synchronization
+ function VocabularyBuilder.onSync(local_path, cached_path, income_path)
+-    -- we try to open income db
+-    local conn_income = SQ3.open(income_path)
+-    local ok1, v1 = pcall(conn_income.rowexec, conn_income, "PRAGMA schema_version")
+-    if not ok1 or tonumber(v1) == 0 then
+-        -- no income db or wrong db, first time sync
+-        logger.dbg("vocabbuilder open income DB failed", v1)
+-        return true
+-    end
+-
+-    -- Handle possible inconsistensies in db version
+-    pcall(conn_income.exec, conn_income, "ALTER TABLE vocabulary ADD highlight TEXT;")
+-
+-    local sql = "attach '" .. income_path:gsub("'", "''") .."' as income_db;"
+-    -- then we try to open cached db
+-    local conn_cached = SQ3.open(cached_path)
+-    local ok2, v2 = pcall(conn_cached.rowexec, conn_cached, "PRAGMA schema_version")
+-    local attached_cache
+-    if not ok2 or tonumber(v2) == 0 then
+-        -- no cached or error, no item to delete
+-        logger.dbg("vocabbuilder open cached DB failed", v2)
+-    else
+-        attached_cache = true
+-        sql = sql .. "attach '" .. cached_path:gsub("'", "''") ..[[' as cached_db;
+-            -- first we delete from income_db words that exist in cached_db but not in local_db,
+-            -- namely the ones that were deleted since last sync
+-            DELETE FROM income_db.vocabulary WHERE word IN (
+-                SELECT word FROM cached_db.vocabulary WHERE word NOT IN (
+-                    SELECT word FROM vocabulary
++    local lfs = require("libs/libkoreader-lfs")
++    if not lfs.attributes(income_path) then return true end -- First sync.
++
++    local conn, conflict
++    local started = false
++    local ok, err = pcall(function()
++        conn = SQ3.open(local_path, "rw")
++        if not attachVocabulary(conn, income_path, "income_db") then return end
++        local cached = lfs.attributes(cached_path) and attachVocabulary(conn, cached_path, "cached_db")
++        local incoming_columns = vocabularyColumns(conn, "income_db")
++        local cached_notes = cached and vocabularyColumns(conn, "cached_db").note
++
++        conn:exec("BEGIN IMMEDIATE")
++        started = true
++        if cached then
++            conn:exec([[
++                DELETE FROM income_db.vocabulary WHERE word IN (
++                    SELECT word FROM cached_db.vocabulary WHERE word NOT IN (SELECT word FROM vocabulary)
++                );
++                DELETE FROM vocabulary WHERE word IN (
++                    SELECT word FROM cached_db.vocabulary WHERE word NOT IN (SELECT word FROM income_db.vocabulary)
++                );
++            ]])
++        end
++
++        local note_column, note_update = "", ""
++        if incoming_columns.note then
++            if not vocabularyColumns(conn, "main").note then
++                conn:exec("ALTER TABLE main.vocabulary ADD COLUMN note TEXT")
++            end
++            conflict = definitionConflict(conn, cached_notes)
++            if conflict then return end
++
++            note_column = ", note"
++            local unchanged = cached_notes and [[
++                OR EXISTS (
++                    SELECT 1 FROM cached_db.vocabulary AS base
++                    WHERE base.word = vocabulary.word AND base.note IS vocabulary.note
+                 )
+-            );
+-            -- We need to delete words that were delete in income_db since last sync
+-            DELETE FROM vocabulary WHERE word IN (
+-                SELECT word FROM cached_db.vocabulary WHERE word NOT IN (
+-                    SELECT word FROM income_db.vocabulary
+-                )
+-            );
+-        ]]
+-    end
+-
+-    conn_cached:close()
+-    conn_income:close()
+-    local conn = SQ3.open(local_path)
+-    local ok3, v3 = pcall(conn.exec, conn, "PRAGMA schema_version")
+-    if not ok3 or tonumber(v3) == 0 then
+-        -- no local db, this is an error
+-        logger.err("vocabbuilder open local DB", v3)
+-        return false
+-    end
+-
+-    sql = sql .. [[
+-        -- We merge the local db with income db to form the synced db.
+-        -- First we do the books
+-        INSERT INTO title (name) SELECT name FROM income_db.title WHERE name NOT IN (SELECT name FROM title);
+-
+-        -- Then update income db's book title id references
+-        UPDATE income_db.vocabulary SET title_id = ifnull(
+-            (SELECT mid FROM (
+-                SELECT m.id as mid, title_id as i_tid FROM title as m -- main db
+-                INNER JOIN income_db.title as i -- income db
+-                ON m.name = i.name
+-                LEFT JOIN income_db.vocabulary
+-                on title_id = i.id
+-            ) WHERE income_db.vocabulary.title_id = i_tid
+-        ) , title_id);
+-
+-        -- Then we merge the income_db's contents into the local db
+-        INSERT INTO vocabulary
+-              (word, create_time, review_time, due_time, review_count, prev_context, next_context, title_id, streak_count, highlight)
+-        SELECT word, create_time, review_time, due_time, review_count, prev_context, next_context, title_id, streak_count, highlight
+-        FROM income_db.vocabulary WHERE true
+-        ON CONFLICT(word) DO UPDATE SET
+-        due_time = MAX(due_time, excluded.due_time),
+-        review_count = CASE
+-            WHEN create_time = excluded.create_time THEN MAX(review_count, excluded.review_count)
+-            ELSE review_count + excluded.review_count
+-        END,
+-        prev_context = ifnull(excluded.prev_context, prev_context),
+-        next_context = ifnull(excluded.next_context, next_context),
+-        highlight = ifnull(excluded.highlight, highlight),
+-        streak_count = CASE
+-            WHEN review_time > excluded.review_time THEN streak_count
+-            ELSE excluded.streak_count
+-        END,
+-        review_time = MAX(review_time, excluded.review_time),
+-        create_time = excluded.create_time, -- we always use the remote value to eliminate duplicate review_count sum
+-        title_id = excluded.title_id -- use remote in case re-assignable book id be supported
+-    ]]
+-    conn:exec(sql)
+-    pcall(conn.exec, conn, "COMMIT;")
+-    conn:exec("DETACH income_db;"..(attached_cache and "DETACH cached_db;" or ""))
+-    conn:exec("PRAGMA temp_store = 2;") -- use memory for temp files
+-    local ok, errmsg = pcall(conn.exec, conn, "VACUUM;") -- we upload a compact file
+-    if not ok then
+-        logger.warn("Failed compacting vocab database:", errmsg)
+-    end
+-    conn:close()
+-    return true
++            ]] or ""
++            note_update = [[,
++                note = CASE
++                    WHEN excluded.note IS NULL THEN vocabulary.note
++                    WHEN vocabulary.note IS NULL
++            ]] .. unchanged .. [[
++                    THEN excluded.note
++                    ELSE vocabulary.note
++                END
++            ]]
++        end
++
++        -- A remote database from an older KOReader may have no highlight column.
++        local incoming_highlight = incoming_columns.highlight and "highlight" or "NULL"
++        conn:exec([[
++            INSERT INTO title (name) SELECT name FROM income_db.title WHERE name NOT IN (SELECT name FROM title);
++
++            UPDATE income_db.vocabulary SET title_id = ifnull(
++                (SELECT mid FROM (
++                    SELECT m.id as mid, title_id as i_tid FROM title as m
++                    INNER JOIN income_db.title as i ON m.name = i.name
++                    LEFT JOIN income_db.vocabulary ON title_id = i.id
++                ) WHERE income_db.vocabulary.title_id = i_tid
++            ), title_id);
++
++            INSERT INTO vocabulary
++                (word, create_time, review_time, due_time, review_count, prev_context, next_context, title_id, streak_count, highlight
++        ]] .. note_column .. [[)
++            SELECT word, create_time, review_time, due_time, review_count, prev_context, next_context, title_id, streak_count,
++        ]] .. incoming_highlight .. note_column .. [[
++            FROM income_db.vocabulary WHERE true
++            ON CONFLICT(word) DO UPDATE SET
++                due_time = MAX(due_time, excluded.due_time),
++                review_count = CASE
++                    WHEN create_time = excluded.create_time THEN MAX(review_count, excluded.review_count)
++                    ELSE review_count + excluded.review_count
++                END,
++                prev_context = ifnull(excluded.prev_context, prev_context),
++                next_context = ifnull(excluded.next_context, next_context),
++                highlight = ifnull(excluded.highlight, highlight),
++                streak_count = CASE
++                    WHEN review_time > excluded.review_time THEN streak_count
++                    ELSE excluded.streak_count
++                END,
++                review_time = MAX(review_time, excluded.review_time),
++                create_time = excluded.create_time,
++                title_id = excluded.title_id
++        ]] .. note_update)
++        conn:exec("COMMIT")
++        started = false
++        conn:exec("DETACH income_db")
++        if cached then conn:exec("DETACH cached_db") end
++        conn:exec("PRAGMA temp_store = 2")
++        local vacuum_ok, vacuum_err = pcall(conn.exec, conn, "VACUUM")
++        if not vacuum_ok then logger.warn("Failed compacting vocab database:", vacuum_err) end
++    end)
++    if conn then
++        if started then pcall(conn.exec, conn, "ROLLBACK") end
++        conn:close()
++    end
++    if not ok then logger.warn("Vocabulary sync failed:", err) end
++    if conflict then return false, conflict end
++    return ok
+ end
+
+ VocabularyBuilder:init()

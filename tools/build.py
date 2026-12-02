@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LEGACY_RUNTIME = Path("runtime/kindlehf-v2025.10")
 DISTRIBUTION = Path("runtime/distribution")
 LEGACY_OPTIONAL_PLUGINS = ("projecttitle.koplugin", "simpleui.koplugin")
-VOCAB_BUILDER = Path("koreader/plugins/vocabbuilder.koplugin/main.lua")
+VOCAB_BUILDER_FILES = tuple(Path("koreader/plugins/vocabbuilder.koplugin") / name for name in ("main.lua", "db.lua"))
 IGNORED = shutil.ignore_patterns(
     ".git", ".claude", ".DS_Store", "__pycache__",
 )
@@ -143,17 +143,22 @@ def main():
 
         stage = temp / "output"
         addons = sources / "addons"
+        vocab_override = addons / "overrides/vocabbuilder.patch"
         if args.addons_only:
-            vocab = stage / VOCAB_BUILDER
-            vocab.parent.mkdir(parents=True)
-            shutil.copy2(sources / runtime / VOCAB_BUILDER, vocab)
+            patch_lines = set(vocab_override.read_text().splitlines())
+            for path in VOCAB_BUILDER_FILES:
+                if f"+++ b/{path.as_posix()}" not in patch_lines:
+                    continue
+                target = stage / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(sources / runtime / path, target)
         else:
             shutil.copytree(sources / runtime, stage)
             reader_patch = sources / "runtime/overrides/reader.patch"
             if not reader_patch.is_file():
                 reader_patch = sources / "runtime/recovered/reader.patch"
             apply_patch(reader_patch, stage)
-        apply_patch(addons / "overrides/vocabbuilder.patch", stage)
+        apply_patch(vocab_override, stage)
         copy_entries(addons / "patches", stage / "koreader/patches")
         copy_entries(addons / "icons", stage / "koreader/icons")
         if args.with_koassistant or args.distribution:
