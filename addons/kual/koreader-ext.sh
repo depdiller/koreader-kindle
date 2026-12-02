@@ -13,17 +13,52 @@ manifest=KOReader-UPDATE.sha256
 legacy_version=2025.10-3
 legacy_sha=041f017cdd32b07fe276dad92f0b5ada9bfde72247ff6573c23fd19ee06d9d38
 
+show_status() (
+    # Six padded lines replace the previous notice, including wrapped text.
+    # Limit lines to 32 ASCII characters for the narrower Kindle profiles.
+    frame=$(printf '%s\n' "$@" | LC_ALL=C awk '
+        {
+            while (length($0) > 32) {
+                part = substr($0, 1, 32)
+                if (match(part, /[\/ ][^\/ ]*$/) && RSTART >= 16)
+                    part = substr(part, 1, RSTART)
+                lines[++used] = part
+                $0 = substr($0, length(part) + 1)
+            }
+            lines[++used] = $0
+        }
+        END {
+            if (used > 6)
+                lines[6] = "... " substr(lines[used], length(lines[used]) > 28 ? length(lines[used]) - 27 : 1)
+            for (row = 1; row <= 6; row++)
+                print length(lines[row]) ? lines[row] : " "
+        }
+    ' 2>/dev/null) || frame=$1
+
+    if command -v has_fbink >/dev/null 2>&1 && has_fbink; then
+        # The existing helper starts at row -4 minus the supplied offset.
+        eips_print_bottom_centered "$frame" 5 >/dev/null 2>&1 || :
+    elif command -v eips >/dev/null 2>&1; then
+        row=0
+        printf '%s\n' "$frame" | while IFS= read -r line; do
+            eips 0 "$row" "$(printf '%-32s' "$line")" >/dev/null 2>&1 || :
+            row=$((row + 1))
+        done
+    fi
+)
+
 say() {
     printf '%s\n' "$1"
-    if command -v eips_print_bottom_centered >/dev/null 2>&1; then
-        eips_print_bottom_centered "$1" 1 >/dev/null 2>&1 || :
-    elif command -v eips >/dev/null 2>&1; then
-        eips 0 0 "$1" >/dev/null 2>&1 || :
-    fi
+    show_status "$1"
 }
 
 stop() {
-    say "$1"
+    if [ "$#" -gt 1 ]; then
+        printf '%s: %s\n' "$1" "$2"
+        show_status "$1" "$2"
+    else
+        say "$1"
+    fi
     exit 1
 }
 
@@ -109,12 +144,11 @@ download() {
     status=$?
     case $status in
         0) return 0 ;;
-        2|4|48) say 'Kindle curl does not support the required HTTPS options.' ;;
-        23) say 'Cannot write the download. Check free space.' ;;
-        60|77) say 'Cannot verify GitHub TLS. Check the Kindle clock and KOReader certificates.' ;;
-        *) say "Download failed (curl $status). Check Wi-Fi and the GitHub release." ;;
+        2|4|48) stop 'Kindle curl does not support the required HTTPS options.' ;;
+        23) stop 'Cannot write the download. Check free space.' ;;
+        60|77) stop 'Cannot verify GitHub TLS. Check the Kindle clock and KOReader certificates.' ;;
+        *) stop "Download failed (curl $status). Check Wi-Fi and the GitHub release." ;;
     esac
-    return 1
 }
 
 release_checksum() {
@@ -143,16 +177,12 @@ unpack_release() {
             print $4
         }
         END { if (!have_manifest) exit 1 }
-    ' "$stage/zip-list" > "$stage/entries" || {
-        say 'This release does not have a supported project update manifest.'
-        return 1
-    }
+    ' "$stage/zip-list" > "$stage/entries" || stop 'This release does not have a supported project update manifest.'
     validate_paths "$stage/entries" 0 || return 1
     available=$(free_kib) || return 1
     needed=$(awk '{ kib += int(($1 + 1023) / 1024) + 64 } END { print kib }' "$stage/zip-list")
     if [ "$available" -lt "$needed" ]; then
-        say "Insufficient space to unpack the release (need $needed KiB free)."
-        return 1
+        stop "Insufficient space to unpack the release (need $needed KiB free)."
     fi
 
     unzip -oq "$archive" -d "$stage/payload" || return 1
@@ -190,7 +220,7 @@ matches_legacy() {
     legacy=koreader-kindlehf-v$legacy_version.zip
     if [ ! -f "$stage/$legacy" ]; then
         say 'Checking files from the previous project release...'
-        download "$releases/download/kindlehf-$legacy_version/$legacy" "$stage/$legacy" || return 1
+        download "$releases/download/kindlehf-$legacy_version/$legacy" "$stage/$legacy"
         printf '%s  %s\n' "$legacy_sha" "$legacy" > "$stage/legacy.sum" || return 1
         (cd "$stage" && sha256sum -c legacy.sum >/dev/null) || return 1
     fi
@@ -223,19 +253,16 @@ prepare() {
             delete old[$2]
         }
         END { for (path in old) print old[path], "-", path }
-    ' "$stage/previous" "$stage/payload/$manifest" > "$stage/plan" || {
-        say 'A managed path changed letter case. Update blocked on Kindle storage.'
-        return 1
-    }
+    ' "$stage/previous" "$stage/payload/$manifest" > "$stage/plan" ||
+        stop 'A managed path changed letter case. Update blocked on Kindle storage.'
 
     : > "$stage/journal" || return 1
     while read -r was will path; do
-        file_destination "$path" || { say "Cannot safely replace $path"; return 1; }
+        file_destination "$path" || stop 'Cannot safely replace' "$path"
         before=$(installed_digest "$path") || return 1
         [ "$before" != "$will" ] || continue
         if [ "$before" != - ] && [ "$before" != "$was" ] && ! matches_legacy "$path"; then
-            say "Local file differs from the release: $path"
-            return 1
+            stop 'Local file differs from the release' "$path"
         fi
         record_change "$before" "$will" "$path" || return 1
     done < "$stage/plan"
@@ -363,7 +390,7 @@ update() {
     trap 'exit 1' HUP INT TERM
 
     say 'Checking for a KOReader update...'
-    download "$releases/latest/download/SHA256SUMS" "$stage/remote.sum" || exit 1
+    download "$releases/latest/download/SHA256SUMS" "$stage/remote.sum"
     package=$(release_checksum "$stage/remote.sum") || stop 'Invalid KOReader release checksum.'
     release_line=$(cat "$stage/remote.sum") || exit 1
     version=${package#koreader-kindlehf-v}
@@ -379,7 +406,7 @@ update() {
 
     archive=$stage/$package
     say "Downloading KOReader $version..."
-    download "$releases/download/kindlehf-$version/$package" "$archive" || exit 1
+    download "$releases/download/kindlehf-$version/$package" "$archive"
     (cd "$stage" && sha256sum -c remote.sum >/dev/null) || stop 'KOReader ZIP checksum did not match.'
     unpack_release || stop 'KOReader package rejected before installation.'
     prepare || stop 'Cannot prepare the update. Existing files are intact.'
