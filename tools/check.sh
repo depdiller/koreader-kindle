@@ -20,6 +20,7 @@ TZ=Pacific/Honolulu python3 tools/build.py --ref HEAD --distribution --package k
 cmp "$temp/first/kindle.zip" "$temp/second/kindle.zip"
 (cd "$temp/first" && shasum -a 256 -c SHA256SUMS && unzip -tq kindle.zip)
 unzip -q "$temp/first/kindle.zip" -d "$temp/install"
+python3 tools/test-kual-update.py "$temp/first/kindle.zip"
 
 find "$temp/install/koreader/patches" "$temp/install/koreader/plugins/koassistant.koplugin" \
     "$temp/install/optional-plugins" -name '*.lua' -print0 |

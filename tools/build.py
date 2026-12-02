@@ -160,6 +160,9 @@ def main():
             copy_plugin(sources / plugin, stage / "koreader/plugins" / plugin.name)
 
         if args.distribution:
+            updater = addons / "kual/koreader-ext.sh"
+            if updater.is_file():
+                shutil.copy2(updater, stage / "extensions/koreader/bin/koreader-ext.sh")
             optional = stage / "optional-plugins"
             for optional_plugin in optional_plugins:
                 copy_plugin(sources / optional_plugin, optional / optional_plugin.name)
