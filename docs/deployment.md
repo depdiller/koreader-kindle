@@ -31,7 +31,7 @@ python3 tools/build.py --ref main \
 
 `bash tools/check.sh` проверяет текущий коммит, для прогона нужны LuaJIT, `shasum` и `unzip`. Порядок обновления upstream описан в [инструкции по зависимостям](dependencies.md).
 
-Перед установкой прогони локально [проверки кандидата](testing.md#кандидат-в-релиз). GitHub Actions дополнительно повторяет базовые проверки и сохраняет PNG, координаты, журнал обновлений и показатели памяти.
+Локальные [проверки изменения](testing.md#кандидат-в-релиз) выполни до слияния. GitHub Actions повторяет базовые проверки в PR, на `main` и при выпуске. PNG, координаты, журнал обновлений и показатели памяти доступны в артефактах.
 
 ## 📲 Установка на Kindle
 
@@ -68,27 +68,23 @@ git log --first-parent --reverse --oneline main
 git diff koassistant-default-v0.19.1 main -- addons/plugins/koassistant.koplugin
 ```
 
+## Ветка и слияние
+
+1. Начни с актуальной `main` и создай отдельную ветку. Сделай тематические коммиты и проверь их локально по [матрице](testing.md#матрица-сценариев). Проведи ревью итогового diff, включая обработку ошибок, совместимость и результаты проверок.
+2. Открой черновой PR в `main` с коротким заголовком и пустым описанием. Дождись `package` и трёх проверок `Interface` в [Check KindleHF package](https://github.com/depdiller/koreader-kindle/actions/workflows/check-kindlehf.yml). Проверки должны пройти на текущем тестовом слиянии PR. Если `main` или ветка PR изменилась после ревью, сверь разницу, обнови ветку и повтори затронутые проверки.
+3. После ревью и успешного CI переведи PR в готовый к слиянию. Слей проверенную голову с `gh pr merge --merge --match-head-commit <проверенный-SHA>`, чтобы сохранить тематические коммиты. Прямые отправки в `main` исключены из рабочего порядка. Защита ветки на GitHub в этом приватном репозитории требует тарифа с поддержкой rulesets или branch protection. [Документация GitHub](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches)
+
 ## Публикация полной сборки
 
-Правки вноси в `main` последовательно, одним коммитом на изменение. Отправляй их в [приватный репозиторий полной сборки](https://github.com/depdiller/koreader-kindle). Для выпуска выбери новый номер и подготовь ZIP из выбранного коммита.
+1. В [Actions → Release KindleHF](https://github.com/depdiller/koreader-kindle/actions/workflows/release-kindlehf.yml) нажми **Run workflow**, оставь ветку `main` и включи `publish` для публикации. При выключенном `publish` забери проверенный ZIP и `SHA256SUMS` из артефактов прогона.
+2. Workflow фиксирует SHA `main` на момент запуска. Он повторяет проверку упаковки, синтаксиса Lua, трёх экранных профилей и двух дополнительных сценариев меню. Публикация получает ZIP из этой проверки и повторно сверяет его контрольную сумму.
+3. Версия определяется по базе из манифеста и следующему номеру, например `kindlehf-2025.10-3`. Перед публикацией workflow сверяет SHA с текущей `main`. Если ветка продвинулась, запусти новый прогон. Тег создаётся на проверенном SHA. ZIP и `SHA256SUMS` появляются в [GitHub Releases](https://github.com/depdiller/koreader-kindle/releases). Существующие выпуски и черновики сохраняются. Если прерванная публикация оставила черновик, проверь его в GitHub Releases. Чтобы повторить выпуск через workflow, удали только неполный черновик и запусти новый прогон. Если на этом SHA остался тег без релиза, следующий запуск использует его.
+
+То же из CLI для владельца репозитория.
 
 ```sh
-candidate=$(git rev-parse --verify 'main^{commit}')
-release_tag=kindlehf-2025.10-3
-package=koreader-kindlehf-v${release_tag#kindlehf-}
-python3 tools/build.py --ref "$candidate" --distribution \
-  --package "$package.zip" --output "builds/$package"
-(cd "builds/$package" && shasum -a 256 -c SHA256SUMS)
-```
-
-Пройди [проверки кандидата](testing.md#кандидат-в-релиз) и запиши итог в `builds/$package/release-notes.md`. Установи именно этот ZIP для прогона на Paperwhite 12. После приёмки поставь тег на проверенный коммит и опубликуй тот же архив. Используй значения переменных из шага подготовки.
-
-```sh
-git tag -a "$release_tag" "$candidate" -m "KOReader KindleHF ${release_tag#kindlehf-}"
-git push --atomic origin main "refs/tags/$release_tag"
-gh release create "$release_tag" "builds/$package/$package.zip" "builds/$package/SHA256SUMS" \
-  --repo depdiller/koreader-kindle --verify-tag --title "KOReader KindleHF ${release_tag#kindlehf-}" \
-  --notes-file "builds/$package/release-notes.md"
+gh workflow run release-kindlehf.yml --ref main -f publish=true \
+  --repo depdiller/koreader-kindle
 ```
 
 Упаковщик сортирует пути и нормализует время и режимы ZIP. При одинаковых версиях Python и zlib сборка из одного тега даёт идентичный ZIP.

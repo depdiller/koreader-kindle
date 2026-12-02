@@ -4,19 +4,31 @@ on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      save_package:
+        type: boolean
+        default: false
+    outputs:
+      package_artifact_id:
+        value: ${{ jobs.package.outputs.artifact_id }}
 
 permissions:
   contents: read
 
 jobs:
   package:
+    outputs:
+      artifact_id: ${{ steps.package-artifact.outputs.artifact-id }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Check out the installation sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           submodules: false
           persist-credentials: false
       - name: Install LuaJIT
@@ -24,7 +36,24 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends luajit
       - name: Verify the full installation archive
-        run: bash tools/check.sh
+        env:
+          SAVE_PACKAGE: ${{ inputs.save_package }}
+        run: |
+          if [[ "$SAVE_PACKAGE" == true ]]; then
+            bash tools/check.sh --output "$RUNNER_TEMP/checked-package"
+          else
+            bash tools/check.sh
+          fi
+      - name: Save the exact archive verified by the package check
+        if: inputs.save_package
+        id: package-artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checked-kindlehf-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/checked-package/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
 
   ui:
     name: Interface (${{ matrix.profile }})
@@ -38,6 +67,7 @@ jobs:
       - name: Check out the installation sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           submodules: false
           persist-credentials: false
       - name: Download the matching upstream AppImage

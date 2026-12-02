@@ -2,6 +2,14 @@
 # Check the same commit and payload that would go into a release.
 set -euo pipefail
 
+output=
+if [[ $# -eq 2 && $1 == --output && -n $2 ]]; then
+    output="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+elif [[ $# -ne 0 ]]; then
+    echo "Usage: $0 [--output NEW_DIRECTORY]" >&2
+    exit 2
+fi
+
 cd "$(dirname "$0")/.."
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
@@ -19,4 +27,8 @@ find "$temp/install/koreader/patches" "$temp/install/koreader/plugins/koassistan
         luajit -b "$file" "$temp/compiled"
     done
 luajit -b "$temp/install/koreader/plugins/vocabbuilder.koplugin/main.lua" "$temp/compiled"
+if [[ -n "$output" ]]; then
+    mkdir -- "$output"
+    cp "$temp/first/kindle.zip" "$temp/first/SHA256SUMS" "$output/"
+fi
 echo "Lua syntax and repeatable packaging verified"
