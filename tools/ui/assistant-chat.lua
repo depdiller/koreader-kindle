@@ -1,4 +1,5 @@
 local Device = require("device")
+local dbg = require("dbg")
 local Event = require("ui/event")
 local Geom = require("ui/geometry")
 local UIManager = require("ui/uimanager")
@@ -81,33 +82,80 @@ return function(reader, _, output, finish)
         end
         assert(toolbar:getButtonById("copy_chat").icon == "hl.copy")
         local reply = toolbar:getButtonById("ask_another_question")
-        assert(reply.text == (language == "ru" and "Ответить" or "Reply") and reply.text_font_bold)
+        assert(reply.text == "Reply" and reply.text_font_bold)
         tapButton(toolbar:getButtonById("save_chat"))
-        assert(saved)
+        assert(saved and toolbar:getButtonById("save_chat").text == "Save")
+        assert(toolbar:getButtonById("chat_actions").text == "More" and toolbar:getButtonById("close").text == "Close")
         tapButton(toolbar:getButtonById("copy_chat"))
         assert(UIManager:getTopmostVisibleWidget().text == translate("No chat to copy"))
         UIManager:close(UIManager:getTopmostVisibleWidget())
+        UIManager:forceRePaint()
 
-        local more = showMore()
+        local refresh = assert(io.open(output .. "/more-refresh.tsv", "w"))
+        refresh:write("phase\tmode\tx\ty\tw\th\n")
+        local function traceRefresh(phase, action)
+            local original = dbg.v
+            local count = 0
+            function dbg:v(message, update, ...)
+                if message == "triggering refresh" then
+                    local box = update.region
+                    assert(box.w < screen:getWidth() and box.h < screen:getHeight(),
+                        "Opening or dismissing More requested a full-screen refresh")
+                    refresh:write(string.format("%s\t%s\t%d\t%d\t%d\t%d\n",
+                        phase, update.mode, box.x, box.y, box.w, box.h))
+                    count = count + 1
+                end
+                return original(self, message, update, ...)
+            end
+            local success, result = pcall(action)
+            dbg.v = original
+            assert(success, result)
+            assert(count > 0, "No refresh for More " .. phase)
+            return result
+        end
+
+        local more = traceRefresh("open", showMore)
         screen:shot(output .. "/chat-more.png")
-        for _, id in ipairs({ "save_to_note", "save_to_notebook", "tag_chat", "pin_star",
-                "toggle_markdown", "toggle_web_search", "toggle_highlight", "export_chat", "top", "bottom" }) do
-            check(id, more:getButtonById(id))
+        local labels = {
+            { { "save_to_note", "Save to Note" }, { "save_to_notebook", "Notebook" } },
+            { { "tag_chat", "Tags" }, { "pin_star", "Pin / Star" } },
+            { { "export_chat", "Export" }, { "toggle_markdown", "Plain Text" } },
+            { { "toggle_web_search", "Web Search · ON" }, { "toggle_highlight", "Hide Quote" } },
+            { { "top", "Top" }, { "bottom", "Bottom" } },
+        }
+        local rows = more.buttontable.buttons_layout
+        assert(#rows == #labels)
+        for ri, row in ipairs(labels) do
+            assert(#rows[ri] == 2 and rows[ri][1].dimen.w == rows[ri][2].dimen.w)
+            for ci, spec in ipairs(row) do
+                local button = more:getButtonById(spec[1])
+                assert(button == rows[ri][ci] and button.text == spec[2] and button.align == "center")
+                check(spec[1], button)
+            end
         end
         local menu_box = more.movable.dimen
         assert(menu_box.y + menu_box.h <= toolbar:getButtonById("chat_actions").dimen.y,
             "More covers its trigger")
-        tap(viewer.frame.dimen.x + 1, viewer.frame.dimen.y + 1)
+        traceRefresh("close", function()
+            tap(viewer.frame.dimen.x + 1, viewer.frame.dimen.y + 1)
+        end)
+        refresh:close()
+        screen:shot(output .. "/chat-more-dismissed.png")
         assert(not viewer._actions_menu and UIManager:isWidgetShown(viewer))
         more = showMore()
         tapButton(more:getButtonById("toggle_web_search"))
         assert(viewer.session_web_search_override == false and viewer:captureState().session_web_search_override == false)
         more = showMore()
-        assert(more:getButtonById("toggle_web_search").text:find(translate("OFF"), 1, true))
+        local web_off = more:getButtonById("toggle_web_search")
+        assert(web_off.text == "Web Search · OFF")
+        check("web-off", web_off)
         tapButton(more:getButtonById("pin_star"))
         local pin_menu = assert(viewer._actions_menu)
         assert(pin_menu ~= more and not UIManager:isWidgetShown(more))
-        tapButton(pin_menu.buttontable.buttons_layout[1][1])
+        assert(pin_menu:getButtonById("pin").text == "Pin as Artifact")
+        check("pin", pin_menu:getButtonById("pin"))
+        check("star", pin_menu:getButtonById("star"))
+        tapButton(pin_menu:getButtonById("pin"))
         assert(pinned and not viewer._actions_menu)
 
         more = showMore()
@@ -115,7 +163,7 @@ return function(reader, _, output, finish)
         assert(viewer.hide_highlighted_text == true)
         UIManager:close(UIManager:getTopmostVisibleWidget())
         more = showMore()
-        assert(more:getButtonById("toggle_highlight").text == translate("Show Quote"))
+        assert(more:getButtonById("toggle_highlight").text == "Show Quote")
         tapButton(more:getButtonById("bottom"))
         checkPositionAfterRecreation()
         more = showMore()
@@ -135,6 +183,7 @@ return function(reader, _, output, finish)
         local keyboard = dialog._input_widget.keyboard
         local button_table = dialog.button_table
         local close, send = button_table:getButtonById("close"), button_table:getButtonById("send")
+        assert(dialog.title == "Reply" and close.text == "Close" and send.text == "Send")
         check("reply-close", close)
         check("reply-send", send)
         assert(dialog.dialog_frame.dimen.y + dialog.dialog_frame.dimen.h <= keyboard.dimen.y,
@@ -154,6 +203,15 @@ return function(reader, _, output, finish)
         tapButton(dialog.button_table:getButtonById("send"))
         assert(submitted == draft and not viewer.reply_draft and not viewer._reply_dialog)
 
+        viewer:markChatSaved(false)
+        assert(toolbar:getButtonById("save_chat").text == "Saved")
+        UIManager:forceRePaint()
+        check("saved", toolbar:getButtonById("save_chat"))
+        viewer:markChatSaved(true)
+        assert(toolbar:getButtonById("save_chat").text == "Autosaved")
+        UIManager:forceRePaint()
+        check("saved-auto", toolbar:getButtonById("save_chat"))
+
         more = showMore()
         UIManager:close(viewer)
         assert(not UIManager:isWidgetShown(more))
@@ -165,7 +223,7 @@ return function(reader, _, output, finish)
         UIManager:show(autosaved)
         UIManager:forceRePaint()
         local save_button = autosaved.button_table:getButtonById("save_chat")
-        assert(save_button.text == translate("Autosaved"))
+        assert(save_button.text == "Autosaved")
         check("autosaved", save_button)
         UIManager:close(autosaved)
         geometry:close()

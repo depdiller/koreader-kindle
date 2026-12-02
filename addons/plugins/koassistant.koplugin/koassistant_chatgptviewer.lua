@@ -978,7 +978,7 @@ local function actionLabelWidth(text, bold)
   return math.max(actionTarget(), width)
 end
 
-function ChatGPTViewer:showActionsMenu(trigger_id, actions, menu_width)
+function ChatGPTViewer:showActionsMenu(trigger_id, actions, menu_width, align)
   local trigger = self.button_table:getButtonById(trigger_id).dimen
   local frame = self.frame.dimen
   local gap = Size.margin.default
@@ -991,7 +991,7 @@ function ChatGPTViewer:showActionsMenu(trigger_id, actions, menu_width)
         id = action.id,
         text = action.text_func and action.text_func() or action.text,
         height = actionButtonHeight(),
-        align = "left",
+        align = align,
         font_bold = false,
         enabled = action.enabled,
         enabled_func = action.enabled_func,
@@ -1150,9 +1150,10 @@ function ChatGPTViewer:init()
   -- No-op callback kept for compatibility with ScrollTextWidget.
   self._buttons_scroll_callback = function() end
 
+  -- Chat controls use English; reply content and the keyboard follow their own settings.
   local chat_toolbar = {
     {
-      text = _("Reply"),
+      text = "Reply",
       id = "ask_another_question",
       font_bold = true,
       callback = function()
@@ -1170,7 +1171,7 @@ function ChatGPTViewer:init()
         )
         local skip_save = features and features.storage_key == "__SKIP__"
         local expanded_from_skip = features and features.expanded_from_skip
-        return (auto_save and not skip_save and not expanded_from_skip) and _("Autosaved") or _("Save")
+        return (auto_save and not skip_save and not expanded_from_skip) and "Autosaved" or "Save"
       end,
       id = "save_chat",
       callback = function()
@@ -1227,7 +1228,7 @@ function ChatGPTViewer:init()
         end
       end,
       hold_callback = function()
-        UIManager:show(Notification:new{ text = _("Copy"), timeout = 2 })
+        UIManager:show(Notification:new{ text = "Copy", timeout = 2 })
       end,
     },
   }
@@ -1245,7 +1246,7 @@ function ChatGPTViewer:init()
   end
   local chat_actions = {
     {{
-      text = _("Save to Note"),
+      text = "Save to Note",
       id = "save_to_note",
       enabled = self.selection_data ~= nil,
       callback = function()
@@ -1257,9 +1258,8 @@ function ChatGPTViewer:init()
           timeout = 2,
         })
       end,
-    }},
-    {{
-      text = _("Notebook"),
+    }, {
+      text = "Notebook",
       id = "save_to_notebook",
       enabled = self.configuration and self.configuration.document_path
                 and self.configuration.document_path ~= "__GENERAL_CHATS__"
@@ -1275,7 +1275,7 @@ function ChatGPTViewer:init()
       end,
     }},
     {{
-      text = _("Tags"),
+      text = "Tags",
       id = "tag_chat",
       callback = function()
         if self.tag_callback then
@@ -1294,7 +1294,14 @@ function ChatGPTViewer:init()
         })
       end,
     }, {
-      text = _("Export"),
+      text = "Pin / Star",
+      id = "pin_star",
+      callback = function()
+        self:showPinStarDialog()
+      end,
+    }},
+    {{
+      text = "Export",
       id = "export_chat",
       callback = function()
         self:showExportDialog()
@@ -1305,17 +1312,9 @@ function ChatGPTViewer:init()
           timeout = 2,
         })
       end,
-    }},
-    {{
-      text = _("Pin") .. " / " .. _("Star"),
-      id = "pin_star",
-      callback = function()
-        self:showPinStarDialog()
-      end,
-    }},
-    {{
+    }, {
       text_func = function()
-        return self.render_markdown and _("Plain Text") or _("Markdown")
+        return self.render_markdown and "Plain Text" or "Markdown"
       end,
       id = "toggle_markdown",
       callback = function()
@@ -1330,7 +1329,7 @@ function ChatGPTViewer:init()
     }},
     {{
       text_func = function()
-        return _("Web Search") .. " · " .. (getWebSearchState() and _("ON") or _("OFF"))
+        return "Web Search · " .. (getWebSearchState() and "ON" or "OFF")
       end,
       id = "toggle_web_search",
       callback = function()
@@ -1342,10 +1341,9 @@ function ChatGPTViewer:init()
           timeout = 2,
         })
       end,
-    }},
-    {{
+    }, {
       text_func = function()
-        return self.hide_highlighted_text and _("Show Quote") or _("Hide Quote")
+        return self.hide_highlighted_text and "Show Quote" or "Hide Quote"
       end,
       id = "toggle_highlight",
       enabled_func = function()
@@ -1363,7 +1361,7 @@ function ChatGPTViewer:init()
       end,
     }},
     {{
-      text = _("Go to top"),
+      text = "Top",
       id = "top",
       callback = function()
         if self.render_markdown then
@@ -1383,7 +1381,7 @@ function ChatGPTViewer:init()
       hold_callback = self.default_hold_callback,
       allow_hold_when_disabled = true,
     }, {
-      text = _("Go to bottom"),
+      text = "Bottom",
       id = "bottom",
       callback = function()
         if self.render_markdown then
@@ -1398,14 +1396,14 @@ function ChatGPTViewer:init()
     }},
   }
   chat_toolbar[4] = {
-    text = _("More"),
+    text = "More",
     id = "chat_actions",
     callback = function()
-      self:showActionsMenu("chat_actions", chat_actions, 420)
+      self:showActionsMenu("chat_actions", chat_actions, 356)
     end,
   }
   chat_toolbar[5] = {
-    text = _("Close"),
+    text = "Close",
     id = "close",
     callback = function()
       self:onClose()
@@ -1941,7 +1939,7 @@ function ChatGPTViewer:init()
           available[#available + 1] = { action }
         end
       end
-      self:showActionsMenu("dictionary_actions", available, 330)
+      self:showActionsMenu("dictionary_actions", available, 330, "left")
     end,
   })
   table.insert(dictionary_buttons, {
@@ -2672,8 +2670,7 @@ function ChatGPTViewer:init()
       end
       local reply_width = actionLabelWidth(chat_toolbar[1].text, true)
       -- Save changes label without rebuilding the toolbar.
-      local save_width = math.max(actionLabelWidth(_("Save")), actionLabelWidth(_("Saved")),
-        actionLabelWidth(_("Autosaved")))
+      local save_width = math.max(actionLabelWidth("Save"), actionLabelWidth("Saved"), actionLabelWidth("Autosaved"))
       local secondary_width = math.max(actionLabelWidth(chat_toolbar[4].text), actionLabelWidth(chat_toolbar[5].text))
       local sep = Size.line.medium
       local spare = toolbar_width - reply_width - save_width - 3 * secondary_width - 4 * sep
@@ -2842,18 +2839,29 @@ function ChatGPTViewer:init()
   }
 end
 
+function ChatGPTViewer:markChatSaved(autosave)
+  local button = self.button_table and self.button_table:getButtonById("save_chat")
+  if button then
+    button:setText(autosave and "Autosaved" or "Saved", button.width)
+    button:disable()
+    UIManager:setDirty(self, function()
+      return "ui", button.dimen
+    end)
+  end
+end
+
 function ChatGPTViewer:askAnotherQuestion()
   local input_dialog
   input_dialog = InputDialog:new {
-    title = _("Reply"),
+    title = "Reply",
     input = self.reply_draft or "",
-    input_hint = _("Type your reply..."),
+    input_hint = "Type your reply...",
     allow_newline = true,
     use_available_height = true,
     width = UIConstants.DIALOG_WIDTH(),
     buttons = {{
       {
-        text = _("Close"),
+        text = "Close",
         id = "close",
         height = actionButtonHeight(),
         font_bold = false,
@@ -2862,7 +2870,7 @@ function ChatGPTViewer:askAnotherQuestion()
         end,
       },
       {
-        text = _("Send"),
+        text = "Send",
         id = "send",
         height = actionButtonHeight(),
         is_enter_default = true,
@@ -4401,15 +4409,15 @@ function ChatGPTViewer:showPinStarDialog()
       is_starred = self.get_star_state()
   end
 
-  local pin_text = is_pinned and _("Unpin from Artifacts") or _("Pin Last Response as Artifact")
+  local pin_text = is_pinned and "Unpin Artifact" or "Pin as Artifact"
   local star_text = is_starred
-      and ("\u{2605} " .. _("Unstar Conversation"))
-      or ("\u{2606} " .. _("Star Conversation"))
+      and "\u{2605} Unstar Conversation"
+      or "\u{2606} Star Conversation"
 
   self:showActionsMenu("chat_actions", {
-    {{ text = pin_text, callback = self.pin_callback, enabled = self.pin_callback ~= nil }},
-    {{ text = star_text, callback = self.star_callback, enabled = self.star_callback ~= nil }},
-  }, 420)
+    {{ id = "pin", text = pin_text, callback = self.pin_callback, enabled = self.pin_callback ~= nil }},
+    {{ id = "star", text = star_text, callback = self.star_callback, enabled = self.star_callback ~= nil }},
+  }, 256)
 end
 
 -- Toggle highlighted text visibility (session-only, does not persist)
@@ -4442,12 +4450,6 @@ function ChatGPTViewer:toggleHighlightVisibility()
     -- Recreate the text with new display setting
     local new_text = self.original_history:createResultText(self.original_highlighted_text or "", temp_config)
     self:update(new_text, false)  -- false = don't scroll to bottom
-  end
-
-  -- Update button text
-  local button = self.button_table:getButtonById("toggle_highlight")
-  if button then
-    button:setText(self.hide_highlighted_text and _("Show Quote") or _("Hide Quote"), button.width)
   end
 
   -- Show notification

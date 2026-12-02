@@ -1059,21 +1059,9 @@ local function createSaveDialog(document_path, history, chat_history_manager, is
                                 if features then
                                     features.chat_saved = true
                                 end
-                                if active_viewer.button_table then
-                                    local will_auto_save = features and (
-                                        features.auto_save_all_chats or
-                                        features.auto_save_chats ~= false
-                                    )
-                                    local button_text = will_auto_save and _("Autosaved") or _("Saved")
-                                    local save_button = active_viewer.button_table:getButtonById("save_chat")
-                                    if save_button then
-                                        save_button:setText(button_text, save_button.width)
-                                        save_button:disable()
-                                        UIManager:setDirty(active_viewer, function()
-                                            return "ui", save_button.dimen
-                                        end)
-                                    end
-                                end
+                                active_viewer:markChatSaved(features and (
+                                    features.auto_save_all_chats or features.auto_save_chats ~= false
+                                ))
                             end
 
                             UIManager:show(InfoMessage:new{
@@ -2003,20 +1991,9 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                             viewer_features.expanded_from_skip = nil
                         end
                     end
-                    -- Button text: "Autosaved" if auto-save will handle future replies, else "Saved"
-                    local will_auto_save = viewer_features and (
-                        viewer_features.auto_save_all_chats or
-                        viewer_features.auto_save_chats ~= false
-                    )
-                    local button_text = will_auto_save and _("Autosaved") or _("Saved")
-                    local save_button = viewer.button_table and viewer.button_table:getButtonById("save_chat")
-                    if save_button then
-                        save_button:setText(button_text, save_button.width)
-                        save_button:disable()
-                        UIManager:setDirty(viewer, function()
-                            return "ui", save_button.dimen
-                        end)
-                    end
+                    viewer:markChatSaved(viewer_features and (
+                        viewer_features.auto_save_all_chats or viewer_features.auto_save_chats ~= false
+                    ))
                 else
                     UIManager:show(InfoMessage:new{
                         text = _("Failed to save chat"),
