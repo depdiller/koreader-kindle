@@ -642,32 +642,14 @@ end
 -- @param primary_override: Optional explicit primary language override
 -- @return string: Language instruction text (uses English names in prompts)
 function SystemPrompts.buildLanguageInstruction(user_languages, primary_override)
-    -- Parse to get primary (English name) - we ignore native display values
-    local primary, _, _ = SystemPrompts.parseUserLanguages(user_languages, primary_override)
-
-    -- Build English language list (parseUserLanguages returns native, so rebuild)
-    local languages = {}
-    if type(user_languages) == "table" then
-        for _, lang in ipairs(user_languages) do
-            table.insert(languages, lang)
-        end
-    elseif type(user_languages) == "string" and user_languages ~= "" then
-        for lang in user_languages:gmatch("([^,]+)") do
-            local trimmed = lang:match("^%s*(.-)%s*$")
-            if trimmed ~= "" then
-                table.insert(languages, trimmed)
-            end
-        end
-    end
-    local languages_list = #languages > 0 and table.concat(languages, ", ") or primary
-
+    local primary = SystemPrompts.parseUserLanguages(user_languages, primary_override)
     return string.format(
-        "IMPORTANT - Response language: Always respond in %s. " ..
-        "The language of any quoted text, excerpts, or source material you are asked to analyze does NOT affect your response language. " ..
-        "The user understands: %s. " ..
-        "Only switch languages if the user explicitly writes their own question or comment in another language from this list.",
-        primary,
-        languages_list
+        "Response language: Follow an explicit request for a response language. Otherwise, " ..
+        "answer in the language of the user's latest question or comment (including [User Question] " ..
+        "and [Additional user input]). If the user only supplied text to explain or selected an excerpt, " ..
+        "use the language of that text. Built-in action instructions, examples and metadata do not determine " ..
+        "the response language. If there is no clear language in the user's input, use %s.",
+        primary
     )
 end
 
@@ -698,20 +680,23 @@ end
 
 -- Get effective dictionary language (for Dictionary action responses)
 -- @param config: {
---   dictionary_language: string (optional, default follows translation_language),
+--   dictionary_language: string (optional, default follows the lookup input),
 --   translation_use_primary: boolean,
 --   interaction_languages: array (new format) OR user_languages: string (old format),
 --   primary_language: string (optional explicit override),
 --   translation_language: string (fallback when not using primary)
 -- }
--- @return string: Effective dictionary response language
+-- @return string or nil: Explicit dictionary response language, or nil to follow input
 function SystemPrompts.getEffectiveDictionaryLanguage(config)
     config = config or {}
 
     local dict_lang = config.dictionary_language
 
-    -- If __FOLLOW_TRANSLATION__ or not set, use translation language
-    if dict_lang == "__FOLLOW_TRANSLATION__" or dict_lang == nil or dict_lang == "" then
+    if dict_lang == nil or dict_lang == "" then
+        return nil
+    end
+
+    if dict_lang == "__FOLLOW_TRANSLATION__" then
         return SystemPrompts.getEffectiveTranslationLanguage(config)
     end
 

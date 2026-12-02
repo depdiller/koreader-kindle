@@ -7965,7 +7965,9 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
   local dict_display
   if dict_lang == "__FOLLOW_PRIMARY__" then
     dict_display = lang_display .. " ↵"  -- Follow primary (same indicator as translation)
-  elseif dict_lang == nil or dict_lang == "" or dict_lang == "__FOLLOW_TRANSLATION__" then
+  elseif dict_lang == nil or dict_lang == "" then
+    dict_display = _("Follow Input")
+  elseif dict_lang == "__FOLLOW_TRANSLATION__" then
     dict_display = trans_effective .. " ↵T"  -- Follow translation (T distinguishes from primary)
   else
     dict_display = getLanguageDisplay(dict_lang)
@@ -9075,12 +9077,28 @@ function AskGPT:buildDictionaryLanguageMenu()
   local self_ref = self
   local items = {}
 
+  table.insert(items, {
+    text = _("Follow Input"),
+    checked_func = function()
+      local f = self_ref.settings:readSetting("features") or {}
+      return f.dictionary_language == nil or f.dictionary_language == ""
+    end,
+    radio = true,
+    callback = function()
+      local f = self_ref.settings:readSetting("features") or {}
+      f.dictionary_language = nil
+      self_ref.settings:saveSetting("features", f)
+      self_ref.settings:flush()
+      self_ref:updateConfigFromSettings()
+    end,
+  })
+
   -- Option to follow translation language
   table.insert(items, {
     text = _("Follow Translation Language"),
     checked_func = function()
       local f = self_ref.settings:readSetting("features") or {}
-      return f.dictionary_language == nil or f.dictionary_language == "__FOLLOW_TRANSLATION__"
+      return f.dictionary_language == "__FOLLOW_TRANSLATION__"
     end,
     radio = true,
     callback = function()

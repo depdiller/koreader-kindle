@@ -671,8 +671,10 @@ local SettingsSchema = {
                     type = "submenu",
                     text_func = function(plugin)
                         local f = plugin.settings:readSetting("features") or {}
-                        local lang = f.dictionary_language or "__FOLLOW_TRANSLATION__"
-                        if lang == "__FOLLOW_TRANSLATION__" then
+                        local lang = f.dictionary_language
+                        if lang == nil or lang == "" then
+                            return _("Response Language: (Follow Input)")
+                        elseif lang == "__FOLLOW_TRANSLATION__" then
                             return _("Response Language: (Follow Translation)")
                         elseif lang == "__FOLLOW_PRIMARY__" then
                             return _("Response Language: (Follow Primary)")

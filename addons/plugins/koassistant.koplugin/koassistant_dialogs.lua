@@ -2614,6 +2614,17 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
     temp_config.features.dictionary_language = effective_dictionary_language
     temp_config.features.translation_language = effective_translation_language
 
+    local dictionary_prompt_language = effective_dictionary_language
+    if not dictionary_prompt_language then
+        local primary = SystemPrompts.parseUserLanguages(
+            config.features.interaction_languages or config.features.user_languages,
+            config.features.primary_language
+        )
+        dictionary_prompt_language = "the language explicitly requested by the user or, by default, " ..
+            "their additional question; without a question, use the language of the selected word " ..
+            "and its context (if unclear, use " .. primary .. ")"
+    end
+
     -- Build data for consolidated message
     logger.info("KOAssistant: buildConsolidatedMessage - highlightedText:", highlightedText and #highlightedText or "nil/empty")
     logger.info("KOAssistant: config.features.book_metadata=", config.features and config.features.book_metadata and "present" or "nil")
@@ -2631,7 +2642,7 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
         books_info = config.features.books_info,
         book_context = config.features.book_context,
         translation_language = effective_translation_language,
-        dictionary_language = effective_dictionary_language,
+        dictionary_language = dictionary_prompt_language,
         -- Context from dictionary hook (surrounding text)
         context = config.features.dictionary_context or "",
         dictionary_context_mode = config.features.dictionary_context_mode,
