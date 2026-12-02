@@ -97,6 +97,20 @@ jobs:
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
             --profile compact --menu defaults --output builds/ui-ci/default-menu
+      - name: Verify the manual dictionary action and nested lookup
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --profile "$PROFILE" --vocabulary manual --output builds/ui-ci/vocabulary-manual
+      - name: Verify automatic vocabulary and first definition on fresh profiles
+        if: matrix.profile == 'paperwhite12'
+        run: |
+          for mode in automatic definition
+          do
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --profile paperwhite12 --vocabulary "$mode" --output "builds/ui-ci/vocabulary-$mode"
+          done
       - name: Save screenshots, logs and measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -118,6 +118,19 @@ local function run_cycle()
     metrics:flush()
 end
 
+local function finish(ok, err)
+    dbg.v = original_verbose_log
+    if metrics then metrics:close() end
+    if refresh_log then refresh_log:close() end
+    if ok then
+        print("KINDLE_UI_TEST_OK")
+        UIManager:quit(0)
+    else
+        io.stderr:write(err .. "\n")
+        UIManager:quit(1)
+    end
+end
+
 local function step()
     local ok, err = xpcall(function()
         if cycle == 0 then
@@ -141,15 +154,12 @@ local function step()
         UIManager:tickAfterNext(step)
         return
     end
-    dbg.v = original_verbose_log
-    if metrics then metrics:close() end
-    if refresh_log then refresh_log:close() end
-    if ok then
-        print("KINDLE_UI_TEST_OK")
-        UIManager:quit(0)
+    local vocabulary_scenario = os.getenv("KINDLE_VOCABULARY_SCENARIO")
+    if ok and vocabulary_scenario then
+        local start = dofile(vocabulary_scenario)
+        start(reader, point, output, finish)
     else
-        io.stderr:write(err .. "\n")
-        UIManager:quit(1)
+        finish(ok, err)
     end
 end
 
