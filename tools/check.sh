@@ -20,6 +20,7 @@ TZ=Pacific/Honolulu python3 tools/build.py --ref HEAD --distribution --package k
 cmp "$temp/first/kindle.zip" "$temp/second/kindle.zip"
 (cd "$temp/first" && shasum -a 256 -c SHA256SUMS && unzip -tq kindle.zip)
 unzip -q "$temp/first/kindle.zip" -d "$temp/install"
+python3 tools/test-kual-update.py "$temp/first/kindle.zip"
 
 find "$temp/install/koreader/patches" "$temp/install/koreader/plugins/koassistant.koplugin" \
     "$temp/install/optional-plugins" -name '*.lua' -print0 |
@@ -27,6 +28,9 @@ find "$temp/install/koreader/patches" "$temp/install/koreader/plugins/koassistan
         luajit -b "$file" "$temp/compiled"
     done
 luajit -b "$temp/install/koreader/plugins/vocabbuilder.koplugin/main.lua" "$temp/compiled"
+luajit -b "$temp/install/koreader/frontend/ui/otamanager.lua" "$temp/compiled"
+sh -n "$temp/install/koreader/koreader.sh"
+sh -n "$temp/install/extensions/koreader/bin/koreader-ext.sh"
 if [[ -n "$output" ]]; then
     mkdir -- "$output"
     cp "$temp/first/kindle.zip" "$temp/first/SHA256SUMS" "$output/"
