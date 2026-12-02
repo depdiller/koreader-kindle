@@ -120,9 +120,9 @@ def exercise(args, output, core, source, digest):
                 "features = {", 'features = { ui_language = "ru", ui_language_auto = true,', 1,
             ))
         language = "ru" if legacy_russian_ui else "en"
-        # Explicit legacy profiles come from the pinned KOReader, while "chat ru"
-        # also exercises the pre-20210831 keyboard migration.
-        migrated_core = "last_migration_date = 20250929, " if args.legacy_russian_ui else ""
+        # Exercise both sides of the keyboard settings migration. Keep the
+        # later native migrations enabled to fill the rest of the test profile.
+        migrated_core = "last_migration_date = 20210831, " if args.legacy_russian_ui else ""
         disabled_plugins = "plugins_disabled = { qrclipboard = true }, " if args.menu == "four-actions" else ""
         (home / "settings.reader.lua").write_text(
             f'return {{ language = "{language}", color_rendering = false, '
