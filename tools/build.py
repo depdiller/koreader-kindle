@@ -11,6 +11,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = Path("runtime/kindlehf-v2025.10")
+DISTRIBUTION = Path("runtime/distribution")
+OPTIONAL_PLUGINS = ("projecttitle.koplugin", "simpleui.koplugin")
 VOCAB_BUILDER = Path("koreader/plugins/vocabbuilder.koplugin/main.lua")
 IGNORED = shutil.ignore_patterns(
     ".git", ".claude", ".DS_Store", "__pycache__",
@@ -77,8 +79,12 @@ def main():
     source.add_argument("--worktree", action="store_true", help="include local source edits")
     parser.add_argument("--output", type=Path, required=True, help="new staging directory")
     parser.add_argument("--addons-only", action="store_true", help="stage only customized files")
-    parser.add_argument("--with-koassistant", action="store_true", help="include the separate KOAssistant plugin")
+    plugins = parser.add_mutually_exclusive_group()
+    plugins.add_argument("--with-koassistant", action="store_true", help="include the KOAssistant plugin")
+    plugins.add_argument("--distribution", action="store_true", help="stage the full release with KOAssistant and optional plugins")
     args = parser.parse_args()
+    if args.distribution and args.addons_only:
+        parser.error("--distribution requires the full installation")
     output = args.output.resolve()
     if args.output.is_symlink() or output.exists():
         parser.error(f"output already exists: {args.output}")
@@ -108,9 +114,16 @@ def main():
         apply_patch(addons / "overrides/vocabbuilder.patch", stage)
         copy_entries(addons / "patches", stage / "koreader/patches")
         copy_entries(addons / "icons", stage / "koreader/icons")
-        if args.with_koassistant:
+        if args.with_koassistant or args.distribution:
             plugin = "koassistant.koplugin"
             copy_plugin(addons / "plugins" / plugin, stage / "koreader/plugins" / plugin)
+
+        if args.distribution:
+            optional = stage / "optional-plugins"
+            for plugin in OPTIONAL_PLUGINS:
+                copy_plugin(sources / "runtime/plugins" / plugin, optional / plugin)
+            shutil.copy2(sources / DISTRIBUTION / "ProjectTitle-LICENSE", optional)
+            shutil.copy2(sources / DISTRIBUTION / "README-KINDLE.md", stage)
 
         stage.rename(output)
 

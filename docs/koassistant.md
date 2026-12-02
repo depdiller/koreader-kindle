@@ -13,7 +13,7 @@ _Устройство KOAssistant, сверка с официальным v0.19.
 | Project: Title | `Downloads/projecttitle.koplugin/`, `ProjectTitle-2025-10-v3-6.zip` | Все 70 файлов архива совпадают. Релиз `2025.10-v3.6` (`3b5c14a`) рассчитан на KOReader 2025.10. В `Downloads` сохранился также отдельный архив `ProjectTitle-2026-03-v3-7.zip` для другой версии KOReader.[^3] |
 | Vocab Builder | `koreader/plugins/vocabbuilder.koplugin/main.lua` | Штатный плагин KOReader. Наша правка передаёт название и автора книги при ручном добавлении слова в словарь. |
 
-В приватном GitHub-репозитории лежит дерево отдельных доработанных плагинов из `addons/plugins/`. В этом дереве один плагин, KOAssistant. SimpleUI и Project: Title хранятся в `runtime/plugins/`. Правка штатного Vocab Builder применяется при сборке KindleHF. Правки всплывающих меню, выделения, заметок, словарных карточек и Anki хранятся в восьми Lua-патчах в `addons/patches/`. В этой же папке лежит патч 23 для контекстного меню в ответе KOAssistant. [Экспорт на GitHub](deployment.md) · [Правка Vocab Builder](../addons/overrides/vocabbuilder.patch) · [Восемь патчей](patches.md)
+Исходники всех правок и плагины хранятся в приватном репозитории полной сборки. KOAssistant лежит в `addons/plugins/`. SimpleUI и Project: Title хранятся в `runtime/plugins/` и входят в полный ZIP как дополнительные плагины. Правка штатного Vocab Builder применяется при сборке KindleHF. Правки всплывающих меню, выделения, заметок, словарных карточек и Anki хранятся в восьми Lua-патчах в `addons/patches/`. В этой же папке лежит патч 23 для контекстного меню в ответе KOAssistant. [Полный ZIP и публикация](deployment.md) · [Правка Vocab Builder](../addons/overrides/vocabbuilder.patch) · [Восемь патчей](patches.md)
 
 Сверка обоих архивов KindleHF охватила по 36 штатных плагинов и 125 файлов в каталоге `koreader/plugins/`. В рабочей сборке 2025.10 единственное отличие в этом каталоге найдено в Vocab Builder. Во всей сборке также изменён один комментарий в `reader.lua` и добавлены восемь Lua-патчей и восемь SVG-иконок. Найденная сборка 2026.03 целиком совпала с официальным архивом.
 
@@ -66,7 +66,7 @@ _Устройство KOAssistant, сверка с официальным v0.19.
 - **3 мая.** Заметка `project_koassistant_plaintext.md` описывает усиление инструкции для обычного текста и очистку шаблонов действий перед подстановкой цитаты.
 - **17–19 мая.** Запросы касаются заметок Vocabulary Builder, интерфейса Anki, подписи книги и сохранения штатного Note marker. Для Anki сохранилась ранняя версия патча, которую можно сравнить с файлом из сборки. [Ранняя версия Anki](../runtime/overrides/alternates/27-vocab-anki-earlier.patch)
 
-В `old-claude.zip` найдены 278 пользовательских запросов в десяти сессиях этих двух проектов. Заметки и запросы позволяют датировать работу. Промежуточных версий KOAssistant в доступных файлах сессий, резервных копиях и истории Chrome и Safari не обнаружено. Состояние кода в Git начинается с рабочего снимка, а точный объём правок показывает сравнение двух тегов.
+В `old-claude.zip` найдены 278 пользовательских запросов в десяти сессиях этих двух проектов. Заметки и запросы позволяют датировать работу. Промежуточных версий KOAssistant в доступных файлах сессий, резервных копиях и истории Chrome и Safari не обнаружено. История `main` теперь содержит чистый релиз и отдельные коммиты по темам. Сравнение двух тегов показывает точный объём правок в сохранившемся рабочем снимке.
 
 ## 🛠️ Сравнение и дальнейшая работа
 
@@ -75,7 +75,7 @@ _Устройство KOAssistant, сверка с официальным v0.19.
 ```bash
 git diff --stat koassistant-upstream-v0.19.1 koassistant-v0.19.1-local.1
 git diff koassistant-upstream-v0.19.1 koassistant-v0.19.1-local.1 -- koassistant.koplugin/prompts/actions.lua
-git log --oneline -- addons/plugins/koassistant.koplugin
+git log --first-parent --reverse --oneline -- addons/plugins/koassistant.koplugin
 git diff kindlehf-2025.10-1 -- addons/plugins/koassistant.koplugin addons/patches addons/overrides/vocabbuilder.patch
 ```
 
@@ -99,7 +99,7 @@ git diff kindlehf-2025.10-1 -- addons/plugins/koassistant.koplugin addons/patche
 
 Установочная папка плагина может содержать пользовательские `apikeys.lua`, `configuration.lua`, `custom_actions.lua`, `behaviors/`, `domains/`. Ключи из UI также лежат в `settings/koassistant_settings.lua` под `features.api_keys`. Переписка, история, заметки и экспорт живут в `koassistant_chats/`, `koassistant_notebooks/`, `koassistant_exports/`, `settings/koassistant_*` и sidecar-каталогах книг. `koassistant_backups/` может включать ключи. Для кода берите очищенный снимок из `addons` с образцами `*.sample`. Данные с Kindle копируйте отдельно от исходников.
 
-Публикуемый KOAssistant представляет собой модифицированную версию релиза `v0.19.1`. Сохраняйте `LICENSE`, `OWNER` и исходные уведомления. Вместе с кодом указывайте upstream, версию основы и перечень файлов, изменённых в проекте. Снимки SimpleUI и Project: Title остаются сторонними зависимостями локальной среды.[^5]
+Публикуемый KOAssistant представляет собой модифицированную версию релиза `v0.19.1`. Сохраняйте `LICENSE`, `OWNER` и исходные уведомления. Вместе с кодом указывайте upstream, версию основы и перечень файлов, изменённых в проекте. SimpleUI и Project: Title входят в архив с исходными версиями и лицензиями.[^5]
 
 [^1]: Zeeyado. (2026). [KOAssistant v0.19.1](https://github.com/zeeyado/koassistant.koplugin/releases/tag/v0.19.1).
 [^2]: doctorhetfield-cmd. [Исходный снимок SimpleUI](https://github.com/doctorhetfield-cmd/simpleui.koplugin/tree/053d81bcb0dee80e2be85eb67eb1b1aff70cf52f).

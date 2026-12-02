@@ -24,6 +24,8 @@ def read_references(archives):
                 path = PurePosixPath(info.filename)
                 if path.is_absolute() or ".." in path.parts or path.as_posix() != info.filename:
                     raise ValueError(f"{archive}: invalid file path {info.filename!r}")
+                if path.parts[0] == "optional-plugins" or path == PurePosixPath("README-KINDLE.md"):
+                    continue
                 with source.open(info) as file:
                     digest = sha256(file)
                 if expected.setdefault(path, digest) != digest:
