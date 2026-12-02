@@ -80,6 +80,19 @@ def apply_patch(patch_file, destination):
     )
 
 
+def write_update_manifest(stage):
+    paths = sorted(
+        path for directory in ("koreader", "extensions/koreader")
+        for path in (stage / directory).rglob("*")
+        if path.is_file() and path != stage / "koreader/update_once.marker"
+    )
+    manifest = "".join(
+        f"{dependencies.sha256(path)}  {path.relative_to(stage).as_posix()}\n"
+        for path in paths
+    )
+    (stage / "KOReader-UPDATE.sha256").write_text(manifest, encoding="ascii")
+
+
 def package_distribution(stage, release, filename):
     release.mkdir()
     with ZipFile(release / filename, "w") as archive:
@@ -169,6 +182,14 @@ def main():
             copy_plugin(sources / plugin, stage / "koreader/plugins" / plugin.name)
 
         if args.distribution:
+            updater = addons / "kual/koreader-ext.sh"
+            if updater.is_file():
+                shutil.copy2(updater, stage / "extensions/koreader/bin/koreader-ext.sh")
+            menu = addons / "kual/menu.json"
+            if menu.is_file():
+                shutil.copy2(menu, stage / "extensions/koreader/menu.json")
+                apply_patch(addons / "kual/project-launch.patch", stage)
+                write_update_manifest(stage)
             optional = stage / "optional-plugins"
             for optional_plugin in optional_plugins:
                 copy_plugin(sources / optional_plugin, optional / optional_plugin.name)

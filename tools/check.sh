@@ -20,6 +20,7 @@ TZ=Pacific/Honolulu python3 tools/build.py --ref HEAD --distribution --package k
 cmp "$temp/first/kindle.zip" "$temp/second/kindle.zip"
 (cd "$temp/first" && shasum -a 256 -c SHA256SUMS && unzip -tq kindle.zip)
 unzip -q "$temp/first/kindle.zip" -d "$temp/install"
+python3 tools/test-kual-update.py "$temp/first/kindle.zip"
 
 find "$temp/install/koreader/patches" "$temp/install/koreader/plugins/koassistant.koplugin" \
     "$temp/install/optional-plugins" -name '*.lua' -print0 |
@@ -30,6 +31,9 @@ for name in main.lua db.lua; do
     luajit -b "$temp/install/koreader/plugins/vocabbuilder.koplugin/$name" "$temp/compiled"
 done
 luajit -b "$temp/install/koreader/frontend/apps/cloudstorage/syncservice.lua" "$temp/compiled"
+luajit -b "$temp/install/koreader/frontend/ui/otamanager.lua" "$temp/compiled"
+sh -n "$temp/install/koreader/koreader.sh"
+sh -n "$temp/install/extensions/koreader/bin/koreader-ext.sh"
 luajit tools/test-scroll-reset.lua
 luajit tools/test-locked-pdf-release.lua
 mkdir "$temp/vocab-sync"

@@ -1,0 +1,71 @@
+{
+    "items": [
+        {
+            "name": "KOReader",
+            "priority": 0,
+            "items": [
+                {
+                    "name": "Start KOReader",
+                    "if": "\"KindleVoyage\" -m!",
+                    "priority": 2,
+                    "action": "./bin/koreader-ext.sh",
+                    "params": "start_koreader --kual",
+                    "status": false,
+                    "internal": "status Start KOReader"
+                },
+                {
+                    "name": "Start KOReader",
+                    "if": "\"KindleVoyage\" -m",
+                    "priority": 2,
+                    "action": "./bin/koreader-ext.sh",
+                    "params": "start_koreader --kual",
+                    "exitmenu": false,
+                    "status": false,
+                    "internal": "status Start KOReader"
+                },
+                {
+                    "name": "Start KOReader (no framework)",
+                    "priority": 4,
+                    "action": "./bin/koreader-ext.sh",
+                    "params": "start_koreader --kual --framework_stop",
+                    "status": false,
+                    "internal": "status Kill the framework and start KOReader"
+                },
+                {
+                    "name": "Start KOReader (ASAP)",
+                    "if": "\"KindleVoyage\" -m!",
+                    "priority": 6,
+                    "action": "./bin/koreader-ext.sh",
+                    "params": "start_koreader --kual --asap",
+                    "status": false,
+                    "internal": "status Start KOReader ASAP"
+                },
+                {
+                    "name": "Start KOReader (ASAP)",
+                    "if": "\"KindleVoyage\" -m",
+                    "priority": 6,
+                    "action": "./bin/koreader-ext.sh",
+                    "params": "start_koreader --kual --asap",
+                    "exitmenu": false,
+                    "status": false,
+                    "internal": "status Start KOReader ASAP"
+                },
+                {
+                    "name": "Tools",
+                    "priority": 7,
+                    "items": [
+                        {
+                            "name": "Update KOReader",
+                            "priority": 1,
+                            "action": "./bin/koreader-ext.sh",
+                            "params": "update_koreader",
+                            "exitmenu": false,
+                            "status": false,
+                            "internal": "status Try to update KOReader . . ."
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}
