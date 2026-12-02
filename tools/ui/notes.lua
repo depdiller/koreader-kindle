@@ -1,0 +1,206 @@
+local Device = require("device")
+local Event = require("ui/event")
+local Geom = require("ui/geometry")
+local InputDialog = require("ui/widget/inputdialog")
+local TextViewer = require("ui/widget/textviewer")
+local UIManager = require("ui/uimanager")
+local dbg = require("dbg")
+local time = require("ui/time")
+
+return function(reader, point, output, finish)
+    local screen = Device.screen
+    local threshold = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
+    local highlight, bookmark = reader.highlight, reader.bookmark
+    local input_new, text_new, get_height = InputDialog.new, TextViewer.new, screen.getHeight
+    local original_verbose = dbg.v
+    local phase
+    local refresh = assert(io.open(output .. "/notes-refresh.tsv", "w"))
+    local geometry = assert(io.open(output .. "/notes-geometry.tsv", "w"))
+    refresh:write("phase\tmode\tx\ty\tw\th\n")
+    geometry:write("state\trow\tcol\tlabel\tx\ty\tw\th\tsize_adjusted\tkeyboard_height\tvisible_lines\n")
+    function dbg:v(message, update, ...)
+        if phase and message == "triggering refresh" then
+            local r = update.region
+            assert(r.x >= 0 and r.y >= 0 and r.w > 0 and r.h > 0
+                and r.x + r.w <= screen:getWidth() and r.y + r.h <= screen:getHeight(),
+                "Out-of-bounds refresh " .. tostring(r))
+            refresh:write(string.format("%s\t%s\t%d\t%d\t%d\t%d\n", phase, update.mode, r.x, r.y, r.w, r.h))
+        end
+        return original_verbose(self, message, update, ...)
+    end
+
+    local function stage(name)
+        phase = name
+        UIManager:forceRePaint()
+        screen:shot(output .. "/" .. name .. ".png")
+    end
+
+    local function inspect(window, name)
+        stage(name)
+        local keyboard = window._input_widget
+        local keyboard_height = keyboard and keyboard:getKeyboardDimen().h or 0
+        local max_y = screen:getHeight() - keyboard_height
+        local panel = (window.dialog_frame or window.frame).dimen
+        assert(panel.y >= 0 and panel.y + panel.h <= max_y, "Dialog overlaps its keyboard: " .. tostring(panel))
+        local text = assert(window._input_widget or window.scroll_text_w)
+        local visible_lines = text.text_widget and text.text_widget.lines_per_page
+            or text.text_widget and text.text_widget.text_widget and text.text_widget.text_widget.lines_per_page
+            or 0
+        local layout = window.button_table.buttons_layout
+        local offset = #layout - #(window.buttons_table or window.buttons)
+        for ri = offset + 1, #layout do
+            for ci, button in ipairs(layout[ri]) do
+                local box = button.dimen
+                assert(box.x >= 0 and box.y >= 0
+                    and box.x + box.w <= screen:getWidth() and box.y + box.h <= max_y,
+                    "Button disabled by clipping: " .. button.text .. " " .. tostring(box))
+                geometry:write(string.format("%s\t%d\t%d\t%s\t%d\t%d\t%d\t%d\t%s\t%d\t%d\n",
+                    name, ri, ci, button.text, box.x, box.y, box.w, box.h,
+                    tostring(button.did_truncation_tweaks), keyboard_height, visible_lines))
+                assert(box.w >= threshold and box.h >= threshold, "Small target " .. button.text)
+                assert(not button.did_truncation_tweaks, "Reduced text " .. button.text)
+            end
+        end
+    end
+
+    local function tap(button, x_offset, y_offset)
+        local box = button.dimen
+        UIManager:sendEvent(Event:new("Gesture", {
+            ges = "tap",
+            pos = Geom:new{
+                x = box.x + (x_offset or math.floor(box.w / 2)),
+                y = box.y + (y_offset or 2),
+            },
+            time = time.now(),
+        }))
+    end
+
+    local function viewer_button(window, row, column)
+        local layout = window.button_table.buttons_layout
+        local offset = #layout - #window.buttons_table
+        return layout[row + offset][column]
+    end
+
+    local function find_editor()
+        for widget in UIManager:topdown_widgets_iter() do
+            if widget._input_widget then return widget end
+        end
+    end
+
+    local function edit_new()
+        highlight:onHold(nil, { pos = point })
+        assert(highlight.selected_text and highlight.selected_text.text == "Reader")
+        highlight:onHoldRelease()
+        UIManager:forceRePaint()
+        tap(highlight.highlight_dialog.buttontable.buttons_layout[1][3], nil, 12)
+        local dialog = assert(find_editor(), "Book note editor did not open")
+        assert(dialog._input_widget and dialog:isKeyboardVisible(), "Book note editor and keyboard did not open")
+        assert(InputDialog.new == input_new and TextViewer.new == text_new and screen.getHeight == get_height,
+            "Transient note hooks escaped construction")
+        return dialog
+    end
+
+    local function return_to_book()
+        assert(UIManager:getTopmostVisibleWidget() == reader
+            and not highlight.highlight_dialog and not highlight.selected_text,
+            "The original selection menu remained open after editing")
+    end
+
+    local function create_note(body, name, check_paging)
+        local dialog = edit_new()
+        inspect(dialog, name)
+        if check_paging then
+            local selected = reader.annotation.annotations[1].text
+            tap(dialog.button_table.buttons_layout[1][2], 2)
+            assert(dialog:getInputText() == selected, "Paste did not keep the selected text")
+            dialog:setInputText(body)
+            local up = dialog.button_table:getButtonById("up")
+            dialog._input_widget:scrollToBottom()
+            UIManager:forceRePaint()
+            local at_bottom = dialog._input_widget.text_widget.text_widget.virtual_line_num
+            if up.enabled then
+                tap(up, 2)
+                assert(dialog._input_widget.text_widget.text_widget.virtual_line_num < at_bottom, "Up did not scroll the note")
+            end
+            dialog:reinit()
+            inspect(dialog, name .. "-reinit")
+            assert(dialog:getInputText() == body and dialog:isKeyboardVisible(), "Reinit lost text or keyboard")
+        else
+            dialog:setInputText(body)
+        end
+        local row = dialog.button_table.buttons_layout[1]
+        tap(row[3], row[3].dimen.w - 2)
+        assert(not UIManager:isWidgetShown(dialog) and not dialog:isKeyboardVisible(), "Save did not close the editor")
+        return_to_book()
+    end
+
+    local ok, err = xpcall(function()
+        if os.getenv("KINDLE_UI_NOTE_RU") == "1" then
+            require("gettext").changeLang("ru")
+        end
+        reader.view.highlight.note_mark = "sideline"
+        reader.view:setupNoteMarkPosition()
+        stage("book-before")
+        local dialog = edit_new()
+        inspect(dialog, "note-editor-cancel")
+        dialog:setInputText("This draft is discarded")
+        tap(dialog.button_table:getButtonById("close"), 2)
+        assert(#reader.annotation.annotations == 0 and not UIManager:isWidgetShown(dialog)
+            and not dialog:isKeyboardVisible(), "Cancel retained a draft, annotation or keyboard")
+        return_to_book()
+
+        local first_text = string.rep("A longer multiline note keeps its first line and remains editable.\n", 36) .. "Last line."
+        local second_text = "Second overlapping note."
+        create_note(first_text, "note-editor", true)
+        create_note(second_text, "note-editor-second", false)
+        local annotations = reader.annotation.annotations
+        assert(#annotations == 2, "Overlapping notes were collapsed")
+        assert(annotations[1].drawer == "none" and annotations[2].drawer == "none", "Note painted a highlight")
+        stage("book-with-marks")
+
+        highlight:showChooseHighlightDialog({ 1, 2 })
+        local nav = UIManager:getTopmostVisibleWidget()
+        assert(nav.text == annotations[1].note)
+        inspect(nav, "note-viewer-first")
+        phase = "note-next-tap"
+        tap(viewer_button(nav, 3, 2))
+        local next_nav = UIManager:getTopmostVisibleWidget()
+        assert(next_nav.text == annotations[2].note and not UIManager:isWidgetShown(nav), "Next did not replace viewer")
+        inspect(next_nav, "note-viewer-next")
+        phase = "note-previous-tap"
+        tap(viewer_button(next_nav, 3, 1), 2)
+        assert(UIManager:getTopmostVisibleWidget().text == annotations[1].note, "Previous did not return to first note")
+        UIManager:getTopmostVisibleWidget():onClose()
+        assert(UIManager:getTopmostVisibleWidget() == reader)
+
+        bookmark:showBookmarkDetails(1)
+        local details = UIManager:getTopmostVisibleWidget()
+        assert(TextViewer.new == text_new, "Transient Details constructor escaped")
+        inspect(details, "bookmark-details-first")
+        tap(viewer_button(details, 1, 3))
+        local next_details = UIManager:getTopmostVisibleWidget()
+        assert(next_details ~= details and next_details.buttons_table[1][2].enabled
+            and not next_details.buttons_table[1][3].enabled, "Details navigation did not advance")
+        inspect(next_details, "bookmark-details-next")
+        tap(viewer_button(next_details, 3, 2))
+        local editor = assert(find_editor())
+        assert(editor:getInputText() == annotations[2].note and editor:isKeyboardVisible(),
+            "Edit from Details did not open the correct note")
+        inspect(editor, "bookmark-details-editor")
+        tap(editor.button_table:getButtonById("close"), 2)
+        assert(UIManager:getTopmostVisibleWidget() == next_details and not editor:isKeyboardVisible(),
+            "Cancel from Details did not restore the selected note")
+        next_details:onClose()
+        assert(UIManager:getTopmostVisibleWidget() == reader)
+
+        local unrelated = InputDialog:new{new_test_dialog = true}
+        assert(InputDialog.new == input_new and TextViewer.new == text_new and screen.getHeight == get_height)
+        assert(not unrelated.screen_margin and unrelated.width < screen:getWidth() * 0.9,
+            "Unrelated InputDialog inherited note margins")
+        unrelated:onCloseWidget()
+    end, debug.traceback)
+    dbg.v = original_verbose
+    refresh:close()
+    geometry:close()
+    finish(ok, err)
+end

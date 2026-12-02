@@ -39,6 +39,7 @@ def git(*args):
 
 def exercise(args, output, core, source, digest):
     width, height, dpi = PROFILES[args.profile]
+    legacy_russian_ui = args.legacy_russian_ui or args.assistant_chat == "ru"
     metadata = {
         "source": source,
         "core": core["version"],
@@ -51,6 +52,11 @@ def exercise(args, output, core, source, digest):
         "cycles": args.cycles,
         "menu": args.menu,
         "avoid_flashing_ui": args.avoid_flashing_ui,
+        "vocabulary": args.vocabulary,
+        "assistant_stream": args.assistant_stream,
+        "assistant_chat": args.assistant_chat,
+        "notes": args.notes,
+        "legacy_russian_ui": legacy_russian_ui,
     }
     (output / "profile.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
@@ -78,13 +84,17 @@ def exercise(args, output, core, source, digest):
         if (application / "git-rev").read_text().strip() != core["version"]:
             raise ValueError("Desktop and KindleHF core versions differ")
 
-        original_vocab = Path(core["path"]) / build.VOCAB_BUILDER
-        expected = ((build.ROOT / original_vocab).read_bytes() if args.worktree
-                    else git("show", f"{source}:{original_vocab.as_posix()}"))
-        desktop_vocab = application / build.VOCAB_BUILDER.relative_to("koreader")
-        if desktop_vocab.read_bytes() != expected:
-            raise ValueError("Desktop Vocab Builder differs from the patch's KindleHF base")
-        shutil.copyfile(staged / build.VOCAB_BUILDER.relative_to("koreader"), desktop_vocab)
+        for path in build.VOCAB_BUILDER_FILES:
+            relative = path.relative_to("koreader")
+            if not (staged / relative).is_file():
+                continue
+            original = Path(core["path"]) / path
+            expected = ((build.ROOT / original).read_bytes() if args.worktree
+                        else git("show", f"{source}:{original.as_posix()}"))
+            desktop = application / relative
+            if desktop.read_bytes() != expected:
+                raise ValueError(f"Desktop {relative} differs from the patch's KindleHF base")
+            shutil.copyfile(staged / relative, desktop)
 
         home = workspace / "profile"
         home.mkdir()
@@ -105,12 +115,20 @@ def exercise(args, output, core, source, digest):
             assistant_settings.write_text(
                 "return { setup_wizard_completed = true, features = { auto_check_updates = false } }\n"
             )
+        if legacy_russian_ui:
+            assistant_settings.write_text(assistant_settings.read_text().replace(
+                "features = {", 'features = { ui_language = "ru", ui_language_auto = true,', 1,
+            ))
+        language = "ru" if legacy_russian_ui else "en"
+        # Exercise both sides of the keyboard settings migration. Keep the
+        # later native migrations enabled to fill the rest of the test profile.
+        migrated_core = "last_migration_date = 20210831, " if args.legacy_russian_ui else ""
         disabled_plugins = "plugins_disabled = { qrclipboard = true }, " if args.menu == "four-actions" else ""
         (home / "settings.reader.lua").write_text(
-            'return { language = "en", color_rendering = false, '
+            f'return {{ language = "{language}", color_rendering = false, '
             'highlight_action_on_single_word = true, default_highlight_action = "ask", '
             f'avoid_flashing_ui = {str(args.avoid_flashing_ui).lower()}, '
-            f'{disabled_plugins}footer = {{ time = false }} }}\n'
+            f'{migrated_core}{disabled_plugins}footer = {{ time = false }} }}\n'
         )
         fixture = workspace / "test-book.txt"
         fixture.write_text("A Reader opens a book to check how the highlight menu looks.\n", encoding="utf-8")
@@ -120,6 +138,48 @@ def exercise(args, output, core, source, digest):
             if key not in {"APPIMAGE", "KO_MULTIUSER", "FLATPAK", "UBUNTU_APPLICATION_ISOLATION"}
             and not key.startswith(("EMULATE_", "SDL_", "KO_"))
         }
+        if legacy_russian_ui:
+            env["KINDLE_LEGACY_RUSSIAN_UI"] = "1"
+        if args.vocabulary:
+            dictionary = home / "data/dict"
+            dictionary.mkdir(parents=True)
+            fixtures = (
+                ("fixture", "Test dictionary", [
+                    (b"Choice", b"An option."),
+                    (b"person", b"A human being."),
+                    (b"Reader", b"A person who reads."),
+                ]),
+                ("alternative", "Another dictionary", [(b"Choice", b"A decision.")]),
+            )
+            for stem, title, definitions in fixtures:
+                index = bytearray()
+                data = bytearray()
+                for word, body in definitions:
+                    index += word + b"\0" + struct.pack(">II", len(data), len(body))
+                    data += body
+                (dictionary / f"{stem}.ifo").write_text(
+                    "StarDict's dict ifo file\nversion=2.4.2\n"
+                    f"bookname={title}\nwordcount={len(definitions)}\n"
+                    f"idxfilesize={len(index)}\nsametypesequence=m\n"
+                )
+                (dictionary / f"{stem}.idx").write_bytes(index)
+                (dictionary / f"{stem}.dict").write_bytes(data)
+            if args.vocabulary == "manual-legacy":
+                settings = home / "settings.reader.lua"
+                config = settings.read_text()
+                settings.write_text(config.replace("return {", "return { vocabulary_builder = {enabled = true},", 1))
+                (home / "settings/lookup_history.lua").write_text(
+                    'LookupHistoryEntry{lookup_history={{word="Historical", book_title="Old book", time=1}}}\n'
+                )
+            env["KINDLE_VOCABULARY_MODE"] = args.vocabulary
+            env["KINDLE_VOCABULARY_SCENARIO"] = str(ASSETS / "vocabulary.lua")
+        if args.assistant_stream:
+            env["KINDLE_ASSISTANT_STREAM_SCENARIO"] = str(ASSETS / "assistant-stream.lua")
+        if args.assistant_chat:
+            env["KINDLE_ASSISTANT_CHAT_SCENARIO"] = str(ASSETS / "assistant-chat.lua")
+            env["KINDLE_ASSISTANT_CHAT_LANGUAGE"] = args.assistant_chat
+        if args.notes:
+            env["KINDLE_NOTES_SCENARIO"] = str(ASSETS / "notes.lua")
         env.update(
             HOME=str(workspace), KO_HOME=str(home), LC_ALL="C.UTF-8", TZ="UTC",
             SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
@@ -151,6 +211,14 @@ def main():
     parser.add_argument("--menu", choices=("four-actions", "defaults"), default="four-actions")
     parser.add_argument("--cycles", type=int, default=3)
     parser.add_argument("--avoid-flashing-ui", action="store_true", help="enable the KOReader setting")
+    scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument("--assistant-chat", choices=("en", "ru"),
+                          help="exercise the full KOAssistant chat and reply in this language")
+    scenario.add_argument("--assistant-stream", action="store_true", help="exercise the KOAssistant stream with local responses")
+    scenario.add_argument("--notes", action="store_true", help="exercise book notes and the virtual keyboard")
+    scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")
+    parser.add_argument("--legacy-russian-ui", action="store_true",
+                        help="seed a Russian interface in both legacy settings files")
     parser.add_argument("--timeout", type=int, default=180, help="scenario timeout in seconds")
     parser.add_argument("--output", type=Path, required=True, help="new directory for test results")
     args = parser.parse_args()

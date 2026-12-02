@@ -396,7 +396,6 @@ Search for the latest information. What has changed or developed since this was 
         use_surrounding_context = true,  -- For _forced_surrounding_context from X-Ray browser
         exclude_from_compact = true,  -- Not relevant in compact view action switcher
         in_highlight_menu = 9,    -- After Fact Check (8)
-        in_dictionary_popup = 4,  -- After dictionary_deep(3), before xray_lookup(6)
         prompt = [[Write a Wikipedia-style encyclopedia entry about:
 
 "{highlighted_text}"
@@ -455,7 +454,6 @@ Keep bullets short — essential grammar only. No blank lines between bullets. N
         requires_open_book = true,
         requires_xray_cache = true,
         in_highlight_menu = 2,
-        in_dictionary_popup = 6,
         exclude_from_compact = true,
         no_duplicate = true,
         builtin = true,
@@ -1773,10 +1771,9 @@ Actions.special = {
         description = _("A brief, one-line dictionary definition of the selected word in your dictionary language."),
         context = "highlight",  -- Only for highlighted text
         behavior_variant = "dictionary_direct",  -- Use built-in dictionary behavior
-        in_dictionary_popup = 2,  -- Default order in dictionary popup
         prompt = [[Define "{highlighted_text}"
 
-Write in {dictionary_language}. Headword stays in original language. Use exactly this format:
+Write in {dictionary_language}. Headword stays in original language. Use the structure below, translating labels, parts of speech and definitions into the response language:
 
 **{highlighted_text}** (part of speech) — definition
 
@@ -1806,7 +1803,7 @@ One line only. No etymology, no synonyms, no headers, no extras.]],
         in_dictionary_popup = 1,  -- Default order in dictionary popup
         prompt = [[Dictionary entry for "{highlighted_text}"
 
-Write in {dictionary_language}. Headword, lemma, and synonyms stay in original language. Use exactly this format:
+Write in {dictionary_language}. Headword, lemma, and synonyms stay in original language. Use the structure below, translating labels, parts of speech and definitions into the response language:
 
 **{highlighted_text}** /IPA/ (part of speech) of **lemma**
 1. definition one
@@ -1838,7 +1835,6 @@ Follow this structure exactly every time. No headers, no extra commentary.]],
         behavior_variant = "dictionary_detailed",  -- Use built-in detailed dictionary behavior
         dictionary_view = true,  -- Full-size dictionary view (more room for detailed analysis)
         minimal_buttons = true,  -- Dictionary button set
-        in_dictionary_popup = 3,  -- Default order in dictionary popup
         prompt = [[Deep analysis of "{highlighted_text}":
 
 **{highlighted_text}** /IPA/ — _part of speech_ of **lemma**
@@ -1855,7 +1851,7 @@ Follow this structure exactly every time. No headers, no extra commentary.]],
 
 When context is provided, note how this specific form or sense fits the passage, but still analyze the lemma comprehensively. Flag homographs or polysemy when relevant.
 
-Format: bold labels, bullet points and labeled fields within sections — not prose paragraphs. Dense and scannable. Non-Latin script: use complete words only, never isolated letters or characters mixed with operators (+, →, =) on the same line — use transliteration for structural breakdowns. Write in {dictionary_language}. Headwords, lemmas, and cognates stay in original script. {hallucination_nudge}]],
+Format: bold labels, bullet points and labeled fields within sections — not prose paragraphs. Dense and scannable. Non-Latin script: use complete words only, never isolated letters or characters mixed with operators (+, →, =) on the same line — use transliteration for structural breakdowns. Write in {dictionary_language}, including headings and labels. Headwords, lemmas, and cognates stay in original script. {hallucination_nudge}]],
         include_book_context = false,
         reasoning_config = "off",  -- Structured lookups don't benefit from reasoning
         skip_language_instruction = true,

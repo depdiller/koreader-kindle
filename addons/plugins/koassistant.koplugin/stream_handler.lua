@@ -14,6 +14,7 @@ local json = require("json")
 local ffi = require("ffi")
 local ffiutil = require("ffi/util")
 local UIConstants = require("koassistant_ui.constants")
+local ActionGrid = require("koassistant_ui.action_grid")
 local Constants = require("koassistant_constants")
 
 local StreamHandler = {
@@ -49,6 +50,16 @@ function StreamText:onCloseWidget()
     return InputText.onCloseWidget(self)
 end
 
+local StreamDialog = InputDialog:extend{}
+
+function StreamDialog:_addScrollButtons(nav_bar)
+    InputDialog._addScrollButtons(self, nav_bar)
+    local height = ActionGrid.buttonHeight()
+    for _, button in ipairs(self.buttons[1]) do
+        button.height = height
+    end
+end
+
 -- Export StreamText class
 StreamHandler.StreamText = StreamText
 
@@ -71,6 +82,15 @@ function StreamHandler:createWaitingAnimation()
             currentIndex = 1
         end
     }
+end
+
+local function getProviderError(event)
+    if type(event) ~= "table" then return end
+    local err = event.error
+    if type(err) == "table" then
+        return tostring(err.message or err.type or err.code or json.encode(err))
+    end
+    if err then return tostring(err) end
 end
 
 --- Show streaming dialog and process the stream using polling
@@ -176,30 +196,26 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             UIManager:unschedule(poll_task)
             poll_task = nil
         end
+        if parent_read_fd then
+            ffi.C.close(parent_read_fd)
+            parent_read_fd = nil
+        end
         if pid then
-            ffiutil.terminateSubProcess(pid)
-            -- Schedule cleanup of subprocess
-            local collect_and_clean
-            collect_and_clean = function()
-                if ffiutil.isSubProcessDone(pid) then
-                    if parent_read_fd then
-                        ffiutil.readAllFromFD(parent_read_fd)
-                    end
-                    logger.dbg("collected previously dismissed subprocess")
-                else
-                    if parent_read_fd and ffiutil.getNonBlockingReadSize(parent_read_fd) ~= 0 then
-                        ffiutil.readAllFromFD(parent_read_fd)
-                        parent_read_fd = nil
-                    end
-                    UIManager:scheduleIn(5, collect_and_clean)
-                    logger.dbg("previously dismissed subprocess not yet collectable")
+            local child = pid
+            pid = nil
+            ffiutil.terminateSubProcess(child)
+            local function collect()
+                if not ffiutil.isSubProcessDone(child) then
+                    UIManager:scheduleIn(0.1, collect)
                 end
             end
-            UIManager:scheduleIn(5, collect_and_clean)
+            collect()
         end
     end
 
-    local function finishStream()
+    local function finishStream(stream_error)
+        if completed then return end
+        completed = true
         cleanup()
         -- Clear streaming flag immediately (all exit paths)
         _G.KOAssistantStreaming = nil
@@ -218,6 +234,11 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             return
         end
 
+        if stream_error then
+            if on_complete then on_complete(false, nil, stream_error) end
+            return
+        end
+
         if non200 then
             -- Try to parse error from JSON in result
             -- The opening '{' may have been consumed by the NDJSON branch
@@ -232,7 +253,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             if endPos and endPos > 0 then
                 local ok, j = pcall(json.decode, json_candidate:sub(1, #json_candidate - endPos + 1))
                 if ok then
-                    local err = (j.error and j.error.message) or j.message
+                    local err = getProviderError(j) or (type(j) == "table" and j.message)
                     if err then
                         if on_complete then on_complete(false, nil, err) end
                         return
@@ -254,21 +275,6 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         -- Check for empty result - this can happen if the stream completed
         -- but no content was received (e.g., API returned empty response or error)
         if result == "" then
-            -- Log partial_data which might contain error info
-            if partial_data and #partial_data > 0 then
-                logger.warn("Stream ended with no content but partial_data:", partial_data:sub(1, 500))
-                -- Try to extract error from partial data
-                if partial_data:sub(1, 1) == "{" then
-                    local ok, j = pcall(json.decode, partial_data)
-                    if ok and j and j.error then
-                        local err_msg = j.error.message or j.error.code or json.encode(j.error)
-                        if on_complete then on_complete(false, nil, err_msg) end
-                        return
-                    end
-                end
-                if on_complete then on_complete(false, nil, _("No response received. Raw: ") .. partial_data:sub(1, 200)) end
-                return
-            end
             if on_complete then on_complete(false, nil, _("No response received from AI")) end
             return
         end
@@ -306,27 +312,17 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     end
 
     local function _closeStreamDialog()
+        if completed then return end
         self.user_interrupted = true
         finishStream()
     end
 
-    -- Dialog size configuration (uses UIConstants for consistency)
-    local width, text_height, is_movable
+    local target = ActionGrid.target()
+    local chrome_height = Screen:scaleBySize(120) + math.max(0, target - Screen:scaleBySize(38))
     local large_dialog = settings and settings.large_stream_dialog ~= false
-    if large_dialog then
-        -- Large streaming dialog (95% of screen)
-        -- Streaming dialog chrome: title bar (~50px), 1 button row (~50px), borders/padding (~20px)
-        local chrome_height = Screen:scaleBySize(120)
-        width = UIConstants.CHAT_WIDTH()
-        text_height = UIConstants.CHAT_HEIGHT() - chrome_height
-        is_movable = false
-    else
-        -- Compact streaming dialog (same size as compact chat view)
-        local chrome_height = Screen:scaleBySize(120)
-        width = UIConstants.CHAT_WIDTH()
-        text_height = UIConstants.COMPACT_DIALOG_HEIGHT() - chrome_height
-        is_movable = true
-    end
+    local width = UIConstants.CHAT_WIDTH()
+    local text_height = (large_dialog and UIConstants.CHAT_HEIGHT() or UIConstants.COMPACT_DIALOG_HEIGHT())
+        - chrome_height
 
     local font_size = (settings and settings.response_font_size) or 20
     local auto_scroll = settings and settings.stream_auto_scroll ~= false
@@ -338,7 +334,6 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
 
     -- Display throttling for performance (affects both auto-scroll and manual modes)
     local display_interval_sec = ((settings and settings.display_interval_ms) or 250) / 1000
-    local pending_ui_update = false
 
     -- Apply page-based scroll: advance page if overflowed, pad text to fill page, scroll
     -- Must be called after iw:setText(display, true) so widget dimensions are available.
@@ -375,10 +370,8 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
 
     -- Throttled UI update function - batches multiple chunks into single display refresh
     local function scheduleUIUpdate()
-        if pending_ui_update or completed then return end
-        pending_ui_update = true
-        ui_update_task = UIManager:scheduleIn(display_interval_sec, function()
-            pending_ui_update = false
+        if ui_update_task or completed then return end
+        ui_update_task = function()
             ui_update_task = nil
             if not completed and streamDialog and streamDialog._input_widget then
                 local iw = streamDialog._input_widget
@@ -397,11 +390,14 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                     end
                 end
             end
-        end)
+        end
+        UIManager:scheduleIn(display_interval_sec, ui_update_task)
     end
 
     -- Functions to toggle auto-scroll (forward declarations)
     local turnOffAutoScroll, turnOnAutoScroll
+    local autoscroll_on = (_("Autoscroll ON ↓"):gsub(" ↓$", ""))
+    local autoscroll_off = (_("Autoscroll OFF ↓"):gsub(" ↓$", ""))
 
     turnOffAutoScroll = function()
         if auto_scroll_active then
@@ -409,7 +405,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             -- Update button to show current state (OFF)
             local btn = streamDialog.button_table:getButtonById("scroll_control")
             if btn then
-                btn:setText(_("Autoscroll OFF ↓"), btn.width)
+                btn:setText(autoscroll_off, btn.width)
                 btn.callback = turnOnAutoScroll
                 UIManager:setDirty(streamDialog, "ui")
             end
@@ -446,11 +442,17 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         -- Update button to show current state (ON)
         local btn = streamDialog.button_table:getButtonById("scroll_control")
         if btn then
-            btn:setText(_("Autoscroll ON ↓"), btn.width)
+            btn:setText(autoscroll_on, btn.width)
             btn.callback = turnOffAutoScroll
             UIManager:setDirty(streamDialog, "ui")
         end
     end
+
+    local button_room = width - 2 * Size.padding.default - 3 * Size.line.medium
+    local status_width = math.max(ActionGrid.labelWidth(autoscroll_on), ActionGrid.labelWidth(autoscroll_off))
+    local scroll_width = math.min(button_room - 3 * target,
+        math.max(math.floor(button_room / 3), status_width + 2 * Size.margin.default))
+    local stop_width = math.floor((button_room - scroll_width) / 3)
 
     -- Build buttons - always include Autoscroll toggle
     local dialog_buttons = {
@@ -458,18 +460,21 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             {
                 text = _("Stop"),
                 id = "close",
+                width = stop_width,
                 callback = _closeStreamDialog,
             },
             {
                 -- Button shows current state, click toggles
-                text = auto_scroll and _("Autoscroll ON ↓") or _("Autoscroll OFF ↓"),
+                text = auto_scroll and autoscroll_on or autoscroll_off,
                 id = "scroll_control",
+                width = scroll_width,
+                font_bold = false,
                 callback = auto_scroll and turnOffAutoScroll or turnOnAutoScroll,
             },
         }
     }
 
-    streamDialog = InputDialog:new{
+    streamDialog = StreamDialog:new{
         title = _("AI is responding"),
         inputtext_class = StreamText,
         input_face = Font:getFace("infofont", font_size),
@@ -477,7 +482,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         -- size parameters
         width = width,
         text_height = text_height,
-        is_movable = is_movable,
+        is_movable = not large_dialog,
 
         -- behavior parameters
         readonly = true,
@@ -497,8 +502,8 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     streamDialog.title_bar:init()
     UIManager:show(streamDialog)
 
-    -- Hook into scroll callbacks to auto-pause when user scrolls
-    if auto_scroll then
+    -- Install manual-scroll handlers even when auto-scroll starts disabled.
+    do
         -- Hook scroll buttons on InputText (called by △/▽ button callbacks)
         local original_scrollUp = streamDialog._input_widget.scrollUp
         streamDialog._input_widget.scrollUp = function(self_widget, ...)
@@ -560,13 +565,13 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     -- Set up waiting animation
     local animation = self:createWaitingAnimation()
     streamDialog._input_widget:setText(animation:getNextFrame(), true)
-    local function updateAnimation()
+    animation_task = function()
         if not first_content_received and not completed then
             streamDialog._input_widget:setText(animation:getNextFrame(), true)
-            animation_task = UIManager:scheduleIn(0.4, updateAnimation)
+            UIManager:scheduleIn(0.4, animation_task)
         end
     end
-    animation_task = UIManager:scheduleIn(0.4, updateAnimation)
+    UIManager:scheduleIn(0.4, animation_task)
 
     -- Mark streaming as active (for update checker to defer popups)
     _G.KOAssistantStreaming = true
@@ -576,34 +581,34 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
 
     if not pid then
         logger.warn("Failed to start background query process.")
-        _G.KOAssistantStreaming = nil  -- Clear flag on subprocess failure
-        cleanup()
-        UIManager:close(streamDialog)
-        if on_complete then on_complete(false, nil, _("Failed to start subprocess for request")) end
+        finishStream(_("Failed to start subprocess for request"))
         return
     end
 
     -- Polling function to check for data
-    local function pollForData()
+    poll_task = function()
         if completed or self.user_interrupted then
             return
         end
 
         local readsize = ffiutil.getNonBlockingReadSize(parent_read_fd)
-        if readsize > 0 then
-            local bytes_read = tonumber(ffi.C.read(parent_read_fd, buffer_ptr, chunksize))
+        if readsize == 0 and pid and ffiutil.isSubProcessDone(pid) then
+            pid = nil
+            -- The child can write between the first size check and waitpid.
+            readsize = ffiutil.getNonBlockingReadSize(parent_read_fd)
+        end
+        local eof = readsize == 0 and not pid
+        if eof or (readsize and readsize > 0) then
+            local bytes_read = eof and 0 or tonumber(ffi.C.read(parent_read_fd, buffer_ptr, chunksize))
             if bytes_read < 0 then
                 local err = ffi.errno()
                 logger.warn("readAllFromFD() error: " .. ffi.string(ffi.C.strerror(err)))
-                completed = true
-                finishStream()
-                return
-            elseif bytes_read == 0 then
-                completed = true
-                finishStream()
+                finishStream(_("Failed to read the AI response"))
                 return
             else
-                local data_chunk = ffi.string(buffer, bytes_read)
+                eof = bytes_read == 0
+                -- Parse the final line even when the response ended without a newline.
+                local data_chunk = eof and "\n" or ffi.string(buffer, bytes_read)
                 partial_data = partial_data .. data_chunk
 
                 -- Process complete lines
@@ -631,13 +636,12 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                     if data_prefix_len then
                         local json_str = line:sub(data_prefix_len + 1):match("^%s*(.-)%s*$") -- trim
                         if json_str == '[DONE]' then
-                            completed = true
                             finishStream()
                             return
                         end
 
                         local ok, event = pcall(json.decode, json_str)
-                        if ok and event then
+                        if ok and type(event) == "table" then
                             -- Debug: Log SSE event structure (first few events only)
                             if settings and settings.debug and not first_content_received then
                                 local preview = json_str:sub(1, 200)
@@ -646,12 +650,10 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                             end
 
                             -- Check for error response in SSE data (OpenRouter/OpenAI format)
-                            if event.error then
-                                local err_message = event.error.message or event.error.type or json.encode(event.error)
+                            local err_message = getProviderError(event)
+                            if err_message then
                                 logger.warn("SSE error event received:", err_message)
-                                completed = true
-                                finishStream()
-                                if on_complete then on_complete(false, nil, err_message) end
+                                finishStream(err_message)
                                 return
                             end
 
@@ -778,7 +780,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                     elseif line:sub(1, 1) == "{" then
                         -- Raw JSON line (NDJSON format - used by Ollama)
                         local ok, event = pcall(json.decode, line)
-                        if ok and event then
+                        if ok and type(event) == "table" then
                             -- Check for truncation
                             if self:checkIfTruncated(event) then
                                 was_truncated = true
@@ -797,12 +799,12 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                             end
 
                             -- Check for error response
-                            if event.error then
-                                local err_message = event.error.message or event.error
-                                table.insert(result_buffer, tostring(err_message))
+                            local err_message = getProviderError(event)
+                            if err_message then
+                                finishStream(err_message)
+                                return
                             -- Check for Ollama done signal
                             elseif event.done == true then
-                                completed = true
                                 finishStream()
                                 return
                             else
@@ -864,7 +866,6 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                     elseif line:sub(1, #PROTOCOL_NON_200) == PROTOCOL_NON_200 then
                         non200 = true
                         table.insert(result_buffer, "\n\n" .. line:sub(#PROTOCOL_NON_200 + 1))
-                        completed = true
                         finishStream()
                         return
                     else
@@ -875,28 +876,23 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                     end
                 end
             end
-        elseif readsize == 0 then
-            -- No data available, check if subprocess is done
-            if ffiutil.isSubProcessDone(pid) then
-                completed = true
-                finishStream()
-                return
-            end
-        else
+        elseif readsize ~= 0 then
             -- Error reading
             local err = ffi.errno()
             logger.warn("Error reading from parent_read_fd:", err, ffi.string(ffi.C.strerror(err)))
-            completed = true
-            finishStream()
+            finishStream(_("Failed to read the AI response"))
             return
         end
 
-        -- Schedule next poll
-        poll_task = UIManager:scheduleIn(check_interval_sec, pollForData)
+        if eof then
+            finishStream()
+        else
+            UIManager:scheduleIn(check_interval_sec, poll_task)
+        end
     end
 
     -- Start polling
-    poll_task = UIManager:scheduleIn(check_interval_sec, pollForData)
+    UIManager:scheduleIn(check_interval_sec, poll_task)
 end
 
 --- Check if an SSE event indicates the response was truncated (max tokens)

@@ -146,20 +146,67 @@ local function getAllItems()
     return items
 end
 
-local function deleteWord(word)
-    local lfs = require("libs/libkoreader-lfs")
-    if lfs.attributes(db_location, "mode") ~= "file" then return end
-    local ok, conn = pcall(SQ3.open, db_location)
-    if not ok then return end
-    local ok2, stmt = pcall(conn.prepare, conn, "DELETE FROM vocabulary WHERE word = ?;")
-    if ok2 and stmt then
-        pcall(function()
+local function writeVocabulary(message, write)
+    local conn
+    local started = false
+    local ok, err = pcall(function()
+        conn = SQ3.open(db_location, "rw")
+        conn:exec("BEGIN IMMEDIATE")
+        started = true
+        write(conn)
+        conn:exec("COMMIT")
+    end)
+    if conn then
+        if not ok and started then pcall(conn.exec, conn, "ROLLBACK") end
+        local closed, close_err = pcall(conn.close, conn)
+        if not closed then logger.warn("Vocab Anki: failed to close database", close_err) end
+    end
+    if not ok then
+        logger.warn("Vocab Anki: database write failed", err)
+        UIManager:show(Notification:new{ text = message })
+    end
+    return ok
+end
+
+local function deleteWords(words)
+    return writeVocabulary(_("Unable to delete vocabulary."), function(conn)
+        local stmt = conn:prepare("DELETE FROM vocabulary WHERE word = ?")
+        for _, word in ipairs(words) do
             stmt:bind(word)
             stmt:step()
-        end)
-        pcall(stmt.close, stmt)
-    end
-    pcall(conn.close, conn)
+            stmt:clearbind():reset()
+        end
+        stmt:close()
+    end)
+end
+
+local function saveReviews(DB, items, is_got)
+    return writeVocabulary(_("Unable to save review progress."), function(conn)
+        local stmt = conn:prepare([[
+            UPDATE vocabulary
+            SET review_count = ?, streak_count = ?, review_time = ?, due_time = ?
+            WHERE word = ?
+        ]])
+        for _, item in ipairs(items) do
+            -- The native scheduling method mutates its argument.
+            local reviewed = {}
+            for key, value in pairs(item) do reviewed[key] = value end
+            DB:gotOrForgot(reviewed, is_got)
+            stmt:bind(reviewed.review_count, reviewed.streak_count, reviewed.review_time, reviewed.due_time, reviewed.word)
+            stmt:step()
+            stmt:clearbind():reset()
+            if tonumber(conn:rowexec("SELECT changes()")) ~= 1 then
+                error("Vocabulary entry is no longer available")
+            end
+        end
+        stmt:close()
+    end)
+end
+
+local function resetProgress()
+    return writeVocabulary(_("Unable to reset review progress."), function(conn)
+        conn:exec(string.format("UPDATE vocabulary SET review_count = 0, streak_count = 0, due_time = %d", os.time()))
+    end)
 end
 
 local function buildContextWidget(item, text_width)
@@ -177,7 +224,9 @@ local function buildContextWidget(item, text_width)
     }
 end
 
+local show_installed = false
 userpatch.registerPatchPluginFunc("vocabbuilder", function()
+    if show_installed then return end
     local DB = package.loaded["db"]
     if not DB then
         logger.warn("Vocab anki patch: DB not found")
@@ -186,6 +235,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
 
     local patchVocabWidget
 
+    show_installed = true
     local orig_uimanager_show = UIManager.show
     function UIManager:show(widget, ...)
         if widget and widget._populateItems and widget.vocabbuilder then
@@ -331,9 +381,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 self._view_mode = "card"
                 self._toggle_button:setIcon("appbar.navigation")
             else
-                if self.review_queue then
-                    pcall(DB.batchUpdateItems, DB, self.review_queue)
-                end
                 self._view_mode = "list"
                 self._list_items = nil
                 self._toggle_button:setIcon("appbar.pageview")
@@ -344,9 +391,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
 
         -- Override reloadItems
         function vbw:reloadItems()
-            if self.review_queue then
-                pcall(DB.batchUpdateItems, DB, self.review_queue)
-            end
             self.review_queue = nil
             self.review_index = 0
             self.review_revealed = false
@@ -659,28 +703,21 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             table.insert(self.main_content, tap_catcher)
         end
 
-        function vbw:reviewGotIt()
-            local item = self.review_queue[self.review_index]
-            if item then
-                local ok = pcall(DB.gotOrForgot, DB, item, true)
-                if ok then
-                    self.review_stats.correct = self.review_stats.correct + 1
-                else
-                    logger.warn("Vocab anki: gotOrForgot failed for", item.word)
-                end
+        function vbw:_reviewAnswer(is_got)
+            local item = self.review_queue and self.review_queue[self.review_index]
+            if not item or not saveReviews(DB, { item }, is_got) then return end
+            if is_got then
+                self.review_stats.correct = self.review_stats.correct + 1
             end
             self:advanceReview()
         end
 
+        function vbw:reviewGotIt()
+            self:_reviewAnswer(true)
+        end
+
         function vbw:reviewForgot()
-            local item = self.review_queue[self.review_index]
-            if item then
-                local ok = pcall(DB.gotOrForgot, DB, item, false)
-                if not ok then
-                    logger.warn("Vocab anki: gotOrForgot failed for", item.word)
-                end
-            end
-            self:advanceReview()
+            self:_reviewAnswer(false)
         end
 
         function vbw:advanceReview()
@@ -693,10 +730,10 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             end
         end
 
-        function vbw:deleteCurrentCard()
+        function vbw:deleteCurrentCard(expected_word)
             local item = self.review_queue and self.review_queue[self.review_index]
-            if not item then return end
-            pcall(deleteWord, item.word)
+            if not item or (expected_word and item.word ~= expected_word) then return end
+            if not deleteWords({ item.word }) then return end
             table.remove(self.review_queue, self.review_index)
             self.review_stats.total = math.max(self.review_stats.total - 1, 0)
             UIManager:show(Notification:new{ text = _("Word deleted.") })
@@ -789,10 +826,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             self.layout = {}
             self:_showOverlayFooter(true)
 
-            if self.review_queue then
-                pcall(DB.batchUpdateItems, DB, self.review_queue)
-                self.review_queue = nil
-            end
+            self.review_queue = nil
 
             local content_h = self._float_h - self.title_bar:getHeight() - self.footer_height
             local content_w = self.item_width
@@ -872,7 +906,10 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 self._action_btn_h = probe:getSize().h
                 probe:free()
                 local nav_probe = Button:new{ icon = "chevron.right", bordersize = 0, radius = 0, width = Screen:scaleBySize(30) }
-                self._nav_row_h = nav_probe:getSize().h
+                local ppi = Device:getDeviceScreenDPI() or Screen:getDPI()
+                local target_px = math.ceil(9.6 * ppi / 25.4)
+                self._nav_button_w = math.min(math.max(Screen:scaleBySize(40), target_px), math.floor(self.item_width / 5))
+                self._nav_row_h = math.max(nav_probe:getSize().h, target_px)
                 nav_probe:free()
                 self._action_bar_h = self._action_btn_h + 2 * Size.line.medium + Size.padding.default + self._nav_row_h + Size.padding.default
             end
@@ -1127,75 +1164,81 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             self.pages = self._list_pages
             self.show_page = self._list_page
 
-            -- Build inline page nav — compute widths from content_w
-            local page_label
-            if self._list_pages > 1 then
-                page_label = T(_("Page %1 of %2"), self._list_page, self._list_pages)
+            local nav_content
+            if self._list_pages == 1 then
+                nav_content = TextWidget:new{
+                    text = T(_("%1 words"), #self._list_items),
+                    face = Font:getFace("pgfont"),
+                }
             else
-                page_label = T(_("%1 words"), #self._list_items)
+                local nav_btn_w, nav_btn_h = self._nav_button_w, self._nav_row_h
+                local nav_page_btn = Button:new{
+                    text = T(_("Page %1 of %2"), self._list_page, self._list_pages),
+                    bordersize = 0, radius = 0, margin = 0,
+                    width = content_w - 4 * nav_btn_w,
+                    height = nav_btn_h, padding_v = 0,
+                    text_font_face = "pgfont",
+                    text_font_bold = false,
+                    hold_input = {
+                        title = _("Enter page number"),
+                        input_type = "number",
+                        hint_func = function()
+                            return string.format("(1 - %s)", self._list_pages)
+                        end,
+                        callback = function(input)
+                            local page = tonumber(input)
+                            if page and page >= 1 and page <= self._list_pages then
+                                self:goToPage(page)
+                            end
+                        end,
+                        ok_text = _("Go to page"),
+                    },
+                    call_hold_input_on_tap = true,
+                }
+                local BD = require("ui/bidi")
+                local chevron_left = "chevron.left"
+                local chevron_right = "chevron.right"
+                local chevron_first = "chevron.first"
+                local chevron_last = "chevron.last"
+                if BD.mirroredUILayout() then
+                    chevron_left, chevron_right = chevron_right, chevron_left
+                    chevron_first, chevron_last = chevron_last, chevron_first
+                end
+                local nav_first = Button:new{
+                    icon = chevron_first,
+                    width = nav_btn_w,
+                    height = nav_btn_h, padding_v = 0,
+                    bordersize = 0, radius = 0,
+                    enabled = self._list_page > 1,
+                    callback = function() self:goToPage(1) end,
+                }
+                local nav_prev = Button:new{
+                    icon = chevron_left,
+                    width = nav_btn_w,
+                    height = nav_btn_h, padding_v = 0,
+                    bordersize = 0, radius = 0,
+                    callback = function() self:prevPage() end,
+                }
+                local nav_next = Button:new{
+                    icon = chevron_right,
+                    width = nav_btn_w,
+                    height = nav_btn_h, padding_v = 0,
+                    bordersize = 0, radius = 0,
+                    callback = function() self:nextPage() end,
+                }
+                local nav_last = Button:new{
+                    icon = chevron_last,
+                    width = nav_btn_w,
+                    height = nav_btn_h, padding_v = 0,
+                    bordersize = 0, radius = 0,
+                    enabled = self._list_page < self._list_pages,
+                    callback = function() self:goToPage(self._list_pages) end,
+                }
+                nav_content = HorizontalGroup:new{ nav_first, nav_prev, nav_page_btn, nav_next, nav_last }
             end
-            local nav_btn_w = Screen:scaleBySize(40)
-            local nav_center_w = content_w - 4 * nav_btn_w
-            local nav_page_btn = Button:new{
-                text = page_label,
-                bordersize = 0, radius = 0, margin = 0,
-                width = nav_center_w,
-                text_font_face = "pgfont",
-                text_font_bold = false,
-                hold_input = self._list_pages > 1 and {
-                    title = _("Enter page number"),
-                    input_type = "number",
-                    hint_func = function()
-                        return string.format("(1 - %s)", self._list_pages)
-                    end,
-                    callback = function(input)
-                        local page = tonumber(input)
-                        if page and page >= 1 and page <= self._list_pages then
-                            self:goToPage(page)
-                        end
-                    end,
-                    ok_text = _("Go to page"),
-                } or nil,
-                call_hold_input_on_tap = self._list_pages > 1,
-            }
-            local BD = require("ui/bidi")
-            local chevron_left = "chevron.left"
-            local chevron_right = "chevron.right"
-            local chevron_first = "chevron.first"
-            local chevron_last = "chevron.last"
-            if BD.mirroredUILayout() then
-                chevron_left, chevron_right = chevron_right, chevron_left
-                chevron_first, chevron_last = chevron_last, chevron_first
-            end
-            local nav_first = Button:new{
-                icon = chevron_first,
-                width = nav_btn_w,
-                bordersize = 0, radius = 0,
-                callback = function() self:goToPage(1) end,
-            }
-            local nav_prev = Button:new{
-                icon = chevron_left,
-                width = nav_btn_w,
-                bordersize = 0, radius = 0,
-                callback = function() self:prevPage() end,
-            }
-            local nav_next = Button:new{
-                icon = chevron_right,
-                width = nav_btn_w,
-                bordersize = 0, radius = 0,
-                callback = function() self:nextPage() end,
-            }
-            local nav_last = Button:new{
-                icon = chevron_last,
-                width = nav_btn_w,
-                bordersize = 0, radius = 0,
-                callback = function() self:goToPage(self._list_pages) end,
-            }
             local nav_row = CenterContainer:new{
                 dimen = Geom:new{ w = center_w, h = self._nav_row_h },
-                HorizontalGroup:new{
-                    nav_first, nav_prev, nav_page_btn, nav_next, nav_last,
-                },
+                nav_content,
             }
             -- Spacing between action bar and page nav
             table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
@@ -1222,26 +1265,21 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         end
 
         function vbw:_deleteSelectedItems()
-            local count = 0
-            for _ in pairs(self._list_selected) do count = count + 1 end
-            if count == 0 then return end
+            local words = {}
+            for word in pairs(self._list_selected) do table.insert(words, word) end
+            if #words == 0 then return end
             UIManager:show(ConfirmBox:new{
-                text = T(_("Delete %1 selected words?"), count),
+                text = T(_("Delete %1 selected words?"), #words),
                 ok_text = _("Delete"),
                 ok_callback = function()
-                    for word, _ in pairs(self._list_selected) do
-                        pcall(deleteWord, word)
-                    end
+                    if not deleteWords(words) then return end
                     self._list_selected = {}
                     self._list_items = nil
-                    if self.review_queue then
-                        pcall(DB.batchUpdateItems, DB, self.review_queue)
-                        self.review_queue = nil
-                    end
+                    self.review_queue = nil
                     local ok2, err2 = pcall(self._populateItems, self)
                     if not ok2 then logger.warn("Vocab anki: delete refresh error:", err2) end
                     UIManager:show(Notification:new{
-                        text = T(_("%1 words deleted."), count),
+                        text = T(_("%1 words deleted."), #words),
                     })
                 end,
             })
@@ -1256,11 +1294,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     end
                 end
             end
-            if #selected_items == 0 then return end
-            for _, item in ipairs(selected_items) do
-                pcall(DB.gotOrForgot, DB, item, isGot)
-            end
-            pcall(DB.batchUpdateItems, DB, selected_items)
+            if #selected_items == 0 or not saveReviews(DB, selected_items, isGot) then return end
             self._list_selected = {}
             self._list_items = nil
             self.review_queue = nil
@@ -1330,18 +1364,15 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                         {
                             text = _("Delete"),
                             callback = function()
-                                UIManager:close(viewer)
                                 UIManager:show(ConfirmBox:new{
                                     text = T(_("Delete \"%1\" from vocabulary?"), item.word),
                                     ok_text = _("Delete"),
                                     ok_callback = function()
-                                        pcall(deleteWord, item.word)
+                                        if not deleteWords({ item.word }) then return end
+                                        UIManager:close(viewer)
                                         list_self._list_items = nil
                                         list_self._list_selected[item.word] = nil
-                                        if list_self.review_queue then
-                                            pcall(DB.batchUpdateItems, DB, list_self.review_queue)
-                                            list_self.review_queue = nil
-                                        end
+                                        list_self.review_queue = nil
                                         list_self:_populateItems()
                                         UIManager:show(Notification:new{ text = _("Word deleted.") })
                                     end,
@@ -1411,6 +1442,10 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         local orig_onSwipe = vbw.onSwipe
         function vbw:onSwipe(arg, ges_ev)
             local direction = BD.flipDirectionIfMirroredUILayout(ges_ev.direction)
+            if direction == "northwest" or direction == "northeast"
+                    or direction == "southwest" or direction == "southeast" then
+                return orig_onSwipe(self, arg, ges_ev)
+            end
             if self._view_mode == "list" then
                 if direction == "west" then
                     self:nextPage()
@@ -1442,13 +1477,10 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             return true
         end
 
-        -- Close: save pending reviews + force screen refresh
+        -- Close the window and refresh the exposed screen.
         local orig_onClose = vbw.onClose
         function vbw:onClose()
-            if self.review_queue then
-                pcall(DB.batchUpdateItems, DB, self.review_queue)
-                self.review_queue = nil
-            end
+            self.review_queue = nil
             if orig_onClose then
                 local ok, err = pcall(orig_onClose, self)
                 if not ok then
@@ -1476,6 +1508,22 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 },
             })
 
+            if self.getSaveContextButton then
+                table.insert(buttons, { self:getSaveContextButton(function() UIManager:close(dialog) end) })
+            end
+
+            if self.showSyncSettings then
+                table.insert(buttons, {
+                    {
+                        id = "cloud_sync",
+                        text = _("Cloud sync"),
+                        callback = function()
+                            self:showSyncSettings(function() UIManager:close(dialog) end)
+                        end,
+                    },
+                })
+            end
+
             if self._view_mode == "list" then
                 table.insert(buttons, {
                     {
@@ -1491,50 +1539,19 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                         end,
                     },
                 })
-                table.insert(buttons, {
-                    {
-                        text = _("Reset all progress"),
-                        callback = function()
-                            UIManager:close(dialog)
-                            UIManager:show(ConfirmBox:new{
-                                text = _("Reset progress of all words?"),
-                                ok_text = _("Reset"),
-                                ok_callback = function()
-                                    pcall(DB.resetProgress, DB)
-                                    self:reloadItems()
-                                end,
-                            })
-                        end,
-                    },
-                })
             else
-                table.insert(buttons, {
-                    {
-                        text = _("Reset all progress"),
-                        callback = function()
-                            UIManager:close(dialog)
-                            UIManager:show(ConfirmBox:new{
-                                text = _("Reset progress of all words?"),
-                                ok_text = _("Reset"),
-                                ok_callback = function()
-                                    pcall(DB.resetProgress, DB)
-                                    self:reloadItems()
-                                end,
-                            })
-                        end,
-                    },
-                })
                 table.insert(buttons, {
                     {
                         text = _("Delete current word"),
                         callback = function()
                             UIManager:close(dialog)
-                            if self.review_queue and self.review_queue[self.review_index] then
+                            local item = self.review_queue and self.review_queue[self.review_index]
+                            if item then
                                 UIManager:show(ConfirmBox:new{
-                                    text = T(_("Delete \"%1\" from vocabulary?"), self.review_queue[self.review_index].word),
+                                    text = T(_("Delete \"%1\" from vocabulary?"), item.word),
                                     ok_text = _("Delete"),
                                     ok_callback = function()
-                                        self:deleteCurrentCard()
+                                        self:deleteCurrentCard(item.word)
                                     end,
                                 })
                             end
@@ -1542,6 +1559,22 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     },
                 })
             end
+
+            table.insert(buttons, {
+                {
+                    text = _("Reset all progress"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        UIManager:show(ConfirmBox:new{
+                            text = _("Reset progress of all words?"),
+                            ok_text = _("Reset"),
+                            ok_callback = function()
+                                if resetProgress() then self:reloadItems() end
+                            end,
+                        })
+                    end,
+                },
+            })
 
             dialog = ButtonDialog:new{
                 title = _("Vocabulary builder"),

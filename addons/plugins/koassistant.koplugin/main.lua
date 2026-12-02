@@ -3,6 +3,7 @@ local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local NetworkMgr = require("ui/network/manager")
 local Dispatcher = require("dispatcher")
 local _ = require("koassistant_gettext")
+local ActionGrid = require("koassistant_ui.action_grid")
 local UIManager = require("ui/uimanager")
 local InfoMessage = require("ui/widget/infomessage")
 local Menu = require("ui/widget/menu")
@@ -1341,16 +1342,11 @@ function AskGPT:initSettings()
       logger.info("KOAssistant: Migrated export_save_directory: book_folder_custom → custom + checkbox")
     end
 
-    -- ONE-TIME migration: ui_language_auto boolean → ui_language string
-    -- Converts old toggle to new picker format
-    if features.ui_language == nil then
-      if features.ui_language_auto == false then
-        features.ui_language = "en"
-        logger.info("KOAssistant: Migrated ui_language_auto=false to ui_language='en'")
-      else
-        features.ui_language = "auto"
-      end
-      features.ui_language_auto = nil  -- Clean up old setting
+    -- Restore English on the first launch of this build.
+    if not features.kindle_english_ui_migrated then
+      features.ui_language = "en"
+      features.ui_language_auto = nil
+      features.kindle_english_ui_migrated = true
       needs_save = true
     end
 
@@ -2910,7 +2906,7 @@ function AskGPT:getEffectivePrimaryLanguage()
   return languages[1]
 end
 
--- Get display name for a language (native script for regular, English for classical)
+-- Get the language label for the interface
 -- Wrapper for schema access
 function AskGPT:getLanguageDisplay(lang_id)
   return getLanguageDisplay(lang_id)
@@ -3102,7 +3098,7 @@ function AskGPT:buildInteractionLanguagesSubmenu()
 
     for _i, lang in ipairs(sorted_regular) do
         local lang_id = lang.id
-        local lang_display = lang.display
+        local lang_display = getLanguageDisplay(lang.id)
         table.insert(menu_items, {
             text = lang_display,
             checked_func = function() return isSelected(lang_id) end,
@@ -3243,7 +3239,7 @@ function AskGPT:buildAdditionalLanguagesSubmenu()
 
     for _i, lang in ipairs(sorted_regular) do
         local lang_id = lang.id
-        local lang_display = lang.display
+        local lang_display = getLanguageDisplay(lang.id)
         table.insert(menu_items, {
             text = lang_display,
             checked_func = function() return isSelected(lang_id) end,
@@ -3504,83 +3500,6 @@ function AskGPT:buildTranslationLanguageMenu()
   return menu_items
 end
 
--- Build dictionary response language picker menu
-function AskGPT:buildDictionaryLanguageMenu()
-  local self_ref = self
-
-  local menu_items = {}
-
-  -- Add "Follow Translation" option at top
-  table.insert(menu_items, {
-    text = _("Follow Translation Language"),
-    checked_func = function()
-      local f = self_ref.settings:readSetting("features") or {}
-      local dict_lang = f.dictionary_language
-      return dict_lang == nil or dict_lang == "" or dict_lang == "__FOLLOW_TRANSLATION__"
-    end,
-    radio = true,
-    callback = function()
-      local f = self_ref.settings:readSetting("features") or {}
-      f.dictionary_language = "__FOLLOW_TRANSLATION__"
-      self_ref.settings:saveSetting("features", f)
-      self_ref.settings:flush()
-      UIManager:show(Notification:new{
-        text = _("Dictionary: Follow Translation"),
-        timeout = 1.5,
-      })
-    end,
-  })
-
-  -- Add "Follow Primary Language" option
-  table.insert(menu_items, {
-    text = _("Follow Primary Language"),
-    checked_func = function()
-      local f = self_ref.settings:readSetting("features") or {}
-      return f.dictionary_language == "__FOLLOW_PRIMARY__"
-    end,
-    radio = true,
-    callback = function()
-      local f = self_ref.settings:readSetting("features") or {}
-      f.dictionary_language = "__FOLLOW_PRIMARY__"
-      self_ref.settings:saveSetting("features", f)
-      self_ref.settings:flush()
-      UIManager:show(Notification:new{
-        text = _("Dictionary: Follow Primary"),
-        timeout = 1.5,
-      })
-    end,
-    separator = true,
-  })
-
-  -- Get combined languages (interaction + additional)
-  local languages = self:getCombinedLanguages()
-
-  -- Add each language as an option
-  for _i, lang in ipairs(languages) do
-    local lang_copy = lang
-    table.insert(menu_items, {
-      text = getLanguageDisplay(lang),
-      checked_func = function()
-        local f = self_ref.settings:readSetting("features") or {}
-        return f.dictionary_language == lang_copy
-      end,
-      radio = true,
-      callback = function()
-        local f = self_ref.settings:readSetting("features") or {}
-        f.dictionary_language = lang_copy
-        self_ref.settings:saveSetting("features", f)
-        self_ref.settings:flush()
-        UIManager:show(Notification:new{
-          text = T(_("Dictionary: %1"), getLanguageDisplay(lang_copy)),
-          timeout = 1.5,
-        })
-      end,
-    })
-  end
-
-  return menu_items
-end
-
 -- Build dictionary context mode picker menu
 function AskGPT:buildDictionaryContextModeMenu()
   local self_ref = self
@@ -3734,11 +3653,10 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
 
   -- Check if this is a non-reader lookup (e.g., from ChatGPT viewer).
   -- Capture early so button callbacks (fired later) can use it via closure.
-  local non_reader_lookup = self.ui and self.ui.dictionary
-      and self.ui.dictionary._koassistant_non_reader_lookup
-  if non_reader_lookup then
-    self.ui.dictionary._koassistant_non_reader_lookup = nil  -- Consume flag
-  end
+  local dictionary = self.ui and self.ui.dictionary
+  local non_reader_lookup = not dict_popup.highlight or (dictionary and dictionary._koassistant_non_reader_lookup)
+  if dictionary then dictionary._koassistant_non_reader_lookup = nil end
+  local book_selection = not non_reader_lookup and dict_popup.highlight.selected_text
 
   -- Get configured actions for dictionary popup
   -- Filter out actions requiring open book if no book is open (should always be true for dictionary)
@@ -3751,17 +3669,20 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
 
   -- Helper function to create a button for an action
   local function createActionButton(action)
+    local label = ActionService.getActionDisplayText(action, features)
+    local compact_label = action.id == "dictionary" and label == _("Dictionary") and _("Dict AI") or label
     return {
-      text = ActionService.getActionDisplayText(action, features) .. " (KOA)",
+      id = "koa_dictionary_" .. action.id,
+      text = label .. " (KOA)",
+      compact_label = compact_label,
       font_bold = true,
       callback = function()
-        -- FIRST: Capture selection_data for "Save to Note" feature (before popup closes)
-        -- The popup being open means selected_text still exists
-        local selection_data = nil
-        if self_ref.ui and self_ref.ui.highlight and self_ref.ui.highlight.selected_text then
-          local st = self_ref.ui.highlight.selected_text
+        local highlight = dict_popup.highlight
+        local st = highlight and highlight.selected_text
+        local selection_data
+        if book_selection and st == book_selection then
           selection_data = {
-            text = st.text,  -- Just the word
+            text = st.text,
             pos0 = st.pos0,
             pos1 = st.pos1,
             sboxes = st.sboxes,
@@ -3782,7 +3703,7 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
         local context_chars = features.dictionary_context_chars or 100
         local extraction_mode = (context_mode == "none") and "sentence" or context_mode
 
-        if not non_reader_lookup then
+        if selection_data then
           if self_ref.ui and self_ref.ui.highlight and self_ref.ui.highlight.getSelectedWordContext then
             context = Dialogs.extractSurroundingContext(
               self_ref.ui,
@@ -3841,7 +3762,7 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
             dict_config.features.is_multi_book_context = nil
 
             -- Set dictionary-specific values
-            if non_reader_lookup then
+            if not selection_data then
               -- Non-reader lookup: no context available, disable CTX toggle
               dict_config.features.dictionary_context = ""
               dict_config.features._original_context = ""
@@ -3878,14 +3799,6 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
             -- Check dictionary streaming setting
             if features.dictionary_enable_streaming == false then
               dict_config.features.enable_streaming = false
-            end
-
-            -- In popup mode, KOReader's dictionary already triggered WordLookedUp
-            -- (the word was added/skipped by KOReader's own vocab builder settings).
-            -- We just reflect the state for our UI button — don't fire the event again.
-            local vocab_settings = G_reader_settings and G_reader_settings:readSetting("vocabulary_builder") or {}
-            if vocab_settings.enabled then
-              dict_config.features.vocab_word_auto_added = true
             end
 
             -- Execute the action
@@ -7668,49 +7581,49 @@ function AskGPT:showQuickSettingsPopup(title, menu_items, close_on_select, on_cl
       if is_checked then
         text = "✓ " .. text
       end
-      table.insert(buttons, {
-        {
-          text = text,
-          callback = function()
-            if item.callback then
-              item.callback()
+      buttons[#buttons + 1] = {
+        text = text,
+        callback = function()
+          if item.callback then
+            item.callback()
+          end
+          UIManager:close(self_ref._quick_settings_dialog)
+          if not close_on_select then
+            -- Reopen to show updated state
+            self_ref._quick_settings_dialog = nil
+            self_ref:showQuickSettingsPopup(title, menu_items, close_on_select, on_close_callback)
+          else
+            self_ref._quick_settings_dialog = nil
+            -- Call the close callback if provided (e.g., to reopen parent dialog)
+            if on_close_callback then
+              on_close_callback()
             end
-            UIManager:close(self_ref._quick_settings_dialog)
-            if not close_on_select then
-              -- Reopen to show updated state
-              self_ref._quick_settings_dialog = nil
-              self_ref:showQuickSettingsPopup(title, menu_items, close_on_select, on_close_callback)
-            else
-              self_ref._quick_settings_dialog = nil
-              -- Call the close callback if provided (e.g., to reopen parent dialog)
-              if on_close_callback then
-                on_close_callback()
-              end
-            end
-          end,
-        },
-      })
+          end
+        end,
+      }
     end
   end
 
-  -- Add close button
-  table.insert(buttons, {
-    {
-      text = _("Close"),
-      callback = function()
-        UIManager:close(self_ref._quick_settings_dialog)
-        self_ref._quick_settings_dialog = nil
-        -- Call on_close_callback to return to parent dialog (e.g., AI Quick Settings)
-        if on_close_callback then
-          on_close_callback()
-        end
-      end,
-    },
-  })
+  local max_width = math.min(Screen:scaleBySize(392), math.floor(Screen:getWidth() * 0.9))
+  local rows, width = ActionGrid.layout(buttons, max_width)
+  rows[#rows + 1] = {{
+    text = _("Close"),
+    height = ActionGrid.buttonHeight(),
+    font_bold = false,
+    callback = function()
+      UIManager:close(self_ref._quick_settings_dialog)
+      self_ref._quick_settings_dialog = nil
+      if on_close_callback then
+        on_close_callback()
+      end
+    end,
+  }}
 
   self._quick_settings_dialog = ButtonDialog:new{
     title = title,
-    buttons = buttons,
+    title_align = "center",
+    width = math.min(max_width, math.max(width, Screen:scaleBySize(230))),
+    buttons = rows,
     -- Handle escape key and tap-outside to return to parent dialog
     tap_close_callback = function()
       self_ref._quick_settings_dialog = nil
@@ -7761,6 +7674,9 @@ end
 --- TitledButtonDialog: ButtonDialog-like popup with TitleBar (gear icon + close X).
 --- Used by QS and QA panels instead of plain ButtonDialog.
 local _FocusManager = require("ui/widget/focusmanager")
+-- Keep the denser, multi-row Quick Settings and Quick Actions above 8.5 mm.
+local QUICK_PANEL_TOUCH_MM = 8.5
+
 local TitledButtonDialog = _FocusManager:extend{}
 
 function TitledButtonDialog:init()
@@ -7944,11 +7860,11 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
     end
   end
 
-  -- Get primary language display (use native script)
+  -- Get primary language display
   local primary_lang_id = self:getEffectivePrimaryLanguage()
   local lang_display = primary_lang_id and getLanguageDisplay(primary_lang_id) or _("Default")
 
-  -- Get translation language display (use native script)
+  -- Get translation language display
   local trans_lang = features.translation_language
   local trans_effective  -- The actual language name (for dictionary cascade)
   local trans_display    -- What to show in the button
@@ -7960,12 +7876,14 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
     trans_display = trans_effective
   end
 
-  -- Get dictionary language display (use native script)
+  -- Get dictionary language display
   local dict_lang = features.dictionary_language
   local dict_display
   if dict_lang == "__FOLLOW_PRIMARY__" then
     dict_display = lang_display .. " ↵"  -- Follow primary (same indicator as translation)
-  elseif dict_lang == nil or dict_lang == "" or dict_lang == "__FOLLOW_TRANSLATION__" then
+  elseif dict_lang == nil or dict_lang == "" then
+    dict_display = _("Follow Input")
+  elseif dict_lang == "__FOLLOW_TRANSLATION__" then
     dict_display = trans_effective .. " ↵T"  -- Follow translation (T distinguishes from primary)
   else
     dict_display = getLanguageDisplay(dict_lang)
@@ -8281,34 +8199,21 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
     }
   end
 
-  -- Iterate stored order, adding enabled + available items
-  local qs_order = self.action_service:getQsItemsOrder()
-  for _idx, item_id in ipairs(qs_order) do
-    if isQsEnabled(item_id) and button_defs[item_id] then
-      local btn = button_defs[item_id]
-      btn.font_bold = false
-      if features.qs_left_align ~= false then btn.align = "left" end
-      table.insert(all_buttons, btn)
+  -- Keep configured ordering and give long values their own row.
+  for _, item_id in ipairs(self.action_service:getQsItemsOrder()) do
+    local button = button_defs[item_id]
+    if isQsEnabled(item_id) and button then
+      if features.qs_left_align == true then button.align = "left" end
+      all_buttons[#all_buttons + 1] = button
     end
   end
 
-  -- Pair all buttons into rows of 2
-  local buttons = {}
-  for i = 1, #all_buttons, 2 do
-    if all_buttons[i + 1] then
-      table.insert(buttons, { all_buttons[i], all_buttons[i + 1] })
-    else
-      table.insert(buttons, { all_buttons[i] })
-    end
-  end
-  -- Center lone last-row item when left-align is on
-  if features.qs_left_align ~= false and #buttons > 0 and #buttons[#buttons] == 1 then
-    buttons[#buttons][1].align = "center"
-  end
-
+  local max_width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
+  local rows, width = ActionGrid.layout(all_buttons, max_width, QUICK_PANEL_TOUCH_MM)
   dialog = TitledButtonDialog:new{
     title = _("Quick Settings"),
-    buttons = buttons,
+    width = math.min(max_width, math.max(width, Screen:scaleBySize(245))),
+    buttons = rows,
     left_icon_tap_callback = function()
       local qs_gear_dialog
       qs_gear_dialog = ButtonDialog:new{
@@ -8325,14 +8230,10 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
               reopenQuickSettings()
             end)
           end }},
-          {{ text = features.qs_left_align ~= false and _("Align Buttons ✓") or _("Align Buttons"), callback = function()
+          {{ text = features.qs_left_align == true and _("Align Buttons ✓") or _("Align Buttons"), callback = function()
             UIManager:close(qs_gear_dialog)
             local f = self_ref.settings:readSetting("features") or {}
-            if f.qs_left_align ~= false then
-              f.qs_left_align = false
-            else
-              f.qs_left_align = true
-            end
+            f.qs_left_align = not f.qs_left_align
             self_ref.settings:saveSetting("features", f)
             self_ref.settings:flush()
             self_ref:updateConfigFromSettings()
@@ -8372,22 +8273,14 @@ function AskGPT:onKOAssistantQuickActions()
 
   local dialog
   local buttons = {}
-  local row = {}
-  local qa_features = self.settings:readSetting("features") or {}
+  local features = self.settings:readSetting("features") or {}
 
-  -- Helper to add a button to current row, flush row when full
-  local function addButton(btn)
-    btn.font_bold = false
-    if qa_features.qa_left_align == true then btn.align = "left" end
-    table.insert(row, btn)
-    if #row == 2 then
-      table.insert(buttons, row)
-      row = {}
-    end
+  local function addButton(button)
+    if features.qa_left_align == true then button.align = "left" end
+    buttons[#buttons + 1] = button
   end
 
   -- 1. Book actions from unified quick actions list (built-in defaults + user-added)
-  local features = self.settings:readSetting("features") or {}
   local quick_action_ids = self.action_service:getQuickActions()
   for _idx, action_id in ipairs(quick_action_ids) do
     local action = self.action_service:getAction("book", action_id)
@@ -8464,18 +8357,12 @@ function AskGPT:onKOAssistantQuickActions()
     end
   end
 
-  -- Flush any remaining partial row
-  if #row > 0 then
-    table.insert(buttons, row)
-  end
-  -- Center lone last-row item when left-align is on
-  if qa_features.qa_left_align == true and #buttons > 0 and #buttons[#buttons] == 1 then
-    buttons[#buttons][1].align = "center"
-  end
-
+  local max_width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
+  local rows, width = ActionGrid.layout(buttons, max_width, QUICK_PANEL_TOUCH_MM)
   dialog = TitledButtonDialog:new{
     title = _("Quick Actions"),
-    buttons = buttons,
+    width = math.min(max_width, math.max(width, Screen:scaleBySize(245))),
+    buttons = rows,
     left_icon_tap_callback = function()
       local chooser_dialog
       chooser_dialog = ButtonDialog:new{
@@ -8498,7 +8385,7 @@ function AskGPT:onKOAssistantQuickActions()
               self_ref:onKOAssistantQuickActions()
             end)
           end }},
-          {{ text = qa_features.qa_left_align == true and _("Align Buttons ✓") or _("Align Buttons"), callback = function()
+          {{ text = features.qa_left_align == true and _("Align Buttons ✓") or _("Align Buttons"), callback = function()
             UIManager:close(chooser_dialog)
             local f = self_ref.settings:readSetting("features") or {}
             if f.qa_left_align == true then
@@ -9070,17 +8957,32 @@ end
 
 -- Build dictionary language menu (for gesture action and AI Quick Settings)
 -- Shows available languages for dictionary response language
--- NOTE: This overrides the earlier buildDictionaryLanguageMenu definition
 function AskGPT:buildDictionaryLanguageMenu()
   local self_ref = self
   local items = {}
+
+  table.insert(items, {
+    text = _("Follow Input"),
+    checked_func = function()
+      local f = self_ref.settings:readSetting("features") or {}
+      return f.dictionary_language == nil or f.dictionary_language == ""
+    end,
+    radio = true,
+    callback = function()
+      local f = self_ref.settings:readSetting("features") or {}
+      f.dictionary_language = nil
+      self_ref.settings:saveSetting("features", f)
+      self_ref.settings:flush()
+      self_ref:updateConfigFromSettings()
+    end,
+  })
 
   -- Option to follow translation language
   table.insert(items, {
     text = _("Follow Translation Language"),
     checked_func = function()
       local f = self_ref.settings:readSetting("features") or {}
-      return f.dictionary_language == nil or f.dictionary_language == "__FOLLOW_TRANSLATION__"
+      return f.dictionary_language == "__FOLLOW_TRANSLATION__"
     end,
     radio = true,
     callback = function()
@@ -9562,17 +9464,6 @@ function AskGPT:syncDictionaryBypass()
           -- Check dictionary streaming setting
           if features.dictionary_enable_streaming == false then
             dict_config.features.enable_streaming = false
-          end
-
-          -- Vocab builder auto-add in bypass mode:
-          -- Only add if both vocab builder is enabled AND the bypass vocab setting allows it
-          local vocab_settings = G_reader_settings and G_reader_settings:readSetting("vocabulary_builder") or {}
-          if vocab_settings.enabled and features.dictionary_bypass_vocab_add ~= false then
-            local book_title = (self_ref.ui.doc_props and self_ref.ui.doc_props.display_title) or _("AI Dictionary lookup")
-            local Event = require("ui/event")
-            self_ref.ui:handleEvent(Event:new("WordLookedUp", word, book_title, false))
-            dict_config.features.vocab_word_auto_added = true
-            logger.info("KOAssistant: Auto-added word to vocabulary builder (bypass): " .. word)
           end
 
           -- Execute the action
@@ -11923,7 +11814,7 @@ function AskGPT:showWizardLanguagePicker(next_step)
   local picker_dialog
   for _i, lang in ipairs(Languages.REGULAR) do
     local lang_id = lang.id
-    local lang_display = lang.display
+    local lang_display = getLanguageDisplay(lang.id)
     table.insert(row, {
       text = lang_display,
       callback = function()

@@ -1059,21 +1059,9 @@ local function createSaveDialog(document_path, history, chat_history_manager, is
                                 if features then
                                     features.chat_saved = true
                                 end
-                                if active_viewer.button_table then
-                                    local will_auto_save = features and (
-                                        features.auto_save_all_chats or
-                                        features.auto_save_chats ~= false
-                                    )
-                                    local button_text = will_auto_save and _("Autosaved") or _("Saved")
-                                    local save_button = active_viewer.button_table:getButtonById("save_chat")
-                                    if save_button then
-                                        save_button:setText(button_text, save_button.width)
-                                        save_button:disable()
-                                        UIManager:setDirty(active_viewer, function()
-                                            return "ui", save_button.dimen
-                                        end)
-                                    end
-                                end
+                                active_viewer:markChatSaved(features and (
+                                    features.auto_save_all_chats or features.auto_save_chats ~= false
+                                ))
                             end
 
                             UIManager:show(InfoMessage:new{
@@ -1437,13 +1425,18 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             title = state.title,
             text = state.text,
             configuration = state.configuration,
+            compact_view = state.compact_view,
+            dictionary_view = state.dictionary_view,
+            _vocab_word_added = state._vocab_word_added,
             render_markdown = state.render_markdown,
             show_debug_in_chat = state.show_debug_in_chat,
             -- Set BOTH property names for compatibility
             original_history = state.original_history,
             _message_history = state.original_history,
             original_highlighted_text = state.original_highlighted_text,
+            hide_highlighted_text = state.hide_highlighted_text,
             reply_draft = state.reply_draft,
+            session_web_search_override = state.session_web_search_override,
             selection_data = state.selection_data,  -- Preserve for "Save to Note" feature
             _plugin = state._plugin,  -- For text selection dictionary lookup
             _ui = state._ui,  -- For text selection dictionary lookup
@@ -1998,20 +1991,9 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                             viewer_features.expanded_from_skip = nil
                         end
                     end
-                    -- Button text: "Autosaved" if auto-save will handle future replies, else "Saved"
-                    local will_auto_save = viewer_features and (
-                        viewer_features.auto_save_all_chats or
-                        viewer_features.auto_save_chats ~= false
-                    )
-                    local button_text = will_auto_save and _("Autosaved") or _("Saved")
-                    local save_button = viewer.button_table and viewer.button_table:getButtonById("save_chat")
-                    if save_button then
-                        save_button:setText(button_text, save_button.width)
-                        save_button:disable()
-                        UIManager:setDirty(viewer, function()
-                            return "ui", save_button.dimen
-                        end)
-                    end
+                    viewer:markChatSaved(viewer_features and (
+                        viewer_features.auto_save_all_chats or viewer_features.auto_save_chats ~= false
+                    ))
                 else
                     UIManager:show(InfoMessage:new{
                         text = _("Failed to save chat"),
@@ -2614,6 +2596,17 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
     temp_config.features.dictionary_language = effective_dictionary_language
     temp_config.features.translation_language = effective_translation_language
 
+    local dictionary_prompt_language = effective_dictionary_language
+    if not dictionary_prompt_language then
+        local primary = SystemPrompts.parseUserLanguages(
+            config.features.interaction_languages or config.features.user_languages,
+            config.features.primary_language
+        )
+        dictionary_prompt_language = "the language explicitly requested by the user or, by default, " ..
+            "their additional question; without a question, use the language of the selected word " ..
+            "and its context (if unclear, use " .. primary .. ")"
+    end
+
     -- Build data for consolidated message
     logger.info("KOAssistant: buildConsolidatedMessage - highlightedText:", highlightedText and #highlightedText or "nil/empty")
     logger.info("KOAssistant: config.features.book_metadata=", config.features and config.features.book_metadata and "present" or "nil")
@@ -2631,7 +2624,7 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
         books_info = config.features.books_info,
         book_context = config.features.book_context,
         translation_language = effective_translation_language,
-        dictionary_language = effective_dictionary_language,
+        dictionary_language = dictionary_prompt_language,
         -- Context from dictionary hook (surrounding text)
         context = config.features.dictionary_context or "",
         dictionary_context_mode = config.features.dictionary_context_mode,

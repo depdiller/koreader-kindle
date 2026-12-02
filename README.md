@@ -2,13 +2,13 @@
 
 _Основная ветка проекта — `main`. Текущая база — KOReader KindleHF v2025.10._
 
-Скачай готовый ZIP из [последнего выпуска KOReader для Kindle](https://github.com/depdiller/koreader-kindle/releases/latest). Внутри полная установка, KOAssistant, восемь Lua-патчей, правка Vocab Builder и два дополнительных интерфейсных плагина с инструкцией.
+Скачай готовый ZIP из [последнего выпуска KOReader для Kindle](https://github.com/depdiller/koreader-kindle/releases/latest). Внутри полная установка, KOAssistant, Lua-патчи, правка Vocab Builder и два дополнительных интерфейсных плагина с инструкцией.
 
 [Сборка, установка и откат](docs/deployment.md) описывают проверки PR и выпуск нового ZIP через кнопку Release KindleHF. [Обновление зависимостей](docs/dependencies.md) описывает проверку пакетов и перенос локальных правок. [Проверка сборок](docs/testing.md) описывает локальные сценарии, профили экрана, метрики перерисовок и проверку кандидата на Paperwhite 12. Для навигации по коду есть [карта проекта](Codex.md).
 
 | Каталог | Содержимое |
 | --- | --- |
-| [addons](addons/) | Восемь Lua-патчей, связанные иконки, правка Vocab Builder и изменённый KOAssistant. |
+| [addons](addons/) | Lua-патчи, связанные иконки, правка Vocab Builder и изменённый KOAssistant. |
 | [runtime](runtime/) | Официальный дистрибутив KindleHF со скриптами и Lua-исходниками. Здесь же контрольные копии сторонних плагинов и правки к дистрибутиву и прежние варианты патчей. |
 | [upstream/koreader](upstream/koreader/) | Upstream-исходники и конфигурация сборки, закреплённые на Git-теге `v2025.10`. |
 | `builds/` | Локальные готовые установки, архивы и экспорт Git. |

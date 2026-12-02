@@ -27,10 +27,17 @@ find "$temp/install/koreader/patches" "$temp/install/koreader/plugins/koassistan
     while IFS= read -r -d '' file; do
         luajit -b "$file" "$temp/compiled"
     done
-luajit -b "$temp/install/koreader/plugins/vocabbuilder.koplugin/main.lua" "$temp/compiled"
+for name in main.lua db.lua; do
+    luajit -b "$temp/install/koreader/plugins/vocabbuilder.koplugin/$name" "$temp/compiled"
+done
+luajit -b "$temp/install/koreader/frontend/apps/cloudstorage/syncservice.lua" "$temp/compiled"
 luajit -b "$temp/install/koreader/frontend/ui/otamanager.lua" "$temp/compiled"
 sh -n "$temp/install/koreader/koreader.sh"
 sh -n "$temp/install/extensions/koreader/bin/koreader-ext.sh"
+luajit tools/test-scroll-reset.lua
+luajit tools/test-locked-pdf-release.lua
+mkdir "$temp/vocab-sync"
+luajit tools/test-vocab-sync.lua "$temp/install/koreader" "$temp/vocab-sync"
 if [[ -n "$output" ]]; then
     mkdir -- "$output"
     cp "$temp/first/kindle.zip" "$temp/first/SHA256SUMS" "$output/"

@@ -9,6 +9,9 @@ local logger = require("logger")
 local Device = require("device")
 local Screen = Device.screen
 local Size = require("ui/size")
+local Font = require("ui/font")
+local TextWidget = require("ui/widget/textwidget")
+local Button = require("ui/widget/button")
 local ffiUtil = require("ffi/util")
 local ButtonDialog = require("ui/widget/buttondialog")
 
@@ -23,26 +26,22 @@ local EXCLUDED_BUTTONS = {
 local SHORT_LABELS = {
     ["Quick Define AI"]  = "QDef AI",
     ["Chat/Action AI"]   = "Chat AI",
-    ["Translate AI"]     = "Transl AI",
+    ["Translate AI"]      = "Transl AI",
+    ["AI Wiki AI"]        = "AI Wiki",
 }
 
 local orig_init = ReaderHighlight.init
-local orig_onClose = ReaderHighlight.onClose
 local orig_clear = ReaderHighlight.clear
 
-function ReaderHighlight:onClose(keep_highlight)
-    if self._keep_popup_open then
-        return
-    end
-    self._popup_visible = nil
-    orig_onClose(self, keep_highlight)
-end
-
 function ReaderHighlight:clear(clear_id)
-    if self.highlight_dialog and self._popup_visible then
+    if self.highlight_dialog then
+        -- A dictionary close may deliver a delayed clear while the source menu is still open.
+        if clear_id and clear_id == self.clear_id then
+            self.clear_id = nil
+        end
         return
     end
-    orig_clear(self, clear_id)
+    return orig_clear(self, clear_id)
 end
 
 function ReaderHighlight:init()
@@ -63,10 +62,9 @@ function ReaderHighlight:init()
             icon_width = ICON_SIZE,
             icon_height = ICON_SIZE,
             enabled = this.hold_pos ~= nil,
-            _closes_popup = true,
             callback = function()
-                this:saveHighlightFormatted(true, "lighten", self.view.highlight.saved_color)
-                orig_onClose(this)
+                this:saveHighlightFormatted(true)
+                this:onClose()
             end,
         }
     end
@@ -90,6 +88,7 @@ function ReaderHighlight:init()
             enabled = this.hold_pos ~= nil,
             callback = function()
                 this:addNote()
+                this:onClose()
             end,
         }
     end
@@ -101,6 +100,7 @@ function ReaderHighlight:init()
             icon_height = ICON_SIZE,
             callback = function()
                 this:lookupDict(index)
+                this:onClose(true) -- Keep the selection until the dictionary closes.
             end,
         }
     end
@@ -132,13 +132,49 @@ function ReaderHighlight:init()
     end
 end
 
+local function appendActionRows(rows, actions, width, target)
+    local row = {}
+    local min_cell_width = 0
+    local separator = Size.line.medium
+    for _, action in ipairs(actions) do
+        local label_w, label_h = action.icon_width or Button.icon_width, action.icon_height or Button.icon_height
+        if not action.icon and action.text then
+            local label = TextWidget:new{
+                text = action.text,
+                face = Font:getFace(action.font_face or Button.text_font_face, action.font_size),
+                bold = action.font_bold,
+                lang = action.lang,
+            }
+            local size = label:getSize()
+            label_w, label_h = size.w, size.h
+            label:free()
+        end
+        local padding = action.align == "left" and Size.padding.large or Size.padding.button
+        local min_width = math.max(target, label_w + 2 * padding, action.width or 0)
+        if #row > 0 and math.max(min_cell_width, min_width) * (#row + 1) + separator * #row > width then
+            table.insert(rows, row)
+            row, min_cell_width = {}, 0
+        end
+        action.height = math.max(action.height or 0, label_h, target - 2 * Size.padding.buttontable)
+        if action.width then
+            action.width = math.min(width, min_width)
+        end
+        min_cell_width = math.max(min_cell_width, min_width)
+        table.insert(row, action)
+    end
+    if #row > 0 then
+        table.insert(rows, row)
+    end
+end
+
 function ReaderHighlight:onShowHighlightMenu(index)
     if not self.selected_text then
         return
     end
 
-    local saved_selected_text = self.selected_text
-    local saved_hold_pos = self.hold_pos
+    if self.highlight_dialog then
+        UIManager:close(self.highlight_dialog)
+    end
 
     local icon_buttons = {}
     local text_buttons = {}
@@ -151,18 +187,6 @@ function ReaderHighlight:onShowHighlightMenu(index)
                     button.text = button.text:gsub(" %(KOA%)$", " AI")
                     button.text = SHORT_LABELS[button.text] or button.text
                 end
-                if not button._closes_popup then
-                    local orig_callback = button.callback
-                    button.callback = function()
-                        if not self.selected_text then
-                            self.selected_text = saved_selected_text
-                            self.hold_pos = saved_hold_pos
-                        end
-                        self._keep_popup_open = true
-                        orig_callback()
-                        self._keep_popup_open = nil
-                    end
-                end
                 if button.icon then
                     table.insert(icon_buttons, button)
                 else
@@ -174,31 +198,45 @@ function ReaderHighlight:onShowHighlightMenu(index)
         end
     end
 
+    local width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
+    local inner_width = width - 2 * (Size.border.window + Size.padding.button)
+    local target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
     local rows = {}
-    if #icon_buttons > 0 then
-        table.insert(rows, icon_buttons)
-    end
-    if #text_buttons > 0 then
-        table.insert(rows, text_buttons)
-    end
+    appendActionRows(rows, icon_buttons, inner_width, target)
+    appendActionRows(rows, text_buttons, inner_width, target)
 
-    self.highlight_dialog = ButtonDialog:new{
+    local dialog
+    dialog = ButtonDialog:new{
+        width = width,
         buttons = rows,
+        onShow = function(shown_dialog)
+            UIManager:setDirty(shown_dialog, function()
+                -- Keep ReaderHighlight's no-merge waveform for the Sage.
+                return "[ui]", shown_dialog:getContentSize()
+            end)
+        end,
         anchor = function()
-            return self:_getHighlightAnchor(index)
+            return self:_getHighlightAnchor(dialog, index)
         end,
         tap_close_callback = function()
-            self._popup_visible = nil
-            if self.hold_pos then
-                self:clear()
-            else
-                self.selected_text = nil
-                UIManager:setDirty(self.dialog, "ui")
+            if self.highlight_dialog == dialog then
+                self.highlight_dialog = nil
+                if self.hold_pos then
+                    self:clear()
+                else
+                    self.selected_text = nil
+                end
             end
         end,
+        onCloseWidget = function(closing_dialog)
+            if self.highlight_dialog == closing_dialog then
+                self.highlight_dialog = nil
+            end
+            return ButtonDialog.onCloseWidget(closing_dialog)
+        end,
     }
-    self._popup_visible = true
-    UIManager:show(self.highlight_dialog, "[ui]")
+    self.highlight_dialog = dialog
+    UIManager:show(dialog)
 end
 
 function ReaderHighlight:addNote(text)
@@ -210,35 +248,64 @@ function ReaderHighlight:addNote(text)
     self:editNote(index, true, text)
 end
 
-function ReaderHighlight:_getHighlightAnchor(index)
+local function getVisibleExtendedHighlightBounds(view, document, pages)
+    local top, bottom
+    for _, page in ipairs(view:getCurrentPageList()) do
+        local part = pages[page]
+        if part then
+            local boxes = document:getPageBoxesFromPositions(page, part.pos0, part.pos1)
+            for _, box in ipairs(boxes or {}) do
+                local rect = view:pageToScreenTransform(page, box)
+                if rect then
+                    top = math.min(top or rect.y, rect.y)
+                    bottom = math.max(bottom or rect.y + rect.h, rect.y + rect.h)
+                end
+            end
+        end
+    end
+    return top, bottom
+end
+
+function ReaderHighlight:_getHighlightAnchor(dialog, index)
+    local position = G_reader_settings:readSetting("highlight_dialog_position", "gesture")
+    if position == "center" then return end
     local padding = Size.padding.small
-    local dialog_box = self.highlight_dialog:getContentSize()
+    local dialog_box = dialog:getContentSize()
     local anchor_x = math.floor((self.screen_w - dialog_box.w) / 2)
-
-    local boxes = index and self:getHighlightVisibleBoxes(index)
-        or (self.selected_text and (self.selected_text.sboxes or self.selected_text.pboxes))
-    if boxes == nil then return end
-
-    local box0, box1 = boxes[1], boxes[#boxes]
-    if box0.y > box1.y then
-        box0, box1 = box1, box0
-    end
-    if self.ui.paging then
-        local page = index and self.ui.annotation.annotations[index].pos0.page or self.selected_text.pos0.page
-        box0 = self.view:pageToScreenTransform(page, box0)
-        box1 = self.view:pageToScreenTransform(page, box1)
-        if box0 == nil or box1 == nil then return end
+    if position == "top" then
+        return { x = anchor_x, y = padding, w = dialog_box.w, h = 0 }, true
+    elseif position == "bottom" then
+        return { x = anchor_x, y = self.screen_h - padding, w = dialog_box.w, h = 0 }
     end
 
-    local y0 = box0.y
-    local y1 = box1.y + box1.h
-    local dialog_h = dialog_box.h + 2 * padding
+    local annotation = index and self.ui.annotation.annotations[index]
+    local selection = annotation or self.selected_text
+    if not selection then return end
 
-    if y1 + dialog_h <= self.screen_h then
-        return { x = anchor_x, y = y1 + padding, h = 0, w = 0 }, true
-    elseif dialog_h <= y0 then
-        return { x = anchor_x, y = y0 - padding, h = 0, w = 0 }, false
+    local top, bottom
+    if self.ui.paging and selection.ext then
+        -- Each visible fragment has its own PDF page coordinate system.
+        top, bottom = getVisibleExtendedHighlightBounds(self.view, self.document, selection.ext)
+    else
+        local boxes = index and self:getHighlightVisibleBoxes(index) or selection.sboxes or selection.pboxes
+        for _, box in ipairs(boxes or {}) do
+            local rect = box
+            if self.ui.paging then
+                rect = self.view:pageToScreenTransform(selection.pos0.page, box)
+            end
+            if rect then
+                top = math.min(top or rect.y, rect.y)
+                bottom = math.max(bottom or rect.y + rect.h, rect.y + rect.h)
+            end
+        end
     end
+    if not top or bottom <= 0 or top >= self.screen_h then return end
+
+    top = math.max(padding, math.min(self.screen_h - padding, top - padding))
+    bottom = math.max(top, math.min(self.screen_h - padding, bottom + padding))
+    -- MovableContainer tries the preferred side first, then the opposite side.
+    -- When both sides overlap, it docks on the side with more free space.
+    return { x = anchor_x, y = top, w = dialog_box.w, h = bottom - top }, true
 end
 
 function ReaderHighlight:saveHighlightFormatted(extend_to_sentence, hlStyle, hlColor)
@@ -259,25 +326,29 @@ function ReaderHighlight:saveHighlightFormatted(extend_to_sentence, hlStyle, hlC
         else
             pg_or_xp = self.selected_text.pos0.page
         end
+        local note_only = hlStyle == "none"
         local item = {
             page = self.ui.paging and self.selected_text.pos0.page or self.selected_text.pos0,
             pos0 = self.selected_text.pos0,
             pos1 = self.selected_text.pos1,
             text = util.cleanupSelectedText(self.selected_text.text),
-            drawer = hlStyle,
-            color = hlColor,
+            datetime = not note_only and self.selected_text.datetime or nil,
+            drawer = hlStyle or self.selected_text.drawer or self.view.highlight.saved_drawer,
+            color = not note_only and (hlColor or self.selected_text.color or self.view.highlight.saved_color) or nil,
+            note = not note_only and self.selected_text.note or nil,
             chapter = table.concat(self.ui.toc:getFullTocTitleByPage(pg_or_xp), " \u{25b8} "),
         }
         if self.ui.paging then
             item.pboxes = self.selected_text.pboxes
             item.ext = self.selected_text.ext
-            if hlStyle ~= "none" then
+            if item.drawer ~= "none" then
                 self:writePdfAnnotation("save", item)
             end
         end
         local idx = self.ui.annotation:addItem(item)
         self.view.footer:maybeUpdateFooter()
-        self.ui:handleEvent(Event:new("AnnotationsModified", { item, nb_highlights_added = 1, index_modified = idx }))
+        self.ui:handleEvent(Event:new("AnnotationsModified",
+            { item, nb_highlights_added = 1, index_modified = idx, modify_datetime = not note_only and self.selected_text.is_extended }))
         return idx
     end
 end
