@@ -10,7 +10,6 @@ Displays some text in a scrollable view.
 ]]
 local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
-local Button = require("ui/widget/button")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ButtonTable = require("ui/widget/buttontable")
 local CenterContainer = require("ui/widget/container/centercontainer")
@@ -42,6 +41,7 @@ local Screen = Device.screen
 local MD = require("apps/filemanager/lib/md")
 local SpinWidget = require("ui/widget/spinwidget")
 local UIConstants = require("koassistant_ui.constants")
+local ActionGrid = require("koassistant_ui.action_grid")
 local Languages = require("koassistant_languages")
 
 -- Strip markdown syntax for text mode (preserves readability without formatting)
@@ -515,45 +515,48 @@ local function handleLinkTap(link)
     end
 end
 
--- Show content picker dialog for Copy/Note "Ask every time" mode
--- @param title string Dialog title
--- @param is_translate boolean Whether this is for translate view (different labels)
--- @param callback function(content) Called with selected content type
-local function showContentPicker(title, is_translate, callback)
-    local content_dialog
-    local options = {
-        { value = "full", label = _("Full (metadata + chat)") },
-        { value = "qa", label = _("Question + Response") },
-        { value = "response", label = is_translate and _("Translation only") or _("Response only") },
-        { value = "everything", label = _("Everything (debug)") },
-    }
-
-    local buttons = {}
-    for _idx, opt in ipairs(options) do
-        table.insert(buttons, {
-            {
-                text = opt.label,
-                callback = function()
-                    UIManager:close(content_dialog)
-                    callback(opt.value)
-                end,
-            },
-        })
+local function showChoiceDialog(title, buttons, max_width)
+    local dialog
+    for _, button in ipairs(buttons) do
+        local choose = button.callback
+        button.callback = function()
+            UIManager:close(dialog)
+            choose()
+        end
     end
-    table.insert(buttons, {
-        {
-            text = _("Cancel"),
-            callback = function()
-                UIManager:close(content_dialog)
-            end,
-        },
-    })
-
-    content_dialog = ButtonDialog:new{
+    local rows, width = ActionGrid.layout(buttons, max_width)
+    rows[#rows + 1] = {{
+        text = _("Cancel"),
+        height = ActionGrid.buttonHeight(),
+        font_bold = false,
+        callback = function() UIManager:close(dialog) end,
+    }}
+    dialog = ButtonDialog:new{
         title = title,
-        buttons = buttons,
+        title_align = "center",
+        width = math.min(max_width, math.max(width, Screen:scaleBySize(230))),
+        buttons = rows,
     }
-    UIManager:show(content_dialog)
+    UIManager:show(dialog)
+end
+
+-- Show the content picker for the "Ask every time" mode.
+local function showContentPicker(title, is_translate, callback)
+    local options = {
+        { value = "full", label = _("Chat + Info") },
+        { value = "qa", label = _("Q & A") },
+        { value = "response", label = is_translate and _("Translation only") or _("Reply only") },
+        { value = "everything", label = _("All (debug)") },
+    }
+    local buttons = {}
+    for _, opt in ipairs(options) do
+        buttons[#buttons + 1] = {
+            text = opt.label,
+            callback = function() callback(opt.value) end,
+        }
+    end
+    local max_width = math.min(Screen:scaleBySize(400), Screen:getWidth() - 2 * Size.margin.default)
+    showChoiceDialog(title, buttons, max_width)
 end
 
 -- Pre-process markdown tables to HTML (luamd doesn't support tables)
@@ -957,28 +960,7 @@ local ChatGPTViewer = InputContainer:extend {
   configuration = nil,
 }
 
-local function actionTarget()
-  local ppi = Device.display_dpi or Screen:getDPI()
-  return math.ceil(9.6 * ppi / 25.4)
-end
-
--- ButtonTable's height override excludes the vertical padding.
-local function actionButtonHeight()
-  return math.max(Screen:scaleBySize(26), actionTarget() - 2 * Size.padding.buttontable)
-end
-
-local function actionLabelWidth(text, bold)
-  local label = TextWidget:new{
-    text = text,
-    face = Font:getFace(Button.text_font_face, Button.text_font_size),
-    bold = bold == true,
-  }
-  local width = label:getSize().w + 2 * Size.padding.button
-  label:free()
-  return math.max(actionTarget(), width)
-end
-
-function ChatGPTViewer:showActionsMenu(trigger_id, actions, menu_width, align)
+function ChatGPTViewer:showActionsMenu(trigger_id, actions, menu_width)
   local trigger = self.button_table:getButtonById(trigger_id).dimen
   local frame = self.frame.dimen
   local gap = Size.margin.default
@@ -990,8 +972,7 @@ function ChatGPTViewer:showActionsMenu(trigger_id, actions, menu_width, align)
       rows[i][j] = {
         id = action.id,
         text = action.text_func and action.text_func() or action.text,
-        height = actionButtonHeight(),
-        align = align,
+        height = ActionGrid.buttonHeight(),
         font_bold = false,
         enabled = action.enabled,
         enabled_func = action.enabled_func,
@@ -1005,7 +986,7 @@ function ChatGPTViewer:showActionsMenu(trigger_id, actions, menu_width, align)
     end
   end
   menu = ButtonDialog:new{
-    width = math.min(Screen:scaleBySize(menu_width), frame.w - 2 * gap),
+    width = math.min(menu_width, frame.w - 2 * gap),
     buttons = rows,
     anchor = function()
       local width = menu:getContentSize().w
@@ -1150,10 +1131,9 @@ function ChatGPTViewer:init()
   -- No-op callback kept for compatibility with ScrollTextWidget.
   self._buttons_scroll_callback = function() end
 
-  -- Chat controls use English; reply content and the keyboard follow their own settings.
   local chat_toolbar = {
     {
-      text = "Reply",
+      text = _("Reply"),
       id = "ask_another_question",
       font_bold = true,
       callback = function()
@@ -1171,7 +1151,7 @@ function ChatGPTViewer:init()
         )
         local skip_save = features and features.storage_key == "__SKIP__"
         local expanded_from_skip = features and features.expanded_from_skip
-        return (auto_save and not skip_save and not expanded_from_skip) and "Autosaved" or "Save"
+        return (auto_save and not skip_save and not expanded_from_skip) and _("Autosaved") or _("Save")
       end,
       id = "save_chat",
       callback = function()
@@ -1228,7 +1208,7 @@ function ChatGPTViewer:init()
         end
       end,
       hold_callback = function()
-        UIManager:show(Notification:new{ text = "Copy", timeout = 2 })
+        UIManager:show(Notification:new{ text = _("Copy"), timeout = 2 })
       end,
     },
   }
@@ -1246,7 +1226,7 @@ function ChatGPTViewer:init()
   end
   local chat_actions = {
     {{
-      text = "Save to Note",
+      text = _("Save to Note"),
       id = "save_to_note",
       enabled = self.selection_data ~= nil,
       callback = function()
@@ -1259,7 +1239,7 @@ function ChatGPTViewer:init()
         })
       end,
     }, {
-      text = "Notebook",
+      text = _("Notebook"),
       id = "save_to_notebook",
       enabled = self.configuration and self.configuration.document_path
                 and self.configuration.document_path ~= "__GENERAL_CHATS__"
@@ -1275,7 +1255,7 @@ function ChatGPTViewer:init()
       end,
     }},
     {{
-      text = "Tags",
+      text = _("Tags"),
       id = "tag_chat",
       callback = function()
         if self.tag_callback then
@@ -1294,14 +1274,14 @@ function ChatGPTViewer:init()
         })
       end,
     }, {
-      text = "Pin / Star",
+      text = _("Pin") .. " / " .. _("Star"),
       id = "pin_star",
       callback = function()
         self:showPinStarDialog()
       end,
     }},
     {{
-      text = "Export",
+      text = _("Export"),
       id = "export_chat",
       callback = function()
         self:showExportDialog()
@@ -1314,7 +1294,7 @@ function ChatGPTViewer:init()
       end,
     }, {
       text_func = function()
-        return self.render_markdown and "Plain Text" or "Markdown"
+        return self.render_markdown and _("Plain Text") or _("Markdown")
       end,
       id = "toggle_markdown",
       callback = function()
@@ -1329,7 +1309,7 @@ function ChatGPTViewer:init()
     }},
     {{
       text_func = function()
-        return "Web Search · " .. (getWebSearchState() and "ON" or "OFF")
+        return _("Web Search") .. " · " .. (getWebSearchState() and _("ON") or _("OFF"))
       end,
       id = "toggle_web_search",
       callback = function()
@@ -1343,7 +1323,7 @@ function ChatGPTViewer:init()
       end,
     }, {
       text_func = function()
-        return self.hide_highlighted_text and "Show Quote" or "Hide Quote"
+        return self.hide_highlighted_text and _("Show Quote") or _("Hide Quote")
       end,
       id = "toggle_highlight",
       enabled_func = function()
@@ -1361,7 +1341,7 @@ function ChatGPTViewer:init()
       end,
     }},
     {{
-      text = "Top",
+      text = _("Top"),
       id = "top",
       callback = function()
         if self.render_markdown then
@@ -1381,7 +1361,7 @@ function ChatGPTViewer:init()
       hold_callback = self.default_hold_callback,
       allow_hold_when_disabled = true,
     }, {
-      text = "Bottom",
+      text = _("Bottom"),
       id = "bottom",
       callback = function()
         if self.render_markdown then
@@ -1396,14 +1376,14 @@ function ChatGPTViewer:init()
     }},
   }
   chat_toolbar[4] = {
-    text = "More",
+    text = _("More"),
     id = "chat_actions",
     callback = function()
-      self:showActionsMenu("chat_actions", chat_actions, 356)
+      self:showActionsMenu("chat_actions", chat_actions, Screen:scaleBySize(356))
     end,
   }
   chat_toolbar[5] = {
-    text = "Close",
+    text = _("Close"),
     id = "close",
     callback = function()
       self:onClose()
@@ -1738,14 +1718,11 @@ function ChatGPTViewer:init()
         })
         return
       end
-      -- Build language buttons with native display names
-      local lang_dialog
       local lang_buttons = {}
       for _i, lang in ipairs(languages) do
-        table.insert(lang_buttons, {{
-          text = Languages.getDisplay(lang),  -- Native script display
+        table.insert(lang_buttons, {
+          text = Languages.getDisplay(lang),
           callback = function()
-            UIManager:close(lang_dialog)
             -- Build new config copy with changed language
             -- Exclude _rerun_* keys (complex objects that can't be deep-copied)
             local new_config = {}
@@ -1767,17 +1744,10 @@ function ChatGPTViewer:init()
               self.original_highlighted_text, new_config, self.configuration._rerun_plugin
             )
           end,
-        }})
+        })
       end
-      table.insert(lang_buttons, {{
-        text = _("Cancel"),
-        callback = function() UIManager:close(lang_dialog) end,
-      }})
-      lang_dialog = ButtonDialog:new{
-        title = _("Dictionary Language"),
-        buttons = lang_buttons,
-      }
-      UIManager:show(lang_dialog)
+      local max_width = math.min(Screen:scaleBySize(400), self.frame.dimen.w - 2 * Size.margin.default)
+      showChoiceDialog(_("Dictionary Language"), lang_buttons, max_width)
     end,
     hold_callback = function()
       UIManager:show(Notification:new{
@@ -1796,7 +1766,7 @@ function ChatGPTViewer:init()
     rerun_features.dictionary_context and
     rerun_features.dictionary_context ~= ""
   table.insert(dictionary_actions, {
-    text = has_context and _("Re-run without context") or _("Re-run with context"),
+    text = has_context and _("Skip Context") or _("Use Context"),
     id = "toggle_context",
     enabled = has_rerun and not no_context_available or false,
     callback = function()
@@ -1863,7 +1833,7 @@ function ChatGPTViewer:init()
   end
 
   table.insert(dictionary_actions, {
-    text = _("Dictionary Action"),
+    text = _("Switch Action"),
     id = "switch_action",
     enabled = has_rerun and #other_actions > 0,
     callback = function()
@@ -1898,26 +1868,17 @@ function ChatGPTViewer:init()
       end
 
       -- Show popup with other actions
-      local action_dialog
       local action_buttons = {}
       for _i, action in ipairs(other_actions) do
-        table.insert(action_buttons, {{
+        table.insert(action_buttons, {
           text = action.text,
           callback = function()
-            UIManager:close(action_dialog)
             switchToAction(action)
           end,
-        }})
+        })
       end
-      table.insert(action_buttons, {{
-        text = _("Cancel"),
-        callback = function() UIManager:close(action_dialog) end,
-      }})
-      action_dialog = ButtonDialog:new{
-        title = _("Dictionary Action"),
-        buttons = action_buttons,
-      }
-      UIManager:show(action_dialog)
+      local max_width = math.min(Screen:scaleBySize(400), self.frame.dimen.w - 2 * Size.margin.default)
+      showChoiceDialog(_("Dictionary Action"), action_buttons, max_width)
     end,
     hold_callback = function()
       UIManager:show(Notification:new{
@@ -1936,10 +1897,12 @@ function ChatGPTViewer:init()
       local available = {}
       for _, action in ipairs(dictionary_actions) do
         if action.enabled then
-          available[#available + 1] = { action }
+          available[#available + 1] = action
         end
       end
-      self:showActionsMenu("dictionary_actions", available, 330, "left")
+      local max_width = math.min(Screen:scaleBySize(356), self.frame.dimen.w - 2 * Size.margin.default)
+      local rows, menu_width = ActionGrid.layout(available, max_width)
+      self:showActionsMenu("dictionary_actions", rows, menu_width)
     end,
   })
   table.insert(dictionary_buttons, {
@@ -2087,14 +2050,11 @@ function ChatGPTViewer:init()
         })
         return
       end
-      -- Build language buttons with native display names
-      local lang_dialog
       local lang_buttons = {}
       for _i, lang in ipairs(languages) do
-        table.insert(lang_buttons, {{
-          text = Languages.getDisplay(lang),  -- Native script display
+        table.insert(lang_buttons, {
+          text = Languages.getDisplay(lang),
           callback = function()
-            UIManager:close(lang_dialog)
             -- Build new config copy with changed language
             -- Exclude _rerun_* keys (complex objects that can't be deep-copied)
             local new_config = {}
@@ -2118,17 +2078,10 @@ function ChatGPTViewer:init()
               self.original_highlighted_text, new_config, self.configuration._rerun_plugin
             )
           end,
-        }})
+        })
       end
-      table.insert(lang_buttons, {{
-        text = _("Cancel"),
-        callback = function() UIManager:close(lang_dialog) end,
-      }})
-      lang_dialog = ButtonDialog:new{
-        title = _("Translate To"),
-        buttons = lang_buttons,
-      }
-      UIManager:show(lang_dialog)
+      local max_width = math.min(Screen:scaleBySize(400), self.frame.dimen.w - 2 * Size.margin.default)
+      showChoiceDialog(_("Translate To"), lang_buttons, max_width)
     end,
     hold_callback = function()
       UIManager:show(Notification:new{
@@ -2651,7 +2604,7 @@ function ChatGPTViewer:init()
   if self.add_default_buttons or not self.buttons_table then
     -- Use minimal buttons in minimal mode, translate buttons in translate mode, simple view in simple mode, otherwise full default buttons
     if self.minimal_buttons then
-      local height = actionButtonHeight()
+      local height = ActionGrid.buttonHeight()
       for _, button in ipairs(dictionary_buttons) do
         button.height = height
       end
@@ -2666,12 +2619,13 @@ function ChatGPTViewer:init()
     else
       local toolbar_width = self.width - 2 * self.button_padding
       for _, button in ipairs(chat_toolbar) do
-        button.height = actionButtonHeight()
+        button.height = ActionGrid.buttonHeight()
       end
-      local reply_width = actionLabelWidth(chat_toolbar[1].text, true)
+      local reply_width = ActionGrid.labelWidth(chat_toolbar[1].text, true)
       -- Save changes label without rebuilding the toolbar.
-      local save_width = math.max(actionLabelWidth("Save"), actionLabelWidth("Saved"), actionLabelWidth("Autosaved"))
-      local secondary_width = math.max(actionLabelWidth(chat_toolbar[4].text), actionLabelWidth(chat_toolbar[5].text))
+      local save_width = math.max(ActionGrid.labelWidth(_("Save")), ActionGrid.labelWidth(_("Saved")),
+        ActionGrid.labelWidth(_("Autosaved")))
+      local secondary_width = math.max(ActionGrid.labelWidth(chat_toolbar[4].text), ActionGrid.labelWidth(chat_toolbar[5].text))
       local sep = Size.line.medium
       local spare = toolbar_width - reply_width - save_width - 3 * secondary_width - 4 * sep
       if spare >= 0 then
@@ -2842,7 +2796,7 @@ end
 function ChatGPTViewer:markChatSaved(autosave)
   local button = self.button_table and self.button_table:getButtonById("save_chat")
   if button then
-    button:setText(autosave and "Autosaved" or "Saved", button.width)
+    button:setText(autosave and _("Autosaved") or _("Saved"), button.width)
     button:disable()
     UIManager:setDirty(self, function()
       return "ui", button.dimen
@@ -2853,26 +2807,26 @@ end
 function ChatGPTViewer:askAnotherQuestion()
   local input_dialog
   input_dialog = InputDialog:new {
-    title = "Reply",
+    title = _("Reply"),
     input = self.reply_draft or "",
-    input_hint = "Type your reply...",
+    input_hint = _("Type your reply..."),
     allow_newline = true,
     use_available_height = true,
     width = UIConstants.DIALOG_WIDTH(),
     buttons = {{
       {
-        text = "Close",
+        text = _("Close"),
         id = "close",
-        height = actionButtonHeight(),
+        height = ActionGrid.buttonHeight(),
         font_bold = false,
         callback = function()
           UIManager:close(input_dialog)
         end,
       },
       {
-        text = "Send",
+        text = _("Send"),
         id = "send",
-        height = actionButtonHeight(),
+        height = ActionGrid.buttonHeight(),
         is_enter_default = true,
         callback = function()
           local input_text = input_dialog:getInputText()
@@ -4409,15 +4363,15 @@ function ChatGPTViewer:showPinStarDialog()
       is_starred = self.get_star_state()
   end
 
-  local pin_text = is_pinned and "Unpin Artifact" or "Pin as Artifact"
+  local pin_text = is_pinned and _("Unpin Artifact") or _("Pin as Artifact")
   local star_text = is_starred
-      and "\u{2605} Unstar Conversation"
-      or "\u{2606} Star Conversation"
+      and ("\u{2605} " .. _("Unstar Conversation"))
+      or ("\u{2606} " .. _("Star Conversation"))
 
   self:showActionsMenu("chat_actions", {
     {{ id = "pin", text = pin_text, callback = self.pin_callback, enabled = self.pin_callback ~= nil }},
     {{ id = "star", text = star_text, callback = self.star_callback, enabled = self.star_callback ~= nil }},
-  }, 256)
+  }, Screen:scaleBySize(256))
 end
 
 -- Toggle highlighted text visibility (session-only, does not persist)

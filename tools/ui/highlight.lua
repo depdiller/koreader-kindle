@@ -209,6 +209,25 @@ local function start_when_ready()
     reader = require("apps/reader/readerui").instance
     local top = UIManager:getTopmostVisibleWidget()
     if reader and top == reader then
+        if os.getenv("KINDLE_LEGACY_RUSSIAN_UI") then
+            local ok, err = pcall(function()
+                assert(G_reader_settings:readSetting("language") == "C", "KOReader did not return to English")
+                assert(require("gettext")("Close") == "Close")
+                assert(G_reader_settings:readSetting("keyboard_layout") == "ru", "Previous keyboard layout was lost")
+                local layouts = G_reader_settings:readSetting("keyboard_layouts")
+                assert(layouts[1] == "en" and layouts[2] == "ru")
+                local features = reader.koassistant.settings:readSetting("features")
+                assert(features.ui_language == "en" and features.kindle_english_ui_migrated)
+                assert(features.ui_language_auto == nil and require("koassistant_gettext")("Stop") == "Stop")
+                assert(reader.koassistant:getEffectivePrimaryLanguage() == "Russian",
+                    "Changing the interface also changed the fallback language for input and answers")
+                assert(reader.koassistant:getLanguageDisplay("Russian") == "Russian")
+            end)
+            if not ok then
+                finish(ok, err)
+                return
+            end
+        end
         step()
     elseif time.now() < startup_deadline then
         -- A fresh profile displays a timed book-cache notice after opening the book.

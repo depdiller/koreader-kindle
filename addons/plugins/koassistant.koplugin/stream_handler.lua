@@ -14,6 +14,7 @@ local json = require("json")
 local ffi = require("ffi")
 local ffiutil = require("ffi/util")
 local UIConstants = require("koassistant_ui.constants")
+local ActionGrid = require("koassistant_ui.action_grid")
 local Constants = require("koassistant_constants")
 
 local StreamHandler = {
@@ -47,6 +48,16 @@ end
 function StreamText:onCloseWidget()
     UIManager:setDirty(self.parent, function() return "ui", self.dimen end)
     return InputText.onCloseWidget(self)
+end
+
+local StreamDialog = InputDialog:extend{}
+
+function StreamDialog:_addScrollButtons(nav_bar)
+    InputDialog._addScrollButtons(self, nav_bar)
+    local height = ActionGrid.buttonHeight()
+    for _, button in ipairs(self.buttons[1]) do
+        button.height = height
+    end
 end
 
 -- Export StreamText class
@@ -306,8 +317,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         finishStream()
     end
 
-    local target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
-    local button_height = math.max(Screen:scaleBySize(26), target - 2 * Size.padding.buttontable)
+    local target = ActionGrid.target()
     local chrome_height = Screen:scaleBySize(120) + math.max(0, target - Screen:scaleBySize(38))
     local large_dialog = settings and settings.large_stream_dialog ~= false
     local width = UIConstants.CHAT_WIDTH()
@@ -438,30 +448,33 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         end
     end
 
+    local button_room = width - 2 * Size.padding.default - 3 * Size.line.medium
+    local status_width = math.max(ActionGrid.labelWidth(autoscroll_on), ActionGrid.labelWidth(autoscroll_off))
+    local scroll_width = math.min(button_room - 3 * target,
+        math.max(math.floor(button_room / 3), status_width + 2 * Size.margin.default))
+    local stop_width = math.floor((button_room - scroll_width) / 3)
+
     -- Build buttons - always include Autoscroll toggle
     local dialog_buttons = {
         {
             {
                 text = _("Stop"),
                 id = "close",
-                width = math.floor(width * 0.27),
-                height = button_height,
+                width = stop_width,
                 callback = _closeStreamDialog,
             },
             {
                 -- Button shows current state, click toggles
                 text = auto_scroll and autoscroll_on or autoscroll_off,
                 id = "scroll_control",
-                -- The translated status is longer than Stop or the navigation glyphs.
-                width = math.floor(width * 0.42),
-                height = button_height,
+                width = scroll_width,
                 font_bold = false,
                 callback = auto_scroll and turnOffAutoScroll or turnOnAutoScroll,
             },
         }
     }
 
-    streamDialog = InputDialog:new{
+    streamDialog = StreamDialog:new{
         title = _("AI is responding"),
         inputtext_class = StreamText,
         input_face = Font:getFace("infofont", font_size),

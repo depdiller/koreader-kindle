@@ -94,22 +94,15 @@ local function getConfiguredLanguage()
         local LuaSettings = require("luasettings")
         local settings = LuaSettings:open(DataStorage:getSettingsDir() .. "/koassistant_settings.lua")
         local features = settings:readSetting("features")
-        if features then
-            -- New string setting: ui_language
-            if features.ui_language then
-                if features.ui_language == "auto" then
-                    return nil  -- Use KOReader language
-                end
-                return features.ui_language  -- Explicit language code
-            end
-            -- Legacy boolean setting: ui_language_auto
-            if features.ui_language_auto == false then
-                return "en"
-            end
+        local language = features and features.kindle_english_ui_migrated and features.ui_language or "en"
+        if language ~= "auto" then
+            return language
         end
-        return nil  -- Default: auto (use KOReader language)
     end)
-    return ok and result or nil
+    if ok then
+        return result
+    end
+    return "en"
 end
 
 -- Get KOReader's current language setting
@@ -125,7 +118,7 @@ local function getKOReaderLanguage()
     local ok, result = pcall(function()
         local DataStorage = require("datastorage")
         local LuaSettings = require("luasettings")
-        local settings = LuaSettings:open(DataStorage:getSettingsDir() .. "/settings.reader.lua")
+        local settings = LuaSettings:open(DataStorage:getDataDir() .. "/settings.reader.lua")
         return settings:readSetting("language")
     end)
 
@@ -150,13 +143,15 @@ end
 
 -- Load translations for the current language
 local function loadTranslations()
-    local lang = getCurrentLanguage()
-
-    if lang == current_lang and translations[lang] then
+    if current_lang then
         return
     end
 
+    local lang = getCurrentLanguage()
     current_lang = lang
+    if lang == "en" or lang == "C" then
+        return
+    end
 
     local po_path = plugin_dir .. "locale/" .. lang .. "/LC_MESSAGES/koassistant.po"
     local loaded = parsePOFile(po_path)
@@ -204,6 +199,11 @@ setmetatable(KOAssistantGettext, {
 })
 
 KOAssistantGettext.gettext = translate
+
+function KOAssistantGettext.getLanguage()
+    loadTranslations()
+    return current_lang
+end
 
 -- Reload translations (useful if language changes)
 KOAssistantGettext.reload = function()

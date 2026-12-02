@@ -39,6 +39,7 @@ def git(*args):
 
 def exercise(args, output, core, source, digest):
     width, height, dpi = PROFILES[args.profile]
+    legacy_russian_ui = args.legacy_russian_ui or args.assistant_chat == "ru"
     metadata = {
         "source": source,
         "core": core["version"],
@@ -55,6 +56,7 @@ def exercise(args, output, core, source, digest):
         "assistant_stream": args.assistant_stream,
         "assistant_chat": args.assistant_chat,
         "notes": args.notes,
+        "legacy_russian_ui": legacy_russian_ui,
     }
     (output / "profile.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
@@ -113,12 +115,20 @@ def exercise(args, output, core, source, digest):
             assistant_settings.write_text(
                 "return { setup_wizard_completed = true, features = { auto_check_updates = false } }\n"
             )
+        if legacy_russian_ui:
+            assistant_settings.write_text(assistant_settings.read_text().replace(
+                "features = {", 'features = { ui_language = "ru", ui_language_auto = true,', 1,
+            ))
+        language = "ru" if legacy_russian_ui else "en"
+        # Explicit legacy profiles come from the pinned KOReader, while "chat ru"
+        # also exercises the pre-20210831 keyboard migration.
+        migrated_core = "last_migration_date = 20250929, " if args.legacy_russian_ui else ""
         disabled_plugins = "plugins_disabled = { qrclipboard = true }, " if args.menu == "four-actions" else ""
         (home / "settings.reader.lua").write_text(
-            'return { language = "en", color_rendering = false, '
+            f'return {{ language = "{language}", color_rendering = false, '
             'highlight_action_on_single_word = true, default_highlight_action = "ask", '
             f'avoid_flashing_ui = {str(args.avoid_flashing_ui).lower()}, '
-            f'{disabled_plugins}footer = {{ time = false }} }}\n'
+            f'{migrated_core}{disabled_plugins}footer = {{ time = false }} }}\n'
         )
         fixture = workspace / "test-book.txt"
         fixture.write_text("A Reader opens a book to check how the highlight menu looks.\n", encoding="utf-8")
@@ -128,6 +138,8 @@ def exercise(args, output, core, source, digest):
             if key not in {"APPIMAGE", "KO_MULTIUSER", "FLATPAK", "UBUNTU_APPLICATION_ISOLATION"}
             and not key.startswith(("EMULATE_", "SDL_", "KO_"))
         }
+        if legacy_russian_ui:
+            env["KINDLE_LEGACY_RUSSIAN_UI"] = "1"
         if args.vocabulary:
             dictionary = home / "data/dict"
             dictionary.mkdir(parents=True)
@@ -205,6 +217,8 @@ def main():
     scenario.add_argument("--assistant-stream", action="store_true", help="exercise the KOAssistant stream with local responses")
     scenario.add_argument("--notes", action="store_true", help="exercise book notes and the virtual keyboard")
     scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")
+    parser.add_argument("--legacy-russian-ui", action="store_true",
+                        help="seed a Russian interface in both legacy settings files")
     parser.add_argument("--timeout", type=int, default=180, help="scenario timeout in seconds")
     parser.add_argument("--output", type=Path, required=True, help="new directory for test results")
     args = parser.parse_args()

@@ -1,8 +1,10 @@
 -- Language data for KOAssistant
 -- Shared module for language display names (native scripts)
 --
--- Regular languages are shown in native script.
+-- Localized interfaces can show regular language names in their native scripts.
 -- Classical/scholarly languages are shown in English.
+
+local Gettext = require("koassistant_gettext")
 
 local Languages = {}
 
@@ -90,8 +92,12 @@ for _, lang in ipairs(Languages.REGULAR) do
     Languages.DISPLAY_MAP[lang.id] = lang.display
 end
 
--- Get display name for a language (native script for regular, as-is for classical/custom)
+-- Keep language names English with an English interface.
 function Languages.getDisplay(lang_id)
+    local language = Gettext.getLanguage()
+    if language == "en" or language == "C" then
+        return lang_id
+    end
     return Languages.DISPLAY_MAP[lang_id] or lang_id
 end
 
@@ -162,23 +168,23 @@ Languages.KOREADER_LOCALE_FALLBACK = {
     kk = "Kazakh",
 }
 
---- Detect primary language from KOReader's UI language setting.
+--- Detect primary language from KOReader's stored content locale or UI language.
 --- Returns a plugin language ID (e.g., "French") or nil if unmappable.
 --- Does NOT save anything to settings — purely runtime.
 --- @return string|nil: Plugin language ID, or nil on failure
 function Languages.detectFromKOReader()
-    -- Read KOReader's UI language
+    -- Keep the content-language fallback from before the English UI migration.
     local locale = nil
     if G_reader_settings then
-        locale = G_reader_settings:readSetting("language")
+        locale = G_reader_settings:readSetting("kindle_content_locale") or G_reader_settings:readSetting("language")
     end
     if not locale then
         -- Fallback: try to read directly from settings file
         local ok, result = pcall(function()
             local DataStorage = require("datastorage")
             local LuaSettings = require("luasettings")
-            local settings = LuaSettings:open(DataStorage:getSettingsDir() .. "/settings.reader.lua")
-            return settings:readSetting("language")
+            local settings = LuaSettings:open(DataStorage:getDataDir() .. "/settings.reader.lua")
+            return settings:readSetting("kindle_content_locale") or settings:readSetting("language")
         end)
         if ok and result then
             locale = result

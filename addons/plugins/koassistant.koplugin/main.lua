@@ -3,6 +3,7 @@ local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local NetworkMgr = require("ui/network/manager")
 local Dispatcher = require("dispatcher")
 local _ = require("koassistant_gettext")
+local ActionGrid = require("koassistant_ui.action_grid")
 local UIManager = require("ui/uimanager")
 local InfoMessage = require("ui/widget/infomessage")
 local Menu = require("ui/widget/menu")
@@ -1341,16 +1342,11 @@ function AskGPT:initSettings()
       logger.info("KOAssistant: Migrated export_save_directory: book_folder_custom → custom + checkbox")
     end
 
-    -- ONE-TIME migration: ui_language_auto boolean → ui_language string
-    -- Converts old toggle to new picker format
-    if features.ui_language == nil then
-      if features.ui_language_auto == false then
-        features.ui_language = "en"
-        logger.info("KOAssistant: Migrated ui_language_auto=false to ui_language='en'")
-      else
-        features.ui_language = "auto"
-      end
-      features.ui_language_auto = nil  -- Clean up old setting
+    -- Restore English on the first launch of this build.
+    if not features.kindle_english_ui_migrated then
+      features.ui_language = "en"
+      features.ui_language_auto = nil
+      features.kindle_english_ui_migrated = true
       needs_save = true
     end
 
@@ -2910,7 +2906,7 @@ function AskGPT:getEffectivePrimaryLanguage()
   return languages[1]
 end
 
--- Get display name for a language (native script for regular, English for classical)
+-- Get the language label for the interface
 -- Wrapper for schema access
 function AskGPT:getLanguageDisplay(lang_id)
   return getLanguageDisplay(lang_id)
@@ -3102,7 +3098,7 @@ function AskGPT:buildInteractionLanguagesSubmenu()
 
     for _i, lang in ipairs(sorted_regular) do
         local lang_id = lang.id
-        local lang_display = lang.display
+        local lang_display = getLanguageDisplay(lang.id)
         table.insert(menu_items, {
             text = lang_display,
             checked_func = function() return isSelected(lang_id) end,
@@ -3243,7 +3239,7 @@ function AskGPT:buildAdditionalLanguagesSubmenu()
 
     for _i, lang in ipairs(sorted_regular) do
         local lang_id = lang.id
-        local lang_display = lang.display
+        local lang_display = getLanguageDisplay(lang.id)
         table.insert(menu_items, {
             text = lang_display,
             checked_func = function() return isSelected(lang_id) end,
@@ -7585,49 +7581,49 @@ function AskGPT:showQuickSettingsPopup(title, menu_items, close_on_select, on_cl
       if is_checked then
         text = "✓ " .. text
       end
-      table.insert(buttons, {
-        {
-          text = text,
-          callback = function()
-            if item.callback then
-              item.callback()
+      buttons[#buttons + 1] = {
+        text = text,
+        callback = function()
+          if item.callback then
+            item.callback()
+          end
+          UIManager:close(self_ref._quick_settings_dialog)
+          if not close_on_select then
+            -- Reopen to show updated state
+            self_ref._quick_settings_dialog = nil
+            self_ref:showQuickSettingsPopup(title, menu_items, close_on_select, on_close_callback)
+          else
+            self_ref._quick_settings_dialog = nil
+            -- Call the close callback if provided (e.g., to reopen parent dialog)
+            if on_close_callback then
+              on_close_callback()
             end
-            UIManager:close(self_ref._quick_settings_dialog)
-            if not close_on_select then
-              -- Reopen to show updated state
-              self_ref._quick_settings_dialog = nil
-              self_ref:showQuickSettingsPopup(title, menu_items, close_on_select, on_close_callback)
-            else
-              self_ref._quick_settings_dialog = nil
-              -- Call the close callback if provided (e.g., to reopen parent dialog)
-              if on_close_callback then
-                on_close_callback()
-              end
-            end
-          end,
-        },
-      })
+          end
+        end,
+      }
     end
   end
 
-  -- Add close button
-  table.insert(buttons, {
-    {
-      text = _("Close"),
-      callback = function()
-        UIManager:close(self_ref._quick_settings_dialog)
-        self_ref._quick_settings_dialog = nil
-        -- Call on_close_callback to return to parent dialog (e.g., AI Quick Settings)
-        if on_close_callback then
-          on_close_callback()
-        end
-      end,
-    },
-  })
+  local max_width = math.min(Screen:scaleBySize(392), math.floor(Screen:getWidth() * 0.9))
+  local rows, width = ActionGrid.layout(buttons, max_width)
+  rows[#rows + 1] = {{
+    text = _("Close"),
+    height = ActionGrid.buttonHeight(),
+    font_bold = false,
+    callback = function()
+      UIManager:close(self_ref._quick_settings_dialog)
+      self_ref._quick_settings_dialog = nil
+      if on_close_callback then
+        on_close_callback()
+      end
+    end,
+  }}
 
   self._quick_settings_dialog = ButtonDialog:new{
     title = title,
-    buttons = buttons,
+    title_align = "center",
+    width = math.min(max_width, math.max(width, Screen:scaleBySize(230))),
+    buttons = rows,
     -- Handle escape key and tap-outside to return to parent dialog
     tap_close_callback = function()
       self_ref._quick_settings_dialog = nil
@@ -7678,6 +7674,9 @@ end
 --- TitledButtonDialog: ButtonDialog-like popup with TitleBar (gear icon + close X).
 --- Used by QS and QA panels instead of plain ButtonDialog.
 local _FocusManager = require("ui/widget/focusmanager")
+-- Keep the denser, multi-row Quick Settings and Quick Actions above 8.5 mm.
+local QUICK_PANEL_TOUCH_MM = 8.5
+
 local TitledButtonDialog = _FocusManager:extend{}
 
 function TitledButtonDialog:init()
@@ -7861,11 +7860,11 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
     end
   end
 
-  -- Get primary language display (use native script)
+  -- Get primary language display
   local primary_lang_id = self:getEffectivePrimaryLanguage()
   local lang_display = primary_lang_id and getLanguageDisplay(primary_lang_id) or _("Default")
 
-  -- Get translation language display (use native script)
+  -- Get translation language display
   local trans_lang = features.translation_language
   local trans_effective  -- The actual language name (for dictionary cascade)
   local trans_display    -- What to show in the button
@@ -7877,7 +7876,7 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
     trans_display = trans_effective
   end
 
-  -- Get dictionary language display (use native script)
+  -- Get dictionary language display
   local dict_lang = features.dictionary_language
   local dict_display
   if dict_lang == "__FOLLOW_PRIMARY__" then
@@ -8200,34 +8199,21 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
     }
   end
 
-  -- Iterate stored order, adding enabled + available items
-  local qs_order = self.action_service:getQsItemsOrder()
-  for _idx, item_id in ipairs(qs_order) do
-    if isQsEnabled(item_id) and button_defs[item_id] then
-      local btn = button_defs[item_id]
-      btn.font_bold = false
-      if features.qs_left_align ~= false then btn.align = "left" end
-      table.insert(all_buttons, btn)
+  -- Keep configured ordering and give long values their own row.
+  for _, item_id in ipairs(self.action_service:getQsItemsOrder()) do
+    local button = button_defs[item_id]
+    if isQsEnabled(item_id) and button then
+      if features.qs_left_align == true then button.align = "left" end
+      all_buttons[#all_buttons + 1] = button
     end
   end
 
-  -- Pair all buttons into rows of 2
-  local buttons = {}
-  for i = 1, #all_buttons, 2 do
-    if all_buttons[i + 1] then
-      table.insert(buttons, { all_buttons[i], all_buttons[i + 1] })
-    else
-      table.insert(buttons, { all_buttons[i] })
-    end
-  end
-  -- Center lone last-row item when left-align is on
-  if features.qs_left_align ~= false and #buttons > 0 and #buttons[#buttons] == 1 then
-    buttons[#buttons][1].align = "center"
-  end
-
+  local max_width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
+  local rows, width = ActionGrid.layout(all_buttons, max_width, QUICK_PANEL_TOUCH_MM)
   dialog = TitledButtonDialog:new{
     title = _("Quick Settings"),
-    buttons = buttons,
+    width = math.min(max_width, math.max(width, Screen:scaleBySize(245))),
+    buttons = rows,
     left_icon_tap_callback = function()
       local qs_gear_dialog
       qs_gear_dialog = ButtonDialog:new{
@@ -8244,14 +8230,10 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
               reopenQuickSettings()
             end)
           end }},
-          {{ text = features.qs_left_align ~= false and _("Align Buttons ✓") or _("Align Buttons"), callback = function()
+          {{ text = features.qs_left_align == true and _("Align Buttons ✓") or _("Align Buttons"), callback = function()
             UIManager:close(qs_gear_dialog)
             local f = self_ref.settings:readSetting("features") or {}
-            if f.qs_left_align ~= false then
-              f.qs_left_align = false
-            else
-              f.qs_left_align = true
-            end
+            f.qs_left_align = not f.qs_left_align
             self_ref.settings:saveSetting("features", f)
             self_ref.settings:flush()
             self_ref:updateConfigFromSettings()
@@ -8291,22 +8273,14 @@ function AskGPT:onKOAssistantQuickActions()
 
   local dialog
   local buttons = {}
-  local row = {}
-  local qa_features = self.settings:readSetting("features") or {}
+  local features = self.settings:readSetting("features") or {}
 
-  -- Helper to add a button to current row, flush row when full
-  local function addButton(btn)
-    btn.font_bold = false
-    if qa_features.qa_left_align == true then btn.align = "left" end
-    table.insert(row, btn)
-    if #row == 2 then
-      table.insert(buttons, row)
-      row = {}
-    end
+  local function addButton(button)
+    if features.qa_left_align == true then button.align = "left" end
+    buttons[#buttons + 1] = button
   end
 
   -- 1. Book actions from unified quick actions list (built-in defaults + user-added)
-  local features = self.settings:readSetting("features") or {}
   local quick_action_ids = self.action_service:getQuickActions()
   for _idx, action_id in ipairs(quick_action_ids) do
     local action = self.action_service:getAction("book", action_id)
@@ -8383,18 +8357,12 @@ function AskGPT:onKOAssistantQuickActions()
     end
   end
 
-  -- Flush any remaining partial row
-  if #row > 0 then
-    table.insert(buttons, row)
-  end
-  -- Center lone last-row item when left-align is on
-  if qa_features.qa_left_align == true and #buttons > 0 and #buttons[#buttons] == 1 then
-    buttons[#buttons][1].align = "center"
-  end
-
+  local max_width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
+  local rows, width = ActionGrid.layout(buttons, max_width, QUICK_PANEL_TOUCH_MM)
   dialog = TitledButtonDialog:new{
     title = _("Quick Actions"),
-    buttons = buttons,
+    width = math.min(max_width, math.max(width, Screen:scaleBySize(245))),
+    buttons = rows,
     left_icon_tap_callback = function()
       local chooser_dialog
       chooser_dialog = ButtonDialog:new{
@@ -8417,7 +8385,7 @@ function AskGPT:onKOAssistantQuickActions()
               self_ref:onKOAssistantQuickActions()
             end)
           end }},
-          {{ text = qa_features.qa_left_align == true and _("Align Buttons ✓") or _("Align Buttons"), callback = function()
+          {{ text = features.qa_left_align == true and _("Align Buttons ✓") or _("Align Buttons"), callback = function()
             UIManager:close(chooser_dialog)
             local f = self_ref.settings:readSetting("features") or {}
             if f.qa_left_align == true then
@@ -11846,7 +11814,7 @@ function AskGPT:showWizardLanguagePicker(next_step)
   local picker_dialog
   for _i, lang in ipairs(Languages.REGULAR) do
     local lang_id = lang.id
-    local lang_display = lang.display
+    local lang_display = getLanguageDisplay(lang.id)
     table.insert(row, {
       text = lang_display,
       callback = function()

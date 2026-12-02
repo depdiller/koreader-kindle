@@ -9,7 +9,6 @@ return function(reader, _, output, finish)
     local ok, err = xpcall(function()
         local Viewer = require("koassistant_chatgptviewer")
         local language = os.getenv("KINDLE_ASSISTANT_CHAT_LANGUAGE")
-        G_reader_settings:saveSetting("language", language)
         local translate = require("koassistant_gettext")
         local screen = Device.screen
         local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
@@ -37,11 +36,11 @@ return function(reader, _, output, finish)
         end
         local geometry = assert(io.open(output .. "/chat-geometry.tsv", "w"))
         geometry:write("id\tx\ty\tw\th\n")
-        local function check(id, button)
+        local function check(id, button, min_height)
             local box = assert(button, id).dimen
             assert(box.x >= 0 and box.y >= 0 and box.x + box.w <= screen:getWidth()
                 and box.y + box.h <= screen:getHeight(), "Offscreen action: " .. id)
-            assert(box.w >= minimum and box.h >= minimum, "Small action: " .. id)
+            assert(box.w >= minimum and box.h >= (min_height or minimum), "Small action: " .. id)
             assert(not button.did_truncation_tweaks, "Reduced or wrapped label: " .. id)
             geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", id, box.x, box.y, box.w, box.h))
         end
@@ -90,6 +89,32 @@ return function(reader, _, output, finish)
         assert(UIManager:getTopmostVisibleWidget().text == translate("No chat to copy"))
         UIManager:close(UIManager:getTopmostVisibleWidget())
         UIManager:forceRePaint()
+
+        local history = require("koassistant_message_history"):new()
+        history:addUserMessage("Question for the clipboard fixture.")
+        history:addAssistantMessage("Reply for the clipboard fixture.")
+        viewer.original_history = history
+        viewer.configuration.features.copy_content = "ask"
+        tapButton(toolbar:getButtonById("copy_chat"))
+        local picker = UIManager:getTopmostVisibleWidget()
+        assert(picker.title == "Copy Content")
+        screen:shot(output .. "/content-picker.png")
+        local picker_rows = picker.buttontable.buttons_layout
+        assert(#picker_rows == 3 and #picker_rows[1] == 2 and #picker_rows[2] == 2 and #picker_rows[3] == 1)
+        for _, row in ipairs(picker_rows) do
+            for _, button in ipairs(row) do
+                assert(button.align == "center")
+                check("picker-" .. button.text, button)
+            end
+        end
+        tapButton(picker_rows[3][1])
+        assert(UIManager:getTopmostVisibleWidget() == viewer)
+        tapButton(toolbar:getButtonById("copy_chat"))
+        tapButton(UIManager:getTopmostVisibleWidget().buttontable.buttons_layout[2][1])
+        assert(UIManager:getTopmostVisibleWidget().text == "Copied")
+        assert(Device.input.getClipboardText() == "Reply for the clipboard fixture.")
+        UIManager:close(UIManager:getTopmostVisibleWidget())
+        viewer.original_history = nil
 
         local refresh = assert(io.open(output .. "/more-refresh.tsv", "w"))
         refresh:write("phase\tmode\tx\ty\tw\th\n")
@@ -181,6 +206,7 @@ return function(reader, _, output, finish)
         local dialog = assert(viewer._reply_dialog)
         assert(dialog:isKeyboardVisible())
         local keyboard = dialog._input_widget.keyboard
+        assert(keyboard:getKeyboardLayout() == language)
         local button_table = dialog.button_table
         local close, send = button_table:getButtonById("close"), button_table:getButtonById("send")
         assert(dialog.title == "Reply" and close.text == "Close" and send.text == "Send")
@@ -226,6 +252,47 @@ return function(reader, _, output, finish)
         assert(save_button.text == "Autosaved")
         check("autosaved", save_button)
         UIManager:close(autosaved)
+        local assistant = reader.koassistant
+        local panel_height = math.ceil(8.5 * (Device.display_dpi or screen:getDPI()) / 25.4)
+        for _, spec in ipairs{
+            { "Quick Settings", "quick-settings", assistant.onKOAssistantAISettings },
+            { "Quick Actions", "quick-actions", assistant.onKOAssistantQuickActions },
+        } do
+            spec[3](assistant)
+            UIManager:forceRePaint()
+            local dialog = UIManager:getTopmostVisibleWidget()
+            local box = dialog.movable.dimen
+            local scrollbar = dialog.cropping_widget and dialog.cropping_widget:getScrollbarWidth() or 0
+            local max_width = math.floor(math.min(screen:getWidth(), screen:getHeight()) * 0.9) + scrollbar
+            assert(dialog.title == spec[1] and box.w <= max_width, "Unexpected size or title for " .. spec[1])
+            assert(box.x >= 0 and box.y >= 0 and box.x + box.w <= screen:getWidth()
+                and box.y + box.h <= screen:getHeight())
+            local found_pair = false
+            local viewport = dialog.cropping_widget and dialog.cropping_widget.dimen or box
+            for _, row in ipairs(dialog.buttontable.buttons_layout) do
+                local first = row[1].dimen
+                found_pair = found_pair or #row == 2
+                for _, button in ipairs(row) do
+                    assert(button.align == "center" and not button.did_truncation_tweaks,
+                        "Unexpected button style: " .. button.text)
+                    if first.y >= viewport.y and first.y + first.h <= viewport.y + viewport.h then
+                        check(spec[2] .. "-" .. button.text, button, panel_height)
+                    end
+                end
+            end
+            assert(found_pair, "No two-column rows in " .. spec[1])
+            geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", spec[2], box.x, box.y, box.w, box.h))
+            screen:shot(output .. "/" .. spec[2] .. ".png")
+            if dialog.cropping_widget then
+                local crop = dialog.cropping_widget
+                local original_y = crop:getScrolledOffset().y
+                crop:_scrollBy(0, viewport.h, true)
+                UIManager:forceRePaint()
+                assert(crop:getScrolledOffset().y > original_y, "Cannot reach the bottom of " .. spec[1])
+            end
+            tap(0, 0)
+            assert(not UIManager:isWidgetShown(dialog))
+        end
         geometry:close()
     end, debug.traceback)
     finish(ok, err)

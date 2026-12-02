@@ -124,7 +124,14 @@ return function(reader, _, output, finish)
                             "Manual scroll did not pause autoscroll enabled after start")
                         UIManager:forceRePaint()
                     end
-                    tap(dialog.button_table:getButtonById("close"))
+                    local stop = dialog.button_table:getButtonById("close")
+                    assert(stop.text == "Stop" and not stop.did_truncation_tweaks)
+                    local row = dialog.button_table.buttons_layout[1]
+                    assert(#row == 4)
+                    for _, button in ipairs(row) do
+                        assert(button.dimen.w >= minimum and button.dimen.h >= minimum)
+                    end
+                    tap(stop)
                 end, debug.traceback)
                 if not success then done(false, problem) end
             end

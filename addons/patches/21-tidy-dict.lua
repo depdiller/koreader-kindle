@@ -27,21 +27,21 @@ local function showAssistantActions(dict, actions)
     local frame = dict.dict_frame.dimen
     local gap = Size.margin.default
     local menu
-    local rows = {}
+    local buttons = {}
     for _, action in ipairs(actions) do
-        rows[#rows + 1] = { {
+        buttons[#buttons + 1] = {
             id = action.id,
             text = action.text,
-            align = "left",
-            font_bold = false,
             callback = function()
                 menu:onClose()
                 action.callback()
             end,
-        } }
+        }
     end
+    local max_width = math.min(Screen:scaleBySize(356), frame.w - 2 * gap)
+    local rows, width = require("koassistant_ui.action_grid").layout(buttons, max_width)
     menu = ButtonDialog:new{
-        width = math.min(Screen:scaleBySize(260), frame.w - 2 * gap),
+        width = width,
         buttons = rows,
         anchor = function()
             -- Align trailing edges, keeping the menu inside the dictionary's horizontal bounds.

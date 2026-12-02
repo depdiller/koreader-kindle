@@ -174,9 +174,12 @@ local function checkAiDictionary(reader, output, finish, on_ready)
     assert(not UIManager:isWidgetShown(menu), "AI dictionary left its actions menu open")
     local current_action = { id = "quick_define", text = "Quick Define" }
     local alternate_action = { id = "dictionary", text = "Dictionary" }
-    local plugin = { action_service = { getDictionaryPopupActionObjects = function()
-        return { current_action, alternate_action }
-    end } }
+    local plugin = {
+        getCombinedLanguages = function() return { "English", "Russian" } end,
+        action_service = { getDictionaryPopupActionObjects = function()
+            return { current_action, alternate_action, { id = "wiki", text = "AI Wiki" } }
+        end },
+    }
     local selected_viewer = Viewer:new{
         title = "Quick Define", text = "A second definition.", _ui = reader, _plugin = plugin,
         selection_data = {}, original_highlighted_text = "AI fixture", _vocab_word_added = true,
@@ -197,14 +200,34 @@ local function checkAiDictionary(reader, output, finish, on_ready)
     shot("-compact-more")
     local all_actions = assert(selected_viewer._actions_menu)
     assertOnScreen(all_actions.movable.dimen)
+    local rows = all_actions.buttontable.buttons_layout
+    assert(#rows == 3 and #rows[1] == 2 and #rows[2] == 2 and #rows[3] == 2,
+        "Quick Define actions did not fit into a two-column grid")
     for _, action in ipairs({ "toggle_markdown", "save_to_note", "lookup_wikipedia", "change_language",
         "toggle_context", "switch_action" }) do
         local item = assert(all_actions:getButtonById(action))
         assertOnScreen(item.dimen)
-        assert(not item.did_truncation_tweaks, "AI menu changed font size for " .. action)
+        assert(item.align == "center" and not item.did_truncation_tweaks, "AI menu label: " .. action)
+        assert(item.dimen.w >= minimum and item.dimen.h >= minimum)
     end
     all_actions:onClose()
     UIManager:forceRePaint()
+
+    for _, choice in ipairs{
+        { "change_language", "Dictionary Language", "English", "Russian" },
+        { "switch_action", "Dictionary Action", "Dictionary", "AI Wiki" },
+    } do
+        tapBox(selected_viewer.button_table:getButtonById("dictionary_actions").dimen)
+        local menu = assert(selected_viewer._actions_menu)
+        tapBox(menu:getButtonById(choice[1]).dimen)
+        local dialog = UIManager:getTopmostVisibleWidget()
+        assert(dialog.title == choice[2])
+        local grid = dialog.buttontable.buttons_layout
+        assert(#grid == 2 and #grid[1] == 2 and #grid[2] == 1)
+        assert(grid[1][1].text == choice[3] and grid[1][2].text == choice[4])
+        tapBox(grid[2][1].dimen)
+        assert(UIManager:getTopmostVisibleWidget() == selected_viewer)
+    end
 
     local text_box = selected_viewer.scroll_text_w.dimen
     selected_viewer:showTextSelectionPopup("definition", Geom:new{
@@ -397,6 +420,7 @@ local function tap(x, y)
 end
 
 local function checkActionsMenu(popup, trigger, expected_ids, placement)
+    local screen = Device.screen
     local box = popup.dict_frame.dimen
     tap(trigger.x + math.floor(trigger.w / 2), trigger.y + math.floor(trigger.h / 2))
     local menu = UIManager:getTopmostVisibleWidget()
@@ -414,14 +438,21 @@ local function checkActionsMenu(popup, trigger, expected_ids, placement)
     else
         assert(area.y + area.h == trigger.y - gap, "AI actions did not open above the trigger")
     end
-    assert(#menu.buttons == #expected_ids, "Unexpected AI actions")
-    for i, id in ipairs(expected_ids) do
-        assert(menu.buttons[i][1].id == "koa_dictionary_" .. id, "Action order changed")
-        local button = menu:getButtonById("koa_dictionary_" .. id)
-        assert(button.align == "left" and not button.did_truncation_tweaks,
-            "AI action label lost leading alignment or regular text size")
-        assertOnScreen(button.dimen)
+    assert(#menu.buttons == math.ceil(#expected_ids / 2), "AI actions did not pack into rows")
+    local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
+    local i = 0
+    for _, row in ipairs(menu.buttons) do
+        for _, spec in ipairs(row) do
+            i = i + 1
+            assert(spec.id == "koa_dictionary_" .. expected_ids[i], "Action order changed")
+            local button = menu:getButtonById(spec.id)
+            assert(button.align == "center" and not button.did_truncation_tweaks,
+                "AI action label lost centered alignment or regular text size")
+            assertOnScreen(button.dimen)
+            assert(button.dimen.w >= minimum and button.dimen.h >= minimum)
+        end
     end
+    assert(i == #expected_ids, "Unexpected AI actions")
     return menu
 end
 
