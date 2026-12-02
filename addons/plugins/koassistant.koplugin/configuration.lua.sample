@@ -1,0 +1,114 @@
+-- Configuration for KOReader KOAssistant Plugin
+-- Copy this file to configuration.lua and modify as needed
+--
+-- NOTE: Most settings are better configured through the Settings UI:
+--   Tools > KOAssistant > Settings
+--
+-- This file is for ADVANCED OVERRIDES only:
+--   - Custom provider endpoints
+--   - Model specifications not in the UI
+--   - System prompt customizations
+--   - Extended thinking configuration
+--
+-- All settings are optional - uncomment to override defaults
+
+local CONFIGURATION = {
+    -- AI provider: "anthropic", "openai", "deepseek", "gemini", or "ollama"
+    -- provider = "anthropic",
+
+    -- Override the default model for your provider
+    -- model = "claude-sonnet-4-20250514",
+
+    -- Provider-specific settings (uncomment to override defaults)
+    --[[
+    provider_settings = {
+        anthropic = {
+            model = "claude-sonnet-4-20250514",
+            base_url = "https://api.anthropic.com/v1/messages",
+            additional_parameters = {
+                anthropic_version = "2023-06-01",
+                max_tokens = 4096
+            }
+        },
+        openai = {
+            model = "gpt-4o",
+            base_url = "https://api.openai.com/v1/chat/completions",
+            additional_parameters = {
+                temperature = 0.7,
+                max_tokens = 4096
+            }
+        },
+        deepseek = {
+            model = "deepseek-chat",
+            base_url = "https://api.deepseek.com/v1/chat/completions",
+            additional_parameters = {
+                temperature = 0.7,
+                max_tokens = 4096
+            }
+        },
+        gemini = {
+            model = "gemini-2.0-flash",
+            base_url = "https://generativelanguage.googleapis.com/v1/models/gemini-2.0-flash:generateContent",
+            additional_parameters = {
+                temperature = 0.7
+            }
+        },
+        ollama = {
+            model = "deepseek-r1:14b",  -- or "llama3", "mistral", "qwen", etc.
+            base_url = "http://localhost:11434/api/chat",  -- replace with your Ollama server
+            additional_parameters = {
+                temperature = 0.7
+            }
+        }
+    },
+    --]]
+
+    -- Display and behavior settings
+    -- NOTE: Most of these are available in the Settings UI
+    features = {
+        -- Text display
+        -- hide_highlighted_text = false,      -- Hide highlighted text in responses
+        -- hide_long_highlights = true,        -- Replace long highlights with "..."
+        -- long_highlight_threshold = 280,     -- Characters before highlight is "long"
+
+        -- Translation
+        -- translation_language = "English",    -- Target language for Translate action
+
+        -- Response rendering
+        -- render_markdown = true,             -- Format responses (bold, lists, etc.)
+        -- markdown_font_size = 20,            -- Font size for formatted text (14-30)
+
+        -- Chat management
+        -- auto_save_chats = true,             -- Auto-save when continuing from history
+        -- auto_save_all_chats = true,         -- Auto-save all new chats
+
+        -- Streaming (configurable in UI)
+        -- enable_streaming = true,            -- Show responses as they generate
+        -- stream_auto_scroll = true,          -- Auto-scroll during streaming
+        -- large_stream_dialog = true,         -- Full-screen streaming dialog
+
+        -- AI Behavior (Anthropic only)
+        -- ai_behavior_variant = "full",       -- "minimal" (~100 tokens) or "full" (~500 tokens)
+                                               -- Controls how detailed the AI behavior guidelines are
+
+        -- Development
+        -- debug = false,                      -- Show detailed request/response information
+    },
+
+    -- Extended Thinking (Anthropic only)
+    -- Enables Claude's extended reasoning for complex questions
+    -- NOTE: When enabled, temperature is forced to 1.0 (API requirement)
+    --[[
+    features = {
+        enable_extended_thinking = true,       -- Enable extended thinking mode
+        thinking_budget_tokens = 10000,        -- Token budget for thinking (1000-100000)
+    },
+    --]]
+
+    -- For custom AI behavior, use custom_actions.lua to define actions with:
+    --   - behavior_override: Custom system prompt text
+    --   - behavior_variant: "minimal", "full", or "none"
+    -- See custom_actions.lua.sample for examples
+}
+
+return CONFIGURATION
