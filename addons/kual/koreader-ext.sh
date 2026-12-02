@@ -16,7 +16,7 @@ logmsg() {
     if [ "$INIT_TYPE" = sysv ]; then
         msg "koreader: $1" I
     elif [ "$INIT_TYPE" = upstart ]; then
-        f_log I koreader kual "$1"
+        f_log I koreader kual "" "$1"
     fi
     eips_print_bottom_centered "$1" 1
 }
