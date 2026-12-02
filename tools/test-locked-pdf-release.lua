@@ -1,0 +1,116 @@
+-- Run from the repository root with luajit tools/test-locked-pdf-release.lua.
+-- Pass --baseline to run the same assertions without the add-on.
+local core = "runtime/kindlehf-v2025.10/koreader/frontend/"
+local ReaderUI, Document, InputDialog, UIManager, PdfDocument = {}, {}, {}, {}, {}
+local function load_method(file, class, method, env)
+    local stream = assert(io.open(core .. file))
+    local source = stream:read("*a")
+    stream:close()
+    local first = assert(source:find("function " .. class .. ":" .. method .. "(", 1, true))
+    local last = assert(source:find("\nend", first, true)) + 3
+    setfenv(assert(loadstring(source:sub(first, last), method)), setmetatable(env, { __index = _G }))()
+end
+
+local function noop() end
+local target = "locked.pdf"
+local document, refs
+local registry = {}
+function registry:getReferenceCount(file)
+    assert(file == target)
+    return refs
+end
+function registry:closeDocument(file)
+    refs = assert(self:getReferenceCount(file)) - 1
+    return refs
+end
+package.loaded["document/documentregistry"] = registry
+package.loaded["apps/reader/readerui"] = ReaderUI
+package.loaded["document/pdfdocument"] = PdfDocument
+load_method("document/pdfdocument.lua", "PdfDocument", "getCoverPageImage", { PdfDocument = PdfDocument })
+load_method("document/document.lua", "Document", "close",
+    { Document = Document, logger = { dbg = noop } })
+load_method("apps/reader/readerui.lua", "ReaderUI", "unlockDocumentWithPassword",
+    { ReaderUI = ReaderUI, InputDialog = InputDialog, UIManager = UIManager,
+      logger = { dbg = noop }, _ = function(text) return text end })
+load_method("ui/widget/inputdialog.lua", "InputDialog", "onCloseDialog", { InputDialog = InputDialog })
+load_method("ui/widget/inputdialog.lua", "InputDialog", "_backupRestoreButtons", { InputDialog = InputDialog })
+
+function InputDialog:new(dialog)
+    setmetatable(dialog, { __index = self })
+    dialog:_backupRestoreButtons()
+    local config = dialog.buttons[1][1]
+    dialog.button_table = {
+        getButtonById = function(_, id)
+            assert(id == "close" and config.id == id)
+            return { enabled = true, callback = function() config.callback() end }
+        end,
+    }
+    return dialog
+end
+InputDialog.onShowKeyboard = noop
+UIManager.show = noop
+ReaderUI.closeDialog = noop
+function ReaderUI:onVerifyPassword(doc)
+    assert(doc == document)
+    return self.password_dialog.password == "valid"
+end
+
+if arg[1] ~= "--baseline" then
+    dofile("addons/patches/291-locked-pdf-lifecycle.lua")
+end
+
+local native_closes
+local function new_document(other_refs)
+    refs = 1 + other_refs
+    native_closes = 0
+    document = setmetatable({
+        file = target,
+        is_open = true,
+        _document = { close = function() native_closes = native_closes + 1 end },
+    }, { __index = Document })
+    local reader = setmetatable({}, { __index = ReaderUI })
+    local outcome = {}
+    reader._coroutine = coroutine.create(function()
+        reader:unlockDocumentWithPassword(document)
+        outcome.success = coroutine.yield()
+        outcome.finished = true
+    end)
+    assert(coroutine.resume(reader._coroutine))
+    return reader, outcome
+end
+
+local reader, outcome = new_document(1)
+assert(reader.password_dialog:onCloseDialog())
+assert(outcome.finished and not outcome.success and refs == 1 and native_closes == 0,
+    "Cancel must release exactly the pending open's reference")
+assert(reader.password_dialog:onCloseDialog())
+assert(refs == 1 and native_closes == 0, "Cancel was allowed to release the other reference")
+
+reader, outcome = new_document(0)
+local first_dialog = reader.password_dialog
+first_dialog.buttons[1][2].callback()
+assert(reader.password_dialog ~= first_dialog and refs == 1 and not outcome.finished)
+reader.password_dialog:_backupRestoreButtons()
+assert(reader.password_dialog:onCloseDialog())
+assert(outcome.finished and refs == 0 and native_closes == 1, "wrong password then Cancel leaked the document")
+
+reader, outcome = new_document(0)
+reader.password_dialog.password = "valid"
+reader.password_dialog.buttons[1][2].callback()
+assert(outcome.finished and outcome.success and refs == 1 and native_closes == 0,
+    "Unlock must keep the document alive for the new reader")
+document:close()
+assert(refs == 0 and native_closes == 1)
+local pdf = setmetatable({
+    is_locked = true,
+    koptinterface = {
+        getCoverPageImage = function(_, self)
+            assert(not self.is_locked, "attempted rendering a locked native cover")
+            return "cover"
+        end,
+    },
+}, { __index = PdfDocument })
+assert(not pdf:getCoverPageImage())
+pdf.is_locked = false
+assert(pdf:getCoverPageImage() == "cover")
+print("Locked PDF release and cover extraction verified")
