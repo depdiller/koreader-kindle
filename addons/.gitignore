@@ -1,0 +1,10 @@
+/.DS_Store
+/patches/.DS_Store
+/icons/.DS_Store
+/plugins/koassistant.koplugin/.claude/
+/plugins/koassistant.koplugin/.DS_Store
+/plugins/koassistant.koplugin/apikeys.lua
+/plugins/koassistant.koplugin/configuration.lua
+/plugins/koassistant.koplugin/custom_actions.lua
+/plugins/koassistant.koplugin/behaviors/
+/plugins/koassistant.koplugin/domains/
