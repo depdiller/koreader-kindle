@@ -1,0 +1,39 @@
+@startuml
+title Поздние патчи и запуск плагина
+skinparam backgroundColor #FFFFFF
+<style>
+participant {
+  Padding 8
+}
+</style>
+hide footbox
+
+participant "reader.lua" as reader
+participant "userpatch" as patches
+participant "ReaderUI /\nFileManager" as screen
+participant "PluginLoader" as loader
+participant "Класс\nплагина" as plugin
+
+reader -> patches : applyPatches(2)
+activate patches
+loop Файлы фазы 2
+    patches -> patches : pcall(dofile, file)
+    opt Первый хук плагина
+        patches -> loader : Обернуть метод\nсоздания плагина
+    end
+end
+patches --> reader
+deactivate patches
+
+reader -> screen : Открыть
+screen -> loader : loadPlugins()
+screen -> loader : Создать\nэкземпляр
+activate loader
+loader -> plugin : new(attr)
+plugin --> loader : экземпляр
+opt new успешен и есть хуки
+    loader -> loader : patchfunc(plugin)
+end
+loader --> screen : экземпляр
+deactivate loader
+@enduml
