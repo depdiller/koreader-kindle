@@ -6,6 +6,7 @@ local UIManager = require("ui/uimanager")
 local ButtonDialog = require("ui/widget/buttondialog")
 local Notification = require("ui/widget/notification")
 local Event = require("ui/event")
+local saveVocabularySelection = package.loaded.vocab_selection
 local Device = require("device")
 local Screen = Device.screen
 local _ = require("gettext")
@@ -146,63 +147,10 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                 icon_height = ICON_SIZE,
                 callback = function()
                     close_and_clear()
-                    local ok, err = pcall(function()
-                        local source_word = opts.original_highlighted_text
-                        if not source_word or source_word == "" then
-                            source_word = text
-                        end
-                        if not source_word or source_word == "" then
-                            UIManager:show(Notification:new{ text = _("No word to add.") })
-                            return
-                        end
-                        local VocabNotes = package.loaded["vocab_notes"]
-                        if not VocabNotes then
-                            UIManager:show(Notification:new{ text = _("Vocabulary notes not available.") })
-                            return
-                        end
-                        local highlight = getBookHighlight(opts)
-                        local entry = {
-                            word = source_word,
-                            book_title = highlight and VocabNotes.getBookTitle(opts.ui),
-                            note = text,
-                            time = os.time(),
-                        }
-                        if highlight then
-                            local selected_text = require("util").cleanupSelectedText(opts.selection.text)
-                            if selected_text ~= source_word then entry.highlight = selected_text end
-                            entry.prev_context, entry.next_context = withSelection(highlight, opts.selection,
-                                highlight.getSelectedWordContext, 15)
-                        end
-                        local saved, save_error = VocabNotes.saveDefinition(entry)
-                        if not saved then error(save_error or "could not save vocabulary definition", 0) end
-                        if highlight then
-                            local note_saved, note_error = pcall(function()
-                                local index = withSelection(highlight, opts.selection,
-                                    highlight.saveHighlightFormatted, true, "none", nil)
-                                local annotation = index and opts.ui.annotation.annotations[index]
-                                if not annotation then error("could not save book note", 0) end
-                                annotation.note = text
-                                opts.ui:handleEvent(Event:new("AnnotationsModified",
-                                    { annotation, nb_highlights_added = -1, nb_notes_added = 1 }))
-                            end)
-                            if not note_saved then
-                                logger.warn("KOAssistant vocabulary saved, book note failed:", note_error)
-                                UIManager:show(Notification:new{
-                                    text = _("Saved to vocabulary builder, but the book note could not be saved."),
-                                })
-                                return
-                            end
-                        end
-                        UIManager:show(Notification:new{
-                            text = _("Saved to vocabulary builder."),
-                        })
-                    end)
-                    if not ok then
-                        logger.warn("Vocab add error:", err)
-                        UIManager:show(Notification:new{
-                            text = _("Error adding to vocabulary."),
-                        })
-                    end
+                    local word = opts.original_highlighted_text
+                    if not word or word == "" then word = text end
+                    local highlight = getBookHighlight(opts)
+                    saveVocabularySelection(word, text, highlight and opts.ui, highlight and opts.selection)
                 end,
             },
         }

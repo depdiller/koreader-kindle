@@ -95,6 +95,7 @@ function ReaderHighlight:init()
             icon_height = ICON_SIZE,
             callback = function()
                 this:lookupDict(index)
+                this:onClose(true) -- Keep the selection until the dictionary closes.
             end,
         }
     end
@@ -202,6 +203,24 @@ function ReaderHighlight:addNote(text)
     self:editNote(index, true, text)
 end
 
+local function getVisibleExtendedHighlightBounds(view, document, pages)
+    local top, bottom
+    for _, page in ipairs(view:getCurrentPageList()) do
+        local part = pages[page]
+        if part then
+            local boxes = document:getPageBoxesFromPositions(page, part.pos0, part.pos1)
+            for _, box in ipairs(boxes or {}) do
+                local rect = view:pageToScreenTransform(page, box)
+                if rect then
+                    top = math.min(top or rect.y, rect.y)
+                    bottom = math.max(bottom or rect.y + rect.h, rect.y + rect.h)
+                end
+            end
+        end
+    end
+    return top, bottom
+end
+
 function ReaderHighlight:_getHighlightAnchor(dialog, index)
     local position = G_reader_settings:readSetting("highlight_dialog_position", "gesture")
     if position == "center" then return end
@@ -213,23 +232,29 @@ function ReaderHighlight:_getHighlightAnchor(dialog, index)
     local dialog_box = dialog:getContentSize()
     local anchor_x = math.floor((self.screen_w - dialog_box.w) / 2)
 
-    local boxes = index and self:getHighlightVisibleBoxes(index)
-        or (self.selected_text and (self.selected_text.sboxes or self.selected_text.pboxes))
-    if not boxes or #boxes == 0 then return end
+    local annotation = index and self.ui.annotation.annotations[index]
+    local y0, y1
+    if self.ui.paging and self.view.page_scroll and annotation and annotation.ext then
+        -- Each visible fragment has its own PDF page coordinate system.
+        y0, y1 = getVisibleExtendedHighlightBounds(self.view, self.document, annotation.ext)
+        if y0 == nil then return end
+    else
+        local boxes = index and self:getHighlightVisibleBoxes(index)
+            or (self.selected_text and (self.selected_text.sboxes or self.selected_text.pboxes))
+        if not boxes or #boxes == 0 then return end
 
-    local box0, box1 = boxes[1], boxes[#boxes]
-    if box0.y > box1.y then
-        box0, box1 = box1, box0
+        local box0, box1 = boxes[1], boxes[#boxes]
+        if box0.y > box1.y then
+            box0, box1 = box1, box0
+        end
+        if self.ui.paging then
+            local page = annotation and annotation.pos0.page or self.selected_text.pos0.page
+            box0 = self.view:pageToScreenTransform(page, box0)
+            box1 = self.view:pageToScreenTransform(page, box1)
+            if box0 == nil or box1 == nil then return end
+        end
+        y0, y1 = box0.y, box1.y + box1.h
     end
-    if self.ui.paging then
-        local page = index and self.ui.annotation.annotations[index].pos0.page or self.selected_text.pos0.page
-        box0 = self.view:pageToScreenTransform(page, box0)
-        box1 = self.view:pageToScreenTransform(page, box1)
-        if box0 == nil or box1 == nil then return end
-    end
-
-    local y0 = box0.y
-    local y1 = box1.y + box1.h
     local dialog_h = dialog_box.h + 2 * padding
 
     if y1 + dialog_h <= self.screen_h then

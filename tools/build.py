@@ -17,7 +17,11 @@ ROOT = Path(__file__).resolve().parents[1]
 LEGACY_RUNTIME = Path("runtime/kindlehf-v2025.10")
 DISTRIBUTION = Path("runtime/distribution")
 LEGACY_OPTIONAL_PLUGINS = ("projecttitle.koplugin", "simpleui.koplugin")
-VOCAB_BUILDER_FILES = tuple(Path("koreader/plugins/vocabbuilder.koplugin") / name for name in ("main.lua", "db.lua"))
+VOCAB_BUILDER_FILES = (
+    Path("koreader/plugins/vocabbuilder.koplugin/main.lua"),
+    Path("koreader/plugins/vocabbuilder.koplugin/db.lua"),
+    Path("koreader/frontend/apps/cloudstorage/syncservice.lua"),
+)
 IGNORED = shutil.ignore_patterns(
     ".git", ".claude", ".DS_Store", "__pycache__",
 )

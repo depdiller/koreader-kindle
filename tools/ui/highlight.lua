@@ -155,8 +155,9 @@ local function step()
         return
     end
     local vocabulary_scenario = os.getenv("KINDLE_VOCABULARY_SCENARIO")
-    if ok and vocabulary_scenario then
-        local start = dofile(vocabulary_scenario)
+    local scenario = vocabulary_scenario or os.getenv("KINDLE_ASSISTANT_STREAM_SCENARIO")
+    if ok and scenario then
+        local start = dofile(scenario)
         start(reader, point, output, finish)
     else
         finish(ok, err)

@@ -103,14 +103,19 @@ jobs:
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
             --profile "$PROFILE" --vocabulary manual --output builds/ui-ci/vocabulary-manual
-      - name: Verify automatic vocabulary and first definition on fresh profiles
+      - name: Verify a legacy automatic setting and the first manual definition
         if: matrix.profile == 'paperwhite12'
         run: |
-          for mode in automatic definition
+          for mode in manual-legacy definition
           do
             python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
               --profile paperwhite12 --vocabulary "$mode" --output "builds/ui-ci/vocabulary-$mode"
           done
+      - name: Verify the KOAssistant stream with offline responses
+        if: matrix.profile == 'paperwhite12'
+        run: |
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --profile paperwhite12 --assistant-stream --output builds/ui-ci/assistant-stream
       - name: Save screenshots, logs and measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

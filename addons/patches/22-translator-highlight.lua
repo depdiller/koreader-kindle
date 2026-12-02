@@ -8,6 +8,7 @@ local GestureRange = require("ui/gesturerange")
 local ButtonDialog = require("ui/widget/buttondialog")
 local Notification = require("ui/widget/notification")
 local Event = require("ui/event")
+local saveVocabularySelection = package.loaded.vocab_selection
 local Device = require("device")
 local Screen = Device.screen
 local util = require("util")
@@ -31,54 +32,6 @@ local function getSourceHighlight(context, reader)
     if highlight and selection and highlight.selected_text == selection then
         return highlight
     end
-end
-
-local function saveVocabulary(context, text)
-    local VocabNotes = package.loaded["vocab_notes"]
-    if not VocabNotes then
-        UIManager:show(Notification:new{ text = _("Vocabulary notes not available.") })
-        return
-    end
-
-    local reader = getSourceReader(context)
-    local highlight = getSourceHighlight(context, reader)
-    local prev_context, next_context, selection_text
-    if highlight then
-        prev_context, next_context = highlight:getSelectedWordContext(15)
-        selection_text = util.cleanupSelectedText(context.selection.text or "")
-        if selection_text == "" or selection_text == context.source_word then
-            selection_text = nil
-        end
-    end
-    local saved, err = VocabNotes.saveDefinition{
-        word = context.source_word,
-        book_title = VocabNotes.getBookTitle(reader),
-        time = os.time(),
-        note = text,
-        prev_context = prev_context,
-        next_context = next_context,
-        highlight = selection_text,
-    }
-    if not saved then
-        error(err or "could not save vocabulary definition", 0)
-    end
-
-    if highlight and not context.annotation_index then
-        local ok, note_err = pcall(function()
-            local index = highlight:saveHighlightFormatted(true, "none", nil)
-            local annotation = index and reader.annotation.annotations[index]
-            if not annotation then error("could not save book note", 0) end
-            annotation.note = text
-            reader:handleEvent(Event:new("AnnotationsModified",
-                { annotation, nb_highlights_added = -1, nb_notes_added = 1 }))
-        end)
-        if not ok then
-            logger.warn("Translation vocabulary saved, book note failed:", note_err)
-            UIManager:show(Notification:new{ text = _("Saved to vocabulary builder, but the book note could not be saved.") })
-            return
-        end
-    end
-    UIManager:show(Notification:new{ text = _("Saved to vocabulary builder.") })
 end
 
 local function showSelectionPopup(tv, context, text, hold_pos)
@@ -157,11 +110,10 @@ local function showSelectionPopup(tv, context, text, hold_pos)
                     enabled = context.source_word ~= nil,
                     callback = function()
                         closePopup()
-                        local ok, err = pcall(saveVocabulary, context, text)
-                        if not ok then
-                            logger.warn("Vocab add error:", err)
-                            UIManager:show(Notification:new{ text = _("Error adding to vocabulary.") })
-                        end
+                        local source_reader = getSourceReader(context)
+                        local selection = getSourceHighlight(context, source_reader) and context.selection
+                        saveVocabularySelection(context.source_word, text, source_reader,
+                            selection, context.annotation_index ~= nil)
                     end,
                 },
             },

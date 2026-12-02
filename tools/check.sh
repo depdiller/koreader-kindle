@@ -29,6 +29,7 @@ find "$temp/install/koreader/patches" "$temp/install/koreader/plugins/koassistan
 for name in main.lua db.lua; do
     luajit -b "$temp/install/koreader/plugins/vocabbuilder.koplugin/$name" "$temp/compiled"
 done
+luajit -b "$temp/install/koreader/frontend/apps/cloudstorage/syncservice.lua" "$temp/compiled"
 luajit tools/test-scroll-reset.lua
 luajit tools/test-locked-pdf-release.lua
 mkdir "$temp/vocab-sync"

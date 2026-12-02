@@ -1,10 +1,35 @@
 --- a/koreader/plugins/vocabbuilder.koplugin/main.lua
 +++ b/koreader/plugins/vocabbuilder.koplugin/main.lua
-@@ -63,6 +63,18 @@
-     G_reader_settings:saveSetting("vocabulary_builder", settings)
- end
+@@ -41,11 +41,11 @@
+ local TextWidget = require("ui/widget/textwidget")
+ local TextBoxWidget = require("ui/widget/textboxwidget")
+ local TitleBar = require("ui/widget/titlebar")
+-local ToggleSwitch = require("ui/widget/toggleswitch")
+ local UIManager = require("ui/uimanager")
+ local VerticalGroup = require("ui/widget/verticalgroup")
+ local VerticalSpan = require("ui/widget/verticalspan")
+ local WidgetContainer = require("ui/widget/container/widgetcontainer")
++local logger = require("logger")
+ local util = require("util")
+ local _ = require("gettext")
+ local C_ = _.pgettext
+@@ -57,10 +57,38 @@
+ local subtitle_italic_face = Font:getFace("NotoSans-Italic.ttf", 12)
+ local subtitle_color = Blitbuffer.COLOR_DARK_GRAY
+ local dim_color = Blitbuffer.COLOR_GRAY_3
+-local settings = G_reader_settings:readSetting("vocabulary_builder", {enabled = false, with_context = true})
++local settings = G_reader_settings:readSetting("vocabulary_builder", {with_context = true})
 
-+local function syncVocabulary(local_path, cached_path, income_path)
+ local function saveSettings()
+     G_reader_settings:saveSetting("vocabulary_builder", settings)
++end
++
++local function vocabularyError(message, err)
++    logger.warn("Vocabulary builder:", err)
++    UIManager:show(Notification:new{ text = message })
++end
++
++local function mergeVocabulary(local_path, cached_path, income_path)
 +    local ok, conflict = DB.onSync(local_path, cached_path, income_path)
 +    if conflict then
 +        UIManager:nextTick(function()
@@ -16,28 +41,250 @@
 +    return ok
 +end
 +
++local function syncVocabulary(server, widget)
++    if not server then return end
++    SyncService.sync(server, DB.path, mergeVocabulary, false, function(path, sync_files, merge)
++        if settings.server ~= server then return end -- A connection may have been deferred.
++        DB:batchUpdateItems(widget.item_table)
++        if DB.withSyncFiles(path, sync_files, merge) and UIManager:isWidgetShown(widget) then
++            widget:reloadItems()
++        end
++    end)
+ end
+
  --[[--
- Menu dialogue widget
- --]]--
-@@ -219,7 +231,7 @@
-                 settings.server = server
-                 saveSettings()
-                 DB:batchUpdateItems(self.vocabbuilder.item_table)
+@@ -105,54 +133,6 @@
+     local size = Screen:getSize()
+     local width = math.floor(size.w * 0.9)
+
+-    -- Switch text translations could be long
+-    local temp_text_widget = TextWidget:new{
+-        text = _("Auto add new words"),
+-        face = Font:getFace("xx_smallinfofont")
+-    }
+-    local switch_guide_width = temp_text_widget:getSize().w
+-    temp_text_widget:setText(_("Save context"))
+-    switch_guide_width = math.max(switch_guide_width, temp_text_widget:getSize().w)
+-    switch_guide_width = math.min(math.max(switch_guide_width, math.ceil(width*0.39)), math.ceil(width*0.61))
+-    temp_text_widget:free()
+-
+-    local switch_width = width - switch_guide_width - Size.padding.fullscreen - Size.padding.default
+-
+-    local switch = ToggleSwitch:new{
+-        width = switch_width,
+-        default_value = 2,
+-        name = "vocabulary_builder",
+-        name_text = nil, --_("Accept new words"),
+-        event = "ChangeEnableStatus",
+-        args = {"off", "on"},
+-        default_arg = "on",
+-        toggle = { _("off"), _("on") },
+-        values = {1, 2},
+-        alternate = false,
+-        enabled = true,
+-        config = self,
+-        readonly = self.readonly,
+-    }
+-    switch:setPosition(settings.enabled and 2 or 1)
+-    self:mergeLayoutInVertical(switch)
+-
+-    self.context_switch = ToggleSwitch:new{
+-        width = switch_width,
+-        default_value = 1,
+-        name_text = nil,
+-        event = "ChangeContextStatus",
+-        args = {"off", "on"},
+-        default_arg = "off",
+-        toggle = { _("off"), _("on") },
+-        values = {1, 2},
+-        alternate = false,
+-        enabled = true,
+-        config = self,
+-        readonly = self.readonly,
+-    }
+-    self.context_switch:setPosition(settings.with_context and 2 or 1)
+-    self:mergeLayoutInVertical(self.context_switch)
+-
+     local filter_button = {
+         text = _("Filter books"),
+         callback = function()
+@@ -209,81 +189,10 @@
+         end,
+     }
+
+-    local show_sync_settings = function()
+-        if not settings.server then
+-            local sync_settings = SyncService:new{}
+-            sync_settings.onClose = function(this)
+-                UIManager:close(this)
+-            end
+-            sync_settings.onConfirm = function(server)
+-                settings.server = server
+-                saveSettings()
+-                DB:batchUpdateItems(self.vocabbuilder.item_table)
 -                SyncService.sync(server, DB.path, DB.onSync, false)
-+                SyncService.sync(server, DB.path, syncVocabulary, false)
-                 self.vocabbuilder:reloadItems()
-             end
-             UIManager:close(self.sync_dialogue)
-@@ -265,7 +277,7 @@
-                         UIManager:close(self.sync_dialogue)
-                         UIManager:close(self)
-                         DB:batchUpdateItems(self.vocabbuilder.item_table)
+-                self.vocabbuilder:reloadItems()
+-            end
+-            UIManager:close(self.sync_dialogue)
+-            UIManager:close(self)
+-            UIManager:show(sync_settings)
+-            return
+-        end
+-        local server = settings.server
+-        local buttons = {
+-            {
+-                {
+-                    text = _("Delete"),
+-                    callback = function()
+-                        settings.server = nil
+-                        SyncService.removeLastSyncDB(DB.path)
+-                        UIManager:close(self.sync_dialogue)
+-                    end
+-                },
+-                {
+-                    text = _("Edit"),
+-                    callback = function()
+-                        UIManager:close(self.sync_dialogue)
+-                        UIManager:close(self)
+-                        local sync_settings = SyncService:new{}
+-                        sync_settings.onClose = function(this)
+-                            UIManager:close(this)
+-                        end
+-
+-                        sync_settings.onConfirm = function(chosen_server)
+-                            if settings.server.type ~= chosen_server.type
+-                                or settings.server.url ~= chosen_server.url
+-                                or settings.server.address ~= chosen_server.address then
+-                                    SyncService.removeLastSyncDB(DB.path)
+-                            end
+-                            settings.server = chosen_server
+-                        end
+-                        UIManager:show(sync_settings)
+-                    end
+-                },
+-                {
+-                    text = _("Synchronize now"),
+-                    callback = function()
+-                        UIManager:close(self.sync_dialogue)
+-                        UIManager:close(self)
+-                        DB:batchUpdateItems(self.vocabbuilder.item_table)
 -                        SyncService.sync(server, DB.path, DB.onSync, false)
-+                        SyncService.sync(server, DB.path, syncVocabulary, false)
-                         self.vocabbuilder:reloadItems()
-                     end
-                 }
-@@ -632,6 +644,7 @@
+-                        self.vocabbuilder:reloadItems()
+-                    end
+-                }
+-            }
+-        }
+-        local type = server.type == "dropbox" and " (DropBox)" or " (WebDAV)"
+-        self.sync_dialogue = ButtonDialog:new{
+-            title = T(_("Cloud storage:\n%1\n\nFolder path:\n%2\n\nSet up the same cloud folder on each device to sync across your devices."),
+-                         server.name.." "..type, SyncService.getReadablePath(server)),
+-            info_face = Font:getFace("smallinfofont"),
+-            buttons = buttons,
+-        }
+-        UIManager:show(self.sync_dialogue)
+-    end
+     local sync_button = {
+         text = _("Cloud sync"),
+         callback = function()
+-            show_sync_settings()
++            self.vocabbuilder:showSyncSettings(function() self:onClose() end)
+         end
+     }
+     local search_button = {
+@@ -297,6 +206,7 @@
+     local buttons = ButtonTable:new{
+         width = width,
+         buttons = {
++            {self.vocabbuilder:getSaveContextButton(function() self:onClose() end)},
+             {reverse_button},
+             {sync_button},
+             {search_button},
+@@ -317,43 +227,7 @@
+             background = Blitbuffer.COLOR_WHITE,
+             bordersize = Size.border.window,
+             radius = Size.radius.window,
+-            VerticalGroup:new{
+-                HorizontalGroup:new{
+-                    RightContainer:new{
+-                        dimen = Geom:new{w = switch_guide_width, h = switch:getSize().h },
+-                        TextWidget:new{
+-                            text = _("Auto add new words"),
+-                            face = Font:getFace("xx_smallinfofont"),
+-                            max_width = switch_guide_width
+-                        }
+-                    },
+-                    HorizontalSpan:new{width = Size.padding.fullscreen},
+-                    switch,
+-                },
+-                VerticalSpan:new{ width = Size.padding.default},
+-                HorizontalGroup:new{
+-                    RightContainer:new{
+-                        dimen = Geom:new{w = switch_guide_width, h = switch:getSize().h},
+-                        TextWidget:new{
+-                            text = _("Save context"),
+-                            face = Font:getFace("xx_smallinfofont"),
+-                            max_width = switch_guide_width
+-                        }
+-                    },
+-                    HorizontalSpan:new{width = Size.padding.fullscreen},
+-                    self.context_switch,
+-                },
+-                VerticalSpan:new{ width = Size.padding.large},
+-                LineWidget:new{
+-                    background = Blitbuffer.COLOR_GRAY,
+-                        dimen = Geom:new{
+-                            w = width,
+-                            h = Screen:scaleBySize(1),
+-                        }
+-                },
+-
+-                buttons
+-            }
++            buttons,
+         }
+     }
+     self:refocusWidget()
+@@ -474,29 +348,6 @@
+         self.tap_close_callback()
+     end
+     return true
+-end
+-
+-function MenuDialog:onChangeContextStatus(args, position)
+-    settings.with_context = position == 2
+-    saveSettings()
+-end
+-
+-function MenuDialog:onChangeEnableStatus(args, position)
+-    settings.enabled = position == 2
+-    saveSettings()
+-end
+-
+-function MenuDialog:onConfigChoose(values, name, event, args, position)
+-    UIManager:tickAfterNext(function()
+-        if values then
+-            if event == "ChangeEnableStatus" then
+-                self:onChangeEnableStatus(args, position)
+-            elseif event == "ChangeContextStatus" then
+-                self:onChangeContextStatus(args, position)
+-            end
+-        end
+-        UIManager:setDirty(nil, "ui")
+-    end)
+ end
+
+ --[[--
+@@ -575,8 +426,7 @@
+     local update_button = {
+         text = _("Overwrite"),
+         callback = function()
+-            self.update_callback()
+-            UIManager:close(self)
++            if self.update_callback() then UIManager:close(self) end
+         end
+     }
+
+@@ -632,6 +482,7 @@
      self:mergeLayoutInVertical(focus_button)
 
      local has_context = self.prev_context or self.next_context
@@ -45,7 +292,7 @@
      self[1] = CenterContainer:new{
          dimen = Screen:getSize(),
          MovableContainer:new{
-@@ -667,7 +680,14 @@
+@@ -667,7 +518,14 @@
                                  alignment = self.title_align or "left",
                              }
                              or VerticalSpan:new{ width = Size.padding.default },
@@ -61,7 +308,7 @@
                              TextBoxWidget:new{
                                  text = self.dates,
                                  width = width,
-@@ -1062,6 +1082,7 @@
+@@ -1062,6 +920,7 @@
      local date_str = T(_("Added on %1"), os.date("%Y-%m-%d", self.item.create_time))
      -- @translators Used in vocabbuilder: %1 time
      local time_str = T(_("Review scheduled at %1"), os.date("%Y-%m-%d %H:%M", self.item.due_time))
@@ -69,7 +316,7 @@
      local dialogue = WordInfoDialog:new{
          title = self.item.word,
          highlighted_word = self.item.highlight,
-@@ -1069,6 +1090,7 @@
+@@ -1069,6 +928,7 @@
          dates = date_str .. " | " .. time_str,
          prev_context = self.item.prev_context,
          next_context = self.item.next_context,
@@ -77,53 +324,421 @@
          remove_callback = function()
              self:remover()
          end,
-@@ -1511,7 +1533,7 @@
-                     settings.server = server
-                     saveSettings()
-                     DB:batchUpdateItems(self.item_table)
+@@ -1502,26 +1362,10 @@
+         margin = 0,
+         show_parent = self,
+         callback = function()
+-            if not settings.server then
+-                local sync_settings = SyncService:new{}
+-                sync_settings.onClose = function(this)
+-                    UIManager:close(this)
+-                end
+-                sync_settings.onConfirm = function(server)
+-                    settings.server = server
+-                    saveSettings()
+-                    DB:batchUpdateItems(self.item_table)
 -                    SyncService.sync(server, DB.path, DB.onSync, false)
-+                    SyncService.sync(server, DB.path, syncVocabulary, false)
-                     self:reloadItems()
-                 end
-                 UIManager:show(sync_settings)
-@@ -1519,7 +1541,7 @@
-                 -- manual sync
-                 DB:batchUpdateItems(self.item_table)
-                 UIManager:nextTick(function()
+-                    self:reloadItems()
+-                end
+-                UIManager:show(sync_settings)
++            if settings.server then
++                UIManager:nextTick(function() syncVocabulary(settings.server, self) end)
+             else
+-                -- manual sync
+-                DB:batchUpdateItems(self.item_table)
+-                UIManager:nextTick(function()
 -                    SyncService.sync(settings.server, DB.path, DB.onSync, false)
-+                    SyncService.sync(settings.server, DB.path, syncVocabulary, false)
-                     self:reloadItems()
-                 end)
+-                    self:reloadItems()
+-                end)
++                self:showSyncSettings()
              end
-@@ -2063,7 +2085,16 @@
+         end
+     }
+@@ -1777,6 +1621,80 @@
+     end
+     self.reload_time = os.time()
+     self:_populateItems()
++end
++
++function VocabularyBuilderWidget:getSaveContextButton(close_menu)
++    return {
++        text = _("Save context"),
++        checked_func = function() return settings.with_context ~= false end,
++        callback = function()
++            settings.with_context = settings.with_context == false
++            saveSettings()
++            close_menu()
++        end,
++    }
++end
++
++local function chooseSyncServer(on_confirm)
++    local selector = SyncService:new{}
++    selector.onClose = function(this) UIManager:close(this) end
++    selector.onConfirm = on_confirm
++    UIManager:show(selector)
++end
++
++function VocabularyBuilderWidget:showSyncSettings(close_menu)
++    if close_menu then close_menu() end
++    local server = settings.server
++    if not server then
++        chooseSyncServer(function(chosen)
++            settings.server = chosen
++            saveSettings()
++            syncVocabulary(chosen, self)
++        end)
++        return
++    end
++
++    local dialog
++    local server_type = server.type == "dropbox" and " (Dropbox)" or " (WebDAV)"
++    dialog = ButtonDialog:new{
++        title = T(_("Cloud storage:\n%1\n\nFolder path:\n%2\n\nSet up the same cloud folder on each device to sync across your devices."),
++                  server.name .. " " .. server_type, SyncService.getReadablePath(server)),
++        info_face = Font:getFace("smallinfofont"),
++        buttons = { {
++            {
++                text = _("Delete"),
++                callback = function()
++                    settings.server = nil
++                    saveSettings()
++                    SyncService.removeLastSyncDB(DB.path)
++                    UIManager:close(dialog)
++                end,
++            },
++            {
++                text = _("Edit"),
++                callback = function()
++                    UIManager:close(dialog)
++                    chooseSyncServer(function(chosen)
++                        if server.type ~= chosen.type or server.url ~= chosen.url
++                            or server.address ~= chosen.address or server.username ~= chosen.username
++                            or (server.type == "dropbox" and server.name ~= chosen.name) then
++                            SyncService.removeLastSyncDB(DB.path)
++                        end
++                        settings.server = chosen
++                        saveSettings()
++                    end)
++                end,
++            },
++            {
++                text = _("Synchronize now"),
++                callback = function()
++                    UIManager:close(dialog)
++                    syncVocabulary(server, self)
++                end,
++            },
++        } },
++    }
++    UIManager:show(dialog)
+ end
+
+ function VocabularyBuilderWidget:onShowMenu()
+@@ -2046,43 +1964,56 @@
+ end
+
+ function VocabBuilder:onDictButtonsReady(dict_popup, buttons)
+-    if settings.enabled then
+-        -- words are added automatically, no need to add the button
+-        return
+-    end
+     if dict_popup.is_wiki_fullpage then
+         return
+     end
+     local is_adding = true
++    local word = dict_popup.word or dict_popup.lookupword
++    local function actionLabel()
++        return is_adding and _("Add to vocabulary builder") or _("Remove from vocabulary builder")
++    end
++    local function refreshButton(button)
++        local dimen = button.dimen:copy()
++        if button.icon then
++            button:setIcon(is_adding and "hl.vocab" or "check", button.width)
++        else
++            button:setText(actionLabel(), button.width)
++        end
++        UIManager:setDirty(dict_popup, "ui", dimen)
++    end
+     table.insert(buttons, 1, {{
+         id = "vocabulary",
+         text = _("Add to vocabulary builder"),
+         font_bold = false,
++        hold_callback = function()
++            UIManager:show(Notification:new{ text = actionLabel() })
++        end,
+         callback = function()
+             local button = dict_popup.button_table.button_by_id["vocabulary"]
              if not button then return end
              if is_adding then
++                local vocab_notes = package.loaded["vocab_notes"]
++                local props = dict_popup.ui.doc_props
++                local book_title = (vocab_notes and vocab_notes.getBookTitle(dict_popup.ui))
++                    or (props and props.display_title) or _("Dictionary lookup")
++                if not self:onWordLookedUp(word, book_title, true) then return end
                  is_adding = false
 -                local book_title = (dict_popup.ui.doc_props and dict_popup.ui.doc_props.display_title) or _("Dictionary lookup")
-+                local book_title
-+                if dict_popup.ui.doc_props then
-+                    local props = dict_popup.ui.doc_props
-+                    if props.title then
-+                        book_title = props.authors and (props.title .. " - " .. props.authors) or props.title
-+                    else
-+                        book_title = props.display_title
-+                    end
-+                end
-+                book_title = book_title or _("Dictionary lookup")
-                 dict_popup.ui:handleEvent(Event:new("WordLookedUp", dict_popup.lookupword, book_title, true)) -- is_manual: true
-                 button:setText(_("Remove from vocabulary builder"), button.width)
-                 UIManager:setDirty(dict_popup, function()
-@@ -2105,6 +2136,7 @@
+-                dict_popup.ui:handleEvent(Event:new("WordLookedUp", dict_popup.lookupword, book_title, true)) -- is_manual: true
+-                button:setText(_("Remove from vocabulary builder"), button.width)
+-                UIManager:setDirty(dict_popup, function()
+-                    return "ui", button.dimen
+-                end)
++                refreshButton(button)
+             else
+                 UIManager:show(ConfirmBox:new{
+-                    text = T(_("Remove word \"%1\" from vocabulary builder?"), dict_popup.lookupword),
++                    text = T(_("Remove word \"%1\" from vocabulary builder?"), word),
+                     ok_text = _("Remove"),
+                     ok_callback = function()
++                        local ok, err = pcall(DB.remove, DB, {word = word})
++                        if not ok then
++                            vocabularyError(_("Unable to delete vocabulary."), err)
++                            return
++                        end
+                         is_adding = true
+-                        DB:remove({word = dict_popup.lookupword})
+-                        button:setText(_("Add to vocabulary builder"), button.width)
+-                        UIManager:setDirty(dict_popup, function()
+-                            return "ui", button.dimen
+-                        end)
++                        refreshButton(button)
+                     end
+                 })
+             end
+         end
+     }})
+ end
+@@ -2103,29 +2034,38 @@
+
+ -- Event sent by readerdictionary "WordLookedUp"
  function VocabBuilder:onWordLookedUp(word, title, is_manual)
-     if not settings.enabled and not is_manual then return end
-     if self.widget and self.widget.current_lookup_word == word then return true end
+-    if not settings.enabled and not is_manual then return end
+-    if self.widget and self.widget.current_lookup_word == word then return true end
++    if not is_manual then return end
 +
      local prev_context
      local next_context
      local highlight
+-    if settings.with_context and self.ui.highlight then
++    if settings.with_context ~= false and self.ui.highlight then
+         prev_context, next_context = self.ui.highlight:getSelectedWordContext(15)
+         if self.ui.highlight.selected_text and self.ui.highlight.selected_text.text then
+             highlight = util.cleanupSelectedText(self.ui.highlight.selected_text.text)
+         end
+     end
+
+-    local update = function() DB:insertOrUpdate({
+-        book_title = title,
+-        time = os.time(),
+-        word = word,
+-        prev_context = prev_context,
+-        next_context = next_context,
+-        highlight = highlight ~= word and highlight or nil
+-    }) end
+-
+-    local item = DB:hasWord(word)
++    local function update()
++        local ok, err = pcall(DB.insertOrUpdate, DB, {
++            book_title = title,
++            time = os.time(),
++            word = word,
++            prev_context = prev_context,
++            next_context = next_context,
++            highlight = highlight ~= word and highlight or nil,
++        })
++        if not ok then vocabularyError(_("Error adding to vocabulary."), err) end
++        return ok
++    end
++
++    local ok, item = pcall(DB.hasWord, DB, word)
++    if not ok then
++        vocabularyError(_("Error adding to vocabulary."), item)
++        return
++    end
+     if item then
++        if self.widget and self.widget.current_lookup_word == word then return true end
+         local date_str = T(_("Added on %1"), os.date("%Y-%m-%d", item.create_time))
+         local time_str = T(_("Review scheduled at %1"), os.date("%Y-%m-%d %H:%M", item.due_time))
+         local dialog = WordInfoDialog:new{
+@@ -2139,11 +2079,10 @@
+             update_callback = update,
+         }
+         UIManager:show(dialog)
+-    else
+-        update()
+-    end
+-
+-    return true
++        return true
++    end
++
++    return update()
+ end
+
+ return VocabBuilder
 --- a/koreader/plugins/vocabbuilder.koplugin/db.lua
 +++ b/koreader/plugins/vocabbuilder.koplugin/db.lua
-@@ -414,105 +414,143 @@
+@@ -1,7 +1,6 @@
+ local DataStorage = require("datastorage")
+ local Device = require("device")
+ local SQ3 = require("lua-ljsqlite3/init")
+-local LuaData = require("luadata")
+ local logger = require("logger")
+
+ local db_location = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
+@@ -67,7 +66,6 @@
+     -- Check version
+     local db_version = tonumber(db_conn:rowexec("PRAGMA user_version;"))
+     if db_version == 0 then
+-        self:insertLookupData(db_conn)
+         -- Update version
+         db_conn:exec(string.format("PRAGMA user_version=%d;", DB_SCHEMA_VERSION))
+     elseif db_version < DB_SCHEMA_VERSION then
+@@ -110,42 +108,6 @@
+
+     end
+     db_conn:close()
+-end
+-
+-function VocabularyBuilder:insertLookupData(db_conn)
+-    local file_path = DataStorage:getSettingsDir() .. "/lookup_history.lua"
+-
+-    local lookup_history = LuaData:open(file_path, "LookupHistory")
+-    if lookup_history:has("lookup_history") then
+-        local lookup_history_table = lookup_history:readSetting("lookup_history")
+-        local book_titles = {}
+-        local stmt = db_conn:prepare("INSERT INTO title (name) values (?);")
+-        for i = #lookup_history_table, 1, -1 do
+-            local book_title = lookup_history_table[i].book_title or ""
+-            if not book_titles[book_title] then
+-                stmt:bind(book_title)
+-                stmt:step()
+-                stmt:clearbind():reset()
+-                book_titles[book_title] = true
+-            end
+-        end
+-
+-        local words = {}
+-        local insert_sql = [[INSERT OR REPLACE INTO vocabulary
+-                            (word, title_id, create_time, due_time, review_time) values
+-                            (?, (SELECT id FROM title WHERE name = ?), ?, ?, ?);]]
+-        stmt = db_conn:prepare(insert_sql)
+-        for i = #lookup_history_table, 1, -1 do
+-            local value = lookup_history_table[i]
+-            if not words[value.word] then
+-                stmt:bind(value.word, value.book_title or "", value.time, value.time + 5*60, value.time)
+-                stmt:step()
+-                stmt:clearbind():reset()
+-                words[value.word] = true
+-            end
+-        end
+-
+-    end
+ end
+
+ function VocabularyBuilder:_select_items(items, start_idx, reload_time, search_text)
+@@ -277,38 +239,55 @@
+     conn:close()
+ end
+
++local function writeVocabulary(write)
++    local conn = SQ3.open(db_location, "rw")
++    local ok, err = pcall(function()
++        conn:exec("BEGIN IMMEDIATE")
++        write(conn)
++        conn:exec("COMMIT")
++    end)
++    if not ok then pcall(conn.exec, conn, "ROLLBACK") end
++    conn:close()
++    if not ok then error(err) end
++end
++
+ function VocabularyBuilder:insertOrUpdate(entry)
+-    local conn = SQ3.open(db_location)
+-    local stmt = conn:prepare("INSERT OR IGNORE INTO title (name) VALUES (?);")
+-    stmt:bind(entry.book_title)
+-    stmt:step()
+-    stmt:clearbind():reset()
+-
+-    stmt = conn:prepare([[INSERT INTO vocabulary (word, title_id, create_time, due_time, review_time, prev_context, next_context, highlight)
+-                        VALUES (?, (SELECT id FROM title WHERE name = ?), ?, ?, ?, ?, ?, ?)
+-                        ON CONFLICT(word) DO UPDATE SET title_id = excluded.title_id,
+-                        create_time = excluded.create_time,
+-                        review_count = MAX(review_count-1, 0),
+-                        streak_count = 0,
+-                        due_time = ?,
+-                        prev_context = ifnull(excluded.prev_context, prev_context),
+-                        next_context = ifnull(excluded.next_context, next_context),
+-                        highlight = ifnull(excluded.highlight, highlight);]]);
+-    stmt:bind(entry.word, entry.book_title, entry.time, entry.time+300, entry.time,
+-              entry.prev_context, entry.next_context, entry.highlight, entry.time+300)
+-    stmt:step()
+-    stmt:clearbind():reset()
+-    conn:close()
++    writeVocabulary(function(conn)
++        local stmt = conn:prepare("INSERT OR IGNORE INTO title (name) VALUES (?);")
++        stmt:bind(entry.book_title)
++        stmt:step()
++        stmt:close()
++
++        stmt = conn:prepare([[INSERT INTO vocabulary (word, title_id, create_time, due_time, review_time, prev_context, next_context, highlight)
++                            VALUES (?, (SELECT id FROM title WHERE name = ?), ?, ?, ?, ?, ?, ?)
++                            ON CONFLICT(word) DO UPDATE SET title_id = excluded.title_id,
++                            create_time = excluded.create_time,
++                            review_count = MAX(review_count-1, 0),
++                            streak_count = 0,
++                            due_time = ?,
++                            prev_context = ifnull(excluded.prev_context, prev_context),
++                            next_context = ifnull(excluded.next_context, next_context),
++                            highlight = ifnull(excluded.highlight, highlight);]]);
++        stmt:bind(entry.word, entry.book_title, entry.time, entry.time+300, entry.time,
++                  entry.prev_context, entry.next_context, entry.highlight, entry.time+300)
++        stmt:step()
++        stmt:close()
++        if tonumber(conn:rowexec("SELECT changes()")) ~= 1 then
++            error("Vocabulary entry was not written")
++        end
++    end)
+ end
+
+ function VocabularyBuilder:hasWord(word)
+-    local conn = SQ3.open(db_location)
++    local conn = SQ3.open(db_location, "ro")
+     local sql = [[SELECT title.name as book_title, create_time, due_time, prev_context, next_context, highlight
+           FROM vocabulary INNER JOIN title ON title_id = title.id WHERE word = ?]]
+-    local stmt = conn:prepare(sql)
+-    stmt:bind(word)
+-    local result = stmt:step()
+-    stmt:close()
++    local ok, result = pcall(function()
++        local stmt = conn:prepare(sql)
++        return stmt:bind(word):step()
++    end)
++    conn:close()
++    if not ok then error(result) end
+     if result then
+         return {
+             book_title = result[1],
+@@ -391,13 +370,11 @@
+ end
+
+ function VocabularyBuilder:remove(item)
+-    local conn = SQ3.open(db_location)
+-    local stmt = conn:prepare("DELETE FROM vocabulary WHERE word = ? ;")
+-    stmt:bind(item.word)
+-    stmt:step()
+-    stmt:clearbind():reset()
+-
+-    conn:close()
++    writeVocabulary(function(conn)
++        local stmt = conn:prepare("DELETE FROM vocabulary WHERE word = ?")
++        stmt:bind(item.word):step()
++        stmt:close()
++    end)
+ end
+
+ function VocabularyBuilder:resetProgress()
+@@ -414,105 +391,238 @@
  end
 
 
@@ -197,7 +812,7 @@
 +    local started = false
 +    local ok, err = pcall(function()
 +        conn = SQ3.open(local_path, "rw")
-+        if not attachVocabulary(conn, income_path, "income_db") then return end
++        assert(attachVocabulary(conn, income_path, "income_db"), "Downloaded vocabulary has no schema")
 +        local cached = lfs.attributes(cached_path) and attachVocabulary(conn, cached_path, "cached_db")
 +        local incoming_columns = vocabularyColumns(conn, "income_db")
 +        local cached_notes = cached and vocabularyColumns(conn, "cached_db").note
@@ -360,6 +975,261 @@
 +    if not ok then logger.warn("Vocabulary sync failed:", err) end
 +    if conflict then return false, conflict end
 +    return ok
++end
++
++local function copyVocabulary(conn, path)
++    local stmt = conn:prepare("VACUUM INTO ?")
++    stmt:bind(path)
++    stmt:step()
++    stmt:close()
++end
++
++local function applyMergedVocabulary(conn)
++    local columns = {
++        "title_id", "create_time", "review_time", "due_time", "review_count",
++        "prev_context", "next_context", "streak_count", "highlight",
++    }
++    if vocabularyColumns(conn, "staged").note then
++        if not vocabularyColumns(conn, "main").note then
++            conn:exec("ALTER TABLE main.vocabulary ADD COLUMN note TEXT")
++        end
++        table.insert(columns, "note")
++    end
++
++    local updates = {}
++    for _, column in ipairs(columns) do
++        table.insert(updates, column .. " = excluded." .. column)
++    end
++    local fields = "word, " .. table.concat(columns, ", ")
++    conn:exec([[
++        INSERT INTO main.title (id, name, filter)
++            SELECT id, name, filter FROM staged.title WHERE id NOT IN (SELECT id FROM main.title);
++        DELETE FROM main.vocabulary WHERE word NOT IN (SELECT word FROM staged.vocabulary);
++        INSERT INTO main.vocabulary (]] .. fields .. ") SELECT " .. fields .. [[
++            FROM staged.vocabulary WHERE true ON CONFLICT(word) DO UPDATE SET
++    ]] .. table.concat(updates, ", "))
++end
++
++function VocabularyBuilder.withSyncFiles(local_path, sync_files, merge)
++    local ffiutil = require("ffi/util")
++    local lfs = require("libs/libkoreader-lfs")
++    local temp_name = assert(os.tmpname())
++    os.remove(temp_name)
++    local directory = local_path .. ".sync-" .. ffiutil.basename(temp_name)
++    assert(lfs.mkdir(directory))
++
++    local snapshot_path = directory .. "/original"
++    local income_path = directory .. "/download"
++    local upload_path = directory .. "/" .. ffiutil.basename(local_path)
++    local cache_path = local_path .. ".sync"
++    local live, snapshot
++    local started = false
++    local ok, result = pcall(function()
++        live = SQ3.open(local_path, "rw")
++        local version = live:rowexec("PRAGMA main.data_version")
++        copyVocabulary(live, snapshot_path) -- Includes committed changes still in the WAL.
++        snapshot = SQ3.open(snapshot_path, "ro")
++
++        local function mergeAttempt(path, cache, income)
++            os.remove(path)
++            copyVocabulary(snapshot, path)
++            return merge(path, cache, income)
++        end
++
++        local function publishAttempt(upload, path, etag)
++            assert(attachVocabulary(live, path, "staged"))
++            live:exec("BEGIN IMMEDIATE")
++            started = true
++            assert(live:rowexec("PRAGMA main.data_version") == version, "Vocabulary changed while syncing")
++            applyMergedVocabulary(live)
++
++            -- Exclude local writers for this upload only. Both files keep their previous
++            -- state if the server rejects the request or the transport raises.
++            local status = upload(path, etag)
++            local success = type(status) == "number" and status >= 200 and status < 300
++            live:exec(success and "COMMIT" or "ROLLBACK")
++            started = false
++            live:exec("DETACH staged")
++            if success then assert(os.rename(path, cache_path)) end
++            return status
++        end
++
++        return sync_files(upload_path, cache_path, income_path, mergeAttempt, publishAttempt)
++    end)
++
++    if snapshot then snapshot:close() end
++    if live then
++        if started then pcall(live.exec, live, "ROLLBACK") end
++        live:close()
++    end
++    for _, path in ipairs({ snapshot_path, upload_path, income_path }) do
++        for _, suffix in ipairs({ "", "-journal", "-wal", "-shm" }) do
++            os.remove(path .. suffix)
++        end
++    end
++    if not lfs.rmdir(directory) then logger.warn("Could not remove vocabulary sync directory") end
++    if not ok then error(result) end
++    return result
  end
 
  VocabularyBuilder:init()
+--- a/koreader/frontend/apps/cloudstorage/syncservice.lua
++++ b/koreader/frontend/apps/cloudstorage/syncservice.lua
+@@ -121,21 +121,24 @@
+ -- After merging, the income file is no longer needed and is deleted. The local file is uploaded and then a copy of it is saved
+ -- and renamed to replace the old cached file (thus the naming). The cached file stays (in the same folder) till being replaced
+ -- in the next round.
+-function SyncService.sync(server, file_path, sync_cb, is_silent)
++-- Optional scoped staging runs only once the network is ready. The scope owns
++-- rollback and cache publication for its upload callback.
++function SyncService.sync(server, file_path, sync_cb, is_silent, with_sync_files)
++    local function rerun()
++        SyncService.sync(server, file_path, sync_cb, is_silent, with_sync_files)
++    end
+     if server.type == "dropbox" then
+-        if NetworkMgr:willRerunWhenOnline(function() SyncService.sync(server, file_path, sync_cb, is_silent) end) then
++        if NetworkMgr:willRerunWhenOnline(rerun) then
+             return
+         end
+     else
+         -- NOTE: Align behavior with CloudStorage:openCloudServer, where only Dropbox requires isOnline
+-        if NetworkMgr:willRerunWhenConnected(function() SyncService.sync(server, file_path, sync_cb, is_silent) end) then
++        if NetworkMgr:willRerunWhenConnected(rerun) then
+             return
+         end
+     end
+
+     local file_name = ffiutil.basename(file_path)
+-    local income_file_path = file_path .. ".temp" -- file downloaded from server
+-    local cached_file_path = file_path .. ".sync" -- file uploaded to server last time
+
+     local fail_msg = _("Something went wrong when syncing, please check your network connection and try again later.")
+     local show_msg = function(msg)
+@@ -149,55 +152,83 @@
+         show_msg(_("Wrong server type."))
+         return
+     end
+-    local code_response = 412 -- If-Match header failed
+-    local etag
+-    local api = server.type == "dropbox" and require("apps/cloudstorage/dropboxapi") or require("apps/cloudstorage/webdavapi")
+-    local token = server.password
+-    if server.type == "dropbox" and not (server.address == nil or server.address == "") then
+-        token = api:getAccessToken(server.password, server.address)
+-    end
+-    while code_response == 412 do
++    local function sync_files(upload_path, cached_file_path, income_file_path, merge, publish)
++        local api = server.type == "dropbox" and require("apps/cloudstorage/dropboxapi") or require("apps/cloudstorage/webdavapi")
++        local token = server.password
++        local remote_path
++        if server.type == "dropbox" then
++            if not (server.address == nil or server.address == "") then
++                token = api:getAccessToken(server.password, server.address)
++            end
++            local url_base = server.url:sub(-1) == "/" and server.url or server.url.."/"
++            remote_path = url_base..file_name
++        else
++            remote_path = api:getJoinedPath(api:getJoinedPath(server.address, server.url), file_name)
++        end
++
++        local function upload(path, etag)
++            if server.type == "dropbox" then
++                local url_base = server.url == "/" and "" or server.url
++                return api:uploadFile(url_base, token, path, etag, true)
++            end
++            return api:uploadFile(remote_path, server.username, server.password, path, etag)
++        end
++
++        local code_response = 412 -- If-Match header failed
++        while code_response == 412 do
++            os.remove(income_file_path)
++            local etag
++            if server.type == "dropbox" then
++                code_response, etag = api:downloadFile(remote_path, token, income_file_path)
++            else
++                code_response, etag = api:downloadFile(remote_path, server.username, server.password, income_file_path)
++            end
++            if code_response ~= 200 and code_response ~= 404
++               and not (server.type == "dropbox" and code_response == 409) then
++                show_msg()
++                return
++            end
++            if publish and code_response ~= 200 then
++                -- Some transports create a file containing the error response.
++                os.remove(income_file_path)
++            end
++            local ok, cb_return = pcall(merge, upload_path, cached_file_path, income_file_path)
++            if not ok or not cb_return then
++                show_msg()
++                if not ok then require("logger").err("sync service callback failed:", cb_return) end
++                return
++            end
++            if publish then
++                code_response = publish(upload, upload_path, etag)
++            else
++                code_response = upload(upload_path, etag)
++            end
++        end
+         os.remove(income_file_path)
+-        if server.type == "dropbox" then
+-            local url_base = server.url:sub(-1) == "/" and server.url or server.url.."/"
+-            code_response, etag = api:downloadFile(url_base..file_name, token, income_file_path)
+-        elseif server.type == "webdav" then
+-            local path = api:getJoinedPath(server.address, server.url)
+-            path = api:getJoinedPath(path, file_name)
+-            code_response, etag = api:downloadFile(path, server.username, server.password, income_file_path)
+-        end
+-        if code_response ~= 200 and code_response ~= 404
+-           and not (server.type == "dropbox" and code_response == 409) then
++        if type(code_response) == "number" and code_response >= 200 and code_response < 300 then
++            if not publish then
++                os.remove(cached_file_path)
++                ffiutil.copyFile(upload_path, cached_file_path)
++            end
++            UIManager:show(Notification:new{
++                text = _("Successfully synchronized."),
++                timeout = 2,
++            })
++            return true
++        end
++        show_msg()
++    end
++
++    if with_sync_files then
++        local ok, err = pcall(with_sync_files, file_path, sync_files, sync_cb)
++        if not ok then
++            require("logger").warn("sync service staging failed:", err)
+             show_msg()
+-            return
+-        end
+-        local ok, cb_return = pcall(sync_cb, file_path, cached_file_path, income_file_path)
+-        if not ok or not cb_return then
+-            show_msg()
+-            if not ok then require("logger").err("sync service callback failed:", cb_return) end
+-            return
+-        end
+-        if server.type == "dropbox" then
+-            local url_base = server.url == "/" and "" or server.url
+-            code_response = api:uploadFile(url_base, token, file_path, etag, true)
+-        elseif server.type == "webdav" then
+-            local path = api:getJoinedPath(server.address, server.url)
+-            path = api:getJoinedPath(path, file_name)
+-            code_response = api:uploadFile(path, server.username, server.password, file_path, etag)
+-        end
+-    end
+-    os.remove(income_file_path)
+-    if type(code_response) == "number" and code_response >= 200 and code_response < 300 then
+-        os.remove(cached_file_path)
+-        ffiutil.copyFile(file_path, cached_file_path)
+-        UIManager:show(Notification:new{
+-            text = _("Successfully synchronized."),
+-            timeout = 2,
+-        })
++        end
+     else
+-        show_msg()
++        sync_files(file_path, file_path .. ".sync", file_path .. ".temp", sync_cb)
+     end
+ end
+
+
+ return SyncService

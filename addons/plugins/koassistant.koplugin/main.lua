@@ -3504,83 +3504,6 @@ function AskGPT:buildTranslationLanguageMenu()
   return menu_items
 end
 
--- Build dictionary response language picker menu
-function AskGPT:buildDictionaryLanguageMenu()
-  local self_ref = self
-
-  local menu_items = {}
-
-  -- Add "Follow Translation" option at top
-  table.insert(menu_items, {
-    text = _("Follow Translation Language"),
-    checked_func = function()
-      local f = self_ref.settings:readSetting("features") or {}
-      local dict_lang = f.dictionary_language
-      return dict_lang == nil or dict_lang == "" or dict_lang == "__FOLLOW_TRANSLATION__"
-    end,
-    radio = true,
-    callback = function()
-      local f = self_ref.settings:readSetting("features") or {}
-      f.dictionary_language = "__FOLLOW_TRANSLATION__"
-      self_ref.settings:saveSetting("features", f)
-      self_ref.settings:flush()
-      UIManager:show(Notification:new{
-        text = _("Dictionary: Follow Translation"),
-        timeout = 1.5,
-      })
-    end,
-  })
-
-  -- Add "Follow Primary Language" option
-  table.insert(menu_items, {
-    text = _("Follow Primary Language"),
-    checked_func = function()
-      local f = self_ref.settings:readSetting("features") or {}
-      return f.dictionary_language == "__FOLLOW_PRIMARY__"
-    end,
-    radio = true,
-    callback = function()
-      local f = self_ref.settings:readSetting("features") or {}
-      f.dictionary_language = "__FOLLOW_PRIMARY__"
-      self_ref.settings:saveSetting("features", f)
-      self_ref.settings:flush()
-      UIManager:show(Notification:new{
-        text = _("Dictionary: Follow Primary"),
-        timeout = 1.5,
-      })
-    end,
-    separator = true,
-  })
-
-  -- Get combined languages (interaction + additional)
-  local languages = self:getCombinedLanguages()
-
-  -- Add each language as an option
-  for _i, lang in ipairs(languages) do
-    local lang_copy = lang
-    table.insert(menu_items, {
-      text = getLanguageDisplay(lang),
-      checked_func = function()
-        local f = self_ref.settings:readSetting("features") or {}
-        return f.dictionary_language == lang_copy
-      end,
-      radio = true,
-      callback = function()
-        local f = self_ref.settings:readSetting("features") or {}
-        f.dictionary_language = lang_copy
-        self_ref.settings:saveSetting("features", f)
-        self_ref.settings:flush()
-        UIManager:show(Notification:new{
-          text = T(_("Dictionary: %1"), getLanguageDisplay(lang_copy)),
-          timeout = 1.5,
-        })
-      end,
-    })
-  end
-
-  return menu_items
-end
-
 -- Build dictionary context mode picker menu
 function AskGPT:buildDictionaryContextModeMenu()
   local self_ref = self
@@ -3734,11 +3657,10 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
 
   -- Check if this is a non-reader lookup (e.g., from ChatGPT viewer).
   -- Capture early so button callbacks (fired later) can use it via closure.
-  local non_reader_lookup = self.ui and self.ui.dictionary
-      and self.ui.dictionary._koassistant_non_reader_lookup
-  if non_reader_lookup then
-    self.ui.dictionary._koassistant_non_reader_lookup = nil  -- Consume flag
-  end
+  local dictionary = self.ui and self.ui.dictionary
+  local non_reader_lookup = not dict_popup.highlight or (dictionary and dictionary._koassistant_non_reader_lookup)
+  if dictionary then dictionary._koassistant_non_reader_lookup = nil end
+  local book_selection = not non_reader_lookup and dict_popup.highlight.selected_text
 
   -- Get configured actions for dictionary popup
   -- Filter out actions requiring open book if no book is open (should always be true for dictionary)
@@ -3751,17 +3673,20 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
 
   -- Helper function to create a button for an action
   local function createActionButton(action)
+    local label = ActionService.getActionDisplayText(action, features)
+    local compact_label = action.id == "dictionary" and label == _("Dictionary") and _("Dict AI") or label
     return {
-      text = ActionService.getActionDisplayText(action, features) .. " (KOA)",
+      id = "koa_dictionary_" .. action.id,
+      text = label .. " (KOA)",
+      compact_label = compact_label,
       font_bold = true,
       callback = function()
-        -- FIRST: Capture selection_data for "Save to Note" feature (before popup closes)
-        -- The popup being open means selected_text still exists
-        local selection_data = nil
-        if self_ref.ui and self_ref.ui.highlight and self_ref.ui.highlight.selected_text then
-          local st = self_ref.ui.highlight.selected_text
+        local highlight = dict_popup.highlight
+        local st = highlight and highlight.selected_text
+        local selection_data
+        if book_selection and st == book_selection then
           selection_data = {
-            text = st.text,  -- Just the word
+            text = st.text,
             pos0 = st.pos0,
             pos1 = st.pos1,
             sboxes = st.sboxes,
@@ -3782,7 +3707,7 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
         local context_chars = features.dictionary_context_chars or 100
         local extraction_mode = (context_mode == "none") and "sentence" or context_mode
 
-        if not non_reader_lookup then
+        if selection_data then
           if self_ref.ui and self_ref.ui.highlight and self_ref.ui.highlight.getSelectedWordContext then
             context = Dialogs.extractSurroundingContext(
               self_ref.ui,
@@ -3841,7 +3766,7 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
             dict_config.features.is_multi_book_context = nil
 
             -- Set dictionary-specific values
-            if non_reader_lookup then
+            if not selection_data then
               -- Non-reader lookup: no context available, disable CTX toggle
               dict_config.features.dictionary_context = ""
               dict_config.features._original_context = ""
@@ -3878,14 +3803,6 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
             -- Check dictionary streaming setting
             if features.dictionary_enable_streaming == false then
               dict_config.features.enable_streaming = false
-            end
-
-            -- In popup mode, KOReader's dictionary already triggered WordLookedUp
-            -- (the word was added/skipped by KOReader's own vocab builder settings).
-            -- We just reflect the state for our UI button — don't fire the event again.
-            local vocab_settings = G_reader_settings and G_reader_settings:readSetting("vocabulary_builder") or {}
-            if vocab_settings.enabled then
-              dict_config.features.vocab_word_auto_added = true
             end
 
             -- Execute the action
@@ -9072,7 +8989,6 @@ end
 
 -- Build dictionary language menu (for gesture action and AI Quick Settings)
 -- Shows available languages for dictionary response language
--- NOTE: This overrides the earlier buildDictionaryLanguageMenu definition
 function AskGPT:buildDictionaryLanguageMenu()
   local self_ref = self
   local items = {}
@@ -9580,17 +9496,6 @@ function AskGPT:syncDictionaryBypass()
           -- Check dictionary streaming setting
           if features.dictionary_enable_streaming == false then
             dict_config.features.enable_streaming = false
-          end
-
-          -- Vocab builder auto-add in bypass mode:
-          -- Only add if both vocab builder is enabled AND the bypass vocab setting allows it
-          local vocab_settings = G_reader_settings and G_reader_settings:readSetting("vocabulary_builder") or {}
-          if vocab_settings.enabled and features.dictionary_bypass_vocab_add ~= false then
-            local book_title = (self_ref.ui.doc_props and self_ref.ui.doc_props.display_title) or _("AI Dictionary lookup")
-            local Event = require("ui/event")
-            self_ref.ui:handleEvent(Event:new("WordLookedUp", word, book_title, false))
-            dict_config.features.vocab_word_auto_added = true
-            logger.info("KOAssistant: Auto-added word to vocabulary builder (bypass): " .. word)
           end
 
           -- Execute the action

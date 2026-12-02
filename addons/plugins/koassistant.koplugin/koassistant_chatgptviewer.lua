@@ -1593,9 +1593,7 @@ function ChatGPTViewer:init()
   })
 
   -- Row 1: Vocab builder button
-  local vocab_auto_added = self.configuration and self.configuration.features and
-    self.configuration.features.vocab_word_auto_added
-  if vocab_auto_added or self._vocab_word_added then
+  if self._vocab_word_added then
     table.insert(minimal_button_row1, {
       text = _("Added"),
       id = "vocab_added",
@@ -1619,7 +1617,7 @@ function ChatGPTViewer:init()
           if reader_ui then
             local book_title = (reader_ui.doc_props and reader_ui.doc_props.display_title) or _("AI Dictionary lookup")
             local Event = require("ui/event")
-            reader_ui:handleEvent(Event:new("WordLookedUp", word, book_title, true))
+            if not reader_ui:handleEvent(Event:new("WordLookedUp", word, book_title, true)) then return end
             self._vocab_word_added = true
             UIManager:show(Notification:new{
               text = T(_("Added '%1' to vocabulary"), word),

@@ -52,6 +52,7 @@ def exercise(args, output, core, source, digest):
         "menu": args.menu,
         "avoid_flashing_ui": args.avoid_flashing_ui,
         "vocabulary": args.vocabulary,
+        "assistant_stream": args.assistant_stream,
     }
     (output / "profile.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
@@ -128,24 +129,38 @@ def exercise(args, output, core, source, digest):
         if args.vocabulary:
             dictionary = home / "data/dict"
             dictionary.mkdir(parents=True)
-            definitions = [(b"person", b"A human being."), (b"Reader", b"A person who reads.")]
-            index = bytearray()
-            data = bytearray()
-            for word, body in definitions:
-                index += word + b"\0" + struct.pack(">II", len(data), len(body))
-                data += body
-            (dictionary / "fixture.ifo").write_text(
-                "StarDict's dict ifo file\nversion=2.4.2\nbookname=Test dictionary\n"
-                f"wordcount={len(definitions)}\nidxfilesize={len(index)}\nsametypesequence=m\n"
+            fixtures = (
+                ("fixture", "Test dictionary", [
+                    (b"Choice", b"An option."),
+                    (b"person", b"A human being."),
+                    (b"Reader", b"A person who reads."),
+                ]),
+                ("alternative", "Another dictionary", [(b"Choice", b"A decision.")]),
             )
-            (dictionary / "fixture.idx").write_bytes(index)
-            (dictionary / "fixture.dict").write_bytes(data)
-            if args.vocabulary == "automatic":
+            for stem, title, definitions in fixtures:
+                index = bytearray()
+                data = bytearray()
+                for word, body in definitions:
+                    index += word + b"\0" + struct.pack(">II", len(data), len(body))
+                    data += body
+                (dictionary / f"{stem}.ifo").write_text(
+                    "StarDict's dict ifo file\nversion=2.4.2\n"
+                    f"bookname={title}\nwordcount={len(definitions)}\n"
+                    f"idxfilesize={len(index)}\nsametypesequence=m\n"
+                )
+                (dictionary / f"{stem}.idx").write_bytes(index)
+                (dictionary / f"{stem}.dict").write_bytes(data)
+            if args.vocabulary == "manual-legacy":
                 settings = home / "settings.reader.lua"
                 config = settings.read_text()
                 settings.write_text(config.replace("return {", "return { vocabulary_builder = {enabled = true},", 1))
+                (home / "settings/lookup_history.lua").write_text(
+                    'LookupHistoryEntry{lookup_history={{word="Historical", book_title="Old book", time=1}}}\n'
+                )
             env["KINDLE_VOCABULARY_MODE"] = args.vocabulary
             env["KINDLE_VOCABULARY_SCENARIO"] = str(ASSETS / "vocabulary.lua")
+        if args.assistant_stream:
+            env["KINDLE_ASSISTANT_STREAM_SCENARIO"] = str(ASSETS / "assistant-stream.lua")
         env.update(
             HOME=str(workspace), KO_HOME=str(home), LC_ALL="C.UTF-8", TZ="UTC",
             SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
@@ -177,7 +192,9 @@ def main():
     parser.add_argument("--menu", choices=("four-actions", "defaults"), default="four-actions")
     parser.add_argument("--cycles", type=int, default=3)
     parser.add_argument("--avoid-flashing-ui", action="store_true", help="enable the KOReader setting")
-    parser.add_argument("--vocabulary", choices=("manual", "automatic", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")
+    scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument("--assistant-stream", action="store_true", help="exercise the KOAssistant stream with local responses")
+    scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")
     parser.add_argument("--timeout", type=int, default=180, help="scenario timeout in seconds")
     parser.add_argument("--output", type=Path, required=True, help="new directory for test results")
     args = parser.parse_args()

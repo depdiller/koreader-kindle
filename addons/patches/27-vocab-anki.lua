@@ -1433,6 +1433,10 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         local orig_onSwipe = vbw.onSwipe
         function vbw:onSwipe(arg, ges_ev)
             local direction = BD.flipDirectionIfMirroredUILayout(ges_ev.direction)
+            if direction == "northwest" or direction == "northeast"
+                    or direction == "southwest" or direction == "southeast" then
+                return orig_onSwipe(self, arg, ges_ev)
+            end
             if self._view_mode == "list" then
                 if direction == "west" then
                     self:nextPage()
@@ -1495,20 +1499,21 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 },
             })
 
-            local settings = G_reader_settings:readSetting("vocabulary_builder", { enabled = false, with_context = true })
-            local function settingButton(key, label)
-                return {
-                    text = label,
-                    checked_func = function() return settings[key] end,
-                    callback = function()
-                        settings[key] = not settings[key]
-                        G_reader_settings:saveSetting("vocabulary_builder", settings)
-                        UIManager:close(dialog)
-                    end,
-                }
+            if self.getSaveContextButton then
+                table.insert(buttons, { self:getSaveContextButton(function() UIManager:close(dialog) end) })
             end
-            table.insert(buttons, { settingButton("enabled", _("Auto add new words")) })
-            table.insert(buttons, { settingButton("with_context", _("Save context")) })
+
+            if self.showSyncSettings then
+                table.insert(buttons, {
+                    {
+                        id = "cloud_sync",
+                        text = _("Cloud sync"),
+                        callback = function()
+                            self:showSyncSettings(function() UIManager:close(dialog) end)
+                        end,
+                    },
+                })
+            end
 
             if self._view_mode == "list" then
                 table.insert(buttons, {

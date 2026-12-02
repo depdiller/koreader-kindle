@@ -73,6 +73,15 @@ function StreamHandler:createWaitingAnimation()
     }
 end
 
+local function getProviderError(event)
+    if type(event) ~= "table" then return end
+    local err = event.error
+    if type(err) == "table" then
+        return tostring(err.message or err.type or err.code or json.encode(err))
+    end
+    if err then return tostring(err) end
+end
+
 --- Show streaming dialog and process the stream using polling
 --- This function returns immediately; use the callback to get results
 --- @param backgroundQueryFunc function: The background request function from handler
@@ -233,7 +242,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             if endPos and endPos > 0 then
                 local ok, j = pcall(json.decode, json_candidate:sub(1, #json_candidate - endPos + 1))
                 if ok then
-                    local err = (j.error and j.error.message) or j.message
+                    local err = getProviderError(j) or (type(j) == "table" and j.message)
                     if err then
                         if on_complete then on_complete(false, nil, err) end
                         return
@@ -255,21 +264,6 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         -- Check for empty result - this can happen if the stream completed
         -- but no content was received (e.g., API returned empty response or error)
         if result == "" then
-            -- Log partial_data which might contain error info
-            if partial_data and #partial_data > 0 then
-                logger.warn("Stream ended with no content but partial_data:", partial_data:sub(1, 500))
-                -- Try to extract error from partial data
-                if partial_data:sub(1, 1) == "{" then
-                    local ok, j = pcall(json.decode, partial_data)
-                    if ok and j and j.error then
-                        local err_msg = j.error.message or j.error.code or json.encode(j.error)
-                        if on_complete then on_complete(false, nil, err_msg) end
-                        return
-                    end
-                end
-                if on_complete then on_complete(false, nil, _("No response received. Raw: ") .. partial_data:sub(1, 200)) end
-                return
-            end
             if on_complete then on_complete(false, nil, _("No response received from AI")) end
             return
         end
@@ -589,18 +583,23 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         end
 
         local readsize = ffiutil.getNonBlockingReadSize(parent_read_fd)
-        if readsize > 0 then
-            local bytes_read = tonumber(ffi.C.read(parent_read_fd, buffer_ptr, chunksize))
+        if readsize == 0 and pid and ffiutil.isSubProcessDone(pid) then
+            pid = nil
+            -- The child can write between the first size check and waitpid.
+            readsize = ffiutil.getNonBlockingReadSize(parent_read_fd)
+        end
+        local eof = readsize == 0 and not pid
+        if eof or (readsize and readsize > 0) then
+            local bytes_read = eof and 0 or tonumber(ffi.C.read(parent_read_fd, buffer_ptr, chunksize))
             if bytes_read < 0 then
                 local err = ffi.errno()
                 logger.warn("readAllFromFD() error: " .. ffi.string(ffi.C.strerror(err)))
                 finishStream(_("Failed to read the AI response"))
                 return
-            elseif bytes_read == 0 then
-                finishStream()
-                return
             else
-                local data_chunk = ffi.string(buffer, bytes_read)
+                eof = bytes_read == 0
+                -- Parse the final line even when the response ended without a newline.
+                local data_chunk = eof and "\n" or ffi.string(buffer, bytes_read)
                 partial_data = partial_data .. data_chunk
 
                 -- Process complete lines
@@ -633,7 +632,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                         end
 
                         local ok, event = pcall(json.decode, json_str)
-                        if ok and event then
+                        if ok and type(event) == "table" then
                             -- Debug: Log SSE event structure (first few events only)
                             if settings and settings.debug and not first_content_received then
                                 local preview = json_str:sub(1, 200)
@@ -642,10 +641,8 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                             end
 
                             -- Check for error response in SSE data (OpenRouter/OpenAI format)
-                            if event.error then
-                                local err_message = type(event.error) == "table"
-                                    and (event.error.message or event.error.type or json.encode(event.error))
-                                    or tostring(event.error)
+                            local err_message = getProviderError(event)
+                            if err_message then
                                 logger.warn("SSE error event received:", err_message)
                                 finishStream(err_message)
                                 return
@@ -774,7 +771,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                     elseif line:sub(1, 1) == "{" then
                         -- Raw JSON line (NDJSON format - used by Ollama)
                         local ok, event = pcall(json.decode, line)
-                        if ok and event then
+                        if ok and type(event) == "table" then
                             -- Check for truncation
                             if self:checkIfTruncated(event) then
                                 was_truncated = true
@@ -793,9 +790,9 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                             end
 
                             -- Check for error response
-                            if event.error then
-                                local err_message = type(event.error) == "table" and event.error.message or event.error
-                                finishStream(tostring(err_message))
+                            local err_message = getProviderError(event)
+                            if err_message then
+                                finishStream(err_message)
                                 return
                             -- Check for Ollama done signal
                             elseif event.done == true then
@@ -870,13 +867,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                     end
                 end
             end
-        elseif readsize == 0 then
-            -- No data available, check if subprocess is done
-            if ffiutil.isSubProcessDone(pid) then
-                finishStream()
-                return
-            end
-        else
+        elseif readsize ~= 0 then
             -- Error reading
             local err = ffi.errno()
             logger.warn("Error reading from parent_read_fd:", err, ffi.string(ffi.C.strerror(err)))
@@ -884,8 +875,11 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             return
         end
 
-        -- Schedule next poll
-        poll_task = UIManager:scheduleIn(check_interval_sec, pollForData)
+        if eof then
+            finishStream()
+        else
+            poll_task = UIManager:scheduleIn(check_interval_sec, pollForData)
+        end
     end
 
     -- Start polling
