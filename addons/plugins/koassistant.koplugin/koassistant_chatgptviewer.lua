@@ -1002,6 +1002,21 @@ function ChatGPTViewer:showDictionaryActions(actions)
 end
 
 function ChatGPTViewer:init()
+  -- Use passed configuration, or load from disk as fallback
+  if not self.configuration then
+    self.configuration = {}
+    local ok, loaded_config = pcall(dofile, require("datastorage"):getSettingsDir() .. "/koassistant.koplugin/configuration.lua")
+    if ok and loaded_config then
+      self.configuration = loaded_config
+    end
+  end
+
+  local features = self.configuration.features
+  if features then
+    self.compact_view = self.compact_view or features.compact_view
+    self.dictionary_view = self.dictionary_view or features.dictionary_view
+  end
+
   -- calculate window dimension using shared constants
   -- Uses Wikipedia-style dimensions: near-100% with tiny margin
   self.align = "center"
@@ -1409,16 +1424,6 @@ function ChatGPTViewer:init()
       },
     },
   }
-  -- Use passed configuration, or load from disk as fallback
-  -- This must happen BEFORE button table creation so text_func can use the values
-  if not self.configuration then
-    self.configuration = {}
-    local ok, loaded_config = pcall(dofile, require("datastorage"):getSettingsDir() .. "/koassistant.koplugin/configuration.lua")
-    if ok and loaded_config then
-      self.configuration = loaded_config
-    end
-  end
-
   -- Use configuration setting if present, otherwise use instance setting
   if self.configuration.features and self.configuration.features.render_markdown ~= nil then
     self.render_markdown = self.configuration.features.render_markdown
@@ -1446,13 +1451,6 @@ function ChatGPTViewer:init()
       local threshold = self.configuration.features.long_highlight_threshold or 280
       self.hide_highlighted_text = self.configuration.features.hide_highlighted_text or
         (self.configuration.features.hide_long_highlights and string.len(highlight_text) > threshold)
-    end
-    -- Compact view settings (used by dictionary bypass and popup actions)
-    if self.configuration.features.compact_view then
-      self.compact_view = true
-    end
-    if self.configuration.features.dictionary_view then
-      self.dictionary_view = true
     end
     if self.configuration.features.minimal_buttons then
       self.minimal_buttons = true
@@ -4633,6 +4631,9 @@ function ChatGPTViewer:captureState()
     show_debug_in_chat = self.show_debug_in_chat,
     scroll_ratio = scroll_ratio,
     configuration = self.configuration,
+    compact_view = self.compact_view,
+    dictionary_view = self.dictionary_view,
+    _vocab_word_added = self._vocab_word_added,
     original_history = self.original_history,
     original_highlighted_text = self.original_highlighted_text,
     reply_draft = self.reply_draft,

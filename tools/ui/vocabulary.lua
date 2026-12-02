@@ -187,6 +187,11 @@ local function checkAiDictionary(reader, output, finish, on_ready)
     }
     UIManager:show(selected_viewer)
     UIManager:forceRePaint()
+    assert(selected_viewer.frame.dimen.h <= screen:getHeight() * 0.65,
+        "AI dictionary lost compact height when opened from its configuration")
+    local state = selected_viewer:captureState()
+    assert(state.compact_view and state._vocab_word_added,
+        "AI dictionary lost compact or saved state in its rotation snapshot")
 
     tapBox(selected_viewer.button_table:getButtonById("dictionary_actions").dimen)
     shot("-compact-more")

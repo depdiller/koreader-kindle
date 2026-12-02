@@ -1437,6 +1437,9 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             title = state.title,
             text = state.text,
             configuration = state.configuration,
+            compact_view = state.compact_view,
+            dictionary_view = state.dictionary_view,
+            _vocab_word_added = state._vocab_word_added,
             render_markdown = state.render_markdown,
             show_debug_in_chat = state.show_debug_in_chat,
             -- Set BOTH property names for compatibility

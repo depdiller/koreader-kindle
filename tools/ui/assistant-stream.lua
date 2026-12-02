@@ -115,7 +115,8 @@ return function(reader, _, output, finish)
                     if case.manual_scroll then
                         local toggle = dialog.button_table:getButtonById("scroll_control")
                         screen:shot(output .. "/stream-actions-compact.png")
-                        assert(toggle.text == "Autoscroll OFF" and not toggle.did_truncation_tweaks)
+                        assert(toggle.text == "Autoscroll OFF" and not toggle.did_truncation_tweaks,
+                            "Auto-scroll label needed font reduction or wrapping")
                         tap(toggle)
                         assert(toggle.text == "Autoscroll ON")
                         dialog._input_widget:scrollUp()

@@ -444,6 +444,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             {
                 text = _("Stop"),
                 id = "close",
+                width = math.floor(width * 0.27),
                 height = button_height,
                 callback = _closeStreamDialog,
             },
@@ -451,6 +452,8 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                 -- Button shows current state, click toggles
                 text = auto_scroll and autoscroll_on or autoscroll_off,
                 id = "scroll_control",
+                -- The translated status is longer than Stop or the navigation glyphs.
+                width = math.floor(width * 0.42),
                 height = button_height,
                 font_bold = false,
                 callback = auto_scroll and turnOffAutoScroll or turnOnAutoScroll,
