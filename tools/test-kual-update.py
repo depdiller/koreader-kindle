@@ -1,19 +1,36 @@
 #!/usr/bin/env python3
-"""Exercise the KUAL command with a mock download and a real release ZIP."""
+"""Exercise the KUAL entry points against real ZIPs and injected process failures."""
 
-import hashlib
+from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import shutil
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 from zipfile import ZipFile
 
 
-UPDATER = Path(__file__).resolve().parents[1] / "addons/kual/koreader-ext.sh"
-VERSION = "2025.10-3"
+ROOT = Path(__file__).resolve().parents[1]
+UPDATER = ROOT / "addons/kual/koreader-ext.sh"
+VERSION = "2025.10-4"
 PACKAGE = f"koreader-kindlehf-v{VERSION}.zip"
+LEGACY_PACKAGE = "koreader-kindlehf-v2025.10-3.zip"
+MENU = "extensions/koreader/menu.json"
+SCRIPT = "extensions/koreader/bin/koreader-ext.sh"
+LAUNCHER = "koreader/koreader.sh"
+STATE = ".koreader-project-installed-v1"
+STAGING = ".koreader-project-staging-v1"
+PENDING = ".koreader-project-pending-v1"
+MANIFEST = "KOReader-UPDATE.sha256"
+FIRST = "koreader/first.lua"
+SECOND = "koreader/second.lua"
+ADDED = "koreader/third.lua"
+RETIRED = "koreader/retired.lua"
 USER_FILES = (
     "documents/Novel.epub",
     "documents/Novel.sdr/metadata.epub.lua",
@@ -22,134 +39,351 @@ USER_FILES = (
     "koreader/settings/statistics.sqlite3",
     "koreader/settings/vocabulary_builder.sqlite3",
     "koreader/settings/vocabulary_builder.sqlite3-wal",
-    "koreader/docsettings/mnt/us/documents/Novel.sdr/metadata.epub.lua",
+    "koreader/docsettings/mnt/us/documents/Novel.epub.lua",
     "koreader/hashdocsettings/a1/sample.sdr/metadata.epub.lua",
+    "koreader/statistics/old.lua",
     "koreader/data/dict/custom.dict",
+    "koreader/koassistant_chats/chat.md",
+    "koreader/koassistant_notebooks/book.md",
+    "koreader/plugins/koassistant.koplugin/apikeys.lua",
+    "koreader/patches/2-local.lua",
+    "koreader/icons/local.png",
 )
-
-
-def instrument(script, root):
-    script.write_text(script.read_text()
-                      .replace("storage=/mnt/us", f"storage='{root}'")
-                      .replace("lock=/tmp/koreader-kual-update.lock", f"lock='{root}/lock'"))
-
-
-def fixture(root):
-    root.mkdir()
-    menu = root / "extensions/koreader"
-    (menu / "bin").mkdir(parents=True)
-    (menu / "bin/libkohelper.sh").write_text(
-        "eips_print_bottom_centered() { printf '%s\\n' \"$1\"; }\n"
-    )
-    script = menu / "bin/koreader-ext.sh"
-    shutil.copyfile(UPDATER, script)
-    instrument(script, root)
-    for name in (*USER_FILES, "koreader/koreader.sh"):
-        target = root / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(f"Existing {name}\n")
-    return script
-
-
-def command(cwd, script, source, failure=""):
-    tools = cwd / "tools"
-    tools.mkdir(exist_ok=True)
-    (tools / "curl").write_text(r"""#!/bin/sh
-while [ "$#" -gt 2 ]; do shift; done
-case "$2" in
-    */latest/download/SHA256SUMS) cp "$SOURCE_DIR/SHA256SUMS" "$1" ;;
-    */download/kindlehf-2025.10-3/koreader-kindlehf-v2025.10-3.zip)
-        if [ "$FAILURE" = download ]; then
-            printf partial > "$1"
-            exit 18
-        fi
-        cp "$SOURCE_DIR/koreader-kindlehf-v2025.10-3.zip" "$1" ;;
-    *) exit 22 ;;
-esac
-""")
-    (tools / "pidof").write_text("#!/bin/sh\nexit 1\n")
-    (tools / "msg").write_text("#!/bin/sh\nprintf '%s\\n' \"$1\"\n")
-    (tools / "eips").write_text("#!/bin/sh\nexit 0\n")
-    (tools / "sync").write_text("#!/bin/sh\nexit 0\n")
-    (tools / "mv").write_text(r"""#!/bin/sh
-destination=$3
-if [ "$FAILURE" = write ] && [ "$destination" = "$ROOT_DIR/koreader/koreader.sh" ] &&
-    [ ! -e "$ROOT_DIR/write-failed" ]; then
-    touch "$ROOT_DIR/write-failed"
-    exit 1
+LAUNCH_STUB = b"""#!/bin/sh
+printf "%s\n" "$@" > "$TEST_ROOT/args"
+if [ "$FAULT" = start ]; then
+    sleep 30 &
+    echo "$!" > "$TEST_ROOT/child"
+    : > "$TEST_ROOT/paused"
+    while [ ! -e "$TEST_ROOT/continue" ]; do sleep 0.02; done
 fi
-exec /bin/mv "$@"
+"""
+BASE = {FIRST: b"old first", SECOND: b"old second", RETIRED: b"old retired"}
+CANDIDATE = {
+    FIRST: b"new first", SECOND: b"new second", ADDED: b"new third",
+    LAUNCHER: LAUNCH_STUB, SCRIPT: UPDATER.read_bytes(),
+    MENU: (ROOT / "addons/kual/menu.json").read_bytes(),
+}
+
+
+def lines(files):
+    return "".join(f"{sha256(data).hexdigest()}  {path}\n" for path, data in files.items())
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def archive(path, files, manifest=True):
+    with ZipFile(path, "w") as bundle:
+        for name, data in files.items():
+            bundle.writestr(name, data)
+        if manifest:
+            bundle.writestr(MANIFEST, lines(files))
+
+
+def wait_for(path):
+    until = time.monotonic() + 10
+    while not path.exists():
+        assert time.monotonic() < until, f"not reached: {path}"
+        time.sleep(0.01)
+
+
+class Fixture:
+    def __init__(self, base, established=True):
+        self.base = base
+        self.storage = base / "storage"
+        self.tools = base / "bin"
+        self.assets = base / "assets"
+        self.lock = base / "lock"
+        self.tools.mkdir(parents=True)
+        self.assets.mkdir()
+        self.pending = self.storage / PENDING
+        self.state = self.storage / STATE
+        self.original_state = (f"{'0' * 64}  {LEGACY_PACKAGE}\n" + lines(BASE)).encode()
+        self.driver = base / "driver.sh"
+        self.driver.write_text(UPDATER.read_text()
+                               .replace("storage=/mnt/us", f"storage='{self.storage}'")
+                               .replace("lock=/tmp/koreader-project.lock", f"lock='{self.lock}'"))
+        self.tool("curl", r'''
+[ "$FAULT" != offline ] || exit 6
+while [ "$#" -gt 2 ]; do shift; done
+cp "$TEST_ASSETS/${2##*/}" "$1"
+''')
+        self.tool("df", """
+if [ "$FAULT" = no-space ]; then
+    printf '%s\n' 'Filesystem 1024-blocks Used Available Capacity Mounted on' 'fixture 1 1 0 100% /'
+else
+    exec "$REAL_DF" "$@"
+fi
 """)
-    if not shutil.which("sha256sum"):
-        (tools / "sha256sum").write_text("#!/bin/sh\nexec shasum -a 256 \"$@\"\n")
-    for tool in tools.iterdir():
-        tool.chmod(0o755)
-    root = script.parents[3]
-    env = dict(os.environ, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}",
-               ROOT_DIR=str(root), SOURCE_DIR=str(source), FAILURE=failure, EIPS_NO_SLEEP="1")
-    return subprocess.run(["sh", script, "update_koreader"], cwd=script.parents[1],
-                          env=env, text=True, capture_output=True)
-
-
-def checksums(source):
-    digest = hashlib.sha256((source / PACKAGE).read_bytes()).hexdigest()
-    (source / "SHA256SUMS").write_text(f"{digest}  {PACKAGE}\n")
-
-
-def verify(work, reference):
-    source = work / "assets"
-    source.mkdir()
-    shutil.copyfile(reference, source / PACKAGE)
-    checksums(source)
-
-    success = fixture(work / "success")
-    outcome = command(work, success, source)
-    assert outcome.returncode == 0, outcome
-    assert "installed. Start KOReader" in outcome.stdout, outcome
-    with ZipFile(reference) as archive:
-        for entry in archive.infolist():
-            name = entry.filename
-            if (not entry.is_dir() and name.startswith(("koreader/", "extensions/koreader/"))
-                    and name != "extensions/koreader/bin/koreader-ext.sh"):
-                assert (success.parents[3] / name).read_bytes() == archive.read(entry), name
-        release_script = archive.read("extensions/koreader/bin/koreader-ext.sh")
-        if b"# KOReader project updater" in release_script:
-            assert success.read_bytes() == release_script
-        else:
-            assert "# KOReader project updater" in success.read_text()
-    instrument(success, success.parents[3])
-    outcome = command(work, success, source, "download")
-    assert outcome.returncode == 0 and "already installed" in outcome.stdout, outcome
-
-    def rejected(name, message):
-        script = fixture(work / name)
-        outcome = command(work, script, source, name)
-        assert outcome.returncode != 0 and message in outcome.stdout, outcome
-        assert (work / name / "koreader/koreader.sh").read_text() == "Existing koreader/koreader.sh\n"
-        assert not (work / name / "koreader/ota/project-release").exists()
-        assert not (work / name / "extensions/koreader/menu.json").exists()
-
-    rejected("download", "download failed")
-    rejected("write", "Restoring replaced files")
-    (source / "SHA256SUMS").write_text(f"{'0' * 64}  {PACKAGE}\n")
-    rejected("checksum", "checksum did not match")
-
-    for index, name in enumerate(USER_FILES):
-        with ZipFile(source / PACKAGE, "w") as archive:
-            archive.writestr("koreader/koreader.sh", "new launcher")
-            archive.writestr(name, "unexpected")
-        checksums(source)
-        rejected(f"protected-{index}", "package rejected")
-
-    for root in work.iterdir():
-        if not (root / "koreader").is_dir():
-            continue
-        assert not list(root.glob(".koreader-update.*")), root
+        self.tool("pidof", '[ "$FAULT" = running ]')
+        self.tool("eips", "exit 0")
+        self.tool("mv", r'''
+"$REAL_MV" "$@" || exit $?
+case "$FAULT:$*" in
+    write:*payload/koreader/second.lua*|state:*payload/.koreader-project-installed-v1*)
+        exit 1 ;;
+    apply:*payload/koreader/first.lua*|restore:*pending-v1/restore*|\
+        publish-journal:*staging-v1*pending-v1*|commit:*pending-v1*staging-v1*)
+        if [ ! -e "$TEST_ROOT/paused" ]; then
+            : > "$TEST_ROOT/paused"
+            while [ ! -e "$TEST_ROOT/continue" ]; do sleep 0.02; done
+        fi
+        ;;
+esac
+''')
+        if not shutil.which("sha256sum"):
+            self.tool("sha256sum", 'exec shasum -a 256 "$@"')
+        if not shutil.which("flock"):
+            # macOS development substitute. CI and the Kindle use Linux flock.
+            self.tool("flock", f'''exec "{sys.executable}" -c '
+import fcntl, sys
+try:
+    opcode = fcntl.LOCK_UN if sys.argv[1] == "-u" else fcntl.LOCK_EX | fcntl.LOCK_NB
+    fcntl.flock(int(sys.argv[2]), opcode)
+except BlockingIOError:
+    sys.exit(1)
+' "$@"''')
         for name in USER_FILES:
-            assert (root / name).read_text() == f"Existing {name}\n", (root, name)
+            write(self.storage / name, f"personal {name}".encode())
+        write(self.storage / "koreader/data/ca-bundle.crt", b"certificate placeholder")
+        if established:
+            for name, data in (BASE | {LAUNCHER: LAUNCH_STUB}).items():
+                write(self.storage / name, data)
+            (self.storage / LAUNCHER).chmod(0o755)
+            # Launch stub already matches the candidate. BASE models files
+            # that the previous release owns, including a retired file.
+            self.state.write_bytes(self.original_state)
+
+    def tool(self, name, body):
+        path = self.tools / name
+        path.write_text("#!/bin/sh\n" + body + "\n")
+        path.chmod(0o755)
+
+    def serve(self, files=None, reference=None):
+        target = self.assets / PACKAGE
+        if reference is None:
+            archive(target, CANDIDATE if files is None else files)
+        else:
+            shutil.copyfile(reference, target)
+        (self.assets / "SHA256SUMS").write_text(lines({PACKAGE: target.read_bytes()}))
+
+    def start(self, fault="", action="update_koreader", *args):
+        env = dict(os.environ, PATH=f"{self.tools}:{os.environ['PATH']}",
+                   TEST_ASSETS=str(self.assets), TEST_ROOT=str(self.base), FAULT=fault,
+                   REAL_MV=shutil.which("mv"), REAL_DF=shutil.which("df"))
+        return subprocess.Popen(["/bin/sh", self.driver, action, *args], env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, start_new_session=True)
+
+    def run(self, fault="", action="update_koreader", *args):
+        process = self.start(fault, action, *args)
+        stdout, _ = process.communicate(timeout=90)
+        return process.returncode, stdout
+
+    def stop_after_write(self, fault, sig, group=True):
+        (self.base / "paused").unlink(missing_ok=True)
+        (self.base / "continue").unlink(missing_ok=True)
+        process = self.start(fault, "start_koreader" if fault == "restore" else "update_koreader")
+        try:
+            wait_for(self.base / "paused")
+            if group:
+                os.killpg(process.pid, sig)
+            else:
+                os.kill(process.pid, sig)
+                (self.base / "continue").touch()
+            process.communicate(timeout=20)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
+
+    def clean(self):
+        assert not self.pending.exists()
+        assert not (self.storage / STAGING).exists()
+        for name in USER_FILES:
+            assert (self.storage / name).read_bytes() == f"personal {name}".encode(), name
+
+    def old(self):
+        self.clean()
+        for name, data in BASE.items():
+            assert (self.storage / name).read_bytes() == data, name
+        assert not (self.storage / ADDED).exists()
+        assert self.state.read_bytes() == self.original_state
+
+
+def expect(outcome, code, message):
+    assert (outcome[0] == 0) == (code == 0) and message in outcome[1], outcome
+
+
+def verify(work, distribution):
+    full = Fixture(work / "distribution", established=False)
+    (full.storage / "koreader/data/ca-bundle.crt").unlink()
+    # Existing KOReader supplies the trust bundle on-device.
+    with ZipFile(distribution) as bundle:
+        write(full.storage / "koreader/data/ca-bundle.crt", bundle.read("koreader/data/ca-bundle.crt"))
+        assert all(stat.S_ISREG(entry.external_attr >> 16) for entry in bundle.infolist())
+        manifest = bundle.read(MANIFEST).decode()
+        menu = json.loads(bundle.read(MENU))["items"][0]["items"]
+        assert all(item["action"] == "./bin/koreader-ext.sh"
+                   and item["params"].startswith("start_koreader --kual") for item in menu[:5])
+        assert [item["params"] for item in menu[-1]["items"]] == ["update_koreader"]
+        assert b"ko_update_check" not in bundle.read(LAUNCHER)
+    full.serve(reference=distribution)
+    expect(full.run(), 0, "installed. Start KOReader")
+    for line in manifest.splitlines():
+        digest, name = line.split()
+        assert sha256((full.storage / name).read_bytes()).hexdigest() == digest, name
+    expect(full.run(), 0, "already installed")
+    full.clean()
+
+    success = Fixture(work / "success")
+    success.serve()
+    expect(success.run(), 0, "installed. Start KOReader")
+    assert not (success.storage / RETIRED).exists()
+    assert not (success.storage / "koreader/update_once.marker").exists()
+    expect(success.run("", "start_koreader", "--kual", "--asap"), 0, "")
+    assert (success.base / "args").read_text() == "--kual\n--asap\n"
+    write(success.storage / FIRST, b"manually changed after update")
+    expect(success.run(), 1, f"Local file differs from the release: {FIRST}")
+    assert (success.storage / FIRST).read_bytes() == b"manually changed after update"
+    (success.storage / FIRST).unlink()
+    expect(success.run(), 0, "installed. Start KOReader")
+    assert (success.storage / FIRST).read_bytes() == CANDIDATE[FIRST]
+    success.clean()
+
+    for fault, message in (("offline", "Download failed"), ("write", "Restoring replaced files"),
+                           ("state", "Restoring replaced files"), ("running", "Exit KOReader"),
+                           ("no-space", "Insufficient space")):
+        case = Fixture(work / fault)
+        case.serve()
+        expect(case.run(fault), 1, message)
+        case.old()
+
+    bad_sum = Fixture(work / "bad-sum")
+    bad_sum.serve()
+    (bad_sum.assets / "SHA256SUMS").write_text(f"{'0' * 64}  {PACKAGE}\n")
+    expect(bad_sum.run(), 1, "ZIP checksum did not match")
+    bad_sum.old()
+
+    for i, protected in enumerate((*USER_FILES[:-2], "koreader/.sdr", "koreader/ota/project-release")):
+        case = Fixture(work / f"protected-{i}")
+        case.serve(CANDIDATE | {protected: b"blocked"})
+        expect(case.run(), 1, "package rejected")
+        case.old()
+
+    for name in ("koreader/patches/2-local.lua", "koreader/icons/local.png"):
+        case = Fixture(work / Path(name).name)
+        case.serve(CANDIDATE | {name: b"new project bytes"})
+        expect(case.run(), 1, f"Local file differs from the release: {name}")
+        case.old()
+
+    casing = Fixture(work / "case-only-rename")
+    # Remove the old spelling from the release (leave its installed entry).
+    renamed = CANDIDATE | {"koreader/FIRST.lua": BASE[FIRST]}
+    del renamed[FIRST]
+    casing.serve(renamed)
+    expect(casing.run(), 1, "A managed path changed letter case")
+    casing.old()
+
+    historical = Fixture(work / "historical")
+    (historical.assets / "SHA256SUMS").write_text(
+        f"041f017cdd32b07fe276dad92f0b5ada9bfde72247ff6573c23fd19ee06d9d38  {LEGACY_PACKAGE}\n")
+    expect(historical.run(), 1, "no project release with Wi-Fi update support")
+    historical.old()
+
+    obsolete = Fixture(work / "obsolete")
+    previous_work = obsolete.storage / ".koreader-update.leftover"
+    write(previous_work / "backup", b"interrupted old update")
+    for action in ("start_koreader", "update_koreader"):
+        expect(obsolete.run("", action), 1, "old updater left recovery files")
+    assert (previous_work / "backup").read_bytes() == b"interrupted old update"
+    obsolete.old()
+
+    clean = Fixture(work / "clean")
+    write(clean.storage / PACKAGE, b"interrupted local ZIP copy")
+    expect(clean.run("", "install_koreader"), 1, "Clean Install is disabled")
+    clean.old()
+
+    legacy = Fixture(work / "legacy", established=False)
+    for name, data in BASE.items():
+        write(legacy.storage / name, data)
+    legacy_zip = legacy.assets / LEGACY_PACKAGE
+    archive(legacy_zip, BASE, manifest=False)
+    legacy_digest = sha256(legacy_zip.read_bytes()).hexdigest()
+    code = legacy.driver.read_text()
+    legacy.driver.write_text("\n".join(f"legacy_sha={legacy_digest}" if line.startswith("legacy_sha=")
+                                       else line for line in code.splitlines()) + "\n")
+    legacy.serve()
+    expect(legacy.run(), 0, "installed. Start KOReader")
+    legacy.clean()
+
+    interrupted = Fixture(work / "interrupted")
+    interrupted.serve()
+    interrupted.stop_after_write("apply", signal.SIGKILL)
+    assert interrupted.pending.exists()
+    assert (interrupted.storage / FIRST).read_bytes() == CANDIDATE[FIRST]
+    interrupted.stop_after_write("restore", signal.SIGKILL)
+    assert interrupted.pending.exists()
+    expect(interrupted.run("offline"), 1, "Download failed")
+    interrupted.old()
+
+    incomplete = Fixture(work / "damaged-backup")
+    incomplete.serve()
+    incomplete.stop_after_write("apply", signal.SIGKILL)
+    write(incomplete.pending / "backup" / SECOND, b"damaged backup")
+    expect(incomplete.run("", "start_koreader"), 1, "recovery files were preserved")
+    assert incomplete.pending.exists()
+    assert (incomplete.storage / FIRST).read_bytes() == CANDIDATE[FIRST]
+
+    targeted = Fixture(work / "targeted")
+    targeted.serve()
+    targeted.stop_after_write("apply", signal.SIGTERM, group=False)
+    targeted.old()
+
+    journal = Fixture(work / "journal-published")
+    journal.serve()
+    journal.stop_after_write("publish-journal", signal.SIGTERM, group=False)
+    journal.old()
+
+    committed = Fixture(work / "committed")
+    committed.serve()
+    committed.stop_after_write("commit", signal.SIGTERM, group=False)
+    committed.clean()
+    expect(committed.run(), 0, "already installed")
+
+    upstream = Fixture(work / "upstream")
+    upstream.serve()
+    pending_ota = upstream.storage / "koreader/ota/koreader.updated.tar"
+    write(pending_ota, b"user-managed OTA package")
+    for action in ("start_koreader", "update_koreader"):
+        expect(upstream.run("", action), 1, "official KOReader OTA archive is pending")
+    assert pending_ota.read_bytes() == b"user-managed OTA package"
+    upstream.old()
+
+    running = Fixture(work / "concurrent")
+    running.serve()
+    process = running.start("start", "start_koreader", "--kual")
+    try:
+        wait_for(running.base / "paused")
+        expect(running.run(), 1, "running or an update is in progress")
+        (running.base / "continue").touch()
+        process.wait(timeout=10)
+        # A detached child is still alive and holds an inherited FD.
+        os.kill(int((running.base / "child").read_text()), 0)
+        expect(running.run(), 0, "installed. Start KOReader")
+    finally:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.communicate()
+
+    print("KUAL release, start lock, preserved files, and interrupted recovery verified")
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="kual-update-") as directory:
         verify(Path(directory), Path(sys.argv[1]).resolve())
-    print("KUAL update, repeat, failed downloads, rollback, and preserved data verified")

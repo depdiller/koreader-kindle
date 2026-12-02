@@ -28,6 +28,9 @@ find "$temp/install/koreader/patches" "$temp/install/koreader/plugins/koassistan
         luajit -b "$file" "$temp/compiled"
     done
 luajit -b "$temp/install/koreader/plugins/vocabbuilder.koplugin/main.lua" "$temp/compiled"
+luajit -b "$temp/install/koreader/frontend/ui/otamanager.lua" "$temp/compiled"
+sh -n "$temp/install/koreader/koreader.sh"
+sh -n "$temp/install/extensions/koreader/bin/koreader-ext.sh"
 if [[ -n "$output" ]]; then
     mkdir -- "$output"
     cp "$temp/first/kindle.zip" "$temp/first/SHA256SUMS" "$output/"

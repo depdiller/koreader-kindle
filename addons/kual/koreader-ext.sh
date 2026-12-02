@@ -1,228 +1,438 @@
 #!/bin/sh
-# KOReader project updater
+# KOReader project updater v1
 # Based on the KUAL KOReader actions helper from KOReader (AGPL-3.0).
-
-if [ ! -f ./bin/libkohelper.sh ]; then
-    printf '%s\n' 'Cannot source the KUAL KOReader helper.' >&2
-    exit 1
-fi
-# shellcheck source=/dev/null
-. ./bin/libkohelper.sh
+# Keep the pending-v1 journal readable across updater releases.
 
 storage=/mnt/us
+lock=/tmp/koreader-project.lock
 releases=https://github.com/depdiller/koreader-kindle/releases
+stage=$storage/.koreader-project-staging-v1
+pending=$storage/.koreader-project-pending-v1
+state=.koreader-project-installed-v1
+manifest=KOReader-UPDATE.sha256
+legacy_version=2025.10-3
+legacy_sha=041f017cdd32b07fe276dad92f0b5ada9bfde72247ff6573c23fd19ee06d9d38
 
-logmsg() {
-    if [ "$INIT_TYPE" = sysv ]; then
-        msg "koreader: $1" I
-    elif [ "$INIT_TYPE" = upstart ]; then
-        f_log I koreader kual "" "$1"
+say() {
+    printf '%s\n' "$1"
+    if command -v eips_print_bottom_centered >/dev/null 2>&1; then
+        eips_print_bottom_centered "$1" 1 >/dev/null 2>&1 || :
+    elif command -v eips >/dev/null 2>&1; then
+        eips 0 0 "$1" >/dev/null 2>&1 || :
     fi
-    eips_print_bottom_centered "$1" 1
+}
+
+stop() {
+    say "$1"
+    exit 1
+}
+
+need() {
+    for tool in "$@"; do
+        command -v "$tool" >/dev/null 2>&1 || stop "Missing Kindle command: $tool."
+    done
+}
+
+# Work from tmpfs. The launcher uses the same approach on Kindle's VFAT/FUSE
+# volume because the release can replace the script that is running.
+case "$0" in
+    /tmp/koreader-project-worker.*) rm -f "$0" || stop 'Cannot remove temporary launcher.' ;;
+    *)
+        need mktemp cp rm
+        worker=$(mktemp /tmp/koreader-project-worker.XXXXXX) || stop 'Cannot create temporary launcher.'
+        trap 'rm -f "$worker"' EXIT
+        trap 'exit 1' HUP INT TERM
+        cp "$0" "$worker" || stop 'Cannot copy temporary launcher.'
+        exec /bin/sh "$worker" "$@"
+        ;;
+esac
+
+digest() {
+    sum=$(sha256sum "$1") || return 1
+    printf '%s\n' "${sum%% *}"
+}
+
+exists() {
+    [ -e "$1" ] || [ -L "$1" ]
+}
+
+installed_digest() {
+    if [ -f "$storage/$1" ]; then
+        digest "$storage/$1"
+    else
+        printf '%s\n' -
+    fi
+}
+
+# Inputs are plain relative paths, after checking names in the ZIP or journal.
+file_destination() {
+    parent=$1
+    while [ "$parent" != "${parent%/*}" ]; do
+        parent=${parent%/*}
+        [ ! -L "$storage/$parent" ] || return 1
+        if [ -e "$storage/$parent" ] && [ ! -d "$storage/$parent" ]; then
+            return 1
+        fi
+    done
+    [ ! -L "$storage/$1" ] && { [ ! -e "$storage/$1" ] || [ -f "$storage/$1" ]; }
+}
+
+# The release manifest is the allowlist. Reject mutable paths even if a build
+# mistakenly lists them. The journal additionally holds our private state file.
+validate_paths() {
+    LC_ALL=C awk -v state="$state" -v internal="$2" '
+        /^[A-Za-z0-9_.@+\/-]+$/ {
+            path = tolower($0)
+            if (seen[path]++ || path ~ /(^\/|\/\/|\/$|(^|\/)\.\.?($|\/)|\.sdr($|\/)|\.sqlite3?($|-|\/))/)
+                exit 1
+            if (internal && $0 == state) next
+            if ($0 !~ /^(koreader\/|extensions\/koreader\/)/) exit 1
+            if (path ~ /^koreader\/(settings|docsettings|hashdocsettings|history|statistics|cache|screenshots|clipboard|collections|styletweaks|koassistant_chats|koassistant_chats\.backup|koassistant_notebooks|defaults\.persistent\.lua|crash\.log)(\/|$)/ ||
+                path ~ /^koreader\/(settings\.|history\.|data\/(dict|tessdata)(\/|$))/ ||
+                path ~ /^koreader\/ota(\/|$)/ && path != "koreader/ota/package.index" ||
+                path == "koreader/update_once.marker" ||
+                path ~ /^koreader\/plugins\/koassistant\.koplugin\/(apikeys\.lua|configuration\.lua|custom_actions\.lua|behaviors|domains)(\/|$)/) exit 1
+            next
+        }
+        { exit 1 }
+    ' "$1"
+}
+
+manifest_paths() {
+    LC_ALL=C awk 'NF != 2 || length($1) != 64 || $1 !~ /^[0-9a-f]+$/ { exit 1 } { print $2 }' "$1"
 }
 
 download() {
-    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
         --tlsv1.2 --cacert "$storage/koreader/data/ca-bundle.crt" \
         --connect-timeout 15 --max-time 300 --output "$2" "$1"
+    status=$?
+    case $status in
+        0) return 0 ;;
+        2|4|48) say 'Kindle curl does not support the required HTTPS options.' ;;
+        23) say 'Cannot write the download. Check free space.' ;;
+        60|77) say 'Cannot verify GitHub TLS. Check the Kindle clock and KOReader certificates.' ;;
+        *) say "Download failed (curl $status). Check Wi-Fi and the GitHub release." ;;
+    esac
+    return 1
 }
 
-# Accept the filenames produced by tools/build.py. Decline an entire package
-# if it includes user data, duplicates on a case-insensitive storage volume,
-# or paths outside the full distribution's four top-level entries.
-list_update_files() {
-    LC_ALL=C unzip -lqq "$1" > "$stage/zip-list" || return 1
+release_checksum() {
+    LC_ALL=C awk '
+        NR == 1 && NF == 2 && length($1) == 64 && $1 ~ /^[a-f0-9]+$/ &&
+        $2 ~ /^koreader-kindlehf-v[0-9]+(\.[0-9]+)+-[1-9][0-9]*\.zip$/ { name = $2 }
+        END { if (NR != 1 || !name) exit 1; print name }
+    ' "$1"
+}
+
+free_kib() {
+    df -Pk "$storage" | LC_ALL=C awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print $4; ok = 1 } END { if (!ok) exit 1 }'
+}
+
+unpack_release() {
+    # Release ZIPs contain regular files only. Verify names before extraction,
+    # including ignored documentation and optional plugins.
+    LC_ALL=C unzip -lqq "$archive" > "$stage/zip-list" || return 1
     LC_ALL=C awk '
         NF != 4 || $1 !~ /^[0-9]+$/ || $4 !~ /^[A-Za-z0-9_.@+\/-]+$/ { exit 1 }
         {
-            name = $4
-            path = tolower(name)
-            if (path ~ /(^\/|\/\/|(^|\/)\.\.?($|\/)|\.sdr($|\/)|\.sqlite3($|[-\/]))/ ||
-                seen[path]++) exit 1
-            if (name == "README-KINDLE.md" || name ~ /^optional-plugins\//) next
-            if (name !~ /^(koreader\/|extensions\/koreader\/)/) exit 1
-            if (path ~ /^koreader\/(settings|docsettings|hashdocsettings|history|cache|screenshots|clipboard|collections|styletweaks|defaults\.persistent\.lua|crash\.log)(\/|$)/ ||
-                path ~ /^koreader\/(settings\.|history\.|data\/(dict|tessdata)(\/|$))/ ||
-                path ~ /^koreader\/ota\// && path != "koreader/ota/package.index" ||
-                path ~ /^koreader\/plugins\/koassistant\.koplugin\/(apikeys\.lua|configuration\.lua|custom_actions\.lua|behaviors|domains)(\/|$)/) exit 1
-            if (name !~ /\/$/) print name
+            path = tolower($4)
+            if (seen[path]++ || path ~ /(^\/|\/\/|\/$|(^|\/)\.\.?($|\/))/) exit 1
+            if ($4 == "KOReader-UPDATE.sha256") { have_manifest = 1; next }
+            if ($4 == "README-KINDLE.md" || $4 == "koreader/update_once.marker" || $4 ~ /^optional-plugins\//) next
+            print $4
         }
-    ' "$stage/zip-list" > "$stage/files" || return 1
-    grep -Fxq 'koreader/koreader.sh' "$stage/files"
+        END { if (!have_manifest) exit 1 }
+    ' "$stage/zip-list" > "$stage/entries" || {
+        say 'This release does not have a supported project update manifest.'
+        return 1
+    }
+    validate_paths "$stage/entries" 0 || return 1
+    available=$(free_kib) || return 1
+    needed=$(awk '{ kib += int(($1 + 1023) / 1024) + 64 } END { print kib }' "$stage/zip-list")
+    if [ "$available" -lt "$needed" ]; then
+        say "Insufficient space to unpack the release (need $needed KiB free)."
+        return 1
+    fi
+
+    unzip -oq "$archive" -d "$stage/payload" || return 1
+    rm -f "$archive" || return 1
+    links=$(find "$stage/payload" -type l -print) || return 1
+    [ -z "$links" ] || return 1
+    manifest_paths "$stage/payload/$manifest" > "$stage/manifest-paths" || return 1
+    # Sorting on both sides permits any ZIP entry order. It also checks
+    # completeness and rejects extra or duplicate manifest lines.
+    LC_ALL=C sort "$stage/entries" > "$stage/entries.sorted" &&
+        LC_ALL=C sort "$stage/manifest-paths" > "$stage/manifest-paths.sorted" &&
+        cmp -s "$stage/entries.sorted" "$stage/manifest-paths.sorted" || return 1
+    for required in koreader/koreader.sh extensions/koreader/menu.json extensions/koreader/bin/koreader-ext.sh; do
+        grep -Fxq "$required" "$stage/entries" || return 1
+    done
+    grep -Fxq '# KOReader project updater v1' "$stage/payload/extensions/koreader/bin/koreader-ext.sh" || return 1
+    (cd "$stage/payload" && sha256sum -c "$manifest" >/dev/null) || return 1
+}
+
+read_install_state() {
+    : > "$stage/previous" || return 1
+    file_destination "$state" || return 1
+    if [ -f "$storage/$state" ]; then
+        IFS= read -r previous_release < "$storage/$state" || return 1
+        sed '1d' "$storage/$state" > "$stage/previous" || return 1
+        manifest_paths "$stage/previous" > "$stage/previous-paths" || return 1
+        validate_paths "$stage/previous-paths" 0 || return 1
+    fi
+}
+
+# Existing installs without a project manifest can adopt known files from the
+# last pre-updater release. Fetch the pinned archive only for a differing file.
+matches_legacy() {
+    [ ! -f "$storage/$state" ] || return 1
+    legacy=koreader-kindlehf-v$legacy_version.zip
+    if [ ! -f "$stage/$legacy" ]; then
+        say 'Checking files from the previous project release...'
+        download "$releases/download/kindlehf-$legacy_version/$legacy" "$stage/$legacy" || return 1
+        printf '%s  %s\n' "$legacy_sha" "$legacy" > "$stage/legacy.sum" || return 1
+        (cd "$stage" && sha256sum -c legacy.sum >/dev/null) || return 1
+    fi
+    unzip -p "$stage/$legacy" "$1" > "$stage/legacy-file" 2>/dev/null &&
+        cmp -s "$stage/legacy-file" "$storage/$1"
+}
+
+record_change() {
+    # before/after hashes use '-' to denote absence.
+    if [ "$1" != - ]; then
+        mkdir -p "$stage/backup" || return 1
+        case "$3" in
+            */*) mkdir -p "$stage/backup/${3%/*}" || return 1 ;;
+        esac
+        cp -p "$storage/$3" "$stage/backup/$3" || return 1
+        copied=$(digest "$stage/backup/$3") || return 1
+        [ "$copied" = "$1" ] || return 1
+    fi
+    printf '%s %s %s\n' "$1" "$2" "$3" >> "$stage/journal"
+}
+
+prepare() {
+    # Build the plan from the new and previous manifests. A local change at a
+    # managed path aborts preparation even when that path has been retired.
+    LC_ALL=C awk -v prior="$stage/previous" '
+        FILENAME == prior { old[$2] = $1; spelling[tolower($2)] = $2; next }
+        tolower($2) in spelling && spelling[tolower($2)] != $2 { exit 1 }
+        {
+            print (($2 in old) ? old[$2] : "-"), $1, $2
+            delete old[$2]
+        }
+        END { for (path in old) print old[path], "-", path }
+    ' "$stage/previous" "$stage/payload/$manifest" > "$stage/plan" || {
+        say 'A managed path changed letter case. Update blocked on Kindle storage.'
+        return 1
+    }
+
+    : > "$stage/journal" || return 1
+    while read -r was will path; do
+        file_destination "$path" || { say "Cannot safely replace $path"; return 1; }
+        before=$(installed_digest "$path") || return 1
+        [ "$before" != "$will" ] || continue
+        if [ "$before" != - ] && [ "$before" != "$was" ] && ! matches_legacy "$path"; then
+            say "Local file differs from the release: $path"
+            return 1
+        fi
+        record_change "$before" "$will" "$path" || return 1
+    done < "$stage/plan"
+
+    # The release record participates in the same journal as the installed code.
+    cat "$stage/remote.sum" "$stage/payload/$manifest" > "$stage/payload/$state" || return 1
+    before=$(installed_digest "$state") || return 1
+    after=$(digest "$stage/payload/$state") || return 1
+    record_change "$before" "$after" "$state" || return 1
+    # Reserve room for the largest recovery copy before any live writes.
+    largest=0
+    reserve=
+    while read -r before after path; do
+        [ "$before" != - ] || continue
+        bytes=$(wc -c < "$stage/backup/$path") || return 1
+        if [ "$bytes" -gt "$largest" ]; then
+            largest=$bytes
+            reserve=$path
+        fi
+    done < "$stage/journal"
+    [ -z "$reserve" ] || cp "$stage/backup/$reserve" "$stage/reserve"
+}
+
+apply_update() {
+    while read -r before after path; do
+        file_destination "$path" || return 1
+        current=$(installed_digest "$path") || return 1
+        [ "$current" = "$before" ] || { say "Local file changed during installation: $path"; return 1; }
+        if [ "$after" = - ]; then
+            rm -f "$storage/$path" || return 1
+        else
+            case "$path" in
+                */*) mkdir -p "$storage/${path%/*}" || return 1 ;;
+            esac
+            mv -f "$pending/payload/$path" "$storage/$path" || return 1
+        fi
+    done < "$pending/journal"
+}
+
+# Rename pending back to disposable staging before cleanup. An interruption
+# during cleanup must never turn a partial cleanup into a pending transaction.
+settle() {
+    sync && mv "$pending" "$stage" && sync
+}
+
+recover() {
+    if ! exists "$pending"; then
+        return 0
+    fi
+    [ -d "$pending" ] && [ ! -L "$pending" ] && [ -f "$pending/journal" ] &&
+        [ ! -L "$pending/journal" ] && [ ! -e "$stage" ] && [ ! -L "$stage" ] || return 1
+    say 'Recovering the previous KOReader installation...'
+
+    # Validate the journal and all backups before doing any recovery writes.
+    LC_ALL=C awk '
+        function hash(s) { return s == "-" || (length(s) == 64 && s ~ /^[0-9a-f]+$/) }
+        NF != 3 || !hash($1) || !hash($2) { exit 1 }
+        { print $3 }
+        END { if (!NR) exit 1 }
+    ' "$pending/journal" >/dev/null || return 1
+    LC_ALL=C awk '{ print $3 }' "$pending/journal" | validate_paths - 1 || return 1
+    if [ -d "$pending/backup" ] && [ ! -L "$pending/backup" ]; then
+        LC_ALL=C awk '$1 != "-" { print $1 "  " $3 }' "$pending/journal" |
+            (cd "$pending/backup" && sha256sum -c - >/dev/null) || return 1
+    elif ! LC_ALL=C awk '$1 != "-" { exit 1 }' "$pending/journal"; then
+        return 1
+    fi
+    # Free unused payload before copying anything. The journal and backups
+    # stay intact even if recovery itself is interrupted.
+    rm -f "$pending/reserve" && rm -rf "$pending/payload" || return 1
+    [ ! -L "$pending/restore" ] || return 1
+    while read -r before after path; do
+        file_destination "$path" || return 1
+        current=$(installed_digest "$path") || return 1
+        [ "$current" != "$before" ] || continue
+        if [ "$current" != - ] && [ "$current" != "$after" ]; then
+            say "Local file changed during recovery: $path"
+            return 1
+        fi
+        if [ "$before" = - ]; then
+            rm -f "$storage/$path" || return 1
+        else
+            cp -p "$pending/backup/$path" "$pending/restore" &&
+                mv -f "$pending/restore" "$storage/$path" || return 1
+        fi
+    done < "$pending/journal"
+    settle
+}
+
+clean_staging() {
+    if exists "$stage"; then
+        [ -d "$stage" ] && [ ! -L "$stage" ] && sync && rm -rf "$stage"
+    fi
 }
 
 finish_update() {
-    if [ -n "$stage" ]; then
-        rm -rf "$stage"
-    fi
-    rmdir "$lock"
-}
-
-prepare_install() {
-    mkdir "$stage/payload" "$stage/backup" || return 1
-    unzip -oq "$archive" -d "$stage/payload" || return 1
-    links=$(find "$stage/payload" -type l -print) || return 1
-    [ -z "$links" ] || return 1
-
-    while IFS= read -r path; do
-        source_file="$stage/payload/$path"
-        destination="$storage/$path"
-        [ -f "$source_file" ] || return 1
-        # The first public ZIP predates this updater. Keep the bootstrap
-        # script until a package ships the project updater itself.
-        if [ "$path" = extensions/koreader/bin/koreader-ext.sh ] &&
-            ! grep -Fxq '# KOReader project updater' "$source_file"; then
-            continue
-        fi
-
-        parent=$path
-        while [ "$parent" != "${parent%/*}" ]; do
-            parent=${parent%/*}
-            if [ -L "$storage/$parent" ] ||
-                { [ -e "$storage/$parent" ] && [ ! -d "$storage/$parent" ]; }; then
-                return 1
-            fi
-        done
-        if [ -L "$destination" ] || { [ -e "$destination" ] && [ ! -f "$destination" ]; }; then
-            return 1
-        fi
-        if [ -f "$destination" ]; then
-            if cmp -s "$source_file" "$destination"; then
-                continue
-            fi
-            mkdir -p "$stage/backup/${path%/*}" || return 1
-            cp -p "$destination" "$stage/backup/$path" || return 1
-        fi
-        printf '%s\n' "$path" >> "$stage/changes" || return 1
-    done < "$stage/files"
-}
-
-install_update() {
-    while IFS= read -r path; do
-        mkdir -p "$storage/${path%/*}" || return 1
-        printf '%s\n' "$path" >> "$stage/applied" || return 1
-        mv -f "$stage/payload/$path" "$storage/$path" || return 1
-    done < "$stage/changes"
-}
-
-rollback_update() {
-    restored=true
-    while IFS= read -r path; do
-        if [ -f "$stage/backup/$path" ]; then
-            mv -f "$stage/backup/$path" "$storage/$path" || restored=false
-        elif [ ! -f "$stage/payload/$path" ]; then
-            rm -f "$storage/$path" || restored=false
-        fi
-    done < "$stage/applied"
-    "$restored"
-}
-
-update_from_github() (
-    lock=/tmp/koreader-kual-update.lock
-    stage=
-    if ! mkdir "$lock"; then
-        logmsg 'A KOReader update is in progress.'
-        exit 1
-    fi
-    trap 'finish_update' EXIT
-    trap 'exit 1' HUP INT TERM
-
-    if pidof reader.lua >/dev/null 2>&1; then
-        logmsg 'Exit KOReader before updating.'
-        exit 1
-    fi
-    stage=$(mktemp -d "$storage/.koreader-update.XXXXXX") || exit 1
-    logmsg 'Checking for a KOReader update...'
-    sums="$stage/SHA256SUMS"
-    if ! download "$releases/latest/download/SHA256SUMS" "$sums"; then
-        logmsg 'Cannot reach the KOReader release. Check Wi-Fi.'
-        exit 1
-    fi
-    package=$(LC_ALL=C awk '
-        NR == 1 && NF == 2 && length($1) == 64 && $1 ~ /^[a-f0-9]+$/ &&
-            $2 ~ /^koreader-kindlehf-v[0-9]+(\.[0-9]+)+-[1-9][0-9]*\.zip$/ { name = $2 }
-        END { if (NR != 1 || !name) exit 1; print name }
-    ' "$sums") || {
-        logmsg 'Invalid KOReader release checksum.'
-        exit 1
-    }
-    version=${package#koreader-kindlehf-v}
-    version=${version%.zip}
-    if [ "$(cat "$storage/koreader/ota/project-release" 2>/dev/null)" = "$version" ]; then
-        logmsg "KOReader $version is already installed."
-        exit 0
-    fi
-    printf '%s\n' "$version" > "$stage/release" || exit 1
-    archive="$stage/$package"
-    logmsg "Downloading KOReader $version..."
-    if ! download "$releases/download/kindlehf-$version/$package" "$archive" ||
-        ! (cd "$stage" && sha256sum -c SHA256SUMS); then
-        logmsg 'KOReader download failed or checksum did not match.'
-        exit 1
-    fi
-    if ! list_update_files "$archive" ||
-        ! (: > "$stage/changes" && : > "$stage/applied" && prepare_install); then
-        logmsg 'KOReader package rejected. Existing files are intact.'
-        exit 1
-    fi
-    if [ -L "$storage/koreader/ota" ] || [ -L "$storage/koreader/ota/project-release" ] ||
-        [ -d "$storage/koreader/ota/project-release" ] ||
-        pidof reader.lua >/dev/null 2>&1; then
-        logmsg 'Cannot install the update. Exit KOReader and retry.'
-        exit 1
-    fi
-
-    logmsg "Installing KOReader $version..."
-    # During replacement, handle a terminating signal like a write failure.
-    trap 'if ! rollback_update; then logmsg "Restore files from $stage"; stage=; fi; finish_update' EXIT
-    if ! install_update || ! sync; then
-        logmsg 'KOReader installation failed. Restoring replaced files.'
-        exit 1
-    fi
+    result=$?
+    trap - EXIT
     trap '' HUP INT TERM
-    if ! mkdir -p "$storage/koreader/ota" ||
-        ! mv -f "$stage/release" "$storage/koreader/ota/project-release"; then
-        logmsg 'Could not record the update. Restoring replaced files.'
+    if ! recover; then
+        say 'Recovery could not finish. Retry Start or Update after resolving the error.'
         exit 1
     fi
-    trap 'finish_update' EXIT
-    logmsg "KOReader $version installed. Start KOReader in KUAL."
-)
+    if ! clean_staging; then
+        say 'Cannot clean up the update staging directory.'
+        exit 1
+    fi
+    exit "$result"
+}
 
-install_local_package() {
-    case "$1" in
-        *.targz) tar -C "$storage" -xzf "$1" ;;
-        *.zip) unzip -oq "$1" -d "$storage" ;;
+reader_idle() {
+    pidof reader.lua koreader.sh >/dev/null 2>&1
+    case $? in
+        0) stop 'Exit KOReader before continuing.' ;;
+        1) return 0 ;;
+        *) stop 'Cannot check for an active KOReader process.' ;;
     esac
 }
 
-install_koreader() {
-    package=
-    for local_package in "$storage"/koreader-kindle*.targz "$storage"/koreader-kindle*.zip; do
-        if [ -f "$local_package" ]; then
-            package=$local_package
-        fi
-    done
+update() {
+    need cmp curl df find grep sed sort unzip wc
+    [ -r "$storage/koreader/data/ca-bundle.crt" ] || stop 'The installed KOReader TLS certificate bundle is missing.'
+    mkdir "$stage" || stop 'Cannot create update staging directory.'
+    trap 'finish_update' EXIT
+    trap 'exit 1' HUP INT TERM
 
-    if [ -z "$package" ]; then
-        logmsg 'No local KOReader package found.'
-        return 1
+    say 'Checking for a KOReader update...'
+    download "$releases/latest/download/SHA256SUMS" "$stage/remote.sum" || exit 1
+    package=$(release_checksum "$stage/remote.sum") || stop 'Invalid KOReader release checksum.'
+    release_line=$(cat "$stage/remote.sum") || exit 1
+    version=${package#koreader-kindlehf-v}
+    version=${version%.zip}
+    [ "$release_line" != "$legacy_sha  $package" ] || stop 'GitHub has no project release with Wi-Fi update support yet.'
+    previous_release=
+    read_install_state || stop 'Cannot read the installed project manifest.'
+    if [ "$previous_release" = "$release_line" ] && [ -s "$stage/previous" ] &&
+        (cd "$storage" && sha256sum -c "$stage/previous" >/dev/null 2>&1); then
+        say "KOReader $version is already installed."
+        return 0
     fi
 
-    logmsg 'Removing the current KOReader directory...'
-    rm -rf "$storage/koreader" || return 1
-    logmsg 'Installing the local KOReader package...'
-    if ! install_local_package "$package"; then
-        logmsg 'Local KOReader installation failed.'
-        return 1
+    archive=$stage/$package
+    say "Downloading KOReader $version..."
+    download "$releases/download/kindlehf-$version/$package" "$archive" || exit 1
+    (cd "$stage" && sha256sum -c remote.sum >/dev/null) || stop 'KOReader ZIP checksum did not match.'
+    unpack_release || stop 'KOReader package rejected before installation.'
+    prepare || stop 'Cannot prepare the update. Existing files are intact.'
+    rm -f "$stage"/legacy* "$stage/koreader-kindlehf-v$legacy_version.zip" || exit 1
+    reader_idle
+
+    say "Installing KOReader $version..."
+    if ! { sync && mv "$stage" "$pending" && sync; }; then
+        stop 'Cannot persist the update journal.'
     fi
-    rm -f "$package"
-    sync
-    logmsg 'Local KOReader installation completed.'
+    apply_update || stop 'KOReader installation failed. Restoring replaced files.'
+    settle || stop 'Cannot finish the update transaction.'
+    say "KOReader $version installed. Start KOReader in KUAL."
 }
 
 case "${1:-}" in
-    update_koreader) update_from_github ;;
-    install_koreader) install_koreader ;;
-    *) logmsg "Invalid action (${1:-})"; exit 1 ;;
+    install_koreader) stop 'Clean Install is disabled. Use the project ZIP for a new Kindle installation.' ;;
+    start_koreader|update_koreader) ;;
+    *) stop 'Unknown KOReader action.' ;;
+esac
+
+need awk cat cp flock mkdir mv pidof rm sha256sum sync
+# Never unlink this file: every KUAL action must lock the same inode.
+[ ! -L "$lock" ] || stop 'Invalid KOReader lock file.'
+exec 9>>"$lock"
+flock -n 9 || stop 'KOReader is running or an update is in progress.'
+reader_idle
+
+helper=$storage/extensions/koreader/bin/libkohelper.sh
+if [ -f "$helper" ] && [ ! -L "$helper" ]; then
+    # shellcheck source=/dev/null
+    . "$helper"
+fi
+
+recover || stop 'Recovery could not finish. Existing recovery files were preserved.'
+clean_staging || stop 'Cannot clean up the update staging directory.'
+if exists "$storage/koreader/ota/koreader.updated.tar"; then
+    stop 'An official KOReader OTA archive is pending. Action blocked to protect this installation.'
+fi
+for obsolete in "$storage"/.koreader-update.*; do
+    if exists "$obsolete"; then
+        stop 'An old updater left recovery files. Preserve them before continuing.'
+    fi
+done
+case "$1" in
+    update_koreader) update ;;
+    start_koreader)
+        shift
+        # The launcher inherits the lock if this wrapper is terminated.
+        # On normal exit release it explicitly, even if a plugin forked a child.
+        KOREADER_PROJECT_LOCKED=1 "$storage/koreader/koreader.sh" "$@"
+        result=$?
+        flock -u 9
+        exit "$result"
+        ;;
 esac
