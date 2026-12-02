@@ -4,15 +4,19 @@
 import argparse
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+import dependencies
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME = Path("runtime/kindlehf-v2025.10")
+LEGACY_RUNTIME = Path("runtime/kindlehf-v2025.10")
 DISTRIBUTION = Path("runtime/distribution")
-OPTIONAL_PLUGINS = ("projecttitle.koplugin", "simpleui.koplugin")
+LEGACY_OPTIONAL_PLUGINS = ("projecttitle.koplugin", "simpleui.koplugin")
 VOCAB_BUILDER = Path("koreader/plugins/vocabbuilder.koplugin/main.lua")
 IGNORED = shutil.ignore_patterns(
     ".git", ".claude", ".DS_Store", "__pycache__",
@@ -72,6 +76,21 @@ def apply_patch(patch_file, destination):
     )
 
 
+def package_distribution(stage, release, filename):
+    release.mkdir()
+    with ZipFile(release / filename, "w") as archive:
+        for path in sorted(stage.rglob("*"), key=lambda item: item.relative_to(stage).as_posix()):
+            if path.is_dir():
+                continue
+            entry = ZipInfo(path.relative_to(stage).as_posix())
+            entry.create_system = 3  # Store Unix permission bits on every host.
+            executable = path.stat().st_mode & stat.S_IXUSR
+            entry.external_attr = (stat.S_IFREG | (0o755 if executable else 0o644)) << 16
+            archive.writestr(entry, path.read_bytes(), compress_type=ZIP_DEFLATED)
+    checksum = dependencies.sha256(release / filename)
+    (release / "SHA256SUMS").write_bytes(f"{checksum}  {filename}\n".encode("utf-8"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
@@ -82,7 +101,15 @@ def main():
     plugins = parser.add_mutually_exclusive_group()
     plugins.add_argument("--with-koassistant", action="store_true", help="include the KOAssistant plugin")
     plugins.add_argument("--distribution", action="store_true", help="stage the full release with KOAssistant and optional plugins")
+    parser.add_argument("--package", metavar="FILENAME.zip",
+                        help="write the full distribution ZIP and SHA256SUMS instead of an unpacked directory")
     args = parser.parse_args()
+    if args.package and not args.distribution:
+        parser.error("--package requires --distribution")
+    if args.package and (not args.package.endswith(".zip")
+                         or Path(args.package).name != args.package
+                         or not all(char.isascii() and (char.isalnum() or char in "-_.") for char in args.package)):
+        parser.error("--package requires a ZIP filename without a directory")
     if args.distribution and args.addons_only:
         parser.error("--distribution requires the full installation")
     output = args.output.resolve()
@@ -93,20 +120,35 @@ def main():
     with tempfile.TemporaryDirectory(prefix=".kindle-build-", dir=output.parent) as temp:
         temp = Path(temp)
         sources = ROOT
+        commit = None
         if args.worktree:
             label = str(ROOT)
         else:
             sources = temp / "input"
-            label = extract_ref(args.ref, sources)
+            commit = extract_ref(args.ref, sources)
+            label = commit
+
+        runtime = LEGACY_RUNTIME
+        plugin = Path("addons/plugins/koassistant.koplugin")
+        optional_plugins = [Path("runtime/plugins") / name for name in LEGACY_OPTIONAL_PLUGINS]
+        if args.worktree or (sources / dependencies.LOCK).is_file():
+            try:
+                packages = dependencies.read_lock(sources)
+                dependencies.verify(sources, packages, commit)
+                runtime = Path(packages["kindlehf"]["path"])
+                plugin = Path(packages["koassistant"]["path"])
+                optional_plugins = [Path(packages[name]["path"]) for name in ("projecttitle", "simpleui")]
+            except (OSError, ValueError, KeyError) as error:
+                parser.error(str(error))
 
         stage = temp / "output"
         addons = sources / "addons"
         if args.addons_only:
             vocab = stage / VOCAB_BUILDER
             vocab.parent.mkdir(parents=True)
-            shutil.copy2(sources / RUNTIME / VOCAB_BUILDER, vocab)
+            shutil.copy2(sources / runtime / VOCAB_BUILDER, vocab)
         else:
-            shutil.copytree(sources / RUNTIME, stage)
+            shutil.copytree(sources / runtime, stage)
             reader_patch = sources / "runtime/overrides/reader.patch"
             if not reader_patch.is_file():
                 reader_patch = sources / "runtime/recovered/reader.patch"
@@ -115,17 +157,21 @@ def main():
         copy_entries(addons / "patches", stage / "koreader/patches")
         copy_entries(addons / "icons", stage / "koreader/icons")
         if args.with_koassistant or args.distribution:
-            plugin = "koassistant.koplugin"
-            copy_plugin(addons / "plugins" / plugin, stage / "koreader/plugins" / plugin)
+            copy_plugin(sources / plugin, stage / "koreader/plugins" / plugin.name)
 
         if args.distribution:
             optional = stage / "optional-plugins"
-            for plugin in OPTIONAL_PLUGINS:
-                copy_plugin(sources / "runtime/plugins" / plugin, optional / plugin)
+            for optional_plugin in optional_plugins:
+                copy_plugin(sources / optional_plugin, optional / optional_plugin.name)
             shutil.copy2(sources / DISTRIBUTION / "ProjectTitle-LICENSE", optional)
             shutil.copy2(sources / DISTRIBUTION / "README-KINDLE.md", stage)
 
-        stage.rename(output)
+        if args.package:
+            release = temp / "release"
+            package_distribution(stage, release, args.package)
+            release.rename(output)
+        else:
+            stage.rename(output)
 
     print(f"Staged {label} at {output}")
 

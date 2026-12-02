@@ -20,7 +20,7 @@ _KindleHF v2025.10. Команды выполняются из корня реп
 
 ## 🛠️ Сборка из Git
 
-Нужны Python 3.9+, Git и системный `patch`. [Сценарий сборки](../tools/build.py) выгружает из указанной ревизии совместимую пару `runtime/` и `addons/`, накладывает изменения и пишет в новый локальный каталог. Полная архивная сборка сохраняет даже найденную правку комментария в `reader.lua`. Сборка слоя расширений включает 8 Lua-файлов, 8 иконок и целиком подготовленный `main.lua` Vocab Builder. Параметр `--distribution` собирает полный выпуск с KOAssistant, дополнительными плагинами в `optional-plugins/` и инструкцией. Параметр `--with-koassistant` по-прежнему подходит для сборки отдельного слоя расширений. Параметр `--worktree` использует незакоммиченные правки. Для повторной сборки выпуска передай его тег в `--ref`.
+Нужны Python 3.9+, Git и системный `patch`. [Сценарий сборки](../tools/build.py) выгружает из указанной ревизии совместимую пару `runtime/` и `addons/`, накладывает изменения и пишет в новый локальный каталог. Полная архивная сборка сохраняет даже найденную правку комментария в `reader.lua`. Сборка слоя расширений включает 8 Lua-файлов, 8 иконок и целиком подготовленный `main.lua` Vocab Builder. Параметр `--distribution` собирает полный выпуск с KOAssistant, дополнительными плагинами в `optional-plugins/` и инструкцией. Параметр `--with-koassistant` по-прежнему подходит для сборки отдельного слоя расширений. Параметр `--worktree` использует незакоммиченные правки. Для повторной сборки выпуска используй инструменты из его тега и передай этот тег в `--ref`. Точный опубликованный ZIP `kindlehf-2025.10-2` лежит в GitHub Releases. Текущий сборщик умеет собирать из обоих тегов. Режим `--distribution` доступен с `kindlehf-2025.10-2`.
 
 ```sh
 python3 tools/build.py --ref main --distribution \
@@ -28,6 +28,8 @@ python3 tools/build.py --ref main --distribution \
 python3 tools/build.py --ref main \
   --addons-only --with-koassistant --output builds/check-addons
 ```
+
+`bash tools/check.sh` проверяет текущий коммит, для прогона нужны LuaJIT, `shasum` и `unzip`. Порядок обновления upstream описан в [инструкции по зависимостям](dependencies.md).
 
 Проверка синтаксиса показывает, что Lua успешно разбирается, а поведение подтверждают проверки на Kindle. Жесты и выделения проверь в EPUB и PDF. Для карточек используй копию базы с существующими словами и отдельную пустую базу. [Сценарии для каждого патча](patches.md).
 
@@ -74,13 +76,14 @@ git diff koassistant-default-v0.19.1 main -- addons/plugins/koassistant.koplugin
 release_tag=kindlehf-2025.10-3
 package=koreader-kindlehf-v${release_tag#kindlehf-}
 git tag -a "$release_tag" -m "KOReader KindleHF ${release_tag#kindlehf-}"
-python3 tools/build.py --ref "$release_tag" --distribution --output "builds/$package"
-(cd "builds/$package" && zip -q -r -X "../$package.zip" README-KINDLE.md koreader extensions optional-plugins)
-(cd builds && shasum -a 256 "$package.zip" > "$package/SHA256SUMS")
+python3 tools/build.py --ref "$release_tag" --distribution \
+  --package "$package.zip" --output "builds/$package"
 git push --atomic origin main "refs/tags/$release_tag"
-gh release create "$release_tag" "builds/$package.zip" "builds/$package/SHA256SUMS" \
+gh release create "$release_tag" "builds/$package/$package.zip" "builds/$package/SHA256SUMS" \
   --repo depdiller/koreader-kindle --verify-tag --title "KOReader KindleHF ${release_tag#kindlehf-}" --notes "Установочный ZIP для Kindle."
 ```
+
+Упаковщик сортирует пути и нормализует время и режимы ZIP. При одинаковых версиях Python и zlib сборка из одного тега даёт идентичный ZIP.
 
 Для индивидуальной сверки скачай ZIP и `SHA256SUMS` в одну папку и выполни `shasum -a 256 -c SHA256SUMS`. Скачать ZIP по приватной ссылке может пользователь с доступом к репозиторию. Передать сам файл можно отдельно от ссылки.
 

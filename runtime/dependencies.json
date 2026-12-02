@@ -1,0 +1,40 @@
+{
+  "kindlehf": {
+    "version": "v2025.10",
+    "path": "runtime/kindlehf-v2025.10",
+    "repository": "koreader/koreader",
+    "commit": "8726233277a86575c3139b7bcb1ce735361dafc9",
+    "archive": "koreader-kindlehf-v2025.10.zip",
+    "archive_sha256": "a4ca9d0a68b77e84bcaf172444ab5a0f52d16b3d4ccdb4aa2573de386394d38c",
+    "tree_sha256": "686997e8b981edcce16dc11a227bd99139d7afd209e5332adc60151a6111231a"
+  },
+  "koassistant": {
+    "version": "v0.19.1",
+    "path": "addons/plugins/koassistant.koplugin",
+    "repository": "zeeyado/koassistant.koplugin",
+    "commit": "8d701beed0db5544d54db6f039d7b93e48a192ca",
+    "archive": "koassistant.koplugin.zip",
+    "archive_sha256": "ea714ed9393174f7e0033be1956e4d394b9bb7fdada3ea1292e78f6be1ecdc6d",
+    "baseline_tag": "koassistant-default-v0.19.1"
+  },
+  "projecttitle": {
+    "version": "2025.10-v3.6",
+    "path": "runtime/plugins/projecttitle.koplugin",
+    "repository": "joshuacant/ProjectTitle",
+    "commit": "3b5c14a79f3de15e1d3be2ac51e9e01863805450",
+    "archive": "ProjectTitle-2025-10-v3-6.zip",
+    "archive_sha256": "43facc2ab56a4957532fa7536a4294eeeb1eaa6a29e1f40102f7034fbab80b87",
+    "requires_kindlehf": "v2025.10",
+    "tree_sha256": "1bb49df81e717041796108c07fc916babbbbfed694d72724cdeb302609a25212"
+  },
+  "simpleui": {
+    "version": "1.3.5",
+    "path": "runtime/plugins/simpleui.koplugin",
+    "repository": "doctorhetfield-cmd/simpleui.koplugin",
+    "commit": "053d81bcb0dee80e2be85eb67eb1b1aff70cf52f",
+    "archive": "simpleui.koplugin-main.zip",
+    "archive_sha256": "a5935a46618d46135afeb44419a4af5b222325fc337c565570d2fc35af2cf013",
+    "compatibility": "untested",
+    "tree_sha256": "7d0452e56164cc4ddec41d476013662791ea5c3cf0c740ec5075b2f41cd4d077"
+  }
+}

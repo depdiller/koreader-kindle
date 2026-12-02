@@ -12,13 +12,14 @@ _Рабочая сборка KOReader для Kindle. Основная ветка
 | Причины, точки подключения и сценарии проверки каждого из восьми патчей | [Патчи KOReader](docs/patches.md) |
 | AI-провайдеры, сборка запросов, локальные изменения, происхождение сторонних плагинов | [KOAssistant и сторонние плагины](docs/koassistant.md) |
 | Локальная сборка ZIP, установка, проверка и откат на Kindle, GitHub-экспорт | [Сборка и откат](docs/deployment.md) |
+| Обновление KOReader, KOAssistant, SimpleUI и Project: Title | [Манифест и обновление пакетов](docs/dependencies.md) |
 | Базовая версия, проверки и публикация | [Карточка проекта](docs/tasks/koreader/state.md) |
 
 ## 🧩 Где изучать и менять код
 
 Сравнивай штатные методы с `runtime/kindlehf-v2025.10/koreader/`. В этой директории Lua и служебные файлы соответствуют оригинальному ZIP. Для исходников нативных компонентов, сборки и upstream-справочников открывай [закреплённый upstream](upstream/koreader/). От пользовательской сборки он отделён на уровне Git.
 
-Изменения всплывающих окон, заметок, карточек и их иконок делай в [addons](addons/). Vocab Builder загружается как штатный плагин, его отдельная правка хранится в [unified diff](addons/overrides/vocabbuilder.patch). Сборка применяет его поверх штатной версии, поэтому контекст diff одновременно проверяет совместимость. KOAssistant имеет свою физическую папку [addons/plugins/koassistant.koplugin](addons/plugins/koassistant.koplugin/) с сохранённой лицензией.
+Изменения всплывающих окон, заметок, карточек и их иконок делай в [addons](addons/). Vocab Builder загружается как штатный плагин, его отдельная правка хранится в [unified diff](addons/overrides/vocabbuilder.patch). Сборка применяет его поверх штатной версии и проверяет точный контекст diff. Совместимость Lua-хуков и интерфейса проверяй отдельными сценариями. KOAssistant имеет свою физическую папку [addons/plugins/koassistant.koplugin](addons/plugins/koassistant.koplugin/) с сохранённой лицензией.
 
 ## 📝 Решения по поведению проекта
 
