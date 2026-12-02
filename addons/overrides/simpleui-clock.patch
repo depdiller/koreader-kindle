@@ -112,8 +112,7 @@ index 405da2c..88e6c6b 100644
              end)
              if not ok then _hs_widget = nil; return end
          end
-@@ -355,6 +365,6 @@ local function _tick()
-                 UIManager:unschedule(plugin._topbar_timer)
+@@ -356,5 +366,5 @@ local function _tick()
                  plugin._topbar_timer = nil
              end
 -            pcall(Topbar.refresh, Topbar, plugin)
