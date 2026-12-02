@@ -1,0 +1,174 @@
+local Device = require("device")
+local Event = require("ui/event")
+local Geom = require("ui/geometry")
+local UIManager = require("ui/uimanager")
+local time = require("ui/time")
+
+return function(reader, _, output, finish)
+    local ok, err = xpcall(function()
+        local Viewer = require("koassistant_chatgptviewer")
+        local language = os.getenv("KINDLE_ASSISTANT_CHAT_LANGUAGE")
+        G_reader_settings:saveSetting("language", language)
+        local translate = require("koassistant_gettext")
+        local screen = Device.screen
+        local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
+        local submitted, saved, pinned
+        local viewer = Viewer:new{
+            title = "Chat", text = ("A reply that can be read on a Kindle.\n\n"):rep(100),
+            original_highlighted_text = "A book quote.", selection_data = {},
+            configuration = {
+                document_path = reader.document.file,
+                features = { enable_web_search = true },
+            },
+            onAskQuestion = function(_, draft) submitted = draft end,
+            save_callback = function() saved = true end,
+            pin_callback = function() pinned = true end,
+        }
+        local function tap(x, y)
+            UIManager:sendEvent(Event:new("Gesture", {
+                ges = "tap", pos = Geom:new{ x = x, y = y }, time = time.now(),
+            }))
+            UIManager:forceRePaint()
+        end
+        local function tapButton(button)
+            local box = button.dimen
+            tap(box.x + math.floor(box.w / 2), box.y + 2)
+        end
+        local geometry = assert(io.open(output .. "/chat-geometry.tsv", "w"))
+        geometry:write("id\tx\ty\tw\th\n")
+        local function check(id, button)
+            local box = assert(button, id).dimen
+            assert(box.x >= 0 and box.y >= 0 and box.x + box.w <= screen:getWidth()
+                and box.y + box.h <= screen:getHeight(), "Offscreen action: " .. id)
+            assert(box.w >= minimum and box.h >= minimum, "Small action: " .. id)
+            assert(not button.did_truncation_tweaks, "Reduced or wrapped label: " .. id)
+            geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", id, box.x, box.y, box.w, box.h))
+        end
+
+        local function showMore()
+            tapButton(viewer.button_table:getButtonById("chat_actions"))
+            return assert(viewer._actions_menu)
+        end
+        local function checkPositionAfterRecreation()
+            local state = viewer:captureState()
+            local bar = viewer.scroll_text_w.v_scroll_bar
+            local low, high = bar.low, bar.high
+            assert(low > 0 and state.scroll_ratio > low and state.scroll_ratio < high)
+            local restored = Viewer:new{
+                title = state.title, text = state.text, configuration = state.configuration,
+                width = viewer.width - screen:scaleBySize(40),
+                session_web_search_override = state.session_web_search_override,
+                hide_highlighted_text = state.hide_highlighted_text,
+            }
+            UIManager:show(restored)
+            restored:restoreScrollPosition(state.scroll_ratio)
+            UIManager:forceRePaint()
+            assert(restored.session_web_search_override == false and restored.hide_highlighted_text == true)
+            local restored_bar = restored.scroll_text_w.v_scroll_bar
+            assert(restored_bar.low <= state.scroll_ratio and restored_bar.high >= state.scroll_ratio
+                and restored_bar.low > 0, "Restored chat lost its reading position")
+            UIManager:close(restored)
+            UIManager:forceRePaint()
+        end
+
+        UIManager:show(viewer)
+        UIManager:forceRePaint()
+        screen:shot(output .. "/chat.png")
+        local toolbar = viewer.button_table
+        assert(#toolbar.buttons == 1 and #toolbar.buttons[1] == 5, "Full chat toolbar is not compact")
+        for _, spec in ipairs(toolbar.buttons[1]) do
+            check(spec.id, toolbar:getButtonById(spec.id))
+        end
+        assert(toolbar:getButtonById("copy_chat").icon == "hl.copy")
+        local reply = toolbar:getButtonById("ask_another_question")
+        assert(reply.text == (language == "ru" and "Ответить" or "Reply") and reply.text_font_bold)
+        tapButton(toolbar:getButtonById("save_chat"))
+        assert(saved)
+        tapButton(toolbar:getButtonById("copy_chat"))
+        assert(UIManager:getTopmostVisibleWidget().text == translate("No chat to copy"))
+        UIManager:close(UIManager:getTopmostVisibleWidget())
+
+        local more = showMore()
+        screen:shot(output .. "/chat-more.png")
+        for _, id in ipairs({ "save_to_note", "save_to_notebook", "tag_chat", "pin_star",
+                "toggle_markdown", "toggle_web_search", "toggle_highlight", "export_chat", "top", "bottom" }) do
+            check(id, more:getButtonById(id))
+        end
+        local menu_box = more.movable.dimen
+        assert(menu_box.y + menu_box.h <= toolbar:getButtonById("chat_actions").dimen.y,
+            "More covers its trigger")
+        tap(viewer.frame.dimen.x + 1, viewer.frame.dimen.y + 1)
+        assert(not viewer._actions_menu and UIManager:isWidgetShown(viewer))
+        more = showMore()
+        tapButton(more:getButtonById("toggle_web_search"))
+        assert(viewer.session_web_search_override == false and viewer:captureState().session_web_search_override == false)
+        more = showMore()
+        assert(more:getButtonById("toggle_web_search").text:find(translate("OFF"), 1, true))
+        tapButton(more:getButtonById("pin_star"))
+        local pin_menu = assert(viewer._actions_menu)
+        assert(pin_menu ~= more and not UIManager:isWidgetShown(more))
+        tapButton(pin_menu.buttontable.buttons_layout[1][1])
+        assert(pinned and not viewer._actions_menu)
+
+        more = showMore()
+        tapButton(more:getButtonById("toggle_highlight"))
+        assert(viewer.hide_highlighted_text == true)
+        UIManager:close(UIManager:getTopmostVisibleWidget())
+        more = showMore()
+        assert(more:getButtonById("toggle_highlight").text == translate("Show Quote"))
+        tapButton(more:getButtonById("bottom"))
+        checkPositionAfterRecreation()
+        more = showMore()
+        tapButton(more:getButtonById("top"))
+        assert(viewer.scroll_text_w.v_scroll_bar.low == 0)
+        more = showMore()
+        local markdown = viewer.render_markdown
+        tapButton(more:getButtonById("toggle_markdown"))
+        assert(viewer.render_markdown ~= markdown)
+        more = showMore()
+        tapButton(more:getButtonById("bottom"))
+        checkPositionAfterRecreation()
+
+        tapButton(reply)
+        local dialog = assert(viewer._reply_dialog)
+        assert(dialog:isKeyboardVisible())
+        local keyboard = dialog._input_widget.keyboard
+        local button_table = dialog.button_table
+        local close, send = button_table:getButtonById("close"), button_table:getButtonById("send")
+        check("reply-close", close)
+        check("reply-send", send)
+        assert(dialog.dialog_frame.dimen.y + dialog.dialog_frame.dimen.h <= keyboard.dimen.y,
+            "Reply overlaps its keyboard")
+        assert(close.dimen.y + close.dimen.h <= keyboard.dimen.y and send.dimen.y + send.dimen.h <= keyboard.dimen.y,
+            "Reply commands overlap the keyboard")
+        local draft = "Сохранённый черновик. Draft text."
+        dialog:setInputText(draft, true)
+        UIManager:forceRePaint()
+        screen:shot(output .. "/reply.png")
+        assert(viewer:captureState().reply_draft == draft)
+        tapButton(close)
+        assert(viewer.reply_draft == draft and not viewer._reply_dialog and not UIManager:isWidgetShown(keyboard))
+        tapButton(reply)
+        dialog = assert(viewer._reply_dialog)
+        assert(dialog:getInputText() == draft)
+        tapButton(dialog.button_table:getButtonById("send"))
+        assert(submitted == draft and not viewer.reply_draft and not viewer._reply_dialog)
+
+        more = showMore()
+        UIManager:close(viewer)
+        assert(not UIManager:isWidgetShown(more))
+
+        local autosaved = Viewer:new{
+            title = "Chat", text = "Saved reply.",
+            configuration = { features = { auto_save_all_chats = true } },
+        }
+        UIManager:show(autosaved)
+        UIManager:forceRePaint()
+        local save_button = autosaved.button_table:getButtonById("save_chat")
+        assert(save_button.text == translate("Autosaved"))
+        check("autosaved", save_button)
+        UIManager:close(autosaved)
+        geometry:close()
+    end, debug.traceback)
+    finish(ok, err)
+end

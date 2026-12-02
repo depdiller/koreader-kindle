@@ -11169,3 +11169,11 @@ msgstr "Повторить без контекста"
 #: koassistant_chatgptviewer.lua
 msgid "The original book is no longer open"
 msgstr "Исходная книга больше не открыта"
+
+#: koassistant_chatgptviewer.lua
+msgid "Go to top"
+msgstr "К началу"
+
+#: koassistant_chatgptviewer.lua
+msgid "Go to bottom"
+msgstr "К концу"

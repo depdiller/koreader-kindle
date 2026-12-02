@@ -53,6 +53,8 @@ def exercise(args, output, core, source, digest):
         "avoid_flashing_ui": args.avoid_flashing_ui,
         "vocabulary": args.vocabulary,
         "assistant_stream": args.assistant_stream,
+        "assistant_chat": args.assistant_chat,
+        "notes": args.notes,
     }
     (output / "profile.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
@@ -161,6 +163,11 @@ def exercise(args, output, core, source, digest):
             env["KINDLE_VOCABULARY_SCENARIO"] = str(ASSETS / "vocabulary.lua")
         if args.assistant_stream:
             env["KINDLE_ASSISTANT_STREAM_SCENARIO"] = str(ASSETS / "assistant-stream.lua")
+        if args.assistant_chat:
+            env["KINDLE_ASSISTANT_CHAT_SCENARIO"] = str(ASSETS / "assistant-chat.lua")
+            env["KINDLE_ASSISTANT_CHAT_LANGUAGE"] = args.assistant_chat
+        if args.notes:
+            env["KINDLE_NOTES_SCENARIO"] = str(ASSETS / "notes.lua")
         env.update(
             HOME=str(workspace), KO_HOME=str(home), LC_ALL="C.UTF-8", TZ="UTC",
             SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
@@ -193,7 +200,10 @@ def main():
     parser.add_argument("--cycles", type=int, default=3)
     parser.add_argument("--avoid-flashing-ui", action="store_true", help="enable the KOReader setting")
     scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument("--assistant-chat", choices=("en", "ru"),
+                          help="exercise the full KOAssistant chat and reply in this language")
     scenario.add_argument("--assistant-stream", action="store_true", help="exercise the KOAssistant stream with local responses")
+    scenario.add_argument("--notes", action="store_true", help="exercise book notes and the virtual keyboard")
     scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")
     parser.add_argument("--timeout", type=int, default=180, help="scenario timeout in seconds")
     parser.add_argument("--output", type=Path, required=True, help="new directory for test results")

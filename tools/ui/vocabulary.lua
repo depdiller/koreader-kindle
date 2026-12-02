@@ -120,7 +120,7 @@ local function checkAiDictionary(reader, output, finish, on_ready)
     local ok, err = pcall(function()
         tapBox(more.dimen)
         shot("-more")
-        local menu = assert(viewer._dictionary_actions_menu)
+        local menu = assert(viewer._actions_menu)
         local box = menu.movable.dimen
         assertOnScreen(box)
         assert(box.w < viewer.frame.dimen.w and box.y + box.h <= more.dimen.y,
@@ -129,7 +129,7 @@ local function checkAiDictionary(reader, output, finish, on_ready)
         local shown = #updates
         tapBox(Geom:new{ x = viewer.frame.dimen.x + 1, y = viewer.frame.dimen.y + 1, w = 1, h = 1 })
         UIManager:forceRePaint()
-        assert(not viewer._dictionary_actions_menu and UIManager:isWidgetShown(viewer),
+        assert(not viewer._actions_menu and UIManager:isWidgetShown(viewer),
             "Dismissing AI actions did not return to the response")
         assert(shown > 0 and #updates > shown, "Missing AI menu refresh")
         local refresh = assert(io.open(output .. "/ai-dictionary-refresh.tsv", "w"))
@@ -149,9 +149,9 @@ local function checkAiDictionary(reader, output, finish, on_ready)
     tapBox(more.dimen)
     UIManager:forceRePaint()
     local markdown = viewer.render_markdown
-    local format = assert(viewer._dictionary_actions_menu:getButtonById("toggle_markdown"))
+    local format = assert(viewer._actions_menu:getButtonById("toggle_markdown"))
     tapBox(format.dimen)
-    assert(viewer.render_markdown ~= markdown and not viewer._dictionary_actions_menu,
+    assert(viewer.render_markdown ~= markdown and not viewer._actions_menu,
         "Format switch did not stay in the response")
     viewer.selection_data = {}
     viewer.configuration.document_path = "/offline/original-book.epub"
@@ -169,7 +169,7 @@ local function checkAiDictionary(reader, output, finish, on_ready)
     shot("-saved")
     assert(button.icon == "check" and not button.enabled, "Vocabulary saved state is ambiguous")
     tapBox(more.dimen)
-    local menu = assert(viewer._dictionary_actions_menu)
+    local menu = assert(viewer._actions_menu)
     UIManager:close(viewer)
     assert(not UIManager:isWidgetShown(menu), "AI dictionary left its actions menu open")
     local current_action = { id = "quick_define", text = "Quick Define" }
@@ -195,7 +195,7 @@ local function checkAiDictionary(reader, output, finish, on_ready)
 
     tapBox(selected_viewer.button_table:getButtonById("dictionary_actions").dimen)
     shot("-compact-more")
-    local all_actions = assert(selected_viewer._dictionary_actions_menu)
+    local all_actions = assert(selected_viewer._actions_menu)
     assertOnScreen(all_actions.movable.dimen)
     for _, action in ipairs({ "toggle_markdown", "save_to_note", "lookup_wikipedia", "change_language",
         "toggle_context", "switch_action" }) do
@@ -251,7 +251,12 @@ local function checkAiDictionary(reader, output, finish, on_ready)
         afterExpansion(function()
             local chat = UIManager:getTopmostVisibleWidget()
             assert(not chat.dictionary_view and not chat.minimal_buttons and chat._ui == reader
-                and chat.button_table:getButtonById("export_chat"), "AI Dictionary did not expand to the full chat")
+                and chat.button_table:getButtonById("chat_actions"), "AI Dictionary did not expand to the full chat")
+            UIManager:forceRePaint()
+            tapBox(chat.button_table:getButtonById("chat_actions").dimen)
+            assert(chat._actions_menu and chat._actions_menu:getButtonById("export_chat"),
+                "Full chat lost export after expanding from the AI Dictionary")
+            chat._actions_menu:onClose()
             shot("-full-chat")
             chat:onClose()
             on_ready()

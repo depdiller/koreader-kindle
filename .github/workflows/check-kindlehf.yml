@@ -116,6 +116,22 @@ jobs:
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
             --profile paperwhite12 --assistant-stream --output builds/ui-ci/assistant-stream
+      - name: Verify the full KOAssistant chat with the virtual keyboard
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          language=en
+          if [[ "$PROFILE" == compact ]]; then
+            language=ru
+          fi
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --profile "$PROFILE" --assistant-chat "$language" --output builds/ui-ci/assistant-chat
+      - name: Verify the note editor, navigation and bookmark actions
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --profile "$PROFILE" --notes --output builds/ui-ci/notes
       - name: Save screenshots, logs and measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

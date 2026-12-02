@@ -172,6 +172,9 @@ def main():
             optional = stage / "optional-plugins"
             for optional_plugin in optional_plugins:
                 copy_plugin(sources / optional_plugin, optional / optional_plugin.name)
+            simpleui_override = addons / "overrides/simpleui-clock.patch"
+            if simpleui_override.is_file():
+                apply_patch(simpleui_override, optional)
             shutil.copy2(sources / DISTRIBUTION / "ProjectTitle-LICENSE", optional)
             shutil.copy2(sources / DISTRIBUTION / "README-KINDLE.md", stage)
 

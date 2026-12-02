@@ -1,0 +1,122 @@
+diff --git a/simpleui.koplugin/sui_topbar.lua b/simpleui.koplugin/sui_topbar.lua
+index 15c62db..25e83dd 100644
+--- a/simpleui.koplugin/sui_topbar.lua
++++ b/simpleui.koplugin/sui_topbar.lua
+@@ -547,27 +547,30 @@ function M.refresh(plugin)
+     if not shouldRunTimer(plugin) then return end
+     local UI    = require("sui_core")
+     local stack = UI.getWindowStack()  -- read once
+-    -- Each widget gets its own topbar instance. Sharing a single object across
+-    -- multiple _navbar_containers is unsafe: replaceTopbar mutates overlap_offset
+-    -- in-place, so the first paint would corrupt the offset seen by subsequent
+-    -- containers holding the same reference.
+-    local new_topbar = M.buildTopbarWidget()
+-    -- Re-check suspended state after buildTopbarWidget() — the device may have
+-    -- suspended during that call. If so, discard the widget and do not setDirty
+-    -- or reschedule: onResume will restart the chain cleanly.
+-    if plugin and plugin._simpleui_suspended then return end
+     local seen = {}
+     local function refreshWidget(w)
+-        if not w or not w._navbar_container or seen[w] then return end
++        if not w or seen[w] or not w._navbar_topbar or not UIManager:isWidgetShown(w) then return end
+         seen[w] = true
+-        UI.replaceTopbar(w, new_topbar)
+-        UIManager:setDirty(w, "ui")
++        local old_bar = w._navbar_topbar
++        local old_region = old_bar.dimen and old_bar.dimen:copy()
++        -- Each window paints its own topbar and coordinates. Measure the new
++        -- strip after painting, so stale pixels from the previous strip are cleared.
++        local new_bar = M.buildTopbarWidget()
++        if plugin._simpleui_suspended then return end
++        UI.replaceTopbar(w, new_bar)
++        if w._navbar_topbar ~= new_bar then return end
++        UIManager:setDirty(w, function()
++            if w._navbar_topbar == new_bar and new_bar.dimen then
++                return "ui", old_region and old_region:combine(new_bar.dimen) or new_bar.dimen, w.dithered
++            end
++        end)
+     end
+     refreshWidget(plugin.ui)
+     for _, entry in ipairs(stack) do
+         local ok, err = pcall(refreshWidget, entry.widget)
+         if not ok then logger.warn("simpleui: topbar refreshWidget failed:", tostring(err)) end
+     end
++    if plugin._simpleui_suspended then return end
+     local delay = 60 - (os.time() % 60) + 1
+     M.scheduleRefresh(plugin, delay)
+ end
+diff --git a/simpleui.koplugin/desktop_modules/module_clock.lua b/simpleui.koplugin/desktop_modules/module_clock.lua
+index 405da2c..88e6c6b 100644
+--- a/simpleui.koplugin/desktop_modules/module_clock.lua
++++ b/simpleui.koplugin/desktop_modules/module_clock.lua
+@@ -252,8 +252,8 @@ M.getCountLabel = nil
+ --
+ -- The homescreen records _clock_body_ref, _clock_body_idx, and
+ -- _clock_is_wrapped during _buildContent() (see below).  The tick reads
+--- those fields to do a targeted swap, then marks only the navbar container
+--- dirty.  Falls back to a full _refresh() if the index was not recorded.
++-- those fields to do a targeted swap and refresh the clock bounds. If the
++-- clock is present but its size changes, rebuild the page.
+ -- ---------------------------------------------------------------------------
+
+ local _timer     = nil   -- scheduled function reference (module-level singleton)
+@@ -301,22 +301,32 @@ local function _tick()
+         local inner_w  = hs._clock_inner_w or (sw - SIDE_PAD * 2)
+         local ok_w, new_widget = pcall(build, inner_w, hs._clock_pfx,
+                                         hs._vspan_pool)
+-        if ok_w and new_widget then
+-            if is_wrapped then
+-                -- The clock was wrapped in an InputContainer for hold-to-settings.
+-                -- Replace the inner slot [1] to keep the gesture handler alive.
+-                body[idx][1] = new_widget
+-            else
+-                body[idx] = new_widget
++        local old_widget = is_wrapped and body[idx][1] or body[idx]
++        if ok_w and new_widget and old_widget then
++            local old_size = old_widget:getSize()
++            local new_size = new_widget:getSize()
++            if old_size.w == new_size.w and old_size.h == new_size.h then
++                local old_region = old_widget.dimen and old_widget.dimen:copy()
++                if is_wrapped then
++                    -- Keep the InputContainer's hold-to-settings gesture.
++                    body[idx][1] = new_widget
++                else
++                    body[idx] = new_widget
++                end
++                UIManager:setDirty(hs, function()
++                    if new_widget.dimen then
++                        return "ui", old_region and old_region:combine(new_widget.dimen) or new_widget.dimen,
++                            hs.dithered
++                    end
++                end)
++                swapped = true
+             end
+-            UIManager:setDirty(hs._navbar_container, "ui")
+-            swapped = true
+         end
+     end
+
+     if not swapped then
+         -- Slow-path fallback — only triggered when the clock module is on the
+-        -- current page but build() failed (e.g. transient font-cache miss).
++        -- current page but its size changed or build() failed.
+         -- idx == nil means clock is simply not on the current page: nothing to
+         -- repaint, so skip the rebuild entirely.
+         -- Use _updatePage(true) directly — same as the original _clockTick:
+@@ -324,7 +334,7 @@ local function _tick()
+         if idx ~= nil and hs._navbar_container then
+             local ok = pcall(function()
+                 hs:_updatePage(true)
+-                UIManager:setDirty(hs._navbar_container, "ui")
++                UIManager:setDirty(hs, "ui")
+             end)
+             if not ok then _hs_widget = nil; return end
+         end
+@@ -355,6 +365,6 @@ local function _tick()
+                 UIManager:unschedule(plugin._topbar_timer)
+                 plugin._topbar_timer = nil
+             end
+-            pcall(Topbar.refresh, Topbar, plugin)
++            pcall(Topbar.refresh, plugin)
+         end
+     end

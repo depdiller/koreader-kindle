@@ -8916,3 +8916,11 @@ msgid ""
 "cognates, and cross-language borrowings. Adapts to the word's language "
 "family (Semitic roots, Indo-European stems, etc.)."
 msgstr ""
+
+#: koassistant_chatgptviewer.lua
+msgid "Go to top"
+msgstr ""
+
+#: koassistant_chatgptviewer.lua
+msgid "Go to bottom"
+msgstr ""

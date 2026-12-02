@@ -1,5 +1,6 @@
 local DataStorage = require("datastorage")
 local Device = require("device")
+local Event = require("ui/event")
 local dbg = require("dbg")
 local Geom = require("ui/geometry")
 local UIManager = require("ui/uimanager")
@@ -57,6 +58,24 @@ local function find_word()
     error("Could not locate the fixture word on the rendered page")
 end
 
+local function tap(x, y)
+    UIManager:sendEvent(Event:new("Gesture", {
+        ges = "tap",
+        pos = Geom:new{ x = x, y = y },
+        time = time.now(),
+    }))
+end
+
+local function checkActionHit(spec, button)
+    local callback = spec.callback
+    local called = 0
+    spec.callback = function() called = called + 1 end
+    local box = button.dimen
+    tap(box.x + math.floor(box.w / 2), box.y + 2)
+    spec.callback = callback
+    assert(called == 1, "Tap near top of action did not hit: " .. (spec.icon or spec.text))
+end
+
 local function run_cycle()
     local highlight = reader.highlight
     local started = time.now()
@@ -100,13 +119,32 @@ local function run_cycle()
         end
     end
     if cycle == 1 then
+        for _, selection in ipairs(highlight.selected_text.sboxes or {}) do
+            assert(box:notIntersectWith(selection), "Highlight menu covers the selected word")
+        end
         screen:shot(output .. "/highlight.png")
         local geometry = assert(io.open(output .. "/geometry.tsv", "w"))
         geometry:write("word_x\tword_y\tdialog_x\tdialog_y\tdialog_w\tdialog_h\n")
         geometry:write(string.format("%d\t%d\t%d\t%d\t%d\t%d\n", point.x, point.y, box.x, box.y, box.w, box.h))
         geometry:close()
+        local buttons_geometry = assert(io.open(output .. "/highlight-buttons.tsv", "w"))
+        buttons_geometry:write("action\tx\ty\tw\th\n")
+        local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
+        for row, specs in ipairs(dialog.buttons) do
+            for index, spec in ipairs(specs) do
+                local action = spec.icon or spec.text
+                local button = dialog.buttontable.buttons_layout[row][index]
+                local b = button.dimen
+                buttons_geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", action, b.x, b.y, b.w, b.h))
+                assert(b.w >= minimum and b.h >= minimum, "Touch target too small: " .. action)
+                assert(not button.did_truncation_tweaks, "Reduced or wrapped label: " .. action)
+            end
+        end
+        buttons_geometry:close()
+        checkActionHit(dialog.buttons[1][1], rendered[1])
+        checkActionHit(dialog.buttons[2][1], dialog.buttontable.buttons_layout[2][1])
     end
-    dialog:onClose()
+    tap(point.x, point.y)
     repaint("close")
     assert(not UIManager:isWidgetShown(dialog) and not highlight._popup_visible
         and not highlight.selected_text, "Highlight dialog or selection survived dismissal")
@@ -156,6 +194,8 @@ local function step()
     end
     local vocabulary_scenario = os.getenv("KINDLE_VOCABULARY_SCENARIO")
     local scenario = vocabulary_scenario or os.getenv("KINDLE_ASSISTANT_STREAM_SCENARIO")
+        or os.getenv("KINDLE_ASSISTANT_CHAT_SCENARIO")
+        or os.getenv("KINDLE_NOTES_SCENARIO")
     if ok and scenario then
         local start = dofile(scenario)
         start(reader, point, output, finish)

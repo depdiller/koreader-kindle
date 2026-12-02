@@ -2,6 +2,9 @@ local logger = require("logger")
 logger.info("Applying highlight navigation patch")
 
 local ReaderHighlight = require("apps/reader/modules/readerhighlight")
+local Device = require("device")
+local Screen = Device.screen
+local Size = require("ui/size")
 local TextViewer = require("ui/widget/textviewer")
 local UIManager = require("ui/uimanager")
 local Event = require("ui/event")
@@ -52,6 +55,11 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
     local index = noted[nav_idx]
     local item = self.ui.annotation.annotations[index]
     local total = #noted
+    local target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
+    local button_height = target - 2 * Size.padding.buttontable
+    local rows = total > 1 and 3 or 2
+    -- Reserve some reading space even when the navigation row is present.
+    local min_height = (rows + 2) * target + Screen:scaleBySize(90)
 
     local prev_text = "◁◁"
     local next_text = "▷▷"
@@ -64,8 +72,9 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
         title = total == 1 and _("Note") or T(_("Note %1 / %2"), nav_idx, total),
         show_menu = false,
         text = item.note,
-        width = math.floor(math.min(self.screen_w, self.screen_h) * 0.8),
-        height = math.floor(math.max(self.screen_w, self.screen_h) * 0.4),
+        width = math.floor(math.min(self.screen_w, self.screen_h) * 0.9),
+        height = math.min(self.screen_h - Size.padding.default * 2,
+            math.max(min_height, math.floor(math.max(self.screen_w, self.screen_h) * 0.4))),
         anchor = function()
             return self:_getDialogAnchor(textviewer, index)
         end,
@@ -73,6 +82,8 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             {
                 {
                     text = _("Delete note"),
+                    height = button_height,
+                    font_bold = false,
                     callback = function()
                         UIManager:close(textviewer)
                         local annotation = self.ui.annotation.annotations[index]
@@ -91,6 +102,8 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
                 },
                 {
                     text = _("Edit note"),
+                    height = button_height,
+                    font_bold = false,
                     callback = function()
                         UIManager:close(textviewer)
                         if item.drawer == "none" then
@@ -110,6 +123,8 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             {
                 {
                     text = _("Delete highlight"),
+                    height = button_height,
+                    font_bold = false,
                     callback = function()
                         UIManager:close(textviewer)
                         self:deleteHighlight(index)
@@ -117,6 +132,8 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
                 },
                 {
                     text = _("Highlight menu"),
+                    height = button_height,
+                    font_bold = false,
                     callback = function()
                         UIManager:close(textviewer)
                         self:showHighlightDialog(index)
@@ -126,7 +143,8 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             total > 1 and {
                 {
                     text = prev_text,
-                    vsync = true,
+                    height = button_height,
+                    font_bold = false,
                     callback = function()
                         UIManager:close(textviewer)
                         local new_idx = nav_idx > 1 and (nav_idx - 1) or total
@@ -135,7 +153,8 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
                 },
                 {
                     text = next_text,
-                    vsync = true,
+                    height = button_height,
+                    font_bold = false,
                     callback = function()
                         UIManager:close(textviewer)
                         local new_idx = nav_idx < total and (nav_idx + 1) or 1

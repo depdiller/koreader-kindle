@@ -2,6 +2,8 @@ local logger = require("logger")
 logger.info("Applying edit-note margins patch")
 
 local InputDialog = require("ui/widget/inputdialog")
+local TextViewer = require("ui/widget/textviewer")
+local Size = require("ui/size")
 local ReaderBookmark = require("apps/reader/modules/readerbookmark")
 local Device = require("device")
 local Event = require("ui/event")
@@ -9,25 +11,65 @@ local UIManager = require("ui/uimanager")
 local _ = require("gettext")
 local Screen = Device.screen
 
-local orig_init = InputDialog.init
-function InputDialog:init(reinit)
-    local margin = self.screen_margin
-    if margin then
-        local real_getHeight = Screen.getHeight
-        Screen.getHeight = function(s) return real_getHeight(s) - 2 * margin end
-        local ok, err = pcall(orig_init, self, reinit)
-        Screen.getHeight = real_getHeight
-        if not ok then error(err) end
-        local real_h = real_getHeight(Screen)
-        self.screen_height = real_h
-        local kb_h = self.keyboard_visible and self._input_widget:getKeyboardDimen().h or 0
-        self[1].dimen.h = real_h - kb_h
-        if self.ges_events and self.ges_events.Tap then
-            self.ges_events.Tap[1].range.h = real_h
-        end
-    else
-        orig_init(self, reinit)
+local NoteInputDialog = InputDialog:extend{}
+
+function NoteInputDialog:init()
+    self.screen_margin = Screen:scaleBySize(15)
+    local width = math.floor(Screen:getWidth() * 0.9)
+    if self.width ~= width then
+        self.width = width
+        self.text_width = nil
     end
+    self._note_target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
+
+    local real_getHeight = Screen.getHeight
+    Screen.getHeight = function(s) return real_getHeight(s) - 2 * self.screen_margin end
+    local ok, err = pcall(InputDialog.init, self)
+    Screen.getHeight = real_getHeight
+    if not ok then error(err, 0) end
+
+    local real_h = real_getHeight(Screen)
+    self.screen_height = real_h
+    local kb_h = self.keyboard_visible and self._input_widget:getKeyboardDimen().h or 0
+    self[1].dimen.h = real_h - kb_h
+    if self.ges_events and self.ges_events.Tap then
+        self.ges_events.Tap[1].range.h = real_h
+    end
+end
+
+function NoteInputDialog:_addScrollButtons(nav_bar)
+    InputDialog._addScrollButtons(self, nav_bar)
+    local row = self.buttons[1]
+    local row_width = self.width - 2 * self.button_padding
+    local arrow_width = math.min(self._note_target, math.floor(row_width / #row))
+    for _, button in ipairs(row) do
+        button.height = self._note_target - 2 * Size.padding.buttontable
+        button.font_bold = button.is_enter_default == true
+        if button.id == "up" or button.id == "down" then
+            button.width = arrow_width
+        end
+    end
+end
+
+local orig_showBookmarkDetails = ReaderBookmark.showBookmarkDetails
+function ReaderBookmark:showBookmarkDetails(item_or_index)
+    local orig_new = TextViewer.new
+    TextViewer.new = function(cls, opts)
+        TextViewer.new = orig_new
+        local target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
+        local button_height = target - 2 * Size.padding.buttontable
+        for _, row in ipairs(opts.buttons_table) do
+            for _, button in ipairs(row) do
+                button.height = button_height
+                button.font_bold = false
+            end
+        end
+        return orig_new(cls, opts)
+    end
+    local ok, result = pcall(orig_showBookmarkDetails, self, item_or_index)
+    TextViewer.new = orig_new
+    if not ok then error(result, 0) end
+    return result
 end
 
 local function sameBookmarkAnnotation(item, annotation)
@@ -71,10 +113,8 @@ end
 local orig_setBookmarkNote = ReaderBookmark.setBookmarkNote
 function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, caller_callback)
     local orig_new = InputDialog.new
-    InputDialog.new = function(cls, opts)
+    InputDialog.new = function(_, opts)
         InputDialog.new = orig_new
-        opts.screen_margin = Screen:scaleBySize(15)
-        opts.width = math.floor(Screen:getWidth() * 0.9)
         local dialog
         local index = self.bookmark_menu and self:getBookmarkItemIndex(item_or_index) or item_or_index
         local annotation = self.ui.annotation.annotations[index]
@@ -93,7 +133,7 @@ function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, ca
                 end
             end
         end
-        dialog = orig_new(cls, opts)
+        dialog = orig_new(NoteInputDialog, opts)
         return dialog
     end
     local ok, err = pcall(orig_setBookmarkNote, self, item_or_index, is_new_note, new_note, caller_callback)

@@ -10,6 +10,7 @@ Displays some text in a scrollable view.
 ]]
 local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
+local Button = require("ui/widget/button")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ButtonTable = require("ui/widget/buttontable")
 local CenterContainer = require("ui/widget/container/centercontainer")
@@ -28,6 +29,7 @@ local Notification = require("ui/widget/notification")
 local ScrollTextWidget = require("ui/widget/scrolltextwidget")
 local ScrollHtmlWidget = require("ui/widget/scrollhtmlwidget")
 local Size = require("ui/size")
+local TextWidget = require("ui/widget/textwidget")
 local TextViewer = require("ui/widget/textviewer")
 local TitleBar = require("ui/widget/titlebar")
 local UIManager = require("ui/uimanager")
@@ -41,7 +43,6 @@ local MD = require("apps/filemanager/lib/md")
 local SpinWidget = require("ui/widget/spinwidget")
 local UIConstants = require("koassistant_ui.constants")
 local Languages = require("koassistant_languages")
-local Constants = require("koassistant_constants")
 
 -- Strip markdown syntax for text mode (preserves readability without formatting)
 -- Used when render_markdown is false - converts markdown to plain text with visual hints
@@ -882,7 +883,6 @@ local ChatGPTViewer = InputContainer:extend {
   _recreate_func = nil,
 
   -- Session-only toggle for hiding highlighted text (does not persist)
-  hide_highlighted_text = false,
 
   -- Session-only web search override (nil = follow global, true = force on, false = force off)
   session_web_search_override = nil,
@@ -957,34 +957,55 @@ local ChatGPTViewer = InputContainer:extend {
   configuration = nil,
 }
 
--- ButtonTable's height override excludes the vertical padding.
-local function actionButtonHeight()
+local function actionTarget()
   local ppi = Device.display_dpi or Screen:getDPI()
-  return math.max(Screen:scaleBySize(26), math.ceil(9.6 * ppi / 25.4) - 2 * Size.padding.buttontable)
+  return math.ceil(9.6 * ppi / 25.4)
 end
 
-function ChatGPTViewer:showDictionaryActions(actions)
-  local trigger = self.button_table:getButtonById("dictionary_actions").dimen
+-- ButtonTable's height override excludes the vertical padding.
+local function actionButtonHeight()
+  return math.max(Screen:scaleBySize(26), actionTarget() - 2 * Size.padding.buttontable)
+end
+
+local function actionLabelWidth(text, bold)
+  local label = TextWidget:new{
+    text = text,
+    face = Font:getFace(Button.text_font_face, Button.text_font_size),
+    bold = bold == true,
+  }
+  local width = label:getSize().w + 2 * Size.padding.button
+  label:free()
+  return math.max(actionTarget(), width)
+end
+
+function ChatGPTViewer:showActionsMenu(trigger_id, actions, menu_width)
+  local trigger = self.button_table:getButtonById(trigger_id).dimen
   local frame = self.frame.dimen
   local gap = Size.margin.default
   local menu
   local rows = {}
-  for _, action in ipairs(actions) do
-    rows[#rows + 1] = { {
-      id = action.id,
-      text = action.text_func and action.text_func() or action.text,
-      height = actionButtonHeight(),
-      align = "left",
-      font_bold = false,
-      hold_callback = action.hold_callback,
-      callback = function()
-        menu:onClose()
-        action.callback()
-      end,
-    } }
+  for i, action_row in ipairs(actions) do
+    rows[i] = {}
+    for j, action in ipairs(action_row) do
+      rows[i][j] = {
+        id = action.id,
+        text = action.text_func and action.text_func() or action.text,
+        height = actionButtonHeight(),
+        align = "left",
+        font_bold = false,
+        enabled = action.enabled,
+        enabled_func = action.enabled_func,
+        hold_callback = action.hold_callback,
+        allow_hold_when_disabled = action.allow_hold_when_disabled,
+        callback = function()
+          menu:onClose()
+          action.callback()
+        end,
+      }
+    end
   end
   menu = ButtonDialog:new{
-    width = math.min(Screen:scaleBySize(330), frame.w - 2 * gap),
+    width = math.min(Screen:scaleBySize(menu_width), frame.w - 2 * gap),
     buttons = rows,
     anchor = function()
       local width = menu:getContentSize().w
@@ -993,11 +1014,11 @@ function ChatGPTViewer:showDictionaryActions(actions)
       return { x = x, y = trigger.y - gap, w = width, h = trigger.h + 2 * gap }, true
     end,
     onCloseWidget = function(dialog)
-      self._dictionary_actions_menu = nil
+      self._actions_menu = nil
       return ButtonDialog.onCloseWidget(dialog)
     end,
   }
-  self._dictionary_actions_menu = menu
+  self._actions_menu = menu
   UIManager:show(menu)
 end
 
@@ -1129,14 +1150,11 @@ function ChatGPTViewer:init()
   -- No-op callback kept for compatibility with ScrollTextWidget.
   self._buttons_scroll_callback = function() end
 
-  -- buttons - organize into multiple rows for better layout
-  local enable_emoji = self.configuration and self.configuration.features
-                       and self.configuration.features.enable_emoji_icons
-  -- First row: Main actions
-  local first_row = {
+  local chat_toolbar = {
     {
-      text = Constants.getEmojiText("↩️", _("Reply"), enable_emoji),
+      text = _("Reply"),
       id = "ask_another_question",
+      font_bold = true,
       callback = function()
         self:askAnotherQuestion()
       end,
@@ -1169,8 +1187,9 @@ function ChatGPTViewer:init()
       hold_callback = self.default_hold_callback,
     },
     {
-      text = _("Copy"),
+      icon = "hl.copy",
       id = "copy_chat",
+      enabled = Device:hasClipboard(),
       callback = function()
         local history = self._message_history or self.original_history
         if not history then
@@ -1207,9 +1226,25 @@ function ChatGPTViewer:init()
           doCopy(content)
         end
       end,
-      hold_callback = self.default_hold_callback,
+      hold_callback = function()
+        UIManager:show(Notification:new{ text = _("Copy"), timeout = 2 })
+      end,
     },
-    {
+  }
+  -- Session override > global setting
+  local function getWebSearchState()
+    if self.session_web_search_override ~= nil then
+      return self.session_web_search_override
+    end
+    -- Check global setting from configuration
+    local cfg = self.configuration
+    if cfg and cfg.features and cfg.features.enable_web_search then
+      return true
+    end
+    return false
+  end
+  local chat_actions = {
+    {{
       text = _("Save to Note"),
       id = "save_to_note",
       enabled = self.selection_data ~= nil,
@@ -1222,8 +1257,8 @@ function ChatGPTViewer:init()
           timeout = 2,
         })
       end,
-    },
-    {
+    }},
+    {{
       text = _("Notebook"),
       id = "save_to_notebook",
       enabled = self.configuration and self.configuration.document_path
@@ -1238,9 +1273,9 @@ function ChatGPTViewer:init()
           timeout = 2,
         })
       end,
-    },
-    {
-      text = Constants.getEmojiText("🏷️", "#", enable_emoji),
+    }},
+    {{
+      text = _("Tags"),
       id = "tag_chat",
       callback = function()
         if self.tag_callback then
@@ -1258,172 +1293,126 @@ function ChatGPTViewer:init()
           timeout = 2,
         })
       end,
-    },
-  }
-
-  -- Web search state helpers (used by Row 2 toggle)
-  -- Session override > global setting
-  local function getWebSearchState()
-    if self.session_web_search_override ~= nil then
-      return self.session_web_search_override
-    end
-    -- Check global setting from configuration
-    local cfg = self.configuration
-    if cfg and cfg.features and cfg.features.enable_web_search then
-      return true
-    end
-    return false
-  end
-  -- Helper to get web search button text with optional emoji
-  local function getWebSearchButtonText(state)
-    local label = state and _("ON") or _("OFF")
-    if enable_emoji then
-      return Constants.getEmojiText("🔍", label, enable_emoji)
-    end
-    return "Web " .. label
-  end
-
-  -- Pin / Star button (end of first row)
-  table.insert(first_row, {
-    text = enable_emoji
-      and Constants.getEmojiText("\u{1F4CC}", "", true) .. "/ " .. Constants.getEmojiText("\u{2B50}", "", true)
-      or (_("Pin") .. " / \u{2605}"),
-    id = "pin_star",
-    callback = function()
-      self:showPinStarDialog()
-    end,
-    hold_callback = function()
-      UIManager:show(Notification:new{
-        text = _("Pin response as artifact or star this conversation"),
-        timeout = 2,
-      })
-    end,
-  })
-
-  local default_buttons = {
-    first_row,
-    -- Second row: Controls and toggles
-    {
-      {
-        text_func = function()
-          return self.render_markdown and "MD ON" or "TXT ON"
-        end,
-        id = "toggle_markdown",
-        callback = function()
-          self:toggleMarkdown()
-        end,
-        hold_callback = function()
-          UIManager:show(Notification:new{
-            text = _("Toggle between markdown and plain text display"),
-            timeout = 2,
-          })
-        end,
-      },
-      {
-        text_func = function()
-          local state = getWebSearchState()
-          return getWebSearchButtonText(state)
-        end,
-        id = "toggle_web_search",
-        callback = function()
-          -- Toggle web search override for this session
-          local current_state = getWebSearchState()
-          self.session_web_search_override = not current_state
-          -- Update button text (force re-init to handle truncation avoidance)
-          local button = self.button_table:getButtonById("toggle_web_search")
-          if button then
-            local new_state = getWebSearchState()
-            button.did_truncation_tweaks = true  -- Force full re-init with truncation check
-            button:setText(getWebSearchButtonText(new_state), button.width)
-          end
-          -- Refresh display
-          UIManager:setDirty(self, function()
-            return "ui", self.frame.dimen
-          end)
-        end,
-        hold_callback = function()
-          UIManager:show(Notification:new{
-            text = _("Toggle web search for this session (Anthropic, Gemini)"),
-            timeout = 2,
-          })
-        end,
-      },
-      {
-        text_func = function()
-          return self.hide_highlighted_text and _("Show Quote") or _("Hide Quote")
-        end,
-        id = "toggle_highlight",
-        enabled_func = function()
-          -- Only enable when there's highlighted text to show/hide
-          return self.original_highlighted_text and self.original_highlighted_text ~= ""
-        end,
-        callback = function()
-          self:toggleHighlightVisibility()
-        end,
-        hold_callback = function()
-          UIManager:show(Notification:new{
-            text = _("Toggle highlighted text display in chat"),
-            timeout = 2,
-          })
-        end,
-      },
-      {
-        text = _("Export"),
-        id = "export_chat",
-        callback = function()
-          self:showExportDialog()
-        end,
-        hold_callback = function()
-          UIManager:show(Notification:new{
-            text = _("Save chat to file"),
-            timeout = 2,
-          })
-        end,
-      },
-      {
-        text = "⇱",
-        id = "top",
-        callback = function()
-          if self.render_markdown then
-            local htmlbox = self.scroll_text_w.htmlbox_widget
-            if htmlbox then
-              -- Already at top - do nothing to avoid unnecessary refresh
-              if htmlbox.page_number == 1 then
-                return
-              end
-              -- Use scrollToRatio for smooth scroll without full re-render
-              self.scroll_text_w:scrollToRatio(0)
+    }, {
+      text = _("Export"),
+      id = "export_chat",
+      callback = function()
+        self:showExportDialog()
+      end,
+      hold_callback = function()
+        UIManager:show(Notification:new{
+          text = _("Save chat to file"),
+          timeout = 2,
+        })
+      end,
+    }},
+    {{
+      text = _("Pin") .. " / " .. _("Star"),
+      id = "pin_star",
+      callback = function()
+        self:showPinStarDialog()
+      end,
+    }},
+    {{
+      text_func = function()
+        return self.render_markdown and _("Plain Text") or _("Markdown")
+      end,
+      id = "toggle_markdown",
+      callback = function()
+        self:toggleMarkdown()
+      end,
+      hold_callback = function()
+        UIManager:show(Notification:new{
+          text = _("Toggle between markdown and plain text display"),
+          timeout = 2,
+        })
+      end,
+    }},
+    {{
+      text_func = function()
+        return _("Web Search") .. " · " .. (getWebSearchState() and _("ON") or _("OFF"))
+      end,
+      id = "toggle_web_search",
+      callback = function()
+        self.session_web_search_override = not getWebSearchState()
+      end,
+      hold_callback = function()
+        UIManager:show(Notification:new{
+          text = _("Toggle web search for this session (Anthropic, Gemini)"),
+          timeout = 2,
+        })
+      end,
+    }},
+    {{
+      text_func = function()
+        return self.hide_highlighted_text and _("Show Quote") or _("Hide Quote")
+      end,
+      id = "toggle_highlight",
+      enabled_func = function()
+        -- Only enable when there's highlighted text to show/hide
+        return self.original_highlighted_text and self.original_highlighted_text ~= ""
+      end,
+      callback = function()
+        self:toggleHighlightVisibility()
+      end,
+      hold_callback = function()
+        UIManager:show(Notification:new{
+          text = _("Toggle highlighted text display in chat"),
+          timeout = 2,
+        })
+      end,
+    }},
+    {{
+      text = _("Go to top"),
+      id = "top",
+      callback = function()
+        if self.render_markdown then
+          local htmlbox = self.scroll_text_w.htmlbox_widget
+          if htmlbox then
+            -- Already at top - do nothing to avoid unnecessary refresh
+            if htmlbox.page_number == 1 then
+              return
             end
-          else
-            self.scroll_text_w:scrollToTop()
+            -- Use scrollToRatio for smooth scroll without full re-render
+            self.scroll_text_w:scrollToRatio(0)
           end
-        end,
-        hold_callback = self.default_hold_callback,
-        allow_hold_when_disabled = true,
-      },
-      {
-        text = "⇲",
-        id = "bottom",
-        callback = function()
-          if self.render_markdown then
-            -- If rendering in a ScrollHtmlWidget, use scrollToRatio
-            self.scroll_text_w:scrollToRatio(1)
-          else
-            self.scroll_text_w:scrollToBottom()
-          end
-        end,
-        hold_callback = self.default_hold_callback,
-        allow_hold_when_disabled = true,
-      },
-      {
-        text = _("Close"),
-        callback = function()
-          self:onClose()
-        end,
-        hold_callback = self.default_hold_callback,
-      },
-    },
+        else
+          self.scroll_text_w:scrollToTop()
+        end
+      end,
+      hold_callback = self.default_hold_callback,
+      allow_hold_when_disabled = true,
+    }, {
+      text = _("Go to bottom"),
+      id = "bottom",
+      callback = function()
+        if self.render_markdown then
+          -- If rendering in a ScrollHtmlWidget, use scrollToRatio
+          self.scroll_text_w:scrollToRatio(1)
+        else
+          self.scroll_text_w:scrollToBottom()
+        end
+      end,
+      hold_callback = self.default_hold_callback,
+      allow_hold_when_disabled = true,
+    }},
   }
+  chat_toolbar[4] = {
+    text = _("More"),
+    id = "chat_actions",
+    callback = function()
+      self:showActionsMenu("chat_actions", chat_actions, 420)
+    end,
+  }
+  chat_toolbar[5] = {
+    text = _("Close"),
+    id = "close",
+    callback = function()
+      self:onClose()
+    end,
+    hold_callback = self.default_hold_callback,
+  }
+
   -- Use configuration setting if present, otherwise use instance setting
   if self.configuration.features and self.configuration.features.render_markdown ~= nil then
     self.render_markdown = self.configuration.features.render_markdown
@@ -1446,7 +1435,7 @@ function ChatGPTViewer:init()
   -- Must happen BEFORE button table creation so text_func sees correct value
   -- Simple view has its own info header that should always be visible (no quote toggle)
   if self.configuration.features then
-    if not self.simple_view then
+    if self.hide_highlighted_text == nil and not self.simple_view then
       local highlight_text = self.original_highlighted_text or ""
       local threshold = self.configuration.features.long_highlight_threshold or 280
       self.hide_highlighted_text = self.configuration.features.hide_highlighted_text or
@@ -1949,10 +1938,10 @@ function ChatGPTViewer:init()
       local available = {}
       for _, action in ipairs(dictionary_actions) do
         if action.enabled then
-          available[#available + 1] = action
+          available[#available + 1] = { action }
         end
       end
-      self:showDictionaryActions(available)
+      self:showActionsMenu("dictionary_actions", available, 330)
     end,
   })
   table.insert(dictionary_buttons, {
@@ -2677,16 +2666,41 @@ function ChatGPTViewer:init()
       table.insert(buttons, translate_button_row1)
       table.insert(buttons, translate_button_row2)
     else
-      -- Add both rows
-      for _idx, row in ipairs(default_buttons) do
-        table.insert(buttons, row)
+      local toolbar_width = self.width - 2 * self.button_padding
+      for _, button in ipairs(chat_toolbar) do
+        button.height = actionButtonHeight()
+      end
+      local reply_width = actionLabelWidth(chat_toolbar[1].text, true)
+      -- Save changes label without rebuilding the toolbar.
+      local save_width = math.max(actionLabelWidth(_("Save")), actionLabelWidth(_("Saved")),
+        actionLabelWidth(_("Autosaved")))
+      local secondary_width = math.max(actionLabelWidth(chat_toolbar[4].text), actionLabelWidth(chat_toolbar[5].text))
+      local sep = Size.line.medium
+      local spare = toolbar_width - reply_width - save_width - 3 * secondary_width - 4 * sep
+      if spare >= 0 then
+        chat_toolbar[1].width = reply_width + math.floor(spare / 5)
+        chat_toolbar[2].width = save_width + math.floor(spare / 5)
+        buttons[#buttons + 1] = chat_toolbar
+      else
+        if toolbar_width >= reply_width + save_width + sep then
+          chat_toolbar[2].width = math.max(save_width, math.floor(toolbar_width / 2))
+          buttons[#buttons + 1] = { chat_toolbar[1], chat_toolbar[2] }
+        else
+          buttons[#buttons + 1] = { chat_toolbar[1] }
+          buttons[#buttons + 1] = { chat_toolbar[2] }
+        end
+        if toolbar_width >= 3 * secondary_width + 2 * sep then
+          buttons[#buttons + 1] = { chat_toolbar[3], chat_toolbar[4], chat_toolbar[5] }
+        else
+          buttons[#buttons + 1] = { chat_toolbar[3], chat_toolbar[5] }
+          buttons[#buttons + 1] = { chat_toolbar[4] }
+        end
       end
     end
   end
-  -- Non-bold buttons for lighter visual feel
-  for _ri, btn_row in ipairs(buttons) do
-    for _bi, btn in ipairs(btn_row) do
-      btn.font_bold = false
+  for _, row in ipairs(buttons) do
+    for _, button in ipairs(row) do
+      button.font_bold = button.font_bold == true
     end
   end
   self.button_table = ButtonTable:new {
@@ -2829,78 +2843,59 @@ function ChatGPTViewer:init()
 end
 
 function ChatGPTViewer:askAnotherQuestion()
-  -- Store reference to current instance to use in callbacks
-  local current_instance = self
-
   local input_dialog
   input_dialog = InputDialog:new {
     title = _("Reply"),
-    input = self.reply_draft or "",  -- Restore saved draft
-    input_type = "text",
+    input = self.reply_draft or "",
     input_hint = _("Type your reply..."),
-    input_height = 8,  -- Taller (was 6)
     allow_newline = true,
-    input_multiline = true,
-    text_height = 380,  -- Taller (was 300)
+    use_available_height = true,
     width = UIConstants.DIALOG_WIDTH(),
-    text_widget_width = UIConstants.DIALOG_WIDTH() - Screen:scaleBySize(50),  -- Dialog width minus padding
-    text_widget_height = math.floor(Screen:getHeight() * 0.38),  -- Taller (was 0.3)
-    buttons = {
+    buttons = {{
       {
-        {
-          text = _("Close"),
-          id = "close",  -- Enable tap-outside-to-close
-          font_bold = false,
-          callback = function()
-            -- Save draft before closing
-            local draft = input_dialog:getInputText()
-            if draft and draft ~= "" then
-              current_instance.reply_draft = draft
-            else
-              current_instance.reply_draft = nil
-            end
-            UIManager:close(input_dialog)
-          end,
-        },
-        {
-          text = _("Send"),
-          is_enter_default = true,
-          font_bold = false,
-          callback = function()
-            local input_text = input_dialog:getInputText()
-            UIManager:close(input_dialog)
-
-            -- Clear draft on send
-            current_instance.reply_draft = nil
-
-            if input_text and input_text ~= "" then
-              -- Store reference to onAskQuestion before we potentially close this instance
-              local onAskQuestionFn = current_instance.onAskQuestion
-
-              -- Check if we have a valid callback
-              if onAskQuestionFn then
-                -- Properly pass self as first argument
-                onAskQuestionFn(current_instance, input_text)
-              end
-            end
-          end,
-        },
+        text = _("Close"),
+        id = "close",
+        height = actionButtonHeight(),
+        font_bold = false,
+        callback = function()
+          UIManager:close(input_dialog)
+        end,
       },
-    },
+      {
+        text = _("Send"),
+        id = "send",
+        height = actionButtonHeight(),
+        is_enter_default = true,
+        callback = function()
+          local input_text = input_dialog:getInputText()
+          UIManager:close(input_dialog)
+          self.reply_draft = nil
+          if input_text and input_text ~= "" and self.onAskQuestion then
+            self.onAskQuestion(self, input_text)
+          end
+        end,
+      },
+    }},
+    onCloseWidget = function(dialog)
+      local draft = dialog:getInputText()
+      self.reply_draft = draft ~= "" and draft or nil
+      self._reply_dialog = nil
+      InputDialog.onCloseWidget(dialog)
+    end,
   }
-  -- Non-bold title (Regular weight, same size as default Bold)
-  input_dialog.title_bar.title_face = Font:getFace("smallinfofont")
-  input_dialog.title_bar:init()
-  -- Lighter input field border
+  self._reply_dialog = input_dialog
   input_dialog._input_widget._frame_textwidget.color = Blitbuffer.COLOR_GRAY
   UIManager:show(input_dialog)
   input_dialog:onShowKeyboard()
 end
 
 function ChatGPTViewer:onCloseWidget()
-  if self._dictionary_actions_menu then
-    UIManager:close(self._dictionary_actions_menu)
-    self._dictionary_actions_menu = nil
+  if self._reply_dialog then
+    UIManager:close(self._reply_dialog)
+  end
+  if self._actions_menu then
+    UIManager:close(self._actions_menu)
+    self._actions_menu = nil
   end
   UIManager:setDirty(nil, function()
     return "partial", self.frame.dimen
@@ -4411,49 +4406,10 @@ function ChatGPTViewer:showPinStarDialog()
       and ("\u{2605} " .. _("Unstar Conversation"))
       or ("\u{2606} " .. _("Star Conversation"))
 
-  local pin_star_button = self.button_table and self.button_table:getButtonById("pin_star")
-  local dialog
-  dialog = ButtonDialog:new{
-    shrink_unneeded_width = true,
-    anchor = pin_star_button and function()
-        return pin_star_button.dimen, true
-    end or nil,
-    buttons = {
-      {
-        {
-          text = pin_text,
-          callback = function()
-            UIManager:close(dialog)
-            if self.pin_callback then
-              self.pin_callback()
-            else
-              UIManager:show(Notification:new{
-                text = _("Pin function not available"),
-                timeout = 2,
-              })
-            end
-          end,
-        },
-      },
-      {
-        {
-          text = star_text,
-          callback = function()
-            UIManager:close(dialog)
-            if self.star_callback then
-              self.star_callback()
-            else
-              UIManager:show(Notification:new{
-                text = _("Star function not available"),
-                timeout = 2,
-              })
-            end
-          end,
-        },
-      },
-    },
-  }
-  UIManager:show(dialog)
+  self:showActionsMenu("chat_actions", {
+    {{ text = pin_text, callback = self.pin_callback, enabled = self.pin_callback ~= nil }},
+    {{ text = star_text, callback = self.star_callback, enabled = self.star_callback ~= nil }},
+  }, 420)
 end
 
 -- Toggle highlighted text visibility (session-only, does not persist)
@@ -4614,15 +4570,8 @@ end
 
 -- Capture current viewer state for restoration after recreation
 function ChatGPTViewer:captureState()
-  local scroll_ratio = 0
-  if self.scroll_text_w then
-    -- Try to get current scroll position as ratio (0-1)
-    if self.scroll_text_w.getScrolledRatio then
-      scroll_ratio = self.scroll_text_w:getScrolledRatio()
-    elseif self.scroll_text_w.getScrollPercent then
-      scroll_ratio = self.scroll_text_w:getScrollPercent() / 100
-    end
-  end
+  local bar = self.scroll_text_w and self.scroll_text_w.v_scroll_bar
+  local scroll_ratio = bar and bar.low > 0 and (bar.low + bar.high) / 2 or 0
 
   return {
     title = self.title,
@@ -4636,7 +4585,9 @@ function ChatGPTViewer:captureState()
     _vocab_word_added = self._vocab_word_added,
     original_history = self.original_history,
     original_highlighted_text = self.original_highlighted_text,
-    reply_draft = self.reply_draft,
+    hide_highlighted_text = self.hide_highlighted_text,
+    reply_draft = self._reply_dialog and self._reply_dialog:getInputText() or self.reply_draft,
+    session_web_search_override = self.session_web_search_override,
     selection_data = self.selection_data,  -- Preserve for "Save to Note" feature
     -- Plugin/UI references for text selection dictionary lookup
     _plugin = self._plugin,
@@ -4658,21 +4609,10 @@ end
 
 -- Restore scroll position after recreation
 function ChatGPTViewer:restoreScrollPosition(scroll_ratio)
-  if not self.scroll_text_w or not scroll_ratio or scroll_ratio == 0 then
-    return
+  if self.scroll_text_w and scroll_ratio and scroll_ratio > 0 then
+    -- The ratio identifies the middle of the visible content in both modes.
+    self.scroll_text_w:scrollToRatio(scroll_ratio, false)
   end
-
-  -- Schedule scroll restoration after widget is fully rendered
-  UIManager:scheduleIn(0.2, function()
-    if self.scroll_text_w then
-      if self.scroll_text_w.scrollToRatio then
-        self.scroll_text_w:scrollToRatio(scroll_ratio)
-      elseif self.scroll_text_w.scrollToPercent then
-        self.scroll_text_w:scrollToPercent(scroll_ratio * 100)
-      end
-      UIManager:setDirty(self, "ui")
-    end
-  end)
 end
 
 -- Helper to get display name for text alignment

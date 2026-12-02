@@ -1446,7 +1446,9 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             original_history = state.original_history,
             _message_history = state.original_history,
             original_highlighted_text = state.original_highlighted_text,
+            hide_highlighted_text = state.hide_highlighted_text,
             reply_draft = state.reply_draft,
+            session_web_search_override = state.session_web_search_override,
             selection_data = state.selection_data,  -- Preserve for "Save to Note" feature
             _plugin = state._plugin,  -- For text selection dictionary lookup
             _ui = state._ui,  -- For text selection dictionary lookup

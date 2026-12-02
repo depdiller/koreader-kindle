@@ -9,6 +9,9 @@ local logger = require("logger")
 local Device = require("device")
 local Screen = Device.screen
 local Size = require("ui/size")
+local Font = require("ui/font")
+local TextWidget = require("ui/widget/textwidget")
+local Button = require("ui/widget/button")
 local ffiUtil = require("ffi/util")
 local ButtonDialog = require("ui/widget/buttondialog")
 
@@ -23,7 +26,8 @@ local EXCLUDED_BUTTONS = {
 local SHORT_LABELS = {
     ["Quick Define AI"]  = "QDef AI",
     ["Chat/Action AI"]   = "Chat AI",
-    ["Translate AI"]     = "Transl AI",
+    ["Translate AI"]      = "Transl AI",
+    ["AI Wiki AI"]        = "AI Wiki",
 }
 
 local orig_init = ReaderHighlight.init
@@ -84,6 +88,7 @@ function ReaderHighlight:init()
             enabled = this.hold_pos ~= nil,
             callback = function()
                 this:addNote()
+                this:onClose()
             end,
         }
     end
@@ -127,6 +132,41 @@ function ReaderHighlight:init()
     end
 end
 
+local function appendActionRows(rows, actions, width, target)
+    local row = {}
+    local min_cell_width = 0
+    local separator = Size.line.medium
+    for _, action in ipairs(actions) do
+        local label_w, label_h = action.icon_width or Button.icon_width, action.icon_height or Button.icon_height
+        if not action.icon and action.text then
+            local label = TextWidget:new{
+                text = action.text,
+                face = Font:getFace(action.font_face or Button.text_font_face, action.font_size),
+                bold = action.font_bold,
+                lang = action.lang,
+            }
+            local size = label:getSize()
+            label_w, label_h = size.w, size.h
+            label:free()
+        end
+        local padding = action.align == "left" and Size.padding.large or Size.padding.button
+        local min_width = math.max(target, label_w + 2 * padding, action.width or 0)
+        if #row > 0 and math.max(min_cell_width, min_width) * (#row + 1) + separator * #row > width then
+            table.insert(rows, row)
+            row, min_cell_width = {}, 0
+        end
+        action.height = math.max(action.height or 0, label_h, target - 2 * Size.padding.buttontable)
+        if action.width then
+            action.width = math.min(width, min_width)
+        end
+        min_cell_width = math.max(min_cell_width, min_width)
+        table.insert(row, action)
+    end
+    if #row > 0 then
+        table.insert(rows, row)
+    end
+end
+
 function ReaderHighlight:onShowHighlightMenu(index)
     if not self.selected_text then
         return
@@ -158,17 +198,23 @@ function ReaderHighlight:onShowHighlightMenu(index)
         end
     end
 
+    local width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
+    local inner_width = width - 2 * (Size.border.window + Size.padding.button)
+    local target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
     local rows = {}
-    if #icon_buttons > 0 then
-        table.insert(rows, icon_buttons)
-    end
-    if #text_buttons > 0 then
-        table.insert(rows, text_buttons)
-    end
+    appendActionRows(rows, icon_buttons, inner_width, target)
+    appendActionRows(rows, text_buttons, inner_width, target)
 
     local dialog
     dialog = ButtonDialog:new{
+        width = width,
         buttons = rows,
+        onShow = function(shown_dialog)
+            UIManager:setDirty(shown_dialog, function()
+                -- Keep ReaderHighlight's no-merge waveform for the Sage.
+                return "[ui]", shown_dialog:getContentSize()
+            end)
+        end,
         anchor = function()
             return self:_getHighlightAnchor(dialog, index)
         end,
@@ -179,7 +225,6 @@ function ReaderHighlight:onShowHighlightMenu(index)
                     self:clear()
                 else
                     self.selected_text = nil
-                    UIManager:setDirty(self.dialog, "ui")
                 end
             end
         end,
@@ -191,7 +236,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
         end,
     }
     self.highlight_dialog = dialog
-    UIManager:show(dialog, "[ui]")
+    UIManager:show(dialog)
 end
 
 function ReaderHighlight:addNote(text)
@@ -224,44 +269,43 @@ end
 function ReaderHighlight:_getHighlightAnchor(dialog, index)
     local position = G_reader_settings:readSetting("highlight_dialog_position", "gesture")
     if position == "center" then return end
-    if position == "top" or position == "bottom" then
-        return self:_getDialogAnchor(dialog, index)
-    end
-
     local padding = Size.padding.small
     local dialog_box = dialog:getContentSize()
     local anchor_x = math.floor((self.screen_w - dialog_box.w) / 2)
+    if position == "top" then
+        return { x = anchor_x, y = padding, w = dialog_box.w, h = 0 }, true
+    elseif position == "bottom" then
+        return { x = anchor_x, y = self.screen_h - padding, w = dialog_box.w, h = 0 }
+    end
 
     local annotation = index and self.ui.annotation.annotations[index]
-    local y0, y1
-    if self.ui.paging and self.view.page_scroll and annotation and annotation.ext then
+    local selection = annotation or self.selected_text
+    if not selection then return end
+
+    local top, bottom
+    if self.ui.paging and selection.ext then
         -- Each visible fragment has its own PDF page coordinate system.
-        y0, y1 = getVisibleExtendedHighlightBounds(self.view, self.document, annotation.ext)
-        if y0 == nil then return end
+        top, bottom = getVisibleExtendedHighlightBounds(self.view, self.document, selection.ext)
     else
-        local boxes = index and self:getHighlightVisibleBoxes(index)
-            or (self.selected_text and (self.selected_text.sboxes or self.selected_text.pboxes))
-        if not boxes or #boxes == 0 then return end
-
-        local box0, box1 = boxes[1], boxes[#boxes]
-        if box0.y > box1.y then
-            box0, box1 = box1, box0
+        local boxes = index and self:getHighlightVisibleBoxes(index) or selection.sboxes or selection.pboxes
+        for _, box in ipairs(boxes or {}) do
+            local rect = box
+            if self.ui.paging then
+                rect = self.view:pageToScreenTransform(selection.pos0.page, box)
+            end
+            if rect then
+                top = math.min(top or rect.y, rect.y)
+                bottom = math.max(bottom or rect.y + rect.h, rect.y + rect.h)
+            end
         end
-        if self.ui.paging then
-            local page = annotation and annotation.pos0.page or self.selected_text.pos0.page
-            box0 = self.view:pageToScreenTransform(page, box0)
-            box1 = self.view:pageToScreenTransform(page, box1)
-            if box0 == nil or box1 == nil then return end
-        end
-        y0, y1 = box0.y, box1.y + box1.h
     end
-    local dialog_h = dialog_box.h + 2 * padding
+    if not top or bottom <= 0 or top >= self.screen_h then return end
 
-    if y1 + dialog_h <= self.screen_h then
-        return { x = anchor_x, y = y1 + padding, h = 0, w = 0 }, true
-    elseif dialog_h <= y0 then
-        return { x = anchor_x, y = y0 - padding, h = 0, w = 0 }, false
-    end
+    top = math.max(padding, math.min(self.screen_h - padding, top - padding))
+    bottom = math.max(top, math.min(self.screen_h - padding, bottom + padding))
+    -- MovableContainer tries the preferred side first, then the opposite side.
+    -- When both sides overlap, it docks on the side with more free space.
+    return { x = anchor_x, y = top, w = dialog_box.w, h = bottom - top }, true
 end
 
 function ReaderHighlight:saveHighlightFormatted(extend_to_sentence, hlStyle, hlColor)
