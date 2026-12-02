@@ -146,20 +146,67 @@ local function getAllItems()
     return items
 end
 
-local function deleteWord(word)
-    local lfs = require("libs/libkoreader-lfs")
-    if lfs.attributes(db_location, "mode") ~= "file" then return end
-    local ok, conn = pcall(SQ3.open, db_location)
-    if not ok then return end
-    local ok2, stmt = pcall(conn.prepare, conn, "DELETE FROM vocabulary WHERE word = ?;")
-    if ok2 and stmt then
-        pcall(function()
+local function writeVocabulary(message, write)
+    local conn
+    local started = false
+    local ok, err = pcall(function()
+        conn = SQ3.open(db_location, "rw")
+        conn:exec("BEGIN IMMEDIATE")
+        started = true
+        write(conn)
+        conn:exec("COMMIT")
+    end)
+    if conn then
+        if not ok and started then pcall(conn.exec, conn, "ROLLBACK") end
+        local closed, close_err = pcall(conn.close, conn)
+        if not closed then logger.warn("Vocab Anki: failed to close database", close_err) end
+    end
+    if not ok then
+        logger.warn("Vocab Anki: database write failed", err)
+        UIManager:show(Notification:new{ text = message })
+    end
+    return ok
+end
+
+local function deleteWords(words)
+    return writeVocabulary(_("Unable to delete vocabulary."), function(conn)
+        local stmt = conn:prepare("DELETE FROM vocabulary WHERE word = ?")
+        for _, word in ipairs(words) do
             stmt:bind(word)
             stmt:step()
-        end)
-        pcall(stmt.close, stmt)
-    end
-    pcall(conn.close, conn)
+            stmt:clearbind():reset()
+        end
+        stmt:close()
+    end)
+end
+
+local function saveReviews(DB, items, is_got)
+    return writeVocabulary(_("Unable to save review progress."), function(conn)
+        local stmt = conn:prepare([[
+            UPDATE vocabulary
+            SET review_count = ?, streak_count = ?, review_time = ?, due_time = ?
+            WHERE word = ?
+        ]])
+        for _, item in ipairs(items) do
+            -- The native scheduling method mutates its argument.
+            local reviewed = {}
+            for key, value in pairs(item) do reviewed[key] = value end
+            DB:gotOrForgot(reviewed, is_got)
+            stmt:bind(reviewed.review_count, reviewed.streak_count, reviewed.review_time, reviewed.due_time, reviewed.word)
+            stmt:step()
+            stmt:clearbind():reset()
+            if tonumber(conn:rowexec("SELECT changes()")) ~= 1 then
+                error("Vocabulary entry is no longer available")
+            end
+        end
+        stmt:close()
+    end)
+end
+
+local function resetProgress()
+    return writeVocabulary(_("Unable to reset review progress."), function(conn)
+        conn:exec(string.format("UPDATE vocabulary SET review_count = 0, streak_count = 0, due_time = %d", os.time()))
+    end)
 end
 
 local function buildContextWidget(item, text_width)
@@ -177,7 +224,9 @@ local function buildContextWidget(item, text_width)
     }
 end
 
+local show_installed = false
 userpatch.registerPatchPluginFunc("vocabbuilder", function()
+    if show_installed then return end
     local DB = package.loaded["db"]
     if not DB then
         logger.warn("Vocab anki patch: DB not found")
@@ -186,6 +235,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
 
     local patchVocabWidget
 
+    show_installed = true
     local orig_uimanager_show = UIManager.show
     function UIManager:show(widget, ...)
         if widget and widget._populateItems and widget.vocabbuilder then
@@ -331,9 +381,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 self._view_mode = "card"
                 self._toggle_button:setIcon("appbar.navigation")
             else
-                if self.review_queue then
-                    pcall(DB.batchUpdateItems, DB, self.review_queue)
-                end
                 self._view_mode = "list"
                 self._list_items = nil
                 self._toggle_button:setIcon("appbar.pageview")
@@ -344,9 +391,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
 
         -- Override reloadItems
         function vbw:reloadItems()
-            if self.review_queue then
-                pcall(DB.batchUpdateItems, DB, self.review_queue)
-            end
             self.review_queue = nil
             self.review_index = 0
             self.review_revealed = false
@@ -659,28 +703,21 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             table.insert(self.main_content, tap_catcher)
         end
 
-        function vbw:reviewGotIt()
-            local item = self.review_queue[self.review_index]
-            if item then
-                local ok = pcall(DB.gotOrForgot, DB, item, true)
-                if ok then
-                    self.review_stats.correct = self.review_stats.correct + 1
-                else
-                    logger.warn("Vocab anki: gotOrForgot failed for", item.word)
-                end
+        function vbw:_reviewAnswer(is_got)
+            local item = self.review_queue and self.review_queue[self.review_index]
+            if not item or not saveReviews(DB, { item }, is_got) then return end
+            if is_got then
+                self.review_stats.correct = self.review_stats.correct + 1
             end
             self:advanceReview()
         end
 
+        function vbw:reviewGotIt()
+            self:_reviewAnswer(true)
+        end
+
         function vbw:reviewForgot()
-            local item = self.review_queue[self.review_index]
-            if item then
-                local ok = pcall(DB.gotOrForgot, DB, item, false)
-                if not ok then
-                    logger.warn("Vocab anki: gotOrForgot failed for", item.word)
-                end
-            end
-            self:advanceReview()
+            self:_reviewAnswer(false)
         end
 
         function vbw:advanceReview()
@@ -693,10 +730,10 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             end
         end
 
-        function vbw:deleteCurrentCard()
+        function vbw:deleteCurrentCard(expected_word)
             local item = self.review_queue and self.review_queue[self.review_index]
-            if not item then return end
-            pcall(deleteWord, item.word)
+            if not item or (expected_word and item.word ~= expected_word) then return end
+            if not deleteWords({ item.word }) then return end
             table.remove(self.review_queue, self.review_index)
             self.review_stats.total = math.max(self.review_stats.total - 1, 0)
             UIManager:show(Notification:new{ text = _("Word deleted.") })
@@ -789,10 +826,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             self.layout = {}
             self:_showOverlayFooter(true)
 
-            if self.review_queue then
-                pcall(DB.batchUpdateItems, DB, self.review_queue)
-                self.review_queue = nil
-            end
+            self.review_queue = nil
 
             local content_h = self._float_h - self.title_bar:getHeight() - self.footer_height
             local content_w = self.item_width
@@ -1222,26 +1256,21 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         end
 
         function vbw:_deleteSelectedItems()
-            local count = 0
-            for _ in pairs(self._list_selected) do count = count + 1 end
-            if count == 0 then return end
+            local words = {}
+            for word in pairs(self._list_selected) do table.insert(words, word) end
+            if #words == 0 then return end
             UIManager:show(ConfirmBox:new{
-                text = T(_("Delete %1 selected words?"), count),
+                text = T(_("Delete %1 selected words?"), #words),
                 ok_text = _("Delete"),
                 ok_callback = function()
-                    for word, _ in pairs(self._list_selected) do
-                        pcall(deleteWord, word)
-                    end
+                    if not deleteWords(words) then return end
                     self._list_selected = {}
                     self._list_items = nil
-                    if self.review_queue then
-                        pcall(DB.batchUpdateItems, DB, self.review_queue)
-                        self.review_queue = nil
-                    end
+                    self.review_queue = nil
                     local ok2, err2 = pcall(self._populateItems, self)
                     if not ok2 then logger.warn("Vocab anki: delete refresh error:", err2) end
                     UIManager:show(Notification:new{
-                        text = T(_("%1 words deleted."), count),
+                        text = T(_("%1 words deleted."), #words),
                     })
                 end,
             })
@@ -1256,11 +1285,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     end
                 end
             end
-            if #selected_items == 0 then return end
-            for _, item in ipairs(selected_items) do
-                pcall(DB.gotOrForgot, DB, item, isGot)
-            end
-            pcall(DB.batchUpdateItems, DB, selected_items)
+            if #selected_items == 0 or not saveReviews(DB, selected_items, isGot) then return end
             self._list_selected = {}
             self._list_items = nil
             self.review_queue = nil
@@ -1330,18 +1355,15 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                         {
                             text = _("Delete"),
                             callback = function()
-                                UIManager:close(viewer)
                                 UIManager:show(ConfirmBox:new{
                                     text = T(_("Delete \"%1\" from vocabulary?"), item.word),
                                     ok_text = _("Delete"),
                                     ok_callback = function()
-                                        pcall(deleteWord, item.word)
+                                        if not deleteWords({ item.word }) then return end
+                                        UIManager:close(viewer)
                                         list_self._list_items = nil
                                         list_self._list_selected[item.word] = nil
-                                        if list_self.review_queue then
-                                            pcall(DB.batchUpdateItems, DB, list_self.review_queue)
-                                            list_self.review_queue = nil
-                                        end
+                                        list_self.review_queue = nil
                                         list_self:_populateItems()
                                         UIManager:show(Notification:new{ text = _("Word deleted.") })
                                     end,
@@ -1442,13 +1464,10 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             return true
         end
 
-        -- Close: save pending reviews + force screen refresh
+        -- Close the window and refresh the exposed screen.
         local orig_onClose = vbw.onClose
         function vbw:onClose()
-            if self.review_queue then
-                pcall(DB.batchUpdateItems, DB, self.review_queue)
-                self.review_queue = nil
-            end
+            self.review_queue = nil
             if orig_onClose then
                 local ok, err = pcall(orig_onClose, self)
                 if not ok then
@@ -1476,6 +1495,21 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 },
             })
 
+            local settings = G_reader_settings:readSetting("vocabulary_builder", { enabled = false, with_context = true })
+            local function settingButton(key, label)
+                return {
+                    text = label,
+                    checked_func = function() return settings[key] end,
+                    callback = function()
+                        settings[key] = not settings[key]
+                        G_reader_settings:saveSetting("vocabulary_builder", settings)
+                        UIManager:close(dialog)
+                    end,
+                }
+            end
+            table.insert(buttons, { settingButton("enabled", _("Auto add new words")) })
+            table.insert(buttons, { settingButton("with_context", _("Save context")) })
+
             if self._view_mode == "list" then
                 table.insert(buttons, {
                     {
@@ -1491,50 +1525,19 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                         end,
                     },
                 })
-                table.insert(buttons, {
-                    {
-                        text = _("Reset all progress"),
-                        callback = function()
-                            UIManager:close(dialog)
-                            UIManager:show(ConfirmBox:new{
-                                text = _("Reset progress of all words?"),
-                                ok_text = _("Reset"),
-                                ok_callback = function()
-                                    pcall(DB.resetProgress, DB)
-                                    self:reloadItems()
-                                end,
-                            })
-                        end,
-                    },
-                })
             else
-                table.insert(buttons, {
-                    {
-                        text = _("Reset all progress"),
-                        callback = function()
-                            UIManager:close(dialog)
-                            UIManager:show(ConfirmBox:new{
-                                text = _("Reset progress of all words?"),
-                                ok_text = _("Reset"),
-                                ok_callback = function()
-                                    pcall(DB.resetProgress, DB)
-                                    self:reloadItems()
-                                end,
-                            })
-                        end,
-                    },
-                })
                 table.insert(buttons, {
                     {
                         text = _("Delete current word"),
                         callback = function()
                             UIManager:close(dialog)
-                            if self.review_queue and self.review_queue[self.review_index] then
+                            local item = self.review_queue and self.review_queue[self.review_index]
+                            if item then
                                 UIManager:show(ConfirmBox:new{
-                                    text = T(_("Delete \"%1\" from vocabulary?"), self.review_queue[self.review_index].word),
+                                    text = T(_("Delete \"%1\" from vocabulary?"), item.word),
                                     ok_text = _("Delete"),
                                     ok_callback = function()
-                                        self:deleteCurrentCard()
+                                        self:deleteCurrentCard(item.word)
                                     end,
                                 })
                             end
@@ -1542,6 +1545,22 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     },
                 })
             end
+
+            table.insert(buttons, {
+                {
+                    text = _("Reset all progress"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        UIManager:show(ConfirmBox:new{
+                            text = _("Reset progress of all words?"),
+                            ok_text = _("Reset"),
+                            ok_callback = function()
+                                if resetProgress() then self:reloadItems() end
+                            end,
+                        })
+                    end,
+                },
+            })
 
             dialog = ButtonDialog:new{
                 title = _("Vocabulary builder"),
