@@ -176,30 +176,26 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             UIManager:unschedule(poll_task)
             poll_task = nil
         end
+        if parent_read_fd then
+            ffi.C.close(parent_read_fd)
+            parent_read_fd = nil
+        end
         if pid then
-            ffiutil.terminateSubProcess(pid)
-            -- Schedule cleanup of subprocess
-            local collect_and_clean
-            collect_and_clean = function()
-                if ffiutil.isSubProcessDone(pid) then
-                    if parent_read_fd then
-                        ffiutil.readAllFromFD(parent_read_fd)
-                    end
-                    logger.dbg("collected previously dismissed subprocess")
-                else
-                    if parent_read_fd and ffiutil.getNonBlockingReadSize(parent_read_fd) ~= 0 then
-                        ffiutil.readAllFromFD(parent_read_fd)
-                        parent_read_fd = nil
-                    end
-                    UIManager:scheduleIn(5, collect_and_clean)
-                    logger.dbg("previously dismissed subprocess not yet collectable")
+            local child = pid
+            pid = nil
+            ffiutil.terminateSubProcess(child)
+            local function collect()
+                if not ffiutil.isSubProcessDone(child) then
+                    UIManager:scheduleIn(0.1, collect)
                 end
             end
-            UIManager:scheduleIn(5, collect_and_clean)
+            collect()
         end
     end
 
-    local function finishStream()
+    local function finishStream(stream_error)
+        if completed then return end
+        completed = true
         cleanup()
         -- Clear streaming flag immediately (all exit paths)
         _G.KOAssistantStreaming = nil
@@ -215,6 +211,11 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
 
         if self.user_interrupted then
             if on_complete then on_complete(false, nil, _("Request cancelled by user.")) end
+            return
+        end
+
+        if stream_error then
+            if on_complete then on_complete(false, nil, stream_error) end
             return
         end
 
@@ -306,6 +307,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     end
 
     local function _closeStreamDialog()
+        if completed then return end
         self.user_interrupted = true
         finishStream()
     end
@@ -576,10 +578,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
 
     if not pid then
         logger.warn("Failed to start background query process.")
-        _G.KOAssistantStreaming = nil  -- Clear flag on subprocess failure
-        cleanup()
-        UIManager:close(streamDialog)
-        if on_complete then on_complete(false, nil, _("Failed to start subprocess for request")) end
+        finishStream(_("Failed to start subprocess for request"))
         return
     end
 
@@ -595,11 +594,9 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             if bytes_read < 0 then
                 local err = ffi.errno()
                 logger.warn("readAllFromFD() error: " .. ffi.string(ffi.C.strerror(err)))
-                completed = true
-                finishStream()
+                finishStream(_("Failed to read the AI response"))
                 return
             elseif bytes_read == 0 then
-                completed = true
                 finishStream()
                 return
             else
@@ -631,7 +628,6 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                     if data_prefix_len then
                         local json_str = line:sub(data_prefix_len + 1):match("^%s*(.-)%s*$") -- trim
                         if json_str == '[DONE]' then
-                            completed = true
                             finishStream()
                             return
                         end
@@ -647,11 +643,11 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
 
                             -- Check for error response in SSE data (OpenRouter/OpenAI format)
                             if event.error then
-                                local err_message = event.error.message or event.error.type or json.encode(event.error)
+                                local err_message = type(event.error) == "table"
+                                    and (event.error.message or event.error.type or json.encode(event.error))
+                                    or tostring(event.error)
                                 logger.warn("SSE error event received:", err_message)
-                                completed = true
-                                finishStream()
-                                if on_complete then on_complete(false, nil, err_message) end
+                                finishStream(err_message)
                                 return
                             end
 
@@ -798,11 +794,11 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
 
                             -- Check for error response
                             if event.error then
-                                local err_message = event.error.message or event.error
-                                table.insert(result_buffer, tostring(err_message))
+                                local err_message = type(event.error) == "table" and event.error.message or event.error
+                                finishStream(tostring(err_message))
+                                return
                             -- Check for Ollama done signal
                             elseif event.done == true then
-                                completed = true
                                 finishStream()
                                 return
                             else
@@ -864,7 +860,6 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                     elseif line:sub(1, #PROTOCOL_NON_200) == PROTOCOL_NON_200 then
                         non200 = true
                         table.insert(result_buffer, "\n\n" .. line:sub(#PROTOCOL_NON_200 + 1))
-                        completed = true
                         finishStream()
                         return
                     else
@@ -878,7 +873,6 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         elseif readsize == 0 then
             -- No data available, check if subprocess is done
             if ffiutil.isSubProcessDone(pid) then
-                completed = true
                 finishStream()
                 return
             end
@@ -886,8 +880,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             -- Error reading
             local err = ffi.errno()
             logger.warn("Error reading from parent_read_fd:", err, ffi.string(ffi.C.strerror(err)))
-            completed = true
-            finishStream()
+            finishStream(_("Failed to read the AI response"))
             return
         end
 
