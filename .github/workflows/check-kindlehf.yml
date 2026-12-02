@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [compact, paperwhite5, paperwhite5-landscape]
+        profile: [compact, paperwhite12, paperwhite12-landscape]
     steps:
       - name: Check out the installation sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,10 +58,15 @@ jobs:
           cmp builds/ui-ci/attempt-{1,2}/highlight.png
           cmp builds/ui-ci/attempt-{1,2}/geometry.tsv
       - name: Verify the setting that suppresses flashing UI refreshes
-        if: matrix.profile == 'paperwhite5'
+        if: matrix.profile == 'paperwhite12'
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-            --profile paperwhite5 --avoid-flashing-ui --output builds/ui-ci/avoid-flashing-ui
+            --profile paperwhite12 --avoid-flashing-ui --output builds/ui-ci/avoid-flashing-ui
+      - name: Exercise the longer default menu on a small screen
+        if: matrix.profile == 'compact'
+        run: |
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --profile compact --menu defaults --output builds/ui-ci/default-menu
       - name: Save screenshots, logs and measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

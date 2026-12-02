@@ -8,6 +8,8 @@ local time = require("ui/time")
 local output = assert(os.getenv("KINDLE_TEST_OUTPUT"))
 local cycles = assert(tonumber(os.getenv("KINDLE_TEST_CYCLES")))
 local screen = Device.screen
+local menu = assert(os.getenv("KINDLE_TEST_MENU"))
+local expected_labels = { "Copy", "Explain AI", "QDef AI", "Chat AI" }
 local expected_icons = { "hl.lighten", "hl.translate", "hl.note", "hl.dict", "hl.search" }
 
 local cycle = 0
@@ -85,6 +87,17 @@ local function run_cycle()
             and button_box.x + button_box.w <= box.x + box.w
             and button_box.y + button_box.h <= box.y + box.h,
             "Icon button extends outside the dialog: " .. icon)
+    end
+    if menu == "four-actions" then
+        local labels = assert(dialog.buttons[2], "Highlight text row missing")
+        assert(#dialog.buttons == 2 and #labels == #expected_labels, "Unexpected highlight text layout")
+        for index, text in ipairs(expected_labels) do
+            assert(labels[index].text == text,
+                ("Expected %q at position %d, got %q"):format(text, index, tostring(labels[index].text)))
+            local label = dialog.buttontable.buttons_layout[2][index].label_widget
+            assert(not label.line_with_ellipsis and (not label.isTruncated or not label:isTruncated()),
+                "Truncated action: " .. text)
+        end
     end
     if cycle == 1 then
         screen:shot(output .. "/highlight.png")

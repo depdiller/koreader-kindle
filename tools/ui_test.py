@@ -21,6 +21,9 @@ PROFILES = {
     "compact": (600, 800, 160),
     "paperwhite5": (1236, 1648, 300),
     "paperwhite5-landscape": (1648, 1236, 300),
+    # KindlePaperWhite6 framebuffer size as reported by KOReader.
+    "paperwhite12": (1272, 1696, 300),
+    "paperwhite12-landscape": (1696, 1272, 300),
 }
 APPIMAGE_SHA256 = {
     "v2025.10": {
@@ -46,6 +49,7 @@ def exercise(args, output, core, source, digest):
         "height": height,
         "dpi": dpi,
         "cycles": args.cycles,
+        "menu": args.menu,
         "avoid_flashing_ui": args.avoid_flashing_ui,
     }
     (output / "profile.json").write_text(json.dumps(metadata, indent=2) + "\n")
@@ -94,14 +98,19 @@ def exercise(args, output, core, source, digest):
             raise ValueError(f"Test patch would overwrite {test_patch.name}")
         shutil.copyfile(ASSETS / "highlight.lua", test_patch)
         (home / "settings").mkdir()
-        (home / "settings/koassistant_settings.lua").write_text(
-            "return { setup_wizard_completed = true, features = { auto_check_updates = false } }\n"
-        )
+        assistant_settings = home / "settings/koassistant_settings.lua"
+        if args.menu == "four-actions":
+            shutil.copyfile(ASSETS / "koassistant-four-actions.lua", assistant_settings)
+        else:
+            assistant_settings.write_text(
+                "return { setup_wizard_completed = true, features = { auto_check_updates = false } }\n"
+            )
+        disabled_plugins = "plugins_disabled = { qrclipboard = true }, " if args.menu == "four-actions" else ""
         (home / "settings.reader.lua").write_text(
             'return { language = "en", color_rendering = false, '
             'highlight_action_on_single_word = true, default_highlight_action = "ask", '
             f'avoid_flashing_ui = {str(args.avoid_flashing_ui).lower()}, '
-            'footer = { time = false } }\n'
+            f'{disabled_plugins}footer = {{ time = false }} }}\n'
         )
         fixture = workspace / "test-book.txt"
         fixture.write_text("A Reader opens a book to check how the highlight menu looks.\n", encoding="utf-8")
@@ -116,7 +125,7 @@ def exercise(args, output, core, source, digest):
             SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
             EMULATE_READER_W=str(width), EMULATE_READER_H=str(height),
             EMULATE_READER_DPI=str(dpi), EMULATE_BW_SCREEN="1", EMULATE_BB_TYPE="BB8",
-            KINDLE_TEST_OUTPUT=str(output), KINDLE_TEST_CYCLES=str(args.cycles),
+            KINDLE_TEST_OUTPUT=str(output), KINDLE_TEST_CYCLES=str(args.cycles), KINDLE_TEST_MENU=args.menu,
         )
         subprocess.run(
             ["./reader.lua", str(fixture)], cwd=application, env=env, stdout=log,
@@ -139,6 +148,7 @@ def main():
     source.add_argument("--worktree", action="store_true", help="test local source edits")
     parser.add_argument("--appimage", type=Path, required=True, help="matching official Linux AppImage")
     parser.add_argument("--profile", choices=PROFILES, required=True)
+    parser.add_argument("--menu", choices=("four-actions", "defaults"), default="four-actions")
     parser.add_argument("--cycles", type=int, default=3)
     parser.add_argument("--avoid-flashing-ui", action="store_true", help="enable the KOReader setting")
     parser.add_argument("--timeout", type=int, default=180, help="scenario timeout in seconds")
