@@ -1,0 +1,2072 @@
+# Simple UI — KOReader Plugin
+# Copyright (C) 2024 Simple UI Contributors
+# This file is distributed under the same license as the Simple UI package.
+# yokyroll <>, 2026.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: simpleui\n"
+"Report-Msgid-Bugs-To: yokyroll\n"
+"POT-Creation-Date: 2026-04-10 14:14\n"
+"PO-Revision-Date: 2026-04-10 13:39+0300\n"
+"Last-Translator: Mihai Vasiliu <mihai.vasiliu.93@gmail.com>\n"
+"Language-Team: Romanian\n"
+"Language: ro\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : (n==0 || (n%100 > 0 && n%100 < "
+"20)) ? 1 : 2);\n"
+"X-Generator: Poedit 3.9\n"
+
+#: desktop_modules/module_reading_goals.lua:624
+msgid "  Physical Books  (%d in %s)"
+msgstr "  Cărți fizice  (%d în %s)"
+
+#: desktop_modules/module_reading_goals.lua:639
+msgid "  Set Goal  (%d min/day)"
+msgstr "  Setează obiectiv  (%d min/zi)"
+
+#: desktop_modules/module_reading_goals.lua:618
+msgid "  Set Goal  (%s)"
+msgstr "  Setează obiectiv  (%s)"
+
+#: desktop_modules/module_reading_goals.lua:638
+msgid "  Set Goal  (disabled)"
+msgstr "  Setează obiectiv  (dezactivat)"
+
+#: desktop_modules/module_recent.lua:125
+msgid "%d%%"
+msgstr "%d%%"
+
+#: desktop_modules/module_currently.lua:435
+#: desktop_modules/module_new_books.lua:159
+#: desktop_modules/module_recent.lua:159
+msgid "%d%% Read"
+msgstr "%d%% citit"
+
+#: desktop_modules/module_currently.lua:511
+msgid "%s left"
+msgstr "%s rămas"
+
+#: desktop_modules/module_currently.lua:459
+#: desktop_modules/module_currently.lua:509
+#: desktop_modules/module_reading_goals.lua:433
+msgid "%s read"
+msgstr "%s citit"
+
+#: desktop_modules/module_currently.lua:478
+msgid "%s remaining"
+msgstr "%s rămas"
+
+#: sui_menu.lua:783
+msgid ""
+"A restart is required to apply the new bar size across all layouts.\n"
+"\n"
+"Restart now?"
+msgstr ""
+"O repornire este necesară pentru a aplica noua mărime a barei pentru toate "
+"aspectele.\n"
+"\n"
+"Repornești acum?"
+
+#: sui_menu.lua:1944
+msgid "About"
+msgstr "Despre"
+
+#: sui_menu.lua:1257 desktop_modules/module_quick_actions.lua:288
+msgid "Add at least 2 actions to arrange."
+msgstr "Adaugă cel puțin 2 acțiuni pentru a le putea aranja."
+
+#: desktop_modules/module_tbr.lua:277
+msgid "Add at least 2 books to arrange."
+msgstr "Adaugă cel puțin 2 cărți pentru a le putea aranja."
+
+#: desktop_modules/module_reading_stats.lua:486
+msgid "Add at least 2 stats to arrange."
+msgstr "Adaugă cel puțin 2 statistici pentru a le putea aranja."
+
+#: desktop_modules/module_tbr.lua:133
+msgid "Add to To Be Read"
+msgstr "Adaugă la „De citit”"
+
+#: desktop_modules/module_reading_stats.lua:67
+msgid "All time — Books"
+msgstr "Din tot timpul — Cărți"
+
+#: desktop_modules/module_reading_stats.lua:66
+msgid "All time — Time"
+msgstr "Din tot timpul — Timp"
+
+#: desktop_modules/module_reading_goals.lua:607
+msgid "Annual Goal"
+msgstr "Obiectiv anual"
+
+#: sui_menu.lua:1167 desktop_modules/module_reading_goals.lua:353
+msgid "Annual Reading Goal"
+msgstr "Obiectiv anual de citit"
+
+#: sui_config.lua:1560 sui_config.lua:1641 sui_menu.lua:703 sui_menu.lua:773
+#: sui_menu.lua:1485 sui_menu.lua:1520 sui_menu.lua:1632
+msgid "Apply"
+msgstr "Aplică"
+
+#: desktop_modules/module_clock.lua:54
+msgid "April"
+msgstr "aprilie"
+
+#: desktop_modules/module_reading_stats.lua:483
+msgid "Arrange"
+msgstr "Aranjează"
+
+#: sui_menu.lua:1261 desktop_modules/module_quick_actions.lua:300
+msgid "Arrange %s"
+msgstr "Aranjează %s"
+
+#: sui_menu.lua:983 sui_menu.lua:1034 sui_menu.lua:1049
+msgid "Arrange Buttons"
+msgstr "Aranjează butoanele"
+
+#: desktop_modules/module_collections.lua:538
+#: desktop_modules/module_collections.lua:551
+msgid "Arrange Collections"
+msgstr "Aranjează colecțiile"
+
+#: sui_menu.lua:593 sui_menu.lua:621 sui_menu.lua:1251
+#: desktop_modules/module_currently.lua:715
+#: desktop_modules/module_currently.lua:739
+#: desktop_modules/module_quick_actions.lua:279
+msgid "Arrange Items"
+msgstr "Aranjează elementele"
+
+#: sui_menu.lua:1417 sui_menu.lua:1433
+msgid "Arrange Modules"
+msgstr "Aranjează modulele"
+
+#: desktop_modules/module_reading_stats.lua:492
+msgid "Arrange Reading Stats"
+msgstr "Aranjează statisticile de citit"
+
+#: desktop_modules/module_tbr.lua:270 desktop_modules/module_tbr.lua:289
+msgid "Arrange To Be Read list"
+msgstr "Aranjează lista de citit"
+
+#: sui_menu.lua:194 sui_menu.lua:204
+msgid "Arrange tabs"
+msgstr "Aranjează filele"
+
+#: desktop_modules/module_clock.lua:55
+msgid "August"
+msgstr "august"
+
+#: desktop_modules/module_currently.lua:265
+msgid "Author"
+msgstr "Autor"
+
+#: sui_menu.lua:1960
+msgid "Author: %s"
+msgstr "Autor: %s"
+
+#: sui_foldercovers.lua:508 sui_foldercovers.lua:573
+#: desktop_modules/module_collections.lua:499
+msgid "Auto (first book)"
+msgstr "Auto (prima carte)"
+
+#: sui_titlebar.lua:55
+msgid "Back"
+msgstr "Înapoi"
+
+#: desktop_modules/module_collections.lua:578
+msgid "Badge position: Bottom"
+msgstr "Poziția insignei: jos"
+
+#: desktop_modules/module_collections.lua:579
+msgid "Badge position: Top"
+msgstr "Poziția insignei: sus"
+
+#: sui_config.lua:162
+msgid "Battery"
+msgstr "Baterie"
+
+#: sui_quickactions.lua:569
+msgid "Book Info"
+msgstr "Informații carte"
+
+#: sui_bottombar.lua:1035
+msgid "Bookmark browser"
+msgstr "Navigator semne de carte"
+
+#: sui_bottombar.lua:967
+msgid "Bookmark browser not available."
+msgstr "Navigatorul de semne de carte nu este disponibil."
+
+#: sui_config.lua:137
+msgid "Bookmarks"
+msgstr "Semne de carte"
+
+#: desktop_modules/module_reading_goals.lua:354
+msgid "Books to read in %s:"
+msgstr "Cărți de citit în %s:"
+
+#: sui_menu.lua:1724 sui_menu.lua:1818 sui_menu.lua:1880
+msgid "Bottom"
+msgstr "Subsol"
+
+#: sui_bottombar.lua:843 sui_menu.lua:740
+msgid "Bottom Bar"
+msgstr "Bara din subsol"
+
+#: sui_menu.lua:766
+msgid "Bottom Bar Size"
+msgstr "Mărime bară din subsol"
+
+#: sui_menu.lua:748
+msgid ""
+"Bottom Bar will be %s after restart.\n"
+"\n"
+"Restart now?"
+msgstr ""
+"Bara din subsol va fi %s după repornire.\n"
+"\n"
+"Repornești acum?"
+
+#: sui_menu.lua:799 sui_menu.lua:802
+msgid "Bottom Margin"
+msgstr "Marginea de jos"
+
+#: sui_menu.lua:800
+msgid "Bottom Margin — %d%%"
+msgstr "Marginea de jos — %d%%"
+
+#: sui_config.lua:139 sui_config.lua:161
+msgid "Brightness"
+msgstr "Luminozitate"
+
+#: sui_menu.lua:1099
+msgid "Button Size"
+msgstr "Mărime buton"
+
+#: sui_bottombar.lua:1060 sui_bottombar.lua:1745 sui_config.lua:1561
+#: sui_config.lua:1642 sui_foldercovers.lua:537 sui_foldercovers.lua:604
+#: sui_menu.lua:704 sui_menu.lua:774 sui_menu.lua:1486 sui_menu.lua:1521
+#: sui_menu.lua:1633 sui_quickactions.lua:358 sui_quickactions.lua:444
+#: sui_quickactions.lua:552 sui_quickactions.lua:756 sui_quickactions.lua:827
+#: sui_quickactions.lua:855 sui_quickactions.lua:883 sui_quickactions.lua:899
+#: sui_quickactions.lua:1011 sui_quickactions.lua:1153 sui_updater.lua:316
+#: sui_updater.lua:337 desktop_modules/module_collections.lua:525
+#: desktop_modules/module_quote.lua:952
+#: desktop_modules/module_reading_goals.lua:357
+#: desktop_modules/module_reading_goals.lua:373
+#: desktop_modules/module_reading_goals.lua:390
+msgid "Cancel"
+msgstr "Anulează"
+
+#: desktop_modules/module_reading_stats.lua:434
+msgid "Cards"
+msgstr "Carduri"
+
+#: sui_menu.lua:608 sui_menu.lua:1872
+msgid "Center"
+msgstr "Centru"
+
+#: sui_quickactions.lua:1060
+msgid "Change Icons"
+msgstr "Schimbă pictogramele"
+
+#: sui_menu.lua:1965
+msgid "Check for Updates"
+msgstr "Verifică pentru actualizări"
+
+#: sui_updater.lua:272
+msgid "Checking for updates..."
+msgstr "Se verifică pentru actualizări..."
+
+#: sui_config.lua:159 desktop_modules/module_clock.lua:227
+msgid "Clock"
+msgstr "Ceas"
+
+#: sui_titlebar.lua:59
+msgid "Close"
+msgstr "Închide"
+
+#: sui_quickactions.lua:477
+msgid "Codepoint out of valid Unicode range (0–10FFFF)."
+msgstr "Codul se află în afara intervalului Unicode valid (0–10FFFF)."
+
+#: sui_quickactions.lua:893
+msgid "Collection"
+msgstr "Colecție"
+
+#: desktop_modules/module_collections.lua:486
+#: desktop_modules/module_collections.lua:492
+msgid "Collection is empty."
+msgstr "Colecția este goală."
+
+#: sui_quickactions.lua:1245
+msgid "Collection not available: %s"
+msgstr "Colecția nu este disponibilă: %s"
+
+#: sui_bottombar.lua:1046 sui_config.lua:133 sui_quickactions.lua:571
+#: desktop_modules/module_collections.lua:291
+#: desktop_modules/module_collections.lua:292
+#: desktop_modules/module_collections.lua:311
+#: desktop_modules/module_collections.lua:536
+msgid "Collections"
+msgstr "Colecții"
+
+#: sui_bottombar.lua:1323
+msgid "Collections not available."
+msgstr "Colecțiile nu sunt disponibile."
+
+#: sui_menu.lua:1103 desktop_modules/module_currently.lua:816
+#: desktop_modules/module_reading_goals.lua:594
+msgid "Compact"
+msgstr "Compact"
+
+#: sui_quickactions.lua:367
+msgid "Confirm"
+msgstr "Confirmă"
+
+#: sui_config.lua:135
+msgid "Continue"
+msgstr "Continuă"
+
+#: sui_updater.lua:295
+msgid "Could not retrieve version information."
+msgstr "Nu s-a putut prelua informația de versiune."
+
+#: desktop_modules/module_collections.lua:529
+msgid "Cover for \"%s\""
+msgstr "Copertă pentru „%s”"
+
+#: desktop_modules/module_collections.lua:567
+#: desktop_modules/module_collections.lua:569
+#: desktop_modules/module_currently.lua:663
+#: desktop_modules/module_currently.lua:665
+#: desktop_modules/module_new_books.lua:236
+#: desktop_modules/module_new_books.lua:238
+#: desktop_modules/module_recent.lua:256 desktop_modules/module_recent.lua:258
+msgid "Cover size"
+msgstr "Mărime copertă"
+
+#: sui_quickactions.lua:1069
+msgid "Create Quick Action"
+msgstr "Creează o acțiune rapidă"
+
+#: sui_config.lua:1669 desktop_modules/module_currently.lua:295
+#: desktop_modules/module_currently.lua:296
+#: desktop_modules/module_currently.lua:310
+#: desktop_modules/module_currently.lua:833
+msgid "Currently Reading"
+msgstr "Carte în curs"
+
+#: sui_config.lua:525
+msgid "Custom"
+msgstr "Personalizat"
+
+#: sui_menu.lua:1076
+msgid "Custom Title Bar"
+msgstr "Bară de titlu personalizată"
+
+#: sui_menu.lua:1087
+msgid ""
+"Custom Title Bar will be %s after restart.\n"
+"\n"
+"Restart now?"
+msgstr ""
+"Bara de titlu personalizată va fi % după o repornire.\n"
+"\n"
+"Repornești acum?"
+
+#: desktop_modules/module_reading_goals.lua:628
+msgid "Daily Goal"
+msgstr "Obiectiv zilnic"
+
+#: desktop_modules/module_reading_goals.lua:387
+msgid "Daily Reading Goal"
+msgstr "Obiectiv zilnic de citit"
+
+#: desktop_modules/module_reading_stats.lua:65
+msgid "Daily avg — Pages"
+msgstr "Media zilnică — Pagini"
+
+#: desktop_modules/module_reading_stats.lua:64
+msgid "Daily avg — Time"
+msgstr "Media zilnică — Timp"
+
+#: desktop_modules/module_currently.lua:268
+msgid "Days of reading"
+msgstr "Zile de citire"
+
+#: desktop_modules/module_clock.lua:56
+msgid "December"
+msgstr "decembrie"
+
+#: sui_menu.lua:352 sui_menu.lua:481 sui_menu.lua:1104 sui_quickactions.lua:512
+#: desktop_modules/module_currently.lua:806
+#: desktop_modules/module_quick_actions.lua:402
+#: desktop_modules/module_quick_actions.lua:407
+#: desktop_modules/module_reading_goals.lua:586
+msgid "Default"
+msgstr "Implicit"
+
+#: sui_quickactions.lua:801 sui_quickactions.lua:820
+msgid "Default (Folder)"
+msgstr "Implicit (dosar)"
+
+#: sui_quickactions.lua:847
+msgid "Default (Plugin)"
+msgstr "Implicit (plugin)"
+
+#: sui_quickactions.lua:875
+msgid "Default (System)"
+msgstr "Implicit (sistem)"
+
+#: desktop_modules/module_quote.lua:1040
+msgid "Default Quotes"
+msgstr "Citate implicite"
+
+#: sui_quickactions.lua:1147 sui_quickactions.lua:1152
+msgid "Delete"
+msgstr "Șterge"
+
+#: sui_quickactions.lua:1151
+msgid "Delete quick action \"%s\"?"
+msgstr "Ștergi acțiunea rapidă „%s”?"
+
+#: sui_quickactions.lua:574
+msgid "Dictionary Lookup"
+msgstr "Căutare în dicționar"
+
+#: sui_menu.lua:1168
+msgid "Digital Goal  (%s)"
+msgstr "Obiectiv digital  (%s)"
+
+#: sui_menu.lua:1505
+msgid "Disable \"Lock Scale\" first to set a custom label scale."
+msgstr ""
+"Dezactivează mai întâi „Blochează scalarea” pentru a seta o scalare pentru "
+"etichete."
+
+#: sui_config.lua:1545
+msgid "Disable \"Lock Scale\" first to set a per-module scale."
+msgstr ""
+"Dezactivează mai întâi „Blochează scalarea” pentru a seta o scalare per "
+"modul."
+
+#: sui_config.lua:163
+msgid "Disk Usage"
+msgstr "Utilizare disc"
+
+#: sui_quickactions.lua:1206
+msgid "Dispatcher not available."
+msgstr "Dispecerul nu este disponibil."
+
+#: sui_menu.lua:389
+msgid "Dot Pager"
+msgstr "Paginare cu punct"
+
+#: sui_updater.lua:336
+msgid "Download and install"
+msgstr "Descarcă și instalează"
+
+#: sui_updater.lua:228
+msgid "Download error: "
+msgstr "Eroare descărcare: "
+
+#: sui_updater.lua:222
+msgid "Downloading Simple UI "
+msgstr "Se descarcă Simple UI "
+
+#: sui_quickactions.lua:1137
+msgid "Edit"
+msgstr "Editează"
+
+#: sui_quickactions.lua:702
+msgid "Edit Quick Action"
+msgstr "Editează acțiunile rapide"
+
+#: sui_menu.lua:1429
+msgid "Enable at least 2 modules to arrange."
+msgstr "Activează cel puțin 2 module pentru a le aranja."
+
+#: sui_quickactions.lua:441
+msgid ""
+"Enter the Unicode codepoint (hex) of a Nerd Fonts symbol.\n"
+"You can look up codes with wakamaifondue.com using the file:\n"
+"  /koreader/fonts/nerdfonts/symbols.ttf\n"
+"Leave blank and press OK to remove a Nerd Font icon."
+msgstr ""
+"Tastează codul Unicode (hex) al unui simbol Nerd Fonts.\n"
+"Poți vizualiza codurile prin wakamaifondue.com folosind fișierul:\n"
+"  /koreader/fonts/nerdfonts/symbols.ttf\n"
+"Lasă spațiul gol și apasă OK pentru a șterge pictograma Nerd Fonts."
+
+#: sui_updater.lua:279
+msgid "Error checking for updates: "
+msgstr "Eroare la verificarea pentru actualizări:"
+
+#: sui_menu.lua:457
+msgid "Extra Small"
+msgstr "Extra mic"
+
+#: sui_updater.lua:239
+msgid "Extraction error: "
+msgstr "Eroare extracție: "
+
+#: sui_config.lua:136 sui_quickactions.lua:570
+msgid "Favorites"
+msgstr "Favorite"
+
+#: sui_bottombar.lua:1373
+msgid "Favorites not available."
+msgstr "Favoritele nu sunt disponibile."
+
+#: desktop_modules/module_clock.lua:54
+msgid "February"
+msgstr "februarie"
+
+#: sui_bottombar.lua:989
+msgid "Fetching bookmarks…"
+msgstr "Se preiau semnele de carte…"
+
+#: sui_quickactions.lua:572
+msgid "File Search"
+msgstr "Căutare de fișiere"
+
+#: desktop_modules/module_quick_actions.lua:402
+#: desktop_modules/module_quick_actions.lua:416
+#: desktop_modules/module_reading_stats.lua:444
+msgid "Flat"
+msgstr "Plat"
+
+#: sui_quickactions.lua:891
+msgid "Folder"
+msgstr "Dosar"
+
+#: sui_menu.lua:1762
+msgid "Folder Covers"
+msgstr "Coperți dosare"
+
+#: sui_menu.lua:1840
+msgid "Folder Name"
+msgstr "Nume dosar"
+
+#: sui_quickactions.lua:573
+msgid "Folder Shortcuts"
+msgstr "Scurtături dosare"
+
+#: sui_foldercovers.lua:609
+msgid "Folder cover"
+msgstr "Copertă dosar"
+
+#: desktop_modules/module_clock.lua:51
+msgid "Friday"
+msgstr "vineri"
+
+#: sui_bottombar.lua:1510
+msgid "Frontlight not available on this device."
+msgstr "Iluminarea nu este disponibilă pe acest dispozitiv."
+
+#: sui_menu.lua:349
+msgid "General"
+msgstr "General"
+
+#: sui_menu.lua:1479
+msgid ""
+"Global scale for all modules.\n"
+"Individual overrides in Module Settings take precedence.\n"
+"100% is the default size."
+msgstr ""
+"Scalare globală pentru toate modulele.\n"
+"Setările individuale din „Setări module” au prioritate.\n"
+"Dimensiunea implicită este 100%."
+
+#: sui_menu.lua:1782
+msgid "Group Books by Series"
+msgstr "Grupează cărțile după serie"
+
+#: sui_menu.lua:767
+msgid ""
+"Height of the bottom navigation bar.\n"
+"100% is the default size."
+msgstr ""
+"Înălțimea barei de navigare din subsol.\n"
+"Înălțimea implicită este 100%."
+
+#: sui_menu.lua:697
+msgid ""
+"Height of the top status bar.\n"
+"100% is the default size."
+msgstr ""
+"Înălțimea barei de stare din antet.\n"
+"Înălțimea implicită este 100%."
+
+#: sui_menu.lua:373 sui_menu.lua:432 sui_menu.lua:859 sui_menu.lua:1799
+#: sui_menu.lua:1843
+msgid "Hidden"
+msgstr "Ascuns"
+
+#: sui_menu.lua:1285 desktop_modules/module_quick_actions.lua:330
+msgid "Hide Text"
+msgstr "Ascunde textul"
+
+#: sui_menu.lua:528
+msgid "Hide Wi-Fi icon when off"
+msgstr "Ascunde pictograma Wi-Fi când este oprit"
+
+#: sui_menu.lua:1902
+msgid "Hide selection underline"
+msgstr "Ascunde sublinierea selecției"
+
+#: sui_menu.lua:440
+msgid ""
+"Hides the pagination bar on the homescreen.\n"
+"Not available when Navpager is active."
+msgstr ""
+"Ascunde bara de paginare din ecranul Acasă.\n"
+"Nu este disponibilă când Navpager este activ."
+
+#: sui_bottombar.lua:1039 sui_config.lua:134 sui_quickactions.lua:568
+msgid "History"
+msgstr "Istoric"
+
+#: sui_bottombar.lua:1327
+msgid "History not available."
+msgstr "Istoricul nu este disponibil."
+
+#: sui_config.lua:132
+msgid "Home"
+msgstr "Acasă"
+
+#: sui_menu.lua:386 sui_menu.lua:1570 sui_menu.lua:1722 sui_patches.lua:521
+#: sui_patches.lua:525 sui_patches.lua:538
+msgid "Home Screen"
+msgstr "Ecranul Acasă"
+
+#: sui_bottombar.lua:1056
+msgid "Home folder"
+msgstr "Dosarul Acasă"
+
+#: sui_bottombar.lua:1058
+msgid "Home folder + subfolders"
+msgstr "Dosarul Acasă + subdosare"
+
+#: sui_homescreen.lua:983
+msgid "Homescreen"
+msgstr "Ecranul Acasă"
+
+#: sui_bottombar.lua:1368
+msgid "Homescreen not available."
+msgstr "Ecranul Acasă nu este disponibil."
+
+#: sui_quickactions.lua:711 sui_quickactions.lua:715
+msgid "Icon"
+msgstr "Pictogramă"
+
+#: sui_menu.lua:821 sui_menu.lua:824
+msgid "Icon Size"
+msgstr "Mărime pictograme"
+
+#: sui_menu.lua:822
+msgid "Icon Size — %d%%"
+msgstr "Mărime pictograme — %d%%"
+
+#: sui_quickactions.lua:706
+msgid "Icon: Default"
+msgstr "Pictogramă: Implicit"
+
+#: sui_menu.lua:102
+msgid "Icons"
+msgstr "Pictograme"
+
+#: sui_menu.lua:103
+msgid "Icons only"
+msgstr "Doar pictograme"
+
+#: sui_menu.lua:996
+msgid ""
+"Invalid arrangement.\n"
+"Keep items between the Left and Right separators."
+msgstr ""
+"Aranjament invalid.\n"
+"Păstrează elementele între separatoarele stânga și dreapta."
+
+#: sui_menu.lua:635
+msgid ""
+"Invalid arrangement.\n"
+"Keep the Left, Center and Right separators in order."
+msgstr ""
+"Aranjament invalid.\n"
+"Păstrează separatoarele stânga, centru, și dreapta în această ordine."
+
+#: sui_quickactions.lua:483
+msgid "Invalid input. Please enter 1–6 hexadecimal digits (0–9, A–F)."
+msgstr "Intrare invalidă. Introdu 1–6 cifre hexazecimale (0–9, A–F)."
+
+#: sui_menu.lua:716 sui_menu.lua:1295 desktop_modules/module_currently.lua:835
+#: desktop_modules/module_quick_actions.lua:340
+msgid "Items"
+msgstr "Elemente"
+
+#: desktop_modules/module_clock.lua:54
+msgid "January"
+msgstr "ianuarie"
+
+#: desktop_modules/module_clock.lua:55
+msgid "July"
+msgstr "iulie"
+
+#: desktop_modules/module_clock.lua:55
+msgid "June"
+msgstr "iunie"
+
+#: sui_menu.lua:410
+msgid "KOReader"
+msgstr "KOReader"
+
+#: sui_menu.lua:1513
+msgid "Label Scale"
+msgstr "Scalare etichete"
+
+#: sui_menu.lua:841 sui_menu.lua:844
+msgid "Label Size"
+msgstr "Mărime etichete"
+
+#: sui_menu.lua:842
+msgid "Label Size — %d%%"
+msgstr "Mărime etichete — %d%%"
+
+#: sui_menu.lua:1498
+msgid "Labels"
+msgstr "Etichete"
+
+#: sui_menu.lua:1105
+msgid "Large"
+msgstr "Mare"
+
+#: sui_menu.lua:337 sui_menu.lua:680 sui_menu.lua:749 sui_menu.lua:785
+#: sui_menu.lua:1091 sui_menu.lua:1703 sui_updater.lua:249
+msgid "Later"
+msgstr "Mai târziu"
+
+#: sui_menu.lua:602 sui_menu.lua:966
+msgid "Left"
+msgstr "Stânga"
+
+#: sui_config.lua:131 sui_config.lua:373 sui_menu.lua:1743 sui_titlebar.lua:666
+msgid "Library"
+msgstr "Bibliotecă"
+
+#: sui_menu.lua:1109
+msgid "Library Buttons"
+msgstr "Butoane bibliotecă"
+
+#: desktop_modules/module_reading_stats.lua:454
+msgid "List"
+msgstr "Listă"
+
+#: sui_menu.lua:1459
+msgid "Lock Scale"
+msgstr "Blochează scalarea"
+
+#: desktop_modules/module_clock.lua:54
+msgid "March"
+msgstr "martie"
+
+#: desktop_modules/module_collections.lua:619
+msgid "Maximum 5 collections. Remove one first."
+msgstr "Maxim 5 colecții. Șterge una mai întâi."
+
+#: sui_menu.lua:1627
+msgid ""
+"Maximum number of modules shown on each page.\n"
+"Swipe left/right on the Home Screen to turn pages."
+msgstr ""
+"Numărul maxim de module afișat pe fiecare pagină.\n"
+"Glisează stânga/dreapta pe ecranul Acasă pentru a întoarce paginile."
+
+#: desktop_modules/module_clock.lua:55
+msgid "May"
+msgstr "mai"
+
+#: sui_titlebar.lua:54 sui_titlebar.lua:58
+msgid "Menu"
+msgstr "Meniu"
+
+#: sui_menu.lua:261
+msgid "Minimum 1 tab required in navpager mode."
+msgstr "Cel puțin 1 filă este necesară în modul Navpager."
+
+#: sui_menu.lua:262
+msgid "Minimum 2 tabs required. Select another tab first."
+msgstr "Minim 2 file necesare. Alege mai întâi altă filă."
+
+#: desktop_modules/module_reading_goals.lua:388
+msgid "Minutes per day:"
+msgstr "Minute pe zi:"
+
+#: sui_menu.lua:1476
+msgid "Module Scale"
+msgstr "Scalare module"
+
+#: sui_menu.lua:1451
+msgid "Module Settings"
+msgstr "Setări modul"
+
+#: sui_menu.lua:1470
+msgid "Modules"
+msgstr "Module"
+
+#: sui_menu.lua:1412
+msgid "Modules  (%d)"
+msgstr "Module  (%d)"
+
+#: sui_menu.lua:1626
+msgid "Modules per Page"
+msgstr "Module per pagină"
+
+#: sui_menu.lua:1620
+msgid "Modules per Page  (%d)"
+msgstr "Module per pagină  (%d)"
+
+#: desktop_modules/module_clock.lua:50
+msgid "Monday"
+msgstr "luni"
+
+#: desktop_modules/module_quote.lua:1060
+msgid "My Highlights"
+msgstr "Evidențierile mele"
+
+#: sui_quickactions.lua:800 sui_quickactions.lua:819 sui_quickactions.lua:846
+#: sui_quickactions.lua:874
+msgid "Name"
+msgstr "Nume"
+
+#: sui_menu.lua:1726
+msgid "Navigation Bar"
+msgstr "Bara de navigare"
+
+#: sui_menu.lua:362
+msgid "Navpager"
+msgstr "Navpager"
+
+#: sui_menu.lua:369
+msgid ""
+"Navpager enabled.\n"
+"\n"
+"Restart now?"
+msgstr ""
+"Navpager activat.\n"
+"\n"
+"Repornești acum?"
+
+#: sui_quickactions.lua:438
+msgid "Nerd Font Icon"
+msgstr "Pictogramă Nerd Font"
+
+#: sui_quickactions.lua:523
+msgid "Nerd Font symbol…"
+msgstr "Simbol Nerd Font…"
+
+#: sui_bottombar.lua:1437
+msgid "Network manager unavailable."
+msgstr "Managerul de rețea nu este disponibil."
+
+#: desktop_modules/module_new_books.lua:157
+msgid "New"
+msgstr "Nou"
+
+#: desktop_modules/module_new_books.lua:46
+#: desktop_modules/module_new_books.lua:47
+#: desktop_modules/module_new_books.lua:107
+#: desktop_modules/module_new_books.lua:256
+msgid "New Books"
+msgstr "Cărți noi"
+
+#: sui_quickactions.lua:702
+msgid "New Quick Action"
+msgstr "Acțiune rapidă nouă"
+
+#: sui_quickactions.lua:1008
+msgid "New name…"
+msgstr "Nume nou…"
+
+#: sui_bottombar.lua:293
+msgid "Next"
+msgstr "Următorul"
+
+#: sui_bottombar.lua:1395
+msgid "No book in history."
+msgstr "Nicio carte în istoric."
+
+#: sui_foldercovers.lua:562
+msgid "No books found in this folder."
+msgstr "Nicio carte găsită în acest dosar."
+
+#: sui_foldercovers.lua:497
+msgid "No books found in this series."
+msgstr "Nicio carte găsită în această serie."
+
+#: desktop_modules/module_tbr.lua:312
+msgid "No books in To Be Read list."
+msgstr "Nicio carte în lista de citit."
+
+#: sui_homescreen.lua:190
+msgid "No books opened yet"
+msgstr "Nicio carte deschisă încă"
+
+#: desktop_modules/module_collections.lua:589
+msgid "No collections found."
+msgstr "Nicio colecție găsită."
+
+#: desktop_modules/module_collections.lua:324
+msgid "No collections selected"
+msgstr "Nicio colecție selectată"
+
+#: sui_quickactions.lua:1252
+msgid ""
+"No folder, collection or plugin configured.\n"
+"Go to Simple UI → Settings → Quick Actions to set one."
+msgstr ""
+"Nu a fost configurat niciun dosar, colecție sau plugin.\n"
+"Accesează Simple UI → Setări → Acțiuni rapide pentru a seta una."
+
+#: desktop_modules/module_quote.lua:745
+msgid "No highlights found. Open a book and highlight some passages."
+msgstr ""
+"Nicio evidențiere găsită. Deschide o carte și evidențiează niște pasaje."
+
+#: sui_quickactions.lua:536
+msgid "No icons found in:"
+msgstr "Nicio pictogramă găsită în:"
+
+#: sui_quickactions.lua:836
+msgid "No plugins found."
+msgstr "Niciun plugin găsit."
+
+#: desktop_modules/module_quote.lua:711
+msgid "No quotes found."
+msgstr "Niciun citat găsit."
+
+#: desktop_modules/module_reading_stats.lua:287
+msgid "No stats selected"
+msgstr "Nicio statistică selectată"
+
+#: sui_quickactions.lua:864
+msgid "No system actions found."
+msgstr "Nicio acțiune de sistem găsită."
+
+#: desktop_modules/module_clock.lua:56
+msgid "November"
+msgstr "noiembrie"
+
+#: sui_menu.lua:1796
+msgid "Number of Books in Folder"
+msgstr "Numărul de cărți din dosar"
+
+#: sui_menu.lua:1828
+msgid "Number of Pages"
+msgstr "Numărul de pagini"
+
+#: sui_menu.lua:496
+msgid "Number of Pages in Title Bar Always"
+msgstr "Numărul de pagini mereu în bara de titlu"
+
+#: sui_quickactions.lua:451
+msgid "OK"
+msgstr "OK"
+
+#: desktop_modules/module_clock.lua:56
+msgid "October"
+msgstr "octombrie"
+
+#: sui_menu.lua:671 sui_menu.lua:740 sui_menu.lua:930 sui_menu.lua:1076
+#: sui_menu.lua:1570 sui_menu.lua:1685
+msgid "Off"
+msgstr "Dezactivat"
+
+#: sui_menu.lua:671 sui_menu.lua:740 sui_menu.lua:930 sui_menu.lua:1076
+#: sui_menu.lua:1570 sui_menu.lua:1685
+msgid "On"
+msgstr "Activat"
+
+#: sui_homescreen.lua:408 desktop_modules/module_quote.lua:951
+msgid "Open"
+msgstr "Deschide"
+
+#: sui_homescreen.lua:199
+msgid "Open a book to get started"
+msgstr "Deschide o carte pentru a începe"
+
+#: sui_updater.lua:315
+msgid "Open in browser"
+msgstr "Deschide în navigator"
+
+#: sui_homescreen.lua:407 desktop_modules/module_quote.lua:950
+msgid "Open this file?"
+msgstr "Deschizi această carte?"
+
+#: sui_menu.lua:1792
+msgid "Overlays"
+msgstr "Overlay-uri"
+
+#: sui_homescreen.lua:1517 sui_patches.lua:1449
+msgid "Page %1 of %2"
+msgstr "Pagina %1 din %2"
+
+#: sui_menu.lua:1727
+msgid "Pagination Bar"
+msgstr "Bara de paginare"
+
+#: sui_menu.lua:379
+msgid ""
+"Pagination bar hidden.\n"
+"\n"
+"Restart now?"
+msgstr ""
+"Bara de paginare a fost ascunsă.\n"
+"\n"
+"Repornești acum?"
+
+#: sui_menu.lua:358
+msgid ""
+"Pagination bar set to Default.\n"
+"\n"
+"Restart now?"
+msgstr ""
+"Bara de paginare a fost setată la implicit.\n"
+"\n"
+"Repornești acum?"
+
+#: sui_menu.lua:465 sui_menu.lua:477 sui_menu.lua:489
+msgid ""
+"Pagination bar size will change after restart.\n"
+"\n"
+"Restart now?"
+msgstr ""
+"Mărimea barei de paginare se va schimba după o repornire.\n"
+"\n"
+"Repornești acum?"
+
+#: sui_quickactions.lua:783
+msgid "Path chooser not available."
+msgstr "Selectorul de căi nu este disponibil."
+
+#: desktop_modules/module_recent.lua:304
+msgid "Percentage overlay on cover"
+msgstr "Overlay de procentaj pe copertă"
+
+#: desktop_modules/module_currently.lua:267
+#: desktop_modules/module_currently.lua:763
+msgid "Percentage read"
+msgstr "Procentaj citit"
+
+#: desktop_modules/module_recent.lua:294
+msgid "Percentage text"
+msgstr "Text procentaj"
+
+#: desktop_modules/module_reading_goals.lua:370
+msgid "Physical Books — %s"
+msgstr "Cărți fizice — %s"
+
+#: desktop_modules/module_reading_goals.lua:371
+msgid "Physical books read this year:"
+msgstr "Cărți fizice citite anul acesta:"
+
+#: sui_menu.lua:1909
+msgid "Placeholder cover for bookless folders"
+msgstr "Copertă implicită pentru dosarele fără cărți"
+
+#: sui_quickactions.lua:895
+msgid "Plugin"
+msgstr "Plugin"
+
+#: sui_quickactions.lua:1237
+msgid "Plugin error: %s"
+msgstr "Eroare plugin: %s"
+
+#: sui_quickactions.lua:1239
+msgid "Plugin not available: %s"
+msgstr "Plugin indisponibil: %s"
+
+#: sui_config.lua:141
+msgid "Power"
+msgstr "Alimentare"
+
+#: sui_bottombar.lua:293
+msgid "Prev"
+msgstr "Anteriorul"
+
+#: desktop_modules/module_currently.lua:266
+#: desktop_modules/module_recent.lua:284
+msgid "Progress bar"
+msgstr "Bara de progres"
+
+#: desktop_modules/module_currently.lua:775
+msgid "Progress bar style"
+msgstr "Stilul barei de progres"
+
+#: sui_menu.lua:1390 sui_menu.lua:1734
+msgid "Quick Actions"
+msgstr "Acțiuni rapide"
+
+#: sui_menu.lua:1738
+msgid "Quick Actions  (%d/%d — %d left)"
+msgstr "Acțiuni rapide  (%d/%d — %d rămase)"
+
+#: sui_menu.lua:1736
+msgid "Quick Actions  (%d/%d — at limit)"
+msgstr "Acțiuni rapide  (%d/%d — la limită)"
+
+#: sui_menu.lua:1227 desktop_modules/module_quick_actions.lua:198
+#: desktop_modules/module_quick_actions.lua:244
+msgid "Quick Actions %d"
+msgstr "Acțiuni rapide %d"
+
+#: sui_bottombar.lua:1736
+msgid "Quit"
+msgstr "Ieșire"
+
+#: desktop_modules/module_quote.lua:821
+msgid "Quote of the Day"
+msgstr "Citatul zilei"
+
+#: desktop_modules/module_quote.lua:1082
+msgid "Quotes + My Highlights"
+msgstr "Citate + Evidențierile mele"
+
+#: sui_config.lua:164
+msgid "RAM Usage"
+msgstr "Utilizare RAM"
+
+#: desktop_modules/module_reading_goals.lua:442
+#: desktop_modules/module_reading_goals.lua:443
+#: desktop_modules/module_reading_goals.lua:468
+#: desktop_modules/module_reading_goals.lua:606
+msgid "Reading Goals"
+msgstr "Obiective citire"
+
+#: desktop_modules/module_reading_stats.lua:219
+msgid "Reading Stats"
+msgstr "Statistici citire"
+
+#: desktop_modules/module_recent.lua:62 desktop_modules/module_recent.lua:63
+#: desktop_modules/module_recent.lua:72 desktop_modules/module_recent.lua:281
+msgid "Recent Books"
+msgstr "Cărți recente"
+
+#: desktop_modules/module_tbr.lua:133
+msgid "Remove from To Be Read"
+msgstr "Elimină din „De citit”"
+
+#: sui_quickactions.lua:1006 sui_quickactions.lua:1064
+msgid "Rename"
+msgstr "Redenumește"
+
+#: sui_menu.lua:365
+msgid ""
+"Replaces the pagination bar with Prev/Next arrows at the edges of the bottom "
+"bar.\n"
+"The arrows dim when there is no previous or next page.\n"
+"With navpager active, as few as 1 tab and at most 4 tabs can be configured."
+msgstr ""
+"Înlocuiește bara de paginare cu săgețile „Anteriorul/Următorul” amplasate la "
+"marginile barei din subsol.\n"
+"Săgețile se estompează atunci când nu există nicio pagină anterioară sau "
+"următoare.\n"
+"Când Navpager este activ, se pot configura între 1 și 4 file."
+
+#: sui_menu.lua:1541 sui_quickactions.lua:1015
+msgid "Reset"
+msgstr "Resetează"
+
+#: sui_menu.lua:1540
+msgid "Reset all scales to default (100%)? This cannot be undone."
+msgstr ""
+"Resetezi toate scalările la valoarea implicită (100%)? Această acțiune nu "
+"poate fi anulată."
+
+#: sui_menu.lua:1535
+msgid "Reset to Default Scale"
+msgstr "Resetează la scalarea implicită"
+
+#: sui_bottombar.lua:1715 sui_menu.lua:337 sui_menu.lua:680 sui_menu.lua:749
+#: sui_menu.lua:784 sui_menu.lua:1090 sui_menu.lua:1703 sui_updater.lua:248
+msgid "Restart"
+msgstr "Repornește"
+
+#: sui_menu.lua:1590
+msgid "Return to Book Folder"
+msgstr "Întoarce-te la dosarul cărții"
+
+#: sui_menu.lua:614 sui_menu.lua:974
+msgid "Right"
+msgstr "Dreapta"
+
+#: desktop_modules/module_clock.lua:51
+msgid "Saturday"
+msgstr "sâmbătă"
+
+#: sui_quickactions.lua:758 sui_quickactions.lua:1026
+#: desktop_modules/module_reading_goals.lua:357
+#: desktop_modules/module_reading_goals.lua:373
+#: desktop_modules/module_reading_goals.lua:390
+msgid "Save"
+msgstr "Salvează"
+
+#: sui_menu.lua:1455 desktop_modules/module_clock.lua:433
+#: desktop_modules/module_clock.lua:435
+#: desktop_modules/module_collections.lua:434
+#: desktop_modules/module_collections.lua:436
+#: desktop_modules/module_currently.lua:649
+#: desktop_modules/module_currently.lua:651
+#: desktop_modules/module_new_books.lua:222
+#: desktop_modules/module_new_books.lua:224
+#: desktop_modules/module_quick_actions.lua:381
+#: desktop_modules/module_quick_actions.lua:383
+#: desktop_modules/module_quote.lua:1002 desktop_modules/module_quote.lua:1006
+#: desktop_modules/module_reading_goals.lua:566
+#: desktop_modules/module_reading_goals.lua:568
+#: desktop_modules/module_reading_stats.lua:390
+#: desktop_modules/module_reading_stats.lua:392
+#: desktop_modules/module_recent.lua:242 desktop_modules/module_recent.lua:244
+#: desktop_modules/module_tbr.lua:230 desktop_modules/module_tbr.lua:232
+msgid "Scale"
+msgstr "Scalare"
+
+#: desktop_modules/module_currently.lua:679
+msgid ""
+"Scale for all text elements (title, author, progress, time).\n"
+"100% is the default size."
+msgstr ""
+"Scalare pentru toate elementele text (titlu, autor, progres, timp).\n"
+"Mărimea implicită este 100%."
+
+#: desktop_modules/module_quick_actions.lua:395
+msgid ""
+"Scale for the button label text.\n"
+"100% is the default size."
+msgstr ""
+"Scalare pentru eticheta butoanelor.\n"
+"Mărimea implicită este 100%."
+
+#: desktop_modules/module_collections.lua:450
+msgid ""
+"Scale for the collection name text.\n"
+"100% is the default size."
+msgstr ""
+"Scalare pentru textul numelui colecției.\n"
+"Mărimea implicită este 100%."
+
+#: desktop_modules/module_collections.lua:570
+msgid ""
+"Scale for the collection thumbnails only.\n"
+"The label text follows the module scale.\n"
+"100% is the default size."
+msgstr ""
+"Scalare doar pentru miniaturile pentru colecții.\n"
+"Textul etichetei urmează scalarea modulului.\n"
+"Mărimea implicită este 100%."
+
+#: desktop_modules/module_currently.lua:666
+msgid ""
+"Scale for the cover thumbnail only.\n"
+"100% is the default size."
+msgstr ""
+"Scalare doar pentru miniatura coperții.\n"
+"Mărimea implicită este 100%."
+
+#: desktop_modules/module_new_books.lua:239
+#: desktop_modules/module_recent.lua:259
+msgid ""
+"Scale for the cover thumbnails only.\n"
+"Text and progress bar follow the module scale.\n"
+"100% is the default size."
+msgstr ""
+"Scalare doar pentru miniaturile coperților.\n"
+"Textul și bara de progres folosesc aceeași scalare ca modulul\n"
+"Mărimea implicită este 100%."
+
+#: desktop_modules/module_new_books.lua:251
+msgid ""
+"Scale for the label text.\n"
+"100% is the default size."
+msgstr ""
+"Scalare pentru textul etichetelor.\n"
+"Mărimea implicită este 100%."
+
+#: desktop_modules/module_recent.lua:273
+msgid ""
+"Scale for the percentage read text.\n"
+"100% is the default size."
+msgstr ""
+"Scalare pentru textul de procentaj citit.\n"
+"Mărimea implicită este 100%."
+
+#: desktop_modules/module_clock.lua:436
+#: desktop_modules/module_collections.lua:437
+#: desktop_modules/module_currently.lua:652
+#: desktop_modules/module_new_books.lua:225
+#: desktop_modules/module_quick_actions.lua:384
+#: desktop_modules/module_quote.lua:1008
+#: desktop_modules/module_reading_goals.lua:569
+#: desktop_modules/module_reading_stats.lua:393
+#: desktop_modules/module_recent.lua:245 desktop_modules/module_tbr.lua:233
+msgid ""
+"Scale for this module.\n"
+"100% is the default size."
+msgstr ""
+"Scalare pentru acest modul.\n"
+"Mărimea implicită este 100%."
+
+#: sui_menu.lua:1478
+msgid ""
+"Scales all modules and labels together.\n"
+"100% is the default size."
+msgstr ""
+"Scalează toate modulele și etichetele împreună.\n"
+"Mărimea implicită este 100%."
+
+#: sui_menu.lua:1514
+msgid ""
+"Scales the section label text above each module.\n"
+"100% is the default size."
+msgstr ""
+"Scalează textul etichetei de secțiune de deasupra fiecărui modul.\n"
+"Mărimea implicită este 100%."
+
+#: sui_menu.lua:1924
+msgid "Scan subfolders for cover"
+msgstr "Scanează subdosarele pentru copertă"
+
+#: sui_titlebar.lua:56
+msgid "Search"
+msgstr "Caută"
+
+#: desktop_modules/module_collections.lua:543
+msgid "Select at least 2 collections to arrange."
+msgstr "Selectează cel puțin 2 colecții pentru a le aranja."
+
+#: desktop_modules/module_clock.lua:56
+msgid "September"
+msgstr "septembrie"
+
+#: sui_menu.lua:1834
+msgid "Series Index"
+msgstr "Index serie"
+
+#: sui_foldercovers.lua:542
+msgid "Series cover"
+msgstr "Copertă serie"
+
+#: sui_foldercovers.lua:632
+msgid "Set folder cover…"
+msgstr "Setează copertă dosar…"
+
+#: sui_foldercovers.lua:632
+msgid "Set series cover…"
+msgstr "Setează copertă serie…"
+
+#: sui_menu.lua:1712
+msgid "Settings"
+msgstr "Setări"
+
+#: sui_menu.lua:718 sui_menu.lua:888 sui_menu.lua:1605
+msgid "Settings on Long Tap"
+msgstr "Setări la atingere lungă"
+
+#: desktop_modules/module_clock.lua:466
+msgid "Show Battery"
+msgstr "Arată bateria"
+
+#: desktop_modules/module_clock.lua:454
+msgid "Show Clock"
+msgstr "Arată ceasul"
+
+#: desktop_modules/module_clock.lua:460
+msgid "Show Date"
+msgstr "Arată data"
+
+#: sui_config.lua:1682
+msgid "Show section label"
+msgstr "Arată eticheta secțiunii"
+
+#: sui_menu.lua:500
+msgid ""
+"Shows \"Page X of Y\" in the title bar subtitle when browsing the library, "
+"history or collections.\n"
+"Navpager enables this automatically.\n"
+"Not available when Navpager is active."
+msgstr ""
+"Arată „Pagina X din Y” în subtitlul barei de titlu atunci când răsfoiești "
+"biblioteca, istoricul sau colecțiile.\n"
+"Navpager activează acest lucru automat.\n"
+"Nu este disponibil când Navpager este activ."
+
+#: sui_menu.lua:397
+msgid ""
+"Shows a row of dots at the bottom of the homescreen.\n"
+"The active page dot is filled; the others are dimmed.\n"
+"Always active when Navpager is selected."
+msgstr ""
+"Arată un rând de puncte în subsolul ecranului Acasă.\n"
+"Punctul paginii active este plin; celelalte sunt estompate.\n"
+"Mereu activ când Navpager este selectat."
+
+#: desktop_modules/module_currently.lua:778
+msgid "Simple"
+msgstr "Simplu"
+
+#: main.lua:491 main.lua:504 sui_menu.lua:1681 sui_menu.lua:1685
+msgid "Simple UI"
+msgstr "Simple UI"
+
+#: sui_updater.lua:312
+msgid ""
+"Simple UI %s is available (you have %s).\n"
+"\n"
+"No automatic update file was found.\n"
+"\n"
+"Open the releases page on GitHub?"
+msgstr ""
+"Simple UI %s este disponibil (ai acum %s).\n"
+"\n"
+"Nu a fost găsit niciun fișier pentru actualizare automată.\n"
+"\n"
+"Deschizi pagina de release-uri pe GitHub?"
+
+#: sui_updater.lua:333
+msgid ""
+"Simple UI %s is available!\n"
+"Current version: %s\n"
+"\n"
+"Download and install now?"
+msgstr ""
+"Simple UI %s este disponibil!\n"
+"Versiunea curentă: %s\n"
+"\n"
+"Descarci și instalezi acum?"
+
+#: sui_updater.lua:245
+msgid ""
+"Simple UI %s successfully installed.\n"
+"\n"
+"Restart KOReader to apply the update?"
+msgstr ""
+"Simple UI %s s-a instalat cu succes.\n"
+"\n"
+"Repornești KOReader pentru a aplica actualizarea?"
+
+#: sui_updater.lua:301
+msgid "Simple UI is up to date (%s)."
+msgstr "Simple UI este la zi (%s)."
+
+#: sui_menu.lua:1702
+msgid ""
+"Simple UI will be %s after restart.\n"
+"\n"
+"Restart now?"
+msgstr ""
+"Simple UI va fi %s după o repornire\n"
+"\n"
+"Repornești acum?"
+
+#: sui_menu.lua:453 sui_menu.lua:690 sui_menu.lua:760
+msgid "Size"
+msgstr "Mărime"
+
+#: sui_menu.lua:825
+msgid ""
+"Size of the tab icons.\n"
+"100% is the default size."
+msgstr ""
+"Mărimea pictogramelor filelor.\n"
+"Mărimea implicită este 100%."
+
+#: sui_menu.lua:845
+msgid ""
+"Size of the tab label text.\n"
+"100% is the default size."
+msgstr ""
+"Mărimea etichetelor filelor.\n"
+"Mărimea implicită este 100%."
+
+#: desktop_modules/module_reading_stats.lua:474
+msgid ""
+"Size of the text inside the stat cards.\n"
+"Does not affect card size or padding.\n"
+"100% is the default size."
+msgstr ""
+"Mărimea textului din interiorul cardurilor de statistici.\n"
+"Acest lucru nu afectează mărimea cardurilor sau spațierea lor.\n"
+"Mărimea implicită este 100%."
+
+#: sui_bottombar.lua:1726
+msgid "Sleep"
+msgstr "Ațipire"
+
+#: sui_menu.lua:469
+msgid "Small"
+msgstr "Mic"
+
+#: desktop_modules/module_quote.lua:1034
+msgid "Source"
+msgstr "Sursă"
+
+#: sui_menu.lua:803
+msgid ""
+"Space below the bottom navigation bar.\n"
+"100% is the default spacing."
+msgstr ""
+"Spațiu de sub bara de navigare din subsol.\n"
+"Mărimea implicită este 100%."
+
+#: sui_patches.lua:538 sui_patches.lua:540
+msgid "Start with"
+msgstr "Pornește cu"
+
+#: sui_menu.lua:1580
+msgid "Start with Home Screen"
+msgstr "Pornește cu ecranul Acasă"
+
+#: sui_bottombar.lua:1123 sui_bottombar.lua:1408
+msgid "Statistics plugin not available."
+msgstr "Plugin-ul de statistici nu este disponibil."
+
+#: sui_config.lua:140
+msgid "Stats"
+msgstr "Statistici"
+
+#: desktop_modules/module_currently.lua:803
+msgid "Stats layout"
+msgstr "Aspectul statisticilor"
+
+#: sui_menu.lua:1718
+msgid "Status Bar"
+msgstr "Bara de stare"
+
+#: desktop_modules/module_reading_stats.lua:68
+msgid "Streak"
+msgstr "Serie"
+
+#: sui_menu.lua:1114
+msgid "Sub-pages Buttons"
+msgstr "Butoane pentru subpagini"
+
+#: desktop_modules/module_clock.lua:50
+msgid "Sunday"
+msgstr "duminică"
+
+#: sui_menu.lua:518
+msgid "Swipe Indicator"
+msgstr "Indicator de glisare"
+
+#: sui_quickactions.lua:897
+msgid "System Actions"
+msgstr "Acțiuni de sistem"
+
+#: sui_quickactions.lua:1203
+msgid "System action error: %s"
+msgstr "Eroare acțiune de sistem: %s"
+
+#: sui_menu.lua:883
+msgid "Tabs  (%d/%d — %d left)"
+msgstr "File  (%d/%d — %d rămase)"
+
+#: sui_menu.lua:881
+msgid "Tabs  (%d/%d — at limit)"
+msgstr "File  (%d/%d — la limită)"
+
+#: sui_menu.lua:102
+msgid "Text"
+msgstr "Text"
+
+#: desktop_modules/module_collections.lua:448
+#: desktop_modules/module_collections.lua:449
+#: desktop_modules/module_currently.lua:677
+#: desktop_modules/module_currently.lua:678
+#: desktop_modules/module_new_books.lua:249
+#: desktop_modules/module_new_books.lua:250
+#: desktop_modules/module_quick_actions.lua:391
+#: desktop_modules/module_quick_actions.lua:394
+#: desktop_modules/module_reading_stats.lua:470
+#: desktop_modules/module_reading_stats.lua:473
+#: desktop_modules/module_recent.lua:271 desktop_modules/module_recent.lua:272
+msgid "Text Size"
+msgstr "Mărime text"
+
+#: desktop_modules/module_reading_stats.lua:471
+msgid "Text Size — %d%%"
+msgstr "Mărime text — %d%%"
+
+#: sui_menu.lua:104
+msgid "Text only"
+msgstr "Doar text"
+
+#: desktop_modules/module_clock.lua:51
+msgid "Thursday"
+msgstr "joi"
+
+#: desktop_modules/module_currently.lua:269
+msgid "Time read"
+msgstr "Timp citit"
+
+#: desktop_modules/module_currently.lua:270
+msgid "Time remaining"
+msgstr "Timp rămas"
+
+#: sui_titlebar.lua:57 desktop_modules/module_currently.lua:264
+msgid "Title"
+msgstr "Titlu"
+
+#: sui_menu.lua:1719
+msgid "Title Bar"
+msgstr "Bara de titlu"
+
+#: desktop_modules/module_tbr.lua:108 desktop_modules/module_tbr.lua:109
+#: desktop_modules/module_tbr.lua:148 desktop_modules/module_tbr.lua:266
+msgid "To Be Read"
+msgstr "De citit"
+
+#: desktop_modules/module_tbr.lua:307
+msgid "To Be Read books"
+msgstr "Cărți de citit"
+
+#: desktop_modules/module_reading_goals.lua:509
+#: desktop_modules/module_reading_goals.lua:511
+#: desktop_modules/module_reading_goals.lua:534
+#: desktop_modules/module_reading_goals.lua:537
+msgid "Today"
+msgstr "Astăzi"
+
+#: desktop_modules/module_reading_stats.lua:63
+msgid "Today — Pages"
+msgstr "Astăzi — Pagini"
+
+#: desktop_modules/module_reading_stats.lua:62
+msgid "Today — Time"
+msgstr "Astăzi — Timp"
+
+#: sui_menu.lua:1716 sui_menu.lua:1810 sui_menu.lua:1864
+msgid "Top"
+msgstr "Antet"
+
+#: sui_menu.lua:671 sui_topbar.lua:497
+msgid "Top Bar"
+msgstr "Bara din antet"
+
+#: sui_menu.lua:696
+msgid "Top Bar Size"
+msgstr "Mărimea barei din antet"
+
+#: sui_menu.lua:679
+msgid ""
+"Top Bar will be %s after restart.\n"
+"\n"
+"Restart now?"
+msgstr ""
+"Bara din antet va fi %s după o repornire.\n"
+"\n"
+"Repornești acum?"
+
+#: sui_homescreen.lua:1587
+msgid "Top Margin  (%d%%)"
+msgstr "Marginea de sus  (%d%%)"
+
+#: sui_menu.lua:859
+msgid "Top separator"
+msgstr "Separator antet"
+
+#: sui_menu.lua:1853
+msgid "Transparent"
+msgstr "Transparent"
+
+#: desktop_modules/module_clock.lua:50
+msgid "Tuesday"
+msgstr "marți"
+
+#: sui_menu.lua:872 desktop_modules/module_quick_actions.lua:403
+#: desktop_modules/module_reading_goals.lua:584
+#: desktop_modules/module_reading_stats.lua:431
+msgid "Type"
+msgstr "Stil"
+
+#: sui_menu.lua:1892
+msgid "Uniformize Covers (2:3)"
+msgstr "Uniformizează coperțile (2:3)"
+
+#: sui_menu.lua:1970
+msgid "Updater module not found."
+msgstr "Modulul de actualizare nu a fost găsit."
+
+#: sui_menu.lua:419
+msgid ""
+"Uses the standard KOReader pagination bar on the homescreen.\n"
+"Not available when Navpager is active."
+msgstr ""
+"Folosește bara de paginare standard a KOReader pe ecranul Acasă.\n"
+"Nu este disponibilă când Navpager este activ."
+
+#: sui_menu.lua:1955
+msgid "Version: %s"
+msgstr "Versiune: %s"
+
+#: sui_homescreen.lua:1590
+msgid ""
+"Vertical space above this module.\n"
+"100% is the default spacing."
+msgstr ""
+"Spațiu vertical deasupra acestui modul.\n"
+"Mărimea implicită este 100%."
+
+#: sui_menu.lua:859
+msgid "Visible"
+msgstr "Vizibil"
+
+#: desktop_modules/module_clock.lua:50
+msgid "Wednesday"
+msgstr "miercuri"
+
+#: sui_menu.lua:1606
+msgid ""
+"When enabled, long-pressing a section opens its settings menu.\n"
+"Disable this to prevent the settings menu from appearing on long tap."
+msgstr ""
+"Când este activată, apăsarea lungă pe o secțiune va deschide meniul de "
+"setări al acesteia.\n"
+"Dezactivează asta pentru a preveni apariția meniului de setări la apăsarea "
+"lungă."
+
+#: sui_menu.lua:889
+msgid ""
+"When enabled, long-pressing the bottom bar opens its settings menu.\n"
+"Disable this to prevent the settings menu from appearing on long tap."
+msgstr ""
+"Când este activată, apăsarea lungă pe bara din subsol va deschide meniul de "
+"setări al acesteia.\n"
+"Dezactivează asta pentru a preveni apariția meniului de setări la apăsarea "
+"lungă."
+
+#: sui_menu.lua:719
+msgid ""
+"When enabled, long-pressing the top bar opens its settings menu.\n"
+"Disable this to prevent the settings menu from appearing on long tap."
+msgstr ""
+"Când este activată, apăsarea lungă pe bara din antet va deschide meniul de "
+"setări al acesteia.\n"
+"Dezactivează asta pentru a preveni apariția meniului de setări la apăsarea "
+"lungă."
+
+#: sui_menu.lua:1591
+msgid ""
+"When enabled, opening the file browser after finishing or closing a book "
+"navigates to the folder the book is in, matching native KOReader behaviour.\n"
+"When disabled (default), SimpleUI always returns to the library root."
+msgstr ""
+"Când este activată, deschiderea navigatorului de fișiere după terminarea sau "
+"închiderea unei cărți va naviga către dosarul în care se află cartea, exact "
+"ca comportamentul nativ al KOReader.\n"
+"Când este dezactivată (implicit), Simple UI se va întoarce automat în "
+"rădăcina bibliotecii."
+
+#: sui_config.lua:138
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+#: sui_bottombar.lua:1445
+msgid "Wi-Fi off"
+msgstr "Wi-Fi oprit"
+
+#: sui_config.lua:160
+msgid "WiFi"
+msgstr "WiFi"
+
+#: sui_bottombar.lua:1432
+msgid "WiFi not available on this device."
+msgstr "WiFi nu este disponibil pe acest dispozitiv."
+
+#: sui_quickactions.lua:575
+msgid "Wikipedia Lookup"
+msgstr "Căutare pe Wikipedia"
+
+#: desktop_modules/module_currently.lua:788
+msgid "With percentage"
+msgstr "Cu procentaj"
+
+#: desktop_modules/module_quote.lua:747
+msgid "Your highlights"
+msgstr "Evidențierile tale"
+
+#: desktop_modules/module_reading_stats.lua:67
+msgid "books finished"
+msgstr "cărți terminate"
+
+#: desktop_modules/module_reading_stats.lua:64
+msgid "daily avg (7 days)"
+msgstr "media zilnică (7 zile)"
+
+#: desktop_modules/module_reading_stats.lua:69
+msgid "day streak"
+msgstr "zi în serie"
+
+#: desktop_modules/module_reading_stats.lua:69
+msgid "days streak"
+msgstr "zile în serie"
+
+#: sui_quickactions.lua:960
+msgid "default"
+msgstr "implicit"
+
+#: sui_menu.lua:679 sui_menu.lua:748 sui_menu.lua:1088 sui_menu.lua:1702
+msgid "disabled"
+msgstr "dezactivat"
+
+#: sui_quickactions.lua:800
+msgid "e.g. Comics…"
+msgstr "ex: benzi desenate…"
+
+#: sui_quickactions.lua:846
+msgid "e.g. Rakuyomi…"
+msgstr "ex: Rakuyomi…"
+
+#: sui_quickactions.lua:819
+msgid "e.g. Sci-Fi…"
+msgstr "ex: Sci-Fi…"
+
+#: sui_quickactions.lua:874
+msgid "e.g. Sleep, Refresh…"
+msgstr "ex: Ațipire, Reîmprospătare…"
+
+#: sui_menu.lua:679 sui_menu.lua:748 sui_menu.lua:1088 sui_menu.lua:1702
+msgid "enabled"
+msgstr "activat"
+
+#: sui_quickactions.lua:440
+msgid "hex code, e.g. E001"
+msgstr "cod hex, ex: E001"
+
+#: desktop_modules/module_reading_stats.lua:69
+msgid "no streak"
+msgstr "nicio serie"
+
+#: sui_quickactions.lua:1113 sui_quickactions.lua:1129
+msgid "not configured"
+msgstr "neconfigurat"
+
+#: desktop_modules/module_reading_stats.lua:62
+msgid "of reading today"
+msgstr "de citit astăzi"
+
+#: desktop_modules/module_reading_stats.lua:66
+msgid "of reading, all time"
+msgstr "de citit, din tot timpul"
+
+#: desktop_modules/module_reading_stats.lua:63
+msgid "pages read today"
+msgstr "pagini citite astăzi"
+
+#: desktop_modules/module_reading_stats.lua:65
+msgid "pages/day (7 days)"
+msgstr "pagini/zi (7 zile)"
+
+#: desktop_modules/module_reading_goals.lua:617
+msgid "  Set Goal  (%d book in %s)"
+msgid_plural "  Set Goal  (%d books in %s)"
+msgstr[0] "  Setează obiectiv  (%d carte în %s)"
+msgstr[1] "  Setează obiectiv  (%d cărți în %s)"
+msgstr[2] "  Setează obiectiv  (%d de cărți în %s)"
+
+#: desktop_modules/module_reading_goals.lua:417
+msgid "%d book"
+msgid_plural "%d books"
+msgstr[0] "%d carte"
+msgstr[1] "%d cărți"
+msgstr[2] "%d de cărți"
+
+#: desktop_modules/module_currently.lua:446
+#: desktop_modules/module_currently.lua:513
+msgid "%d day of reading"
+msgid_plural "%d days of reading"
+msgstr[0] "%d zi de citit"
+msgstr[1] "%d zile de citit"
+msgstr[2] "%d de zile de citit"
+
+#: desktop_modules/module_reading_goals.lua:416
+msgid "%d/%d book"
+msgid_plural "%d/%d books"
+msgstr[0] "%d/%d carte"
+msgstr[1] "%d/%d cărți"
+msgstr[2] "%d/%d de cărți"
+
+#: sui_menu.lua:1168
+msgid "Digital: %d book in %s"
+msgid_plural "Digital: %d books in %s"
+msgstr[0] "Digital: %d carte în %s"
+msgstr[1] "Digital: %d cărți în %s"
+msgstr[2] "Digital: %d de cărți în %s"
+
+#: sui_menu.lua:1174
+msgid "Physical: %d book in %s"
+msgid_plural "Physical: %d books in %s"
+msgstr[0] "Fizic: %d carte în %s"
+msgstr[1] "Fizic: %d cărți în %s"
+msgstr[2] "Fizic: %d de cărți în %s"
+
+#: sui_menu.lua:1238 desktop_modules/module_quick_actions.lua:262
+msgid "The maximum of %d action per module has been reached. Remove one first."
+msgid_plural ""
+"The maximum of %d actions per module has been reached. Remove one first."
+msgstr[0] ""
+"Numărul maxim de %d acțiune pe modul a fost atins. Șterge una mai întâi."
+msgstr[1] ""
+"Numărul maxim de %d acțiuni pe modul a fost atins. Șterge una mai întâi."
+msgstr[2] ""
+"Numărul maxim de %d de acțiuni pe modul a fost atins. Șterge una mai întâi."
+
+#: sui_quickactions.lua:1074
+msgid "The maximum of %d quick action has been reached. Delete one first."
+msgid_plural ""
+"The maximum of %d quick actions has been reached. Delete one first."
+msgstr[0] ""
+"Numărul maxim de %d acțiune rapidă a fost atins. Șterge una mai întâi."
+msgstr[1] ""
+"Numărul maxim de %d acțiuni rapide a fost atins. Șterge una mai întâi."
+msgstr[2] ""
+"Numărul maxim de %d de acțiuni rapide a fost atins. Șterge una mai întâi."
+
+#: desktop_modules/module_reading_stats.lua:420
+msgid "The maximum of %d stat per row has been reached. Remove one first."
+msgid_plural ""
+"The maximum of %d stats per row has been reached. Remove one first."
+msgstr[0] ""
+"Numărul maxim de %d acțiune pe modul a fost atins. Șterge una mai întâi."
+msgstr[1] ""
+"Numărul maxim de %d acțiuni pe modul a fost atins. Șterge una mai întâi."
+msgstr[2] ""
+"Numărul maxim de %d de acțiuni pe modul a fost atins. Șterge una mai întâi."
+
+#: sui_menu.lua:271
+msgid "The maximum of %d tab has been reached. Remove one first."
+msgid_plural "The maximum of %d tabs has been reached. Remove one first."
+msgstr[0] "Numărul maxim de %d filă a fost atins. Șterge una mai întâi."
+msgstr[1] "Numărul maxim de %d file a fost atins. Șterge una mai întâi."
+msgstr[2] "Numărul maxim de %d de file a fost atins. Șterge una mai întâi."
+
+#~ msgid "%d days of reading"
+#~ msgstr "%d zile de citit"
+
+#~ msgid "1 day of reading"
+#~ msgstr "1 zi de citit"
+
+#~ msgid "Maximum %d stats per row. Remove one first."
+#~ msgstr ""
+#~ "Numărul maxim %d de statistici pe rând a fost atins. Șterge una mai întâi."
+
+#~ msgid "    Size"
+#~ msgstr "    Mărime"
+
+#~ msgid "Maximum %d modules active. Disable one first."
+#~ msgstr "Maxim %d de module active. Șterge unul mai întâi."
+
+#~ msgid ""
+#~ "Module limit disabled. Enabling too many modules may slow down the "
+#~ "homescreen significantly and modules may be clipped at the bottom of the "
+#~ "page."
+#~ msgstr ""
+#~ "Limita de module a fost dezactivată. Activarea prea multor module poate "
+#~ "încetini ecranul principal semnificativ iar modulele pot fi tăiate în "
+#~ "partea de jos a paginii."
+
+#~ msgid "Modules  (%d — no limit)"
+#~ msgstr "Module  (%d — fără limită)"
+
+#~ msgid "Modules  (%d/%d — %d left)"
+#~ msgstr "Module  (%d/%d - %d rămase)"
+
+#~ msgid "Modules  (%d/%d — at limit)"
+#~ msgstr "Module  (%d/%d — la limită)"
+
+#~ msgid "No Module Limit  ⚠ not recommended"
+#~ msgstr "Fără limită de module  ⚠ Nerecomandat"
+
+#~ msgid "Page number in title bar"
+#~ msgstr "Numărul de pagină în bara de titlu."
+
+#~ msgid "Path"
+#~ msgstr "Cale"
+
+#~ msgid ""
+#~ "Simple UI was updated (%s → %s).\n"
+#~ "\n"
+#~ "A restart is recommended to apply all changes cleanly."
+#~ msgstr ""
+#~ "Simple UI a fost actualizat (%s → %s).\n"
+#~ "\n"
+#~ "O repornire este recomandată pentru a aplica toate schimbările în mod "
+#~ "corespunzător."
+
+#~ msgid "hidden"
+#~ msgstr "ascuns"
+
+#~ msgid "visible"
+#~ msgstr "vizibil"
+
+#~ msgid "1 day"
+#~ msgstr "1 zi"
+
+#~ msgid "%d days"
+#~ msgstr "%d zile"
+
+#~ msgid "%s TO GO"
+#~ msgstr "%s DE PARCURS"
+
+#~ msgid "Custom Text"
+#~ msgstr "Text personalizat"
+
+#~ msgid "Date"
+#~ msgstr "Dată"
+
+#~ msgid ""
+#~ "Folder not found:\n"
+#~ "%s"
+#~ msgstr ""
+#~ "Dosar negăsit:\n"
+#~ "%s"
+
+#~ msgid ""
+#~ "Path is not a folder:\n"
+#~ "%s"
+#~ msgstr ""
+#~ "Calea nu este un dosar:\n"
+#~ "%s"
+
+#~ msgid "Show Labels"
+#~ msgstr "Afișează etichete"
+
+#~ msgid "e.g. My Library"
+#~ msgstr "de ex., Biblioteca mea…"
+
+#~ msgid "More Options"
+#~ msgstr "Mai multe opțiuni"
+
+#~ msgid "Cover size  —  %d%%"
+#~ msgstr "Mărimea coperții  —  %d%%"
+
+#~ msgid "Labels  —  %d%%"
+#~ msgstr "Etichete  —  %d%%"
+
+#~ msgid "Scale  —  %d%%"
+#~ msgstr "Scală  —  %d%%"
+
+#~ msgid "Scale  —  %d%% / %d%%"
+#~ msgstr "Scală  —  %d%% / %d%%"
+
+#~ msgid "Size  —  %d%%"
+#~ msgstr "Mărime  —  %d%%"
+
+#~ msgid "Badge"
+#~ msgstr "Insignă"
+
+#~ msgid "Label"
+#~ msgstr "Etichetă"
