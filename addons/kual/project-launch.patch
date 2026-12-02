@@ -90,7 +90,7 @@
  done
 --- a/koreader/frontend/ui/otamanager.lua
 +++ b/koreader/frontend/ui/otamanager.lua
-@@ -413,45 +413,10 @@
+@@ -413,47 +413,12 @@
  function OTAManager:getOTAMenuTable()
      return {
          text = C_("Application update | Menu", "Update"),
@@ -140,3 +140,5 @@
 -        }
      }
  end
+
+ return OTAManager
