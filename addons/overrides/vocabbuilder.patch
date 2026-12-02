@@ -1,0 +1,28 @@
+--- a/koreader/plugins/vocabbuilder.koplugin/main.lua
++++ b/koreader/plugins/vocabbuilder.koplugin/main.lua
+@@ -2063,7 +2063,16 @@
+             if not button then return end
+             if is_adding then
+                 is_adding = false
+-                local book_title = (dict_popup.ui.doc_props and dict_popup.ui.doc_props.display_title) or _("Dictionary lookup")
++                local book_title
++                if dict_popup.ui.doc_props then
++                    local props = dict_popup.ui.doc_props
++                    if props.title then
++                        book_title = props.authors and (props.title .. " - " .. props.authors) or props.title
++                    else
++                        book_title = props.display_title
++                    end
++                end
++                book_title = book_title or _("Dictionary lookup")
+                 dict_popup.ui:handleEvent(Event:new("WordLookedUp", dict_popup.lookupword, book_title, true)) -- is_manual: true
+                 button:setText(_("Remove from vocabulary builder"), button.width)
+                 UIManager:setDirty(dict_popup, function()
+@@ -2105,6 +2114,7 @@
+ function VocabBuilder:onWordLookedUp(word, title, is_manual)
+     if not settings.enabled and not is_manual then return end
+     if self.widget and self.widget.current_lookup_word == word then return true end
++
+     local prev_context
+     local next_context
+     local highlight

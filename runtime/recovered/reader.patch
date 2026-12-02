@@ -1,0 +1,11 @@
+--- a/koreader/reader.lua
++++ b/koreader/reader.lua
+@@ -55,7 +55,7 @@
+     _.changeLang(lang_locale)
+ end
+ 
+--- Try to turn the C blitter on/off, and synchronize setting so that UI config reflects real state
++-- Try to turn the C blitter on/off, and synchronize setting so that UI confwig reflects real state
+ local bb = require("ffi/blitbuffer")
+ bb:setUseCBB(is_cbb_enabled)
+ is_cbb_enabled = bb:enableCBB(G_reader_settings:nilOrFalse("dev_no_c_blitter"))
