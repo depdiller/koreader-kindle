@@ -1,0 +1,145 @@
+local DataStorage = require("datastorage")
+local Device = require("device")
+local dbg = require("dbg")
+local Geom = require("ui/geometry")
+local UIManager = require("ui/uimanager")
+local time = require("ui/time")
+
+local output = assert(os.getenv("KINDLE_TEST_OUTPUT"))
+local cycles = assert(tonumber(os.getenv("KINDLE_TEST_CYCLES")))
+local screen = Device.screen
+local expected_icons = { "hl.lighten", "hl.translate", "hl.note", "hl.dict", "hl.search" }
+
+local cycle = 0
+local reader, point, metrics, refresh_log
+local refresh_phase, refresh_count, started_at
+local original_verbose_log = dbg.v
+
+-- UIManager emits this just before submitting a merged update to the framebuffer.
+function dbg:v(message, update, ...)
+    if refresh_phase and message == "triggering refresh" then
+        local r = update.region
+        assert(r.x >= 0 and r.y >= 0 and r.w > 0 and r.h > 0
+            and r.x + r.w <= screen:getWidth() and r.y + r.h <= screen:getHeight(),
+            "Invalid screen refresh region: " .. tostring(r))
+        if G_reader_settings:isTrue("avoid_flashing_ui") then
+            assert(update.mode ~= "flashui" and update.mode ~= "flashpartial",
+                "Flashing UI update while avoid_flashing_ui is enabled")
+        end
+        refresh_count = refresh_count + 1
+        refresh_log:write(string.format("%d\t%.3f\t%s\t%s\t%d\t%d\t%d\t%d\t%s\n",
+            cycle, time.to_ms(time.now() - started_at), refresh_phase, update.mode, r.x, r.y, r.w, r.h, tostring(update.dither == true)))
+        refresh_log:flush()
+    end
+    return original_verbose_log(self, message, update, ...)
+end
+
+local function repaint(phase)
+    refresh_phase, refresh_count = phase, 0
+    UIManager:forceRePaint()
+    refresh_phase = nil
+    assert(refresh_count > 0, "No screen refresh when " .. phase)
+end
+
+local function find_word()
+    for y = 8, math.min(300, screen:getHeight() / 3), 8 do
+        for x = 8, math.min(300, screen:getWidth() / 2), 8 do
+            local position = Geom:new{ x = x, y = y }
+            local page = reader.view:screenToPageTransform(position)
+            local word = page and reader.document:getWordFromPosition(page, true)
+            if word and word.word == "Reader" then
+                return position
+            end
+        end
+    end
+    error("Could not locate the fixture word on the rendered page")
+end
+
+local function run_cycle()
+    local highlight = reader.highlight
+    local started = time.now()
+    highlight:onHold(nil, { pos = point })
+    assert(highlight.selected_text and highlight.selected_text.text == "Reader", "Wrong word selected")
+    highlight:onHoldRelease()
+    local dialog = assert(highlight.highlight_dialog, "Highlight dialog did not open")
+    local top = UIManager:getTopmostVisibleWidget()
+    assert(top == dialog, "Another widget covers the highlight dialog: " .. tostring(top and (top.text or top.name)))
+    repaint("open")
+    local render_ms = time.to_ms(time.now() - started)
+    local box = dialog:getContentSize()
+    assert(box.x >= 0 and box.y >= 0 and box.w > 0 and box.h > 0
+        and box.x + box.w <= screen:getWidth() and box.y + box.h <= screen:getHeight(),
+        "Highlight dialog extends off the screen: " .. tostring(box))
+    local icons = assert(dialog.buttons[1], "Highlight icon row missing")
+    assert(#icons == #expected_icons, "Highlight icon count changed")
+    local rendered = dialog.buttontable.buttons_layout[1]
+    local icon_dir = DataStorage:getDataDir() .. "/icons/"
+    for index, icon in ipairs(expected_icons) do
+        assert(icons[index].icon == icon, "Unexpected highlight icon at position " .. index)
+        local button = rendered[index]
+        local asset = button.label_widget.file
+        assert(asset == icon_dir .. icon .. ".svg" or asset == icon_dir .. icon .. ".png",
+            "Custom icon was not loaded: " .. icon)
+        local button_box = button.dimen
+        assert(button_box.x >= box.x and button_box.y >= box.y
+            and button_box.x + button_box.w <= box.x + box.w
+            and button_box.y + button_box.h <= box.y + box.h,
+            "Icon button extends outside the dialog: " .. icon)
+    end
+    if cycle == 1 then
+        screen:shot(output .. "/highlight.png")
+        local geometry = assert(io.open(output .. "/geometry.tsv", "w"))
+        geometry:write("word_x\tword_y\tdialog_x\tdialog_y\tdialog_w\tdialog_h\n")
+        geometry:write(string.format("%d\t%d\t%d\t%d\t%d\t%d\n", point.x, point.y, box.x, box.y, box.w, box.h))
+        geometry:close()
+    end
+    dialog:onClose()
+    repaint("close")
+    assert(not UIManager:isWidgetShown(dialog) and not highlight._popup_visible
+        and not highlight.selected_text, "Highlight dialog or selection survived dismissal")
+
+    local proc = assert(io.open("/proc/self/status", "r"))
+    local rss = assert(proc:read("*a"):match("VmRSS:%s+(%d+)"), "VmRSS unavailable")
+    proc:close()
+    metrics:write(string.format("%d\t%.3f\t%s\t%.2f\n", cycle, render_ms, rss, collectgarbage("count")))
+    metrics:flush()
+end
+
+local function step()
+    local ok, err = xpcall(function()
+        if cycle == 0 then
+            local status = require("userpatch").execution_status
+            assert(status["2-highlight-compact.lua"], "Compact highlight patch failed to load")
+            for name, loaded in pairs(status) do
+                assert(loaded, "Patch failed to load: " .. name)
+            end
+            reader = assert(require("apps/reader/readerui").instance, "Test book failed to open")
+            UIManager:forceRePaint()
+            point = find_word()
+            metrics = assert(io.open(output .. "/memory.tsv", "w"))
+            metrics:write("cycle\topen_render_ms\trss_kib\tlua_kib\n")
+            refresh_log = assert(io.open(output .. "/refresh.tsv", "w"))
+            started_at = time.now()
+            refresh_log:write("cycle\telapsed_ms\tphase\tmode\tx\ty\tw\th\tdither\n")
+        end
+        cycle = cycle + 1
+        run_cycle()
+    end, debug.traceback)
+    if ok and cycle < cycles then
+        UIManager:tickAfterNext(step)
+        return
+    end
+    dbg.v = original_verbose_log
+    if metrics then metrics:close() end
+    if refresh_log then refresh_log:close() end
+    if ok then
+        print("KINDLE_UI_TEST_OK")
+        UIManager:quit(0)
+    else
+        io.stderr:write(err .. "\n")
+        UIManager:quit(1)
+    end
+end
+
+-- Let the three-second notification from initializing the book cache expire.
+UIManager:scheduleIn(3.2, step)

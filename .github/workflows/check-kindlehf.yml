@@ -25,3 +25,47 @@ jobs:
           sudo apt-get install -y --no-install-recommends luajit
       - name: Verify the full installation archive
         run: bash tools/check.sh
+
+  ui:
+    name: Interface (${{ matrix.profile }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [compact, paperwhite5, paperwhite5-landscape]
+    steps:
+      - name: Check out the installation sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: false
+          persist-credentials: false
+      - name: Download the matching upstream AppImage
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open("runtime/dependencies.json"))["kindlehf"]["version"])')
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/koreader/koreader/releases/download/$version/koreader-appimage-x86_64-$version.AppImage" \
+            --output "$RUNNER_TEMP/KOReader.AppImage"
+      - name: Verify the highlight scenario and screenshot repeatability
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          for attempt in 1 2
+          do
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --profile "$PROFILE" --output "builds/ui-ci/attempt-$attempt"
+          done
+          cmp builds/ui-ci/attempt-{1,2}/highlight.png
+          cmp builds/ui-ci/attempt-{1,2}/geometry.tsv
+      - name: Verify the setting that suppresses flashing UI refreshes
+        if: matrix.profile == 'paperwhite5'
+        run: |
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --profile paperwhite5 --avoid-flashing-ui --output builds/ui-ci/avoid-flashing-ui
+      - name: Save screenshots, logs and measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/ui-ci/
+          retention-days: 30

@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Exercise the project's highlight menu with KOReader's Linux renderer."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+import build
+import dependencies
+
+
+ASSETS = build.ROOT / "tools/ui"
+PROFILES = {
+    "compact": (600, 800, 160),
+    "paperwhite5": (1236, 1648, 300),
+    "paperwhite5-landscape": (1648, 1236, 300),
+}
+APPIMAGE_SHA256 = {
+    "v2025.10": {
+        "aarch64": "dc6505305d30d705792608fec25ab959c662aab8833d665acf4cbc40014d7f83",
+        "x86_64": "712f94c014a4e24420b7da1935759861cb286d3207a094e5a849be9077c620b9",
+    },
+}
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=build.ROOT)
+
+
+def exercise(args, output, core, source, digest):
+    width, height, dpi = PROFILES[args.profile]
+    metadata = {
+        "source": source,
+        "core": core["version"],
+        "arch": platform.machine(),
+        "appimage_sha256": digest,
+        "profile": args.profile,
+        "width": width,
+        "height": height,
+        "dpi": dpi,
+        "cycles": args.cycles,
+        "avoid_flashing_ui": args.avoid_flashing_ui,
+    }
+    (output / "profile.json").write_text(json.dumps(metadata, indent=2) + "\n")
+
+    with tempfile.TemporaryDirectory(prefix="koreader-ui-") as directory, (output / "run.log").open("wb") as log:
+        workspace = Path(directory)
+        staged = workspace / "overlay"
+        selection = ["--worktree"] if args.worktree else ["--ref", source]
+        subprocess.run(
+            [sys.executable, str(build.ROOT / "tools/build.py"), *selection, "--addons-only",
+             "--with-koassistant", "--output", str(staged)],
+            stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180,
+        )
+        staged = staged / "koreader"
+
+        image = workspace / "koreader.AppImage"
+        shutil.copyfile(args.appimage, image)
+        image.chmod(0o700)
+        if dependencies.sha256(image) != digest:
+            raise ValueError(f"AppImage failed the SHA-256 check (expected {digest})")
+        subprocess.run(
+            [str(image), "--appimage-extract"], cwd=workspace, stdout=subprocess.DEVNULL,
+            stderr=log, check=True, timeout=90,
+        )
+        application = workspace / "squashfs-root"
+        if (application / "git-rev").read_text().strip() != core["version"]:
+            raise ValueError("Desktop and KindleHF core versions differ")
+
+        original_vocab = Path(core["path"]) / build.VOCAB_BUILDER
+        expected = ((build.ROOT / original_vocab).read_bytes() if args.worktree
+                    else git("show", f"{source}:{original_vocab.as_posix()}"))
+        desktop_vocab = application / build.VOCAB_BUILDER.relative_to("koreader")
+        if desktop_vocab.read_bytes() != expected:
+            raise ValueError("Desktop Vocab Builder differs from the patch's KindleHF base")
+        shutil.copyfile(staged / build.VOCAB_BUILDER.relative_to("koreader"), desktop_vocab)
+
+        home = workspace / "profile"
+        home.mkdir()
+        for name in ("patches", "icons"):
+            shutil.copytree(staged / name, home / name)
+        plugins = home / "plugins"
+        assistant = "koassistant.koplugin"
+        shutil.copytree(staged / "plugins" / assistant, plugins / assistant)
+        test_patch = home / "patches/299-ui-test.lua"
+        if test_patch.exists():
+            raise ValueError(f"Test patch would overwrite {test_patch.name}")
+        shutil.copyfile(ASSETS / "highlight.lua", test_patch)
+        (home / "settings").mkdir()
+        (home / "settings/koassistant_settings.lua").write_text(
+            "return { setup_wizard_completed = true, features = { auto_check_updates = false } }\n"
+        )
+        (home / "settings.reader.lua").write_text(
+            'return { language = "en", color_rendering = false, '
+            'highlight_action_on_single_word = true, default_highlight_action = "ask", '
+            f'avoid_flashing_ui = {str(args.avoid_flashing_ui).lower()}, '
+            'footer = { time = false } }\n'
+        )
+        fixture = workspace / "test-book.txt"
+        fixture.write_text("A Reader opens a book to check how the highlight menu looks.\n", encoding="utf-8")
+
+        env = {
+            key: value for key, value in os.environ.items()
+            if key not in {"APPIMAGE", "KO_MULTIUSER", "FLATPAK", "UBUNTU_APPLICATION_ISOLATION"}
+            and not key.startswith(("EMULATE_", "SDL_", "KO_"))
+        }
+        env.update(
+            HOME=str(workspace), KO_HOME=str(home), LC_ALL="C.UTF-8", TZ="UTC",
+            SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
+            EMULATE_READER_W=str(width), EMULATE_READER_H=str(height),
+            EMULATE_READER_DPI=str(dpi), EMULATE_BW_SCREEN="1", EMULATE_BB_TYPE="BB8",
+            KINDLE_TEST_OUTPUT=str(output), KINDLE_TEST_CYCLES=str(args.cycles),
+        )
+        subprocess.run(
+            ["./reader.lua", str(fixture)], cwd=application, env=env, stdout=log,
+            stderr=subprocess.STDOUT, check=True, timeout=args.timeout,
+        )
+
+    if "KINDLE_UI_TEST_OK" not in (output / "run.log").read_text(errors="replace").splitlines():
+        raise ValueError("KOReader exited before finishing the highlight scenario")
+    png = (output / "highlight.png").read_bytes()
+    if png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", png[16:24]) != (width, height):
+        raise ValueError("Screenshot dimensions differ from the selected profile")
+    if len((output / "memory.tsv").read_text().splitlines()) != args.cycles + 1:
+        raise ValueError("Some cycles did not record memory measurements")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--ref", default="HEAD", help="Git ref to test (default HEAD)")
+    source.add_argument("--worktree", action="store_true", help="test local source edits")
+    parser.add_argument("--appimage", type=Path, required=True, help="matching official Linux AppImage")
+    parser.add_argument("--profile", choices=PROFILES, required=True)
+    parser.add_argument("--cycles", type=int, default=3)
+    parser.add_argument("--avoid-flashing-ui", action="store_true", help="enable the KOReader setting")
+    parser.add_argument("--timeout", type=int, default=180, help="scenario timeout in seconds")
+    parser.add_argument("--output", type=Path, required=True, help="new directory for test results")
+    args = parser.parse_args()
+    if args.cycles < 1 or args.timeout < 1:
+        parser.error("--cycles and --timeout must be positive")
+    if platform.system() != "Linux":
+        parser.error("Use Linux or the Linux container described in docs/testing.md")
+
+    output = args.output.absolute()
+    try:
+        if args.worktree:
+            core = dependencies.read_lock(build.ROOT)["kindlehf"]
+            source = "worktree@" + git("rev-parse", "HEAD").decode().strip()
+        else:
+            source = git("rev-parse", "--verify", "--end-of-options", args.ref + "^{commit}").decode().strip()
+            core = json.loads(git("show", f"{source}:{dependencies.LOCK.as_posix()}"))["kindlehf"]
+
+        digest = APPIMAGE_SHA256.get(core["version"], {}).get(platform.machine())
+        if digest is None:
+            raise ValueError(f"No AppImage checksum for {core['version']} on {platform.machine()}")
+        output.mkdir(parents=True, exist_ok=False)
+        exercise(args, output, core, source, digest)
+    except (OSError, ValueError, KeyError, struct.error, subprocess.SubprocessError) as error:
+        log = output / "run.log"
+        if log.is_file():
+            print(f"Log: {log}", file=sys.stderr)
+        parser.exit(1, f"UI test failed: {error}\n")
+
+    print(f"UI test passed: {args.profile}, {args.cycles} cycles, results in {output}")
+
+
+if __name__ == "__main__":
+    main()
