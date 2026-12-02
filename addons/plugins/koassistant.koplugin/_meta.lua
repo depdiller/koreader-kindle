@@ -4,4 +4,5 @@ return {
     fullname = _("KOAssistant"),
     description = _([[A powerful AI assistant integrated into KOReader]]),
     version = "0.19.1",
+    project_managed = true,
 }

@@ -32,6 +32,11 @@ else
     logger.warn("UpdateChecker: loaded via require, got plugin:", meta.name)
 end
 
+local function canInstallUpdate(update_info)
+    return plugin_dir and update_info.zip_url and not meta.project_managed
+        and lfs.attributes(plugin_dir .. ".git", "mode") ~= "directory"
+end
+
 local InfoMessage = require("ui/widget/infomessage")
 local UIManager = require("ui/uimanager")
 local ConfirmBox = require("ui/widget/confirmbox")
@@ -667,8 +672,8 @@ local function translateAndShowContent(markdown_content, target_language, title,
                 },
             })
 
-            -- Row 2: Update Now (only if zip available and not a git dev install)
-            if update_info.zip_url and lfs.attributes(plugin_dir .. ".git", "mode") ~= "directory" then
+            -- Row 2: Update Now for standalone ZIP installations
+            if canInstallUpdate(update_info) then
                 table.insert(buttons, {
                     {
                         text = _("Update Now"),
@@ -727,6 +732,10 @@ showUpdatePopup = function(update_info)
         update_info.release_notes
     )
 
+    if meta.project_managed then
+        markdown_content = _("Install KOAssistant updates from the Kindle project ZIP.") .. "\n\n" .. markdown_content
+    end
+
     -- Get non-English interaction languages for translate button
     local translate_languages = getNonEnglishInteractionLanguages()
     local show_translate = #translate_languages > 0
@@ -758,8 +767,8 @@ showUpdatePopup = function(update_info)
         },
     })
 
-    -- Row 2: Update Now (only if zip available and not a git dev install)
-    if update_info.zip_url and lfs.attributes(plugin_dir .. ".git", "mode") ~= "directory" then
+    -- Row 2: Update Now for standalone ZIP installations
+    if canInstallUpdate(update_info) then
         table.insert(buttons, {
             {
                 text = _("Update Now"),
@@ -1396,6 +1405,14 @@ end
 --- Downloads, extracts, verifies, and installs the update with user file preservation.
 --- @param update_info table Contains zip_url, latest_version, and other update metadata
 performUpdate = function(update_info)
+    if meta.project_managed then
+        UIManager:show(InfoMessage:new{
+            text = _("Install KOAssistant updates from the Kindle project ZIP."),
+            timeout = 5,
+        })
+        return
+    end
+
     -- Guard: don't update git-based dev installs (would destroy repo)
     if lfs.attributes(plugin_dir .. ".git", "mode") == "directory" then
         UIManager:show(InfoMessage:new{

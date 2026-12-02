@@ -8,7 +8,7 @@ _Устройство KOAssistant, сверка с официальным v0.19.
 
 | Плагин | Локальная исходная копия и архив | Результат сверки |
 | --- | --- | --- |
-| KOAssistant | `Downloads/koassistant.koplugin/`, `koassistant.koplugin.zip` | Официальный `v0.19.1`[^1]. Восемь Lua-файлов изменены. Рабочий код совпадает с копией в Downloads. |
+| KOAssistant | `Downloads/koassistant.koplugin/`, `koassistant.koplugin.zip` | Официальный `v0.19.1`[^1]. Восемь Lua-файлов изменены. Код в первом полном выпуске совпадает с копией в Downloads. |
 | SimpleUI | `Downloads/simpleui.koplugin/`, `simpleui.koplugin-main.zip` | Все 62 файла архива совпадают. Версия `_meta.lua` — `1.3.5`. ZIP скачан из `main` официального репозитория, в комментарии ZIP указан Git SHA `053d81bcb0dee80e2be85eb67eb1b1aff70cf52f`. Установочная папка переименована в `simpleui.koplugin`.[^2] |
 | Project: Title | `Downloads/projecttitle.koplugin/`, `ProjectTitle-2025-10-v3-6.zip` | Все 70 файлов архива совпадают. Релиз `2025.10-v3.6` (`3b5c14a`) рассчитан на KOReader 2025.10. В `Downloads` сохранился также отдельный архив `ProjectTitle-2026-03-v3-7.zip` для другой версии KOReader.[^3] |
 | Vocab Builder | `koreader/plugins/vocabbuilder.koplugin/main.lua` | Штатный плагин KOReader. Наша правка передаёт название и автора книги при ручном добавлении слова в словарь. |
@@ -33,13 +33,13 @@ _Устройство KOAssistant, сверка с официальным v0.19.
 | Вызов модели | [`koassistant_gpt_query.lua`](../addons/plugins/koassistant.koplugin/koassistant_gpt_query.lua) выбирает обработчик провайдера. Модули [`koassistant_api/`](../addons/plugins/koassistant.koplugin/koassistant_api/) переводят `config.system`, сообщения и параметры в формат API. Anthropic может добавить признак кэширования системного блока. DeepSeek и совместимые с OpenAI провайдеры передают системный текст сообщением с ролью `system`. |
 | Отрисовка | [`stream_handler.lua`](../addons/plugins/koassistant.koplugin/stream_handler.lua) опрашивает дочерний процесс и порциями перерисовывает `StreamText`. [`koassistant_chatgptviewer.lua`](../addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua) показывает готовый диалог. [Патч `23-koa-popup.lua`](../addons/patches/23-koa-popup.lua) меняет обработку выделения в этом виджете после загрузки плагина. |
 
-Плагин устанавливается в `koreader/plugins/koassistant.koplugin/`. `_meta.lua` и `main.lua` находятся прямо в этой папке. Обновление из меню плагина использует официальные релизы, поэтому для установки версии проекта и отката используйте Git-теги KOAssistant.[^4]
+Плагин устанавливается в `koreader/plugins/koassistant.koplugin/`. `_meta.lua` и `main.lua` находятся прямо в этой папке. Проектная версия показывает сведения об официальных релизах. Установка обновления из этого меню отключена, чтобы сохранить наши правки. Для обновления и отката используй ZIP соответствующего Git-тега.[^4]
 
 ## 🔍 Изменения относительно релиза v0.19.1
 
 Повторно скачанный официальный ZIP совпал по SHA-256 с сохранённым оригиналом. Тег `koassistant-upstream-v0.19.1` содержит все 155 файлов ZIP в том же установочном пути, что и `koassistant-v0.19.1-local.1`. Официальный релиз указывает на коммит `8d701beed0db5544d54db6f039d7b93e48a192ca`.[^1]
 
-**8 файлов изменено, 142 строки добавлены, 114 удалены.** Остальные 147 файлов совпадают побайтно. Сравнение не нашло добавленных или удалённых файлов.
+До защиты проектной версии от штатного обновления KOAssistant **8 файлов изменено, 142 строки добавлены, 114 удалены.** Остальные 147 файлов совпадают побайтно. Сравнение не нашло добавленных или удалённых файлов.
 
 | Файл | Строки | Изменение и причина |
 | --- | ---: | --- |
