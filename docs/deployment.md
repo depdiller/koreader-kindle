@@ -31,7 +31,7 @@ python3 tools/build.py --ref main \
 
 `bash tools/check.sh` проверяет текущий коммит, для прогона нужны LuaJIT, `shasum` и `unzip`. Порядок обновления upstream описан в [инструкции по зависимостям](dependencies.md).
 
-Перед установкой прогони [экранные сценарии](testing.md). GitHub Actions сохраняет PNG, координаты, журнал обновлений экрана и показатели памяти. После установки проверь поведение панели e-ink и жестов, EPUB и PDF, а для карточек используй копию базы с существующими словами и отдельную пустую базу. [Сценарии для каждого патча](patches.md).
+Перед установкой прогони локально [проверки кандидата](testing.md#кандидат-в-релиз). GitHub Actions дополнительно повторяет базовые проверки и сохраняет PNG, координаты, журнал обновлений и показатели памяти.
 
 ## 📲 Установка на Kindle
 
@@ -40,7 +40,7 @@ python3 tools/build.py --ref main \
 1. Выйди из KOReader и подключи Kindle. Для USB-накопителя найди том в `/Volumes`. Если модель использует MTP, открой Kindle в MTP-клиенте.
 2. Перед пробной установкой сохрани копию заменяемых файлов. Для патчей заметок и карточек отдельно скопируй книжные `.sdr`, настройки и базу Vocabulary Builder из каталога данных KOReader. Когда используются журналы `-wal` и `-shm`, снимай их вместе с базой после выхода из приложения. Место хранения может переопределяться `KO_HOME`.
 3. Для существующей установки v2025.10 копируй только нужные файлы из `builds/check-addons/koreader/` по тем же относительным путям. Для нового развёртывания используй полную сборку с `koreader/` и `extensions/koreader/`. При подключённом томе можно сравнить слой командой `rsync -rcnvi builds/check-addons/ "/Volumes/Kindle/"`. Перед копированием проверь фактическое имя тома и пути, особенно если Kindle использует MTP.
-4. После запуска проверь `crash.log` и сценарий задачи. Обновляй локальные заметки о проверенной версии патчей, KOAssistant и Kindle Firmware.
+4. После запуска пройди [проверку Paperwhite 12](testing.md#проверка-на-paperwhite-12). Запиши ревизию архива, версию прошивки и результаты затронутых сценариев.
 
 [Официальная установка на Kindle](https://github.com/koreader/koreader/wiki/Installation-on-Kindle-devices).
 
@@ -68,19 +68,27 @@ git log --first-parent --reverse --oneline main
 git diff koassistant-default-v0.19.1 main -- addons/plugins/koassistant.koplugin
 ```
 
-## 🚀 Публикация полной сборки
+## Публикация полной сборки
 
-Правки вноси в `main` последовательно, одним коммитом на изменение. Отправляй их в [приватный репозиторий полной сборки](https://github.com/depdiller/koreader-kindle). Для нового выпуска выбери новый тег, поставь его на проверенный коммит и собери ZIP из этого тега. Для следующего выпуска подставь новый номер в команды.
+Правки вноси в `main` последовательно, одним коммитом на изменение. Отправляй их в [приватный репозиторий полной сборки](https://github.com/depdiller/koreader-kindle). Для выпуска выбери новый номер и подготовь ZIP из выбранного коммита.
 
 ```sh
+candidate=$(git rev-parse --verify 'main^{commit}')
 release_tag=kindlehf-2025.10-3
 package=koreader-kindlehf-v${release_tag#kindlehf-}
-git tag -a "$release_tag" -m "KOReader KindleHF ${release_tag#kindlehf-}"
-python3 tools/build.py --ref "$release_tag" --distribution \
+python3 tools/build.py --ref "$candidate" --distribution \
   --package "$package.zip" --output "builds/$package"
+(cd "builds/$package" && shasum -a 256 -c SHA256SUMS)
+```
+
+Пройди [проверки кандидата](testing.md#кандидат-в-релиз) и запиши итог в `builds/$package/release-notes.md`. Установи именно этот ZIP для прогона на Paperwhite 12. После приёмки поставь тег на проверенный коммит и опубликуй тот же архив. Используй значения переменных из шага подготовки.
+
+```sh
+git tag -a "$release_tag" "$candidate" -m "KOReader KindleHF ${release_tag#kindlehf-}"
 git push --atomic origin main "refs/tags/$release_tag"
 gh release create "$release_tag" "builds/$package/$package.zip" "builds/$package/SHA256SUMS" \
-  --repo depdiller/koreader-kindle --verify-tag --title "KOReader KindleHF ${release_tag#kindlehf-}" --notes "Установочный ZIP для Kindle."
+  --repo depdiller/koreader-kindle --verify-tag --title "KOReader KindleHF ${release_tag#kindlehf-}" \
+  --notes-file "builds/$package/release-notes.md"
 ```
 
 Упаковщик сортирует пути и нормализует время и режимы ZIP. При одинаковых версиях Python и zlib сборка из одного тега даёт идентичный ZIP.
