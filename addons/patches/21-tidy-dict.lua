@@ -8,6 +8,8 @@ local Device = require("device")
 local Screen = Device.screen
 local ButtonDialog = require("ui/widget/buttondialog")
 local Notification = require("ui/widget/notification")
+local BD = require("ui/bidi")
+local Size = require("ui/size")
 local saveVocabularySelection = package.loaded.vocab_selection
 local _ = require("gettext")
 
@@ -19,6 +21,42 @@ local REMOVE_BUTTON_IDS = {
     search = true,
     close = true,
 }
+
+local function showAssistantActions(dict, actions)
+    local trigger = dict.button_table:getButtonById("koa_dictionary_more").dimen
+    local frame = dict.dict_frame.dimen
+    local gap = Size.margin.default
+    local menu
+    local rows = {}
+    for _, action in ipairs(actions) do
+        rows[#rows + 1] = { {
+            id = action.id,
+            text = action.text,
+            align = "left",
+            font_bold = false,
+            callback = function()
+                menu:onClose()
+                action.callback()
+            end,
+        } }
+    end
+    menu = ButtonDialog:new{
+        width = math.min(Screen:scaleBySize(260), frame.w - 2 * gap),
+        buttons = rows,
+        anchor = function()
+            -- Align trailing edges, keeping the menu inside the dictionary's horizontal bounds.
+            local width = menu:getContentSize().w
+            local x = BD.mirroredUILayout() and trigger.x or trigger.x + trigger.w - width
+            x = math.max(frame.x + gap, math.min(x, frame.x + frame.w - gap - width))
+            return { x = x, y = trigger.y - gap, w = width, h = trigger.h + 2 * gap }, true
+        end,
+        tap_close_callback = function()
+            dict.menu_opened[menu] = nil
+        end,
+    }
+    dict.menu_opened[menu] = true
+    UIManager:show(menu)
+end
 
 local function compactDictButtons(dict, buttons)
     local result, toolbar, actions = {}, {}, {}
@@ -58,28 +96,12 @@ local function compactDictButtons(dict, buttons)
     if #actions > 0 then
         toolbar[#toolbar + 1] = {
             id = "koa_dictionary_more",
-            text = "…",
+            text = ai and "…" or _("AI actions"),
             hold_callback = function()
                 UIManager:show(Notification:new{ text = _("KOAssistant actions") })
             end,
             callback = function()
-                local menu
-                local rows = {}
-                for _, action in ipairs(actions) do
-                    rows[#rows + 1] = { {
-                        id = action.id,
-                        text = action.text,
-                        callback = function()
-                            UIManager:close(menu)
-                            action.callback()
-                        end,
-                    } }
-                end
-                menu = ButtonDialog:new{
-                    title = _("KOAssistant actions"),
-                    buttons = rows,
-                }
-                UIManager:show(menu)
+                showAssistantActions(dict, actions)
             end,
         }
     end

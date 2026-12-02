@@ -1,8 +1,10 @@
+local dbg = require("dbg")
 local DataStorage = require("datastorage")
 local Device = require("device")
 local Event = require("ui/event")
 local Geom = require("ui/geometry")
 local DictQuickLookup = require("ui/widget/dictquicklookup")
+local Size = require("ui/size")
 local SQ3 = require("lua-ljsqlite3/init")
 local UIManager = require("ui/uimanager")
 local time = require("ui/time")
@@ -123,6 +125,41 @@ local function checkVocabularyMenu(reader, output)
     widget:onClose()
 end
 
+local function tap(x, y)
+    UIManager:sendEvent(Event:new("Gesture", {
+        ges = "tap", pos = Geom:new{ x = x, y = y }, time = time.now(),
+    }))
+end
+
+local function checkActionsMenu(popup, trigger, expected_ids, placement)
+    local box = popup.dict_frame.dimen
+    tap(trigger.x + math.floor(trigger.w / 2), trigger.y + math.floor(trigger.h / 2))
+    local menu = UIManager:getTopmostVisibleWidget()
+    assert(menu ~= popup and popup.menu_opened[menu] and not menu.cropping_widget)
+    UIManager:forceRePaint()
+    local area = menu.movable.dimen
+    assertOnScreen(area)
+    assert(area.x >= box.x and area.x + area.w <= box.x + box.w and area.w < box.w,
+        "AI actions should fit inside the dictionary's horizontal bounds")
+    assert(area.x < trigger.x + trigger.w and area.x + area.w > trigger.x,
+        "AI actions must align with their trigger")
+    local gap = Size.margin.default
+    if placement == "below" then
+        assert(area.y == trigger.y + trigger.h + gap, "AI actions did not open below the trigger")
+    else
+        assert(area.y + area.h == trigger.y - gap, "AI actions did not open above the trigger")
+    end
+    assert(#menu.buttons == #expected_ids, "Unexpected AI actions")
+    for i, id in ipairs(expected_ids) do
+        assert(menu.buttons[i][1].id == "koa_dictionary_" .. id, "Action order changed")
+        local button = menu:getButtonById("koa_dictionary_" .. id)
+        assert(button.align == "left" and not button.did_truncation_tweaks,
+            "AI action label lost leading alignment or regular text size")
+        assertOnScreen(button.dimen)
+    end
+    return menu
+end
+
 local function checkConfiguredActions(reader, output, finish)
     local koassistant = assert(reader.koassistant)
     koassistant.settings:saveSetting("dictionary_popup_actions", {
@@ -146,28 +183,92 @@ local function checkConfiguredActions(reader, output, finish)
             assertOnScreen(button.dimen)
         end
         Device.screen:shot(output .. "/dictionary-navigation.png")
-        more.callback()
-        local menu = UIManager:getTopmostVisibleWidget()
-        assert(not menu.cropping_widget and menu.title == "KOAssistant actions")
-        for i, action in ipairs({ "wiki", "quick_define", "dictionary_deep" }) do
-            assert(menu.buttons[i][1].id == "koa_dictionary_" .. action, "Action order changed")
+        local updates = {}
+        local original_log = dbg.v
+        dbg.v = function(self, message, update, ...)
+            if message == "triggering refresh" then
+                updates[#updates + 1] = update
+            end
+            return original_log(self, message, update, ...)
         end
+        local actions = { "wiki", "quick_define", "dictionary_deep" }
+        local ok, err = pcall(function()
+            local screen = Device.screen
+            local placement = screen:getWidth() > screen:getHeight() and "above" or "below"
+            local menu = checkActionsMenu(popup, more.dimen, actions, placement)
+            local area = menu.movable.dimen
+            local metrics = assert(io.open(output .. "/dictionary-ai-layout.tsv", "w"))
+            metrics:write("box\tx\ty\tw\th\n")
+            for _, item in ipairs{
+                { "dictionary", popup.dict_frame.dimen }, { "trigger", more.dimen }, { "menu", area },
+            } do
+                local r = item[2]
+                metrics:write(string.format("%s\t%d\t%d\t%d\t%d\n", item[1], r.x, r.y, r.w, r.h))
+            end
+            metrics:close()
+            Device.screen:shot(output .. "/dictionary-ai-actions.png")
+            local updates_on_show = #updates
+            tap(0, 0)
+            UIManager:forceRePaint()
+            assert(not UIManager:isWidgetShown(menu) and not popup.menu_opened[menu]
+                and UIManager:isWidgetShown(popup), "Outside tap did not dismiss only the AI menu")
+            local refresh = assert(io.open(output .. "/dictionary-ai-refresh.tsv", "w"))
+            refresh:write("phase\tmode\tx\ty\tw\th\n")
+            for i, update in ipairs(updates) do
+                local r = update.region
+                refresh:write(string.format("%s\t%s\t%d\t%d\t%d\t%d\n",
+                    i <= updates_on_show and "open" or "dismiss", update.mode, r.x, r.y, r.w, r.h))
+            end
+            refresh:close()
+            assert(updates_on_show > 0 and #updates > updates_on_show, "Missing menu refresh")
+        end)
+        dbg.v = original_log
+        assert(ok, err)
+
+        -- Place the same dictionary against the bottom edge to exercise the other side of the anchor.
+        local old_offset = popup.movable:getMovedOffset()
+        local box = popup.dict_frame.dimen
+        popup.movable:setMovedOffset(Geom:new{
+            x = old_offset.x, y = old_offset.y + Device.screen:getHeight() - box.y - box.h,
+        })
+        UIManager:setDirty("all", "ui")
         UIManager:forceRePaint()
-        Device.screen:shot(output .. "/dictionary-ai-actions.png")
+        local menu = checkActionsMenu(popup, more.dimen, actions, "above")
+        Device.screen:shot(output .. "/dictionary-ai-actions-above.png")
         local network = require("ui/network/manager")
         local run_online = network.runWhenOnline
         local attempts = 0
         network.runWhenOnline = function() attempts = attempts + 1 end
-        local ok, err = pcall(function()
-            menu.buttontable:getButtonById("koa_dictionary_quick_define").callback()
-            assert(not UIManager:isWidgetShown(menu) and UIManager:isWidgetShown(popup))
+        ok, err = pcall(function()
+            local action = menu:getButtonById("koa_dictionary_quick_define").dimen
+            tap(action.x + math.floor(action.w / 2), action.y + math.floor(action.h / 2))
+            assert(not UIManager:isWidgetShown(menu) and not popup.menu_opened[menu]
+                and UIManager:isWidgetShown(popup))
             ai.callback()
         end)
         network.runWhenOnline = run_online
         assert(ok, err)
-        assert(attempts == 2, "Both actions must invoke their original callbacks")
+        assert(attempts == 2, "Both actions must invoke their original callbacks once")
+
+        menu = checkActionsMenu(popup, more.dimen, actions, "above")
         popup:onClose()
-        finish(true)
+        assert(not UIManager:isWidgetShown(menu), "AI menu outlived its dictionary")
+
+        for _, action in ipairs({ "dictionary", "wiki", "dictionary_deep" }) do
+            koassistant.action_service:removeFromDictionaryPopup(action)
+        end
+        reader.dictionary:onLookupWord("Reader", true)
+        waitForLookup(reader, popup, function(single)
+            assert(#single.results == 1)
+            assert(not single.button_table:getButtonById("koa_dictionary_dictionary"))
+            local trigger = assert(single.button_table:getButtonById("koa_dictionary_more"))
+            assert(trigger.text == "AI actions" and not trigger.did_truncation_tweaks)
+            UIManager:forceRePaint()
+            checkActionsMenu(single, trigger.dimen, { "quick_define" }, "below")
+            Device.screen:shot(output .. "/dictionary-ai-actions-only.png")
+            single:onClose()
+            finish(true)
+        end, finish)
     end, finish)
 end
 
