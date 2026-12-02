@@ -4,6 +4,9 @@ logger.info("Applying edit-note margins patch")
 local InputDialog = require("ui/widget/inputdialog")
 local ReaderBookmark = require("apps/reader/modules/readerbookmark")
 local Device = require("device")
+local Event = require("ui/event")
+local UIManager = require("ui/uimanager")
+local _ = require("gettext")
 local Screen = Device.screen
 
 local orig_init = InputDialog.init
@@ -27,6 +30,24 @@ function InputDialog:init(reinit)
     end
 end
 
+local function sameBookmarkNote(item, annotation)
+    return annotation and item.drawer == annotation.drawer and item.color == annotation.color
+        and item.note == annotation.note and item.text_orig == (annotation.text or "")
+end
+
+local function getRemoveBookmarkCallback()
+    local details = UIManager:getTopmostVisibleWidget()
+    if not details or details.text_type ~= "bookmark" then return end
+    local remove_text = _("Remove bookmark")
+    for _, row in ipairs(details.buttons_table or {}) do
+        for _, button in ipairs(row) do
+            if button.text == remove_text and button.enabled then
+                return button.callback
+            end
+        end
+    end
+end
+
 local orig_setBookmarkNote = ReaderBookmark.setBookmarkNote
 function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, caller_callback)
     local orig_new = InputDialog.new
@@ -34,11 +55,89 @@ function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, ca
         InputDialog.new = orig_new
         opts.screen_margin = Screen:scaleBySize(15)
         opts.width = math.floor(Screen:getWidth() * 0.9)
-        return orig_new(cls, opts)
+        local dialog
+        local index = self.bookmark_menu and self:getBookmarkItemIndex(item_or_index) or item_or_index
+        local annotation = self.ui.annotation.annotations[index]
+        if annotation and annotation.drawer == "none"
+                and (not self.bookmark_menu or sameBookmarkNote(item_or_index, annotation)) then
+            local remove = not is_new_note and getRemoveBookmarkCallback()
+            if is_new_note or remove then
+                local cancel = opts.buttons[1][1].callback
+                local save_button = opts.buttons[1][3]
+                local save = save_button.callback
+                save_button.callback = function()
+                    if dialog:getInputText() ~= "" then return save() end
+                    if is_new_note then return cancel() end
+                    UIManager:close(dialog)
+                    return remove()
+                end
+            end
+        end
+        dialog = orig_new(cls, opts)
+        return dialog
     end
     local ok, err = pcall(orig_setBookmarkNote, self, item_or_index, is_new_note, new_note, caller_callback)
     InputDialog.new = orig_new
     if not ok then error(err) end
+end
+
+local function snapshotNoteTargets(bookmark, rows)
+    local source = bookmark.ui.annotation
+    local matchesPosition = source:getMatchFunc()
+    local targets, assigned = {}, {}
+    for _, row in ipairs(rows) do
+        if row.dim and row.note then
+            local target = source.annotations[bookmark:getBookmarkItemIndex(row)]
+            if not sameBookmarkNote(row, target) or assigned[target] then
+                target = nil
+                -- Date sorting and filters can return another annotation at the same position and second.
+                for _, annotation in ipairs(source.annotations) do
+                    if not assigned[annotation] and sameBookmarkNote(row, annotation)
+                            and matchesPosition(row, annotation) then
+                        target = annotation
+                        break
+                    end
+                end
+            end
+            if target then
+                targets[row] = target
+                assigned[target] = true
+            end
+        end
+    end
+    return targets
+end
+
+local function getDeletionIndex(bookmark, item)
+    local menu = bookmark.bookmark_menu
+    if not menu then return bookmark:getBookmarkItemIndex(item) end
+
+    local source = bookmark.ui.annotation
+    local targets = menu._note_deletion_targets
+    if not targets then
+        -- The stock bulk action visits selected menu rows in order. Resolve them before deleting any row.
+        targets = snapshotNoteTargets(bookmark, menu[1].item_table)
+        menu._note_deletion_targets = targets
+    end
+    local annotation = targets[item]
+    if not annotation then return end
+    local index = source:getItemIndex(annotation)
+    if source.annotations[index] == annotation then return index end
+    for i, current in ipairs(source.annotations) do
+        if current == annotation then return i end
+    end
+end
+
+function ReaderBookmark:deleteItemNote(item)
+    local index = getDeletionIndex(self, item)
+    local annotation = self.ui.annotation.annotations[index]
+    if not annotation or not annotation.note then return end
+    if annotation.drawer == "none" then
+        return self:removeItem(item, index)
+    end
+    annotation.note = nil
+    self.ui:handleEvent(Event:new("AnnotationsModified",
+        { annotation, nb_highlights_added = 1, nb_notes_added = -1 }))
 end
 
 logger.info("Edit-note margins patch applied successfully")
