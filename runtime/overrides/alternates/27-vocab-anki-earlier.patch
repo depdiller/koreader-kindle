@@ -1,0 +1,168 @@
+--- a/addons/patches/27-vocab-anki.lua
++++ b/addons/patches/27-vocab-anki.lua
+@@ -57,8 +57,8 @@
+     local diff = future_time - os.time()
+     if diff <= 0 then return _("now") end
+     if diff < 60 then return T(_("%1s"), diff) end
+-    if diff < 3600 then return T(_("%1m"), math.floor(diff / 60)) end
+-    if diff < 86400 then return T(_("%1h"), math.floor(diff / 3600)) end
++    if diff < 3600 then return T(_("%1m"), math.ceil(diff / 60)) end
++    if diff < 86400 then return T(_("%1h"), math.ceil(diff / 3600)) end
+     return T(_("%1d"), math.ceil(diff / 86400))
+ end
+ 
+@@ -304,7 +304,6 @@
+                 if not ok then
+                     logger.warn("Vocab anki list view error:", err)
+                     self._view_mode = "card"
+-                    self._toggle_button:setIcon("appbar.navigation")
+                     self:_populateItems()
+                 end
+                 return
+@@ -338,11 +337,11 @@
+                 self._list_items = nil
+                 self._toggle_button:setIcon("appbar.pageview")
+             end
+-            local ok, err = pcall(self._populateItems, self)
+-            if not ok then logger.warn("Vocab anki: toggle view error:", err) end
++            self:_populateItems()
+         end
+ 
+         -- Override reloadItems
++        local orig_reloadItems = vbw.reloadItems
+         function vbw:reloadItems()
+             if self.review_queue then
+                 pcall(DB.batchUpdateItems, DB, self.review_queue)
+@@ -353,7 +352,11 @@
+             self.review_stats = { total = 0, correct = 0 }
+             self._list_items = nil
+             self._list_selected = {}
+-            self:_populateItems()
++            if orig_reloadItems then
++                orig_reloadItems(self)
++            else
++                self:_populateItems()
++            end
+         end
+ 
+         function vbw:_showOverlayFooter(visible)
+@@ -380,16 +383,10 @@
+             local content_h = self._float_h - self.title_bar:getHeight() - self.footer_height
+             local content_w = self.item_width
+ 
+-            local ok, err
+             if self.review_revealed then
+-                ok, err = pcall(self._buildCardBack, self, item, content_w, content_h, padding)
++                self:_buildCardBack(item, content_w, content_h, padding)
+             else
+-                ok, err = pcall(self._buildCardFront, self, item, content_w, content_h, padding)
+-            end
+-            if not ok then
+-                logger.warn("Vocab anki: card render error:", err)
+-                self:advanceReview()
+-                return
++                self:_buildCardFront(item, content_w, content_h, padding)
+             end
+ 
+             -- Update footer
+@@ -662,12 +659,8 @@
+         function vbw:reviewGotIt()
+             local item = self.review_queue[self.review_index]
+             if item then
+-                local ok = pcall(DB.gotOrForgot, DB, item, true)
+-                if ok then
+-                    self.review_stats.correct = self.review_stats.correct + 1
+-                else
+-                    logger.warn("Vocab anki: gotOrForgot failed for", item.word)
+-                end
++                pcall(DB.gotOrForgot, DB, item, true)
++                self.review_stats.correct = self.review_stats.correct + 1
+             end
+             self:advanceReview()
+         end
+@@ -675,10 +668,7 @@
+         function vbw:reviewForgot()
+             local item = self.review_queue[self.review_index]
+             if item then
+-                local ok = pcall(DB.gotOrForgot, DB, item, false)
+-                if not ok then
+-                    logger.warn("Vocab anki: gotOrForgot failed for", item.word)
+-                end
++                pcall(DB.gotOrForgot, DB, item, false)
+             end
+             self:advanceReview()
+         end
+@@ -694,23 +684,21 @@
+         end
+ 
+         function vbw:deleteCurrentCard()
+-            local item = self.review_queue and self.review_queue[self.review_index]
++            local item = self.review_queue[self.review_index]
+             if not item then return end
+             pcall(deleteWord, item.word)
+             table.remove(self.review_queue, self.review_index)
+             self.review_stats.total = math.max(self.review_stats.total - 1, 0)
+             UIManager:show(Notification:new{ text = _("Word deleted.") })
+             self.review_revealed = false
+-            local ok, err
+             if #self.review_queue == 0 then
+                 self.review_queue = nil
+-                ok, err = pcall(self._showEmptyState, self)
+-            elseif self.review_index > #self.review_queue then
+-                ok, err = pcall(self._showReviewComplete, self)
++                self:_showEmptyState()
++            elseif self.review_index > #self.review_queue then
++                self:_showReviewComplete()
+             else
+-                ok, err = pcall(self._renderCurrentCard, self)
++                self:_renderCurrentCard()
+             end
+-            if not ok then logger.warn("Vocab anki: delete card render error:", err) end
+         end
+ 
+         function vbw:_showEmptyState()
+@@ -1217,8 +1205,7 @@
+             else
+                 self._list_selected[item.word] = true
+             end
+-            local ok, err = pcall(self._populateItems, self)
+-            if not ok then logger.warn("Vocab anki: toggle selection error:", err) end
++            self:_populateItems()
+         end
+ 
+         function vbw:_deleteSelectedItems()
+@@ -1238,8 +1225,7 @@
+                         pcall(DB.batchUpdateItems, DB, self.review_queue)
+                         self.review_queue = nil
+                     end
+-                    local ok2, err2 = pcall(self._populateItems, self)
+-                    if not ok2 then logger.warn("Vocab anki: delete refresh error:", err2) end
++                    self:_populateItems()
+                     UIManager:show(Notification:new{
+                         text = T(_("%1 words deleted."), count),
+                     })
+@@ -1264,8 +1250,7 @@
+             self._list_selected = {}
+             self._list_items = nil
+             self.review_queue = nil
+-            local ok, err = pcall(self._populateItems, self)
+-            if not ok then logger.warn("Vocab anki: batch update refresh error:", err) end
++            self:_populateItems()
+             local label = isGot and _("Got it") or _("Forgot")
+             UIManager:show(Notification:new{
+                 text = T(_("%1: %2 words"), label, #selected_items),
+@@ -1449,13 +1434,7 @@
+                 pcall(DB.batchUpdateItems, DB, self.review_queue)
+                 self.review_queue = nil
+             end
+-            if orig_onClose then
+-                local ok, err = pcall(orig_onClose, self)
+-                if not ok then
+-                    logger.warn("Vocab anki: orig onClose error:", err)
+-                    pcall(UIManager.close, UIManager, self)
+-                end
+-            end
++            if orig_onClose then orig_onClose(self) end
+             UIManager:setDirty("all", function()
+                 return "ui", Geom:new{ w = Screen:getWidth(), h = Screen:getHeight(), x = 0, y = 0 }
+             end)
