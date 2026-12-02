@@ -58,22 +58,14 @@ python3 tools/compare_install.py "/Volumes/Kindle" \
 
 ## Публикация плагинов
 
-Публикуемый репозиторий содержит дерево `addons/plugins/`. Сейчас в нём только модифицированный KOAssistant. Локальный релиз плагина отмечен тегом `koassistant-v0.19.1-local.1` и сохранён в `builds/releases/koreader-kindle-plugins-v0.1.0.bundle`.
+В [приватном репозитории плагинов](https://github.com/depdiller/koreader-kindle-addons) опубликовано дерево `addons/plugins/`. Сейчас в нём только модифицированный KOAssistant. Локальный релиз плагина отмечен тегом `koassistant-v0.19.1-local.1` и сохранён в `builds/releases/koreader-kindle-plugins-v0.1.0.bundle`.
 
 Для обновления экспорта выполни `git subtree split --prefix=addons/plugins --branch plugins-export`. Сверь `git rev-parse HEAD:addons/plugins` с `git rev-parse 'plugins-export^{tree}'` и проверь, что в истории экспорта находятся только файлы публикуемых плагинов. Ключи и пользовательские настройки храни в каталоге данных Kindle.
 
-При первом выпуске создай пустой приватный репозиторий через авторизованный GitHub CLI.
+Для отправки укажи ветку экспорта и тег выпуска. Команда ниже показывает ссылки первого выпуска. При следующей публикации подставь новый тег.
 
 ```sh
-gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key
-gh repo create depdiller/koreader-kindle-addons --private
-gh repo view depdiller/koreader-kindle-addons --json isPrivate --jq .isPrivate
-```
-
-Убедись, что ответ `true`. Отправь ветку плагинов и её тег явными ссылками.
-
-```sh
-git push git@github.com:depdiller/koreader-kindle-addons.git \
+git push --atomic git@github.com:depdiller/koreader-kindle-addons.git \
   refs/heads/plugins-export:refs/heads/main \
   refs/tags/koassistant-v0.19.1-local.1
 ```
