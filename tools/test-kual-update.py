@@ -218,6 +218,39 @@ def expect(outcome, code, message):
     assert (outcome[0] == 0) == (code == 0) and message in outcome[1], outcome
 
 
+def verify_font_diagnostic(work):
+    font_path = "koreader/fonts/noto/NotoSansCJKsc-Regular.otf"
+    font_conflict = Fixture(work / "font-conflict")
+    font_conflict.serve(CANDIDATE | {font_path: b"release font"})
+    write(font_conflict.storage / font_path, b"local font")
+    write(font_conflict.storage / "extensions/koreader/bin/libkohelper.sh", b'''has_fbink() { return 0; }
+eips_print_bottom_centered() {
+    printf '%s' "$1" > "$TEST_ROOT/screen"
+    printf '%s' "$2" > "$TEST_ROOT/screen-offset"
+}
+''')
+    outcome = font_conflict.run()
+    expect(outcome, 1, f"Local file differs from the release: {font_path}")
+    screen = (font_conflict.base / "screen").read_text().splitlines()
+    assert "Local file differs" in " ".join(screen), screen
+    assert font_path in "".join(line.strip() for line in screen), screen
+    assert len(screen) == 6 and all(0 < len(line) <= 32 for line in screen), screen
+    assert (font_conflict.base / "screen-offset").read_text() == "5"
+    assert (font_conflict.storage / font_path).read_bytes() == b"local font"
+    font_conflict.old()
+
+    # With no FBInk, eips draws the same six lines at explicit row offsets.
+    (font_conflict.storage / "extensions/koreader/bin/libkohelper.sh").unlink()
+    font_conflict.tool("eips", '''
+printf '%s|%s\n' "$2" "$3" >> "$TEST_ROOT/eips-screen"
+''')
+    expect(font_conflict.run(), 1, f"Local file differs from the release: {font_path}")
+    final_rows = (font_conflict.base / "eips-screen").read_text().splitlines()[-6:]
+    for row, text in enumerate(screen):
+        assert final_rows[row] == f"{row}|{text:<32}", final_rows
+    font_conflict.old()
+
+
 def verify(work, distribution):
     full = Fixture(work / "distribution", established=False)
     (full.storage / "koreader/data/ca-bundle.crt").unlink()
@@ -273,6 +306,8 @@ def verify(work, distribution):
         case.serve(CANDIDATE | {protected: b"blocked"})
         expect(case.run(), 1, "package rejected")
         case.old()
+
+    verify_font_diagnostic(work)
 
     for name in ("koreader/patches/2-local.lua", "koreader/icons/local.png"):
         case = Fixture(work / Path(name).name)
