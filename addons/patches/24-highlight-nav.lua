@@ -9,20 +9,39 @@ local BD = require("ui/bidi")
 local T = require("ffi/util").template
 local _ = require("gettext")
 
+local orig_writePdfAnnotation = ReaderHighlight.writePdfAnnotation
+
+function ReaderHighlight:writePdfAnnotation(action, item, content)
+    -- Note-only items have no corresponding markup in the PDF.
+    if item.drawer ~= "none" then
+        return orig_writePdfAnnotation(self, action, item, content)
+    end
+end
+
 local orig_showChooseHighlightDialog = ReaderHighlight.showChooseHighlightDialog
 
 function ReaderHighlight:showChooseHighlightDialog(highlights)
-    local noted = {}
+    if #highlights < 2 then
+        return orig_showChooseHighlightDialog(self, highlights)
+    end
     for _, index in ipairs(highlights) do
-        if self.ui.annotation.annotations[index].note then
-            table.insert(noted, index)
+        if not self.ui.annotation.annotations[index].note then
+            return orig_showChooseHighlightDialog(self, highlights)
         end
     end
-    if #noted >= 2 then
-        self:_showNavigableNote(noted, 1)
+    self:_showNavigableNote(highlights, 1)
+    return true
+end
+
+local orig_showHighlightNoteOrDialog = ReaderHighlight.showHighlightNoteOrDialog
+
+function ReaderHighlight:showHighlightNoteOrDialog(index)
+    local item = self.ui.annotation.annotations[index]
+    if item.note and item.drawer == "none" then
+        self:_showNavigableNote({ index }, 1)
         return true
     end
-    return orig_showChooseHighlightDialog(self, highlights)
+    return orig_showHighlightNoteOrDialog(self, index)
 end
 
 function ReaderHighlight:_showNavigableNote(noted, nav_idx)
@@ -38,7 +57,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
 
     local textviewer
     textviewer = TextViewer:new{
-        title = T(_("Note %1 / %2"), nav_idx, total),
+        title = total == 1 and _("Note") or T(_("Note %1 / %2"), nav_idx, total),
         show_menu = false,
         text = item.note,
         width = math.floor(math.min(self.screen_w, self.screen_h) * 0.8),
@@ -53,6 +72,10 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
                     callback = function()
                         UIManager:close(textviewer)
                         local annotation = self.ui.annotation.annotations[index]
+                        if annotation.drawer == "none" then
+                            self:deleteHighlight(index)
+                            return
+                        end
                         annotation.note = nil
                         self.ui:handleEvent(Event:new("AnnotationsModified",
                                 { annotation, nb_highlights_added = 1, nb_notes_added = -1 }))
@@ -66,7 +89,17 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
                     text = _("Edit note"),
                     callback = function()
                         UIManager:close(textviewer)
-                        self:editNote(index)
+                        if item.drawer == "none" then
+                            self.ui.bookmark:setBookmarkNote(index, nil, nil, function()
+                                if not item.note then
+                                    self:deleteHighlight(index)
+                                elseif self.view.highlight.note_mark then
+                                    UIManager:setDirty(self.dialog, "ui")
+                                end
+                            end)
+                        else
+                            self:editNote(index)
+                        end
                     end,
                 },
             },
@@ -86,7 +119,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
                     end,
                 },
             },
-            {
+            total > 1 and {
                 {
                     text = prev_text,
                     vsync = true,
@@ -105,7 +138,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
                         self:_showNavigableNote(noted, new_idx)
                     end,
                 },
-            },
+            } or nil,
         },
     }
     UIManager:show(textviewer)
