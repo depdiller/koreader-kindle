@@ -14,6 +14,10 @@ local orig_writePdfAnnotation = ReaderHighlight.writePdfAnnotation
 function ReaderHighlight:writePdfAnnotation(action, item, content)
     -- Note-only items have no corresponding markup in the PDF.
     if item.drawer ~= "none" then
+        if action == "content" and content == nil and self.document.is_pdf then
+            -- MuPDF requires a C string when clearing the annotation contents.
+            content = ""
+        end
         return orig_writePdfAnnotation(self, action, item, content)
     end
 end
