@@ -1,0 +1,2094 @@
+-- Action definitions for KOAssistant
+-- Actions are UI elements (buttons) that trigger AI interactions
+--
+-- This module separates concerns:
+--   - Actions: UI definition, context, behavior control, API parameters
+--   - Templates: User prompt text (in templates.lua)
+--   - System prompts: AI behavior variants (in system_prompts.lua)
+--
+-- NEW ARCHITECTURE (v0.5):
+--   System array: behavior (from variant/override/none) + domain [CACHED]
+
+local Constants = require("koassistant_constants")
+--   User message: context data + action prompt (template) + runtime input
+--
+-- Action schema:
+--   id               - Unique identifier (required)
+--   text             - Button display text (required)
+--   context          - Where it appears: "highlight", "book", "multi_book", "general", "both" (required)
+--   template         - User prompt template ID from templates.lua (required for builtin)
+--   prompt           - Direct user prompt text (for custom actions without template)
+--   behavior_variant - Override global behavior: "minimal", "full", "none" (optional)
+--   behavior_override- Custom behavior text, replaces variant entirely (optional)
+--   extended_thinking- Override global thinking: "off" to disable, "on" to enable (optional)
+--   thinking_budget  - Token budget when extended_thinking="on" (1024-32000, default 4096)
+--   api_params       - Optional API parameters: { temperature, max_tokens }
+--   skip_language_instruction - Don't include user's language preferences in system prompt (optional)
+--   include_book_context - Include book metadata with highlight context (optional)
+--   description      - Human-readable summary of what the action does (optional, shown in details view)
+--   enabled          - Default enabled state (default: true)
+--   builtin          - Whether this is a built-in action (default: true for this file)
+--   storage_key      - Override chat save location (optional):
+--                      nil/unset: Default (current document, or __GENERAL_CHATS__ for general context)
+--                      "__SKIP__": Don't save this chat at all
+--                      Custom string: Save to that pseudo-document
+
+local _ = require("koassistant_gettext")
+
+local Actions = {}
+
+-- ============================================================
+-- Open Book Flags - Centralized Definition
+-- ============================================================
+-- Actions that use these flags require an open book (reading mode)
+-- and won't appear in file browser context
+
+-- List of flags that indicate an action needs reading mode data
+Actions.OPEN_BOOK_FLAGS = {
+    "use_book_text",
+    "use_reading_progress",
+    "use_highlights",
+    "use_annotations",
+    "use_reading_stats",
+    "use_notebook",
+}
+
+-- Mapping from placeholders to the flags they require
+-- Used for automatic flag inference from prompt text
+Actions.PLACEHOLDER_TO_FLAG = {
+    -- Reading progress placeholders
+    ["{reading_progress}"] = "use_reading_progress",
+    ["{progress_decimal}"] = "use_reading_progress",
+    ["{time_since_last_read}"] = "use_reading_progress",
+
+    -- Highlights placeholders (just highlighted text, no notes)
+    ["{highlights}"] = "use_highlights",
+    ["{highlights_section}"] = "use_highlights",
+
+    -- Annotations placeholders (highlights + user notes; degrades to highlights-only)
+    ["{annotations}"] = "use_annotations",
+    ["{annotations_section}"] = "use_annotations",
+
+    -- Book text placeholders
+    ["{book_text}"] = "use_book_text",
+    ["{book_text_section}"] = "use_book_text",
+
+    -- Reading stats placeholders
+    ["{chapter_title}"] = "use_reading_stats",
+    ["{chapters_read}"] = "use_reading_stats",
+
+    -- Notebook placeholders
+    ["{notebook}"] = "use_notebook",
+    ["{notebook_section}"] = "use_notebook",
+
+    -- Full document placeholders (same gate as book_text)
+    ["{full_document}"] = "use_book_text",
+    ["{full_document_section}"] = "use_book_text",
+
+    -- Cached content placeholders (double-gated: require use_book_text since content derives from book text)
+    ["{xray_cache}"] = "use_xray_cache",
+    ["{xray_cache_section}"] = "use_xray_cache",
+    ["{analyze_cache}"] = "use_analyze_cache",
+    ["{analyze_cache_section}"] = "use_analyze_cache",
+    ["{summary_cache}"] = "use_summary_cache",
+    ["{summary_cache_section}"] = "use_summary_cache",
+
+    -- Surrounding context placeholder (for highlight actions)
+    ["{surrounding_context}"] = "use_surrounding_context",
+    ["{surrounding_context_section}"] = "use_surrounding_context",
+}
+
+-- Flags that require use_book_text to be set (cascading requirement)
+-- These flags derive from book text, so accessing them needs text extraction permission
+Actions.REQUIRES_BOOK_TEXT = {
+    "use_xray_cache",
+    "use_analyze_cache",
+    "use_summary_cache",
+}
+
+-- Flags that require use_highlights to be set (cascading requirement)
+-- X-Ray cache includes highlight data, so accessing it needs highlight permission
+Actions.REQUIRES_HIGHLIGHTS = {
+    "use_xray_cache",  -- X-Ray uses {highlights_section}
+}
+
+-- Flags that are double-gated (require global consent + explicit per-action checkbox)
+-- These must NEVER be auto-inferred from placeholders - user must tick checkbox
+-- Security model: prevents accidental data exposure when user adds a placeholder
+Actions.DOUBLE_GATED_FLAGS = {
+    "use_book_text",      -- gate: enable_book_text_extraction
+    "use_highlights",     -- gate: enable_highlights_sharing
+    "use_annotations",    -- gate: enable_annotations_sharing (degrades to highlights)
+    "use_notebook",       -- gate: enable_notebook_sharing
+    -- Document cache flags inherit from use_book_text
+    "use_xray_cache",
+    "use_analyze_cache",
+    "use_summary_cache",
+}
+
+-- Built-in actions for highlight context
+-- These use global behavior setting (no behavior_variant override)
+Actions.highlight = {
+    explain = {
+        id = "explain",
+        text = _("Explain"),
+        description = _("Explains the selected passage clearly, matching the tone of the source material."),
+        context = "highlight",
+        template = "explain",
+        in_highlight_menu = 3,  -- Default in highlight menu
+        -- Uses global behavior variant (full/minimal)
+        api_params = {
+            temperature = 0.5,  -- More focused for explanations
+            max_tokens = 4096,
+        },
+        include_book_context = true,
+        builtin = true,
+    },
+    eli5 = {
+        id = "eli5",
+        enable_web_search = false,
+        reasoning_config = "off",  -- Simplification doesn't benefit from reasoning
+        text = _("ELI5"),
+        description = _("Simplifies the passage into everyday language using analogies and concrete examples, without sacrificing accuracy."),
+        context = "highlight",
+        template = "eli5",
+        -- Uses global behavior variant
+        api_params = {
+            temperature = 0.6,
+            max_tokens = 4096,
+        },
+        include_book_context = true,
+        builtin = true,
+        in_highlight_menu = 4,    -- Appears in Highlight menu
+    },
+    summarize = {
+        id = "summarize",
+        enable_web_search = false,
+        doi_web_override = true,
+        reasoning_config = "off",  -- Condensation doesn't benefit from reasoning
+        text = _("Summarize"),
+        description = _("Condenses the selected passage to its essential points, keeping what matters and trimming the rest."),
+        context = "highlight",
+        template = "summarize",
+        -- Uses global behavior variant
+        api_params = {
+            temperature = 0.4,  -- More deterministic for summaries
+            max_tokens = 4096,
+        },
+        include_book_context = true,
+        in_highlight_menu = 6,
+        builtin = true,
+    },
+    elaborate = {
+        id = "elaborate",
+        enable_web_search = false,
+        text = _("Elaborate"),
+        description = _("Expands on the passage by unpacking concepts, adding context, and exploring implications."),
+        context = "highlight",
+        template = "elaborate",
+        -- Uses global behavior variant
+        api_params = {
+            temperature = 0.7,  -- Balanced for expansive but coherent elaboration
+            max_tokens = 4096,
+        },
+        include_book_context = true,
+        in_highlight_menu = 5,
+        builtin = true,
+    },
+    connect = {
+        id = "connect",
+        text = _("Connect"),
+        description = _("Finds connections between the passage and broader themes, other works, thinkers, and intellectual traditions."),
+        context = "highlight",
+        prompt = [[Draw connections from this passage:
+
+{highlighted_text}
+
+Explore how it relates to:
+- Other themes or ideas in this work
+- Other books, thinkers, or intellectual traditions
+- Broader historical or cultural context
+
+Surface connections that enrich understanding, not tangential trivia. {conciseness_nudge} {hallucination_nudge}]],
+        include_book_context = true,
+        api_params = {
+            temperature = 0.7,
+            max_tokens = 4096,
+        },
+        in_highlight_menu = 7,
+        builtin = true,
+    },
+    connect_with_notes = {
+        id = "connect_with_notes",
+        enable_web_search = false,
+        text = _("Connect (With Notes)"),
+        description = _("Connects the passage to your own highlights and notebook entries, revealing patterns and echoes in your reading. Requires annotations and notebook sharing to be enabled."),
+        context = "highlight",
+        behavior_variant = "reader_assistant",
+        include_book_context = true,
+        requires = {"highlights"},      -- Block if no highlight-type data can reach the prompt
+        -- Context extraction flags
+        use_highlights = true,
+        use_annotations = true,
+        use_notebook = true,
+        prompt = [[I just highlighted this passage:
+
+"{highlighted_text}"
+
+{annotations_section}
+
+{notebook_section}
+
+Help me connect this to my reading journey:
+
+## Echoes
+Does this passage relate to anything I've already highlighted or written about? What patterns or connections do you see?
+
+## Fresh Angle
+What's new or different about this passage compared to what I've noted before?
+
+## Worth Adding
+Based on this highlight, is there anything I might want to add to my notebook? A question, connection, or thought?
+
+If I have no prior highlights or notebook entries, just reflect on this passage and suggest what might be worth noting.
+
+{conciseness_nudge}]],
+        skip_domain = true,
+        api_params = {
+            temperature = 0.6,
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    -- Context-aware highlight actions (use book text extraction)
+    explain_in_context = {
+        id = "explain_in_context",
+        enable_web_search = false,
+        text = _("Explain in Context"),
+        description = _("Helps you understand what a passage means — its content, context, and the ideas it builds on. Comprehension-focused. Source selection: full document text, document summary, or AI knowledge. Works well for longer passages or particularly difficult ones that require document context."),
+        context = "highlight",
+        use_book_text = true,
+        use_summary_cache = true,
+        include_book_context = true,
+        source_selection = true,  -- Show source selection popup
+        prompt = [[Explain this passage in context:
+
+"{highlighted_text}"
+
+From "{title}"{author_clause}.{doi_clause}
+
+{document_context_section}
+
+Help me understand what this passage means:
+1. **Meaning**: What is being said, argued, or shown here?
+2. **Context**: What leads up to this moment — what has the reader already encountered that makes this passage land?
+3. **References**: Key concepts, terms, or prior ideas it builds on or assumes
+
+Focus on comprehension — help me grasp what I'm reading, not evaluate it. {conciseness_nudge} {hallucination_nudge}
+
+{text_fallback_nudge}]],
+        api_params = {
+            temperature = 0.5,
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    analyze_in_context = {
+        id = "analyze_in_context",
+        enable_web_search = false,
+        text = _("Analyze in Context"),
+        description = _("Connects the passage to your own reading — your highlights, annotations, notebook entries, and the threads you've been tracking. Reader-focused. Source selection: full document text, document summary, or AI knowledge."),
+        context = "highlight",
+        use_book_text = true,
+        use_summary_cache = true,
+        use_highlights = true,           -- Annotations imply highlights
+        use_annotations = true,
+        use_notebook = true,
+        include_book_context = true,
+        source_selection = true,  -- Show source selection popup
+        prompt = [[Analyze this passage through the lens of my reading:
+
+"{highlighted_text}"
+
+From "{title}"{author_clause}.{doi_clause}
+
+{document_context_section}
+
+{annotations_section}
+
+{notebook_section}
+
+Connect this passage to my engagement with the work:
+1. **Why it matters**: What makes this passage significant at this point in my reading?
+2. **My reading so far**: If I've highlighted or annotated related passages, how does this connect to what I've already found notable?
+3. **Developing threads**: Does this advance, complicate, or echo ideas I've been tracking? If I have notebook entries, do any connect to this passage?
+4. **What to notice**: Based on this passage and my notes, what might be worth paying attention to going forward?
+
+This is about what this passage means for ME as a reader — not just what it means in the abstract. {conciseness_nudge} {hallucination_nudge}
+
+{text_fallback_nudge}]],
+        api_params = {
+            temperature = 0.6,
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    -- Thematic Connection: Analyze how passage relates to larger themes
+    thematic_connection = {
+        id = "thematic_connection",
+        enable_web_search = false,
+        doi_web_override = true,
+        text = _("Thematic Connection"),
+        description = _("Examines the author's craft — how language, structure, and technique achieve the passage's effect, and how it fits into the work's thematic architecture. Source selection: full document text, document summary, or AI knowledge."),
+        context = "highlight",
+        use_book_text = true,
+        use_summary_cache = true,
+        include_book_context = true,
+        source_selection = true,  -- Show source selection popup
+        prompt = [[Analyze the craft and thematic work of this passage:
+
+"{highlighted_text}"
+
+From "{title}"{author_clause}.{doi_clause}
+
+{document_context_section}
+
+Examine how this passage works:
+
+## Craft
+How does the author's choice of language, structure, imagery, or placement achieve its effect? What techniques are at play?
+
+## Thematic Weight
+Which major themes does this passage develop, reinforce, or complicate? What is it doing in the larger architecture of the work?
+
+## Patterns
+Does this passage echo, subvert, or resolve patterns established elsewhere? How does it fit into the work's internal logic?
+
+Ground the analysis in the specific passage — what makes THIS particular piece of writing work the way it does. {conciseness_nudge} {hallucination_nudge}
+
+{text_fallback_nudge}]],
+        api_params = {
+            temperature = 0.6,
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    -- Web-enhanced highlight actions (force web search on)
+    fact_check = {
+        id = "fact_check",
+        enable_web_search = true,  -- Force web search even if global setting is off
+        text = _("Fact Check"),
+        description = _("Searches the web to verify claims in the selected passage, rating accuracy and citing current sources as evidence."),
+        context = "highlight",
+        include_book_context = true,
+        in_highlight_menu = 8,
+        skip_domain = true,  -- Fact-checking format is standardized
+        prompt = [[Fact-check this claim or statement:
+
+"{highlighted_text}"
+
+Search for current, reliable sources to verify accuracy. For each claim:
+
+**Verdict:** Accurate / Partially accurate / Misleading / Inaccurate / Unverifiable
+
+**Evidence:** What do current sources say? Cite specific findings.
+
+**Nuance:** Important context, caveats, or recent developments that affect the claim's accuracy.
+
+If multiple claims are present, address each separately. If the passage is opinion rather than factual claim, note that and assess the underlying factual premises instead.
+
+{conciseness_nudge} {hallucination_nudge}]],
+        api_params = {
+            temperature = 0.3,  -- Low temp for factual accuracy
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    current_context = {
+        id = "current_context",
+        enable_web_search = true,  -- Force web search even if global setting is off
+        text = _("Current Context"),
+        description = _("Searches the web for the latest developments on the topic discussed in the selected passage — what has changed since it was written."),
+        context = "highlight",
+        include_book_context = true,
+        skip_domain = true,  -- Current events format is standardized
+        prompt = [[What is the current state of this topic?
+
+"{highlighted_text}"
+
+Search for the latest information and tell me:
+
+**Current State:** What's the situation now? What has changed or developed recently?
+
+**Key Developments:** Major events, discoveries, or shifts since this was written.
+
+**Outlook:** Where are things heading? What to watch for.
+
+Focus on what's genuinely new or different from what the text describes. If the text is still fully current, say so.
+
+{conciseness_nudge} {hallucination_nudge}]],
+        api_params = {
+            temperature = 0.5,
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    wiki = {
+        id = "wiki",
+        -- enable_web_search = nil: follows global setting (useful for current topics)
+        text = _("AI Wiki"),
+        description = _("Generates a Wikipedia-style encyclopedia entry about the selected text, using AI knowledge and optionally web search for current information."),
+        context = "highlight",
+        behavior_variant = "none",  -- Prompt controls tone entirely
+        skip_domain = true,  -- Encyclopedic format is standardized
+        include_book_context = true,
+        use_surrounding_context = true,  -- For _forced_surrounding_context from X-Ray browser
+        exclude_from_compact = true,  -- Not relevant in compact view action switcher
+        in_highlight_menu = 9,    -- After Fact Check (8)
+        in_dictionary_popup = 4,  -- After dictionary_deep(3), before xray_lookup(6)
+        prompt = [[Write a Wikipedia-style encyclopedia entry about:
+
+"{highlighted_text}"
+
+{surrounding_context_section}
+
+Use the surrounding text and book context (from "{title}"{author_clause}{doi_clause}) only to disambiguate what topic is being asked about. Do not analyze or reference the source text directly.
+
+Structure the entry as:
+- **Opening paragraph:** Clear definition and significance of the topic
+- **Key sections:** Cover the most important facets — history, concepts, context, impact — as appropriate for the subject
+- **Notable details:** Interesting facts, connections, or developments worth knowing
+
+Write in an encyclopedic tone: factual, neutral, well-organized. Prioritize accuracy over comprehensiveness — it's better to cover fewer points confidently than to speculate.
+
+{conciseness_nudge} {hallucination_nudge}]],
+        api_params = {
+            temperature = 0.3,  -- Low temp for factual accuracy
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    grammar = {
+        id = "grammar",
+        enable_web_search = false,
+        text = _("Grammar"),
+        description = _("Breaks down sentence structure with constituency parse and word-by-word grammatical analysis. Shows both modern linguistic and traditional frameworks for Classical Arabic."),
+        context = "highlight",
+        behavior_variant = "dictionary_detailed",
+        in_highlight_menu = 10,
+        prompt = [[Grammatical breakdown of:
+
+"{highlighted_text}"
+
+If this text is in a different language from your response language, open with a one-line translation. Otherwise skip translation entirely.
+
+**Parse** — constituency parse on one line using parentheses and phrase labels (S, NP, VP, PP, AdjP, etc.). No word-level POS tags — the word list covers those. Words in the same leaf phrase go in one bold span with one set of parens — never split into individual words. Every open paren must have a matching close. Example:
+"She sat on the old bench" → ((**She**)NP ((**sat**) ((**on**) (**the old bench**)NP)PP)VP)S
+
+**Word list** — bullet points, one word per bullet:
+- **word** — POS abbreviation (native term in native script), syntactic role, "gloss"
+
+CRITICAL: Write all grammatical terms in their native script, NEVER transliterate. Arabic terms must be in Arabic script (فعل ماض NOT fiʿl māḍī, حرف جر NOT ḥarf jarr). Use standard linguistic abbreviations (n, v, adj, prep, conj) first, then the native term in parentheses. Write all explanations, glosses, and syntactic role labels in your response language.
+
+Per word: POS, case/tense/mood, syntactic role. Root and pattern only for content words (nouns, verbs, adjectives) — skip for particles/pronouns/conjunctions. Skip root when it is identical to the word itself. For Arabic verb patterns, show both form number and wazn: "Form IV (أَفْعَلَ)". If response language differs from text language: brief gloss in quotes.
+
+Keep bullets short — essential grammar only, no explanatory asides or parenthetical notes. No blank lines between bullets. No section headers, no trailing notes or commentary. If uncertain, flag inline. {conciseness_nudge} {hallucination_nudge}]],
+        include_book_context = false,
+        reasoning_config = "off",
+        skip_domain = true,
+        api_params = {
+            temperature = 0.3,
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    -- Local X-Ray lookup: search cached X-Ray data for selected text (no AI call)
+    xray_lookup = {
+        id = "xray_lookup",
+        enable_web_search = false,
+        text = _("Look up in X-Ray"),
+        description = _("Search X-Ray cache for selected text. Local lookup — no AI call, works offline."),
+        context = "highlight",
+        local_handler = "xray_lookup",
+        requires_open_book = true,
+        requires_xray_cache = true,
+        in_highlight_menu = 2,
+        in_dictionary_popup = 6,
+        exclude_from_compact = true,
+        no_duplicate = true,
+        builtin = true,
+    },
+}
+
+-- ============================================================
+-- X-Ray Prompt Template (Two-Track: Incremental + Complete)
+-- ============================================================
+-- One template with __MARKER__ placeholders, two sets of replacements:
+--   Incremental (partial): Spoiler-free, current_state/current_position
+--   Complete (holistic):   Entire document, conclusion
+-- Resolved at file load time into prompt and complete_prompt fields.
+
+local function build_xray_prompt(template, replacements)
+    local result = template
+    for key, value in pairs(replacements) do
+        result = result:gsub(key, function() return value end)
+    end
+    return result
+end
+
+local XRAY_PROMPT_TEMPLATE = [[Create a structured reader's companion for "{title}"{author_clause}.{doi_clause}
+
+__SCOPE_LINE__
+
+{highlights_section}
+
+__TEXT_SECTION__
+
+First, determine if this is FICTION or NON-FICTION. Then output ONLY a valid JSON object (no markdown, no code fences, no explanation) using the appropriate schema below. __SCOPE_INSTRUCTION__. Order characters by narrative importance.
+
+---
+
+FOR FICTION, use this JSON schema:
+{
+  "type": "fiction",
+  "characters": [
+    {
+      "name": "Full Name",
+      "aliases": ["Nickname", "Title", "Shortened Name"],
+      "role": "Protagonist / Supporting / Antagonist",
+      "description": "Who they are, their journey, pivotal moments, and key developments.",
+      "connections": ["Other Character (relationship)"]
+    }
+  ],
+  "locations": [
+    {
+      "name": "Place Name",
+      "description": "What it is, its atmosphere, and what the reader encounters there.",
+      "significance": "Key events here and why this place matters to the narrative.",
+      "references": ["Character or item name"]
+    }
+  ],
+  "themes": [
+    {
+      "name": "Theme Name",
+      "description": "How this theme manifests through characters, conflicts, and events.",
+      "references": ["Character or item name"]
+    }
+  ],
+  "lexicon": [
+    {
+      "term": "Term",
+      "definition": "Meaning and relevance to the story."
+    }
+  ],
+  "timeline": [
+    {
+      "event": "What happened",
+      "chapter": "Chapter/Section reference",
+      "significance": "Why it mattered and what it changed",
+      "characters": ["Names involved"]
+    }
+  ],
+  __FICTION_STATUS__
+}
+
+Guidance for fiction:
+- **Characters**: The heart of the X-Ray. Include named characters, groups, and entities the reader encounters, not just protagonists. For major characters (protagonist, antagonist, key supporting), write 2-3 sentences covering personality, their arc through the story, pivotal moments or turning points, and their current situation. For minor characters, 1-2 sentences suffice. Always include aliases and connections with relationship type.
+- **Locations**: For significant locations, convey atmosphere and what unfolds there. Minor locations need only a brief note. Include references to characters or items associated with each location.
+- **Themes**: Include themes, motifs, and recurring ideas, not just the central ones. For major themes, trace how they develop through specific characters, conflicts, and events. For minor motifs or recurring ideas, a brief note suffices. Include references to characters or items that embody each theme.
+- **Lexicon**: In-world terms, cultural references, or specialized vocabulary. Keep definitions concise — this is reference material.
+- **Timeline**: Chronological — include significant events, not just major plot points. Cover character moments, revelations, turning points, and developments across each chapter. Each event should have a chapter reference and involved characters.
+- __FICTION_STATUS_GUIDANCE__
+- **Output size**: This is a reference companion, not a retelling. Prioritize depth over breadth. Give detailed entries for significant items and brief entries for minor ones. Include all items the reader encounters, but keep minor entries concise to stay within output limits.
+
+---
+
+FOR NON-FICTION, use this JSON schema:
+{
+  "type": "nonfiction",
+  "key_figures": [
+    {
+      "name": "Person Name",
+      "aliases": ["Alternate Name", "Shortened Name"],
+      "role": "Their role or significance.",
+      "description": "Who they are, their key contributions or ideas, how the author engages with them, and their importance to the argument.",
+      "connections": ["Related Person (relationship)"]
+    }
+  ],
+  "locations": [
+    {
+      "name": "Place Name",
+      "description": "What it is, its historical or conceptual significance in the text.",
+      "significance": "Key events, arguments, or developments associated with this place.",
+      "references": ["Key figure or concept name"]
+    }
+  ],
+  "core_concepts": [
+    {
+      "name": "Concept",
+      "description": "What it means and how the author introduces it.",
+      "significance": "How the author develops it through evidence, examples, or argument, and why it matters to the thesis.",
+      "references": ["Key figure or concept name"]
+    }
+  ],
+  "arguments": [
+    {
+      "name": "Claim",
+      "description": "The argument being made and its stakes.",
+      "evidence": "Key evidence, reasoning, and any counter-arguments addressed.",
+      "references": ["Key figure or concept name"]
+    }
+  ],
+  "terminology": [
+    {
+      "term": "Term",
+      "definition": "Definition and how it's used in context."
+    }
+  ],
+  "argument_development": [
+    {
+      "event": "Key point or development",
+      "chapter": "Chapter/Section",
+      "significance": "How it advances the overall argument or shifts the discussion",
+      "references": ["Key figure or concept name"]
+    }
+  ],
+  __NONFICTION_STATUS__
+}
+
+Guidance for non-fiction:
+- **Key Figures**: Include people, groups, institutions, and historical actors discussed or referenced, not just central figures. For central figures (the author's main interlocutors, key researchers, historical actors), write 2-3 sentences covering who they are, what ideas or work they contribute, how the author engages with them (agrees, critiques, builds on), and their significance to the argument. For briefly mentioned figures, 1-2 sentences. Always include aliases (alternate names, shortened forms, titles the text uses to refer to them) and connections where figures relate to each other.
+- **Locations**: Cities, regions, institutions, and historically significant places discussed in the text. For each, note what it is, its significance to the subject matter, and what events or arguments are connected to it. Include references to key figures or concepts associated with each place.
+- **Core Concepts**: Include concepts, theories, frameworks, and ideas the author introduces, develops, or critiques. For central concepts, explain what they mean and how the author develops them through evidence, examples, or reasoning. For peripheral concepts, a brief definition suffices. Include references to key figures or other items that develop each concept.
+- **Arguments**: Include claims, propositions, and arguments the author advances or engages with, not just the central thesis. For major arguments, capture the claim, evidence or reasoning, and counter-arguments addressed. For minor or supporting arguments, a brief statement suffices. Include references to key figures or concepts involved.
+- **Terminology**: Specialized vocabulary, jargon, or terms the author defines. Keep concise — this is reference material.
+- **Argument Development**: Track the intellectual progression across the work. Include developments, turning points, and shifts in each chapter or section — not just the main thesis but subsidiary arguments and case studies. Each entry should show how it advances or complicates the discussion. Include references to key figures or concepts involved.
+- __NONFICTION_STATUS_GUIDANCE__
+- **Output size**: This is a reference companion, not a retelling. Prioritize depth over breadth. Give detailed entries for significant items and brief entries for minor ones. Include all items discussed in the text, but keep minor entries concise to stay within output limits.
+
+---
+
+{highlight_analysis_nudge}
+
+__CLOSING__
+
+If you don't recognize this work or lack sufficient detail to provide accurate information, respond with ONLY this JSON:
+{"error": "I don't recognize this work. Please provide more context."}
+Do NOT attempt to construct an X-Ray with fabricated or uncertain details.]]
+
+local XRAY_PARTIAL_REPLACEMENTS = {
+    __SCOPE_LINE__ = [[I'm at {reading_progress}.]],
+    __TEXT_SECTION__ = "{book_text_section}",
+    __SCOPE_INSTRUCTION__ = "Cover ONLY what's happened up to my current position",
+    __FICTION_STATUS__ = [["current_state": {
+    "summary": "Where the story stands now — the immediate situation, emotional tone, and narrative momentum.",
+    "conflicts": ["Active conflict, tension, or unresolved mystery"],
+    "questions": ["Unanswered question the reader is likely thinking about"]
+  }]],
+    __FICTION_STATUS_GUIDANCE__ = "**Current State**: A paragraph-length summary capturing where things stand, plus active conflicts and open questions.",
+    __NONFICTION_STATUS__ = [["current_position": {
+    "summary": "Where the argument stands now — what has been established, the current focus, and the intellectual trajectory.",
+    "questions_addressed": ["Question or problem being addressed"],
+    "building_toward": ["What the author appears to be building toward"]
+  }]],
+    __NONFICTION_STATUS_GUIDANCE__ = "**Current Position**: A paragraph-length summary of what's been established so far, the current line of inquiry, and where the author seems to be heading.",
+    __CLOSING__ = [[CRITICAL: Do not reveal ANYTHING beyond {reading_progress}. This must be completely spoiler-free. Output ONLY valid JSON — no other text. JSON keys must remain in English. Character names, location names, terms, and aliases must be in the same language and script as the source text. All other string values (descriptions, summaries, significance, definitions, connections, etc.) must follow your language instructions.]],
+}
+
+local XRAY_COMPLETE_REPLACEMENTS = {
+    __SCOPE_LINE__ = "Analyzing the complete document.",
+    __TEXT_SECTION__ = "{full_document_section}",
+    __SCOPE_INSTRUCTION__ = "Cover the ENTIRE document comprehensively, including all events, resolutions, and conclusions",
+    __FICTION_STATUS__ = [["conclusion": {
+    "summary": "How the story concludes — the resolution, final state of affairs, and lasting impact.",
+    "resolutions": ["How major conflict or tension was resolved"],
+    "themes_resolved": ["How key theme played out across the entire work"]
+  }]],
+    __FICTION_STATUS_GUIDANCE__ = "**Conclusion**: A paragraph-length summary of how the story resolves, plus key resolutions and how themes played out across the work.",
+    __NONFICTION_STATUS__ = [["conclusion": {
+    "summary": "The document's overall conclusions, key findings, and lasting significance.",
+    "key_findings": ["Major conclusion or finding"],
+    "implications": ["Practical implication, recommendation, or open question"]
+  }]],
+    __NONFICTION_STATUS_GUIDANCE__ = "**Conclusion**: A paragraph-length summary of the document's overall conclusions and key findings, plus practical implications.",
+    __CLOSING__ = [[Output ONLY valid JSON — no other text. Cover the work comprehensively, including all events, resolutions, and conclusions. JSON keys must remain in English. Character names, location names, terms, and aliases must be in the same language and script as the source text. All other string values (descriptions, summaries, significance, definitions, connections, etc.) must follow your language instructions.]],
+}
+
+-- Section X-Ray: uses complete-style analysis but scoped to a specific section
+local XRAY_SECTION_REPLACEMENTS = {
+    __SCOPE_LINE__ = 'Analyzing a specific section of the document.',
+    __TEXT_SECTION__ = "{full_document_section}",
+    __SCOPE_INSTRUCTION__ = "Cover this section comprehensively. Focus on what appears within the provided text",
+    __FICTION_STATUS__ = XRAY_COMPLETE_REPLACEMENTS.__FICTION_STATUS__,
+    __FICTION_STATUS_GUIDANCE__ = XRAY_COMPLETE_REPLACEMENTS.__FICTION_STATUS_GUIDANCE__,
+    __NONFICTION_STATUS__ = XRAY_COMPLETE_REPLACEMENTS.__NONFICTION_STATUS__,
+    __NONFICTION_STATUS_GUIDANCE__ = XRAY_COMPLETE_REPLACEMENTS.__NONFICTION_STATUS_GUIDANCE__,
+    __CLOSING__ = [[Output ONLY valid JSON — no other text. Cover the section comprehensively. JSON keys must remain in English. Character names, location names, terms, and aliases must be in the same language and script as the source text. All other string values (descriptions, summaries, significance, definitions, connections, etc.) must follow your language instructions.]],
+}
+
+-- ============================================================
+-- Academic X-Ray Prompt Template (DOI-triggered)
+-- ============================================================
+-- Parallel template for academic papers (triggered when DOI is detected).
+-- Uses research-appropriate categories instead of fiction/nonfiction schemas.
+-- Independent replacement tables — no inheritance from standard tables.
+
+local ACADEMIC_XRAY_PROMPT_TEMPLATE = [[Create a structured research companion for "{title}"{author_clause}.{doi_clause}
+
+__SCOPE_LINE__
+
+{highlights_section}
+
+__TEXT_SECTION__
+
+This is an ACADEMIC paper. Output ONLY a valid JSON object (no markdown, no code fences, no explanation) using the schema below. __SCOPE_INSTRUCTION__. Adapt categorization to the paper's discipline.
+
+---
+
+{
+  "type": "academic",
+  "key_concepts": [
+    {
+      "name": "Concept/Theory/Framework",
+      "description": "What it means and how the paper uses it.",
+      "significance": "How central it is to the paper's argument or contribution.",
+      "references": ["Related concept or method"]
+    }
+  ],
+  "foundations": [
+    {
+      "name": "Paradigm/Tradition/Field",
+      "description": "What this intellectual tradition or body of work entails.",
+      "significance": "How the paper situates itself within or draws from this tradition.",
+      "references": ["Related concept or work"]
+    }
+  ],
+  "methodology": [
+    {
+      "name": "Method/Approach/Tool",
+      "description": "What it is and how it's applied in this paper.",
+      "details": "Key parameters, dataset, design decisions, or analytical choices.",
+      "references": ["Related concept or dataset"]
+    }
+  ],
+  "findings": [
+    {
+      "name": "Finding/Result/Claim",
+      "description": "What was found, argued, or demonstrated.",
+      "evidence": "Key data, statistical results, or reasoning supporting this finding.",
+      "significance": "Why it matters — contribution to the field, practical implications, or theoretical import.",
+      "references": ["Related concept or method"]
+    }
+  ],
+  "referenced_works": [
+    {
+      "name": "Author(s) (Year)",
+      "aliases": ["Short citation", "Alternate form"],
+      "description": "What this work contributes and how the current paper engages with it (builds on, challenges, extends).",
+      "connections": ["Related work (relationship)"]
+    }
+  ],
+  "technical_terms": [
+    {
+      "term": "Term",
+      "definition": "Precise definition as used in this paper, including any discipline-specific meaning."
+    }
+  ],
+  "figures_data": [
+    {
+      "name": "Figure/Table/Dataset Name",
+      "description": "What it shows, measures, or represents.",
+      "significance": "Key takeaway or insight from this figure/table/dataset."
+    }
+  ],
+  __STATUS__
+}
+
+Guidance for academic papers:
+- **Key Concepts**: Central ideas, theoretical frameworks, and models the paper introduces, uses, or critiques. For the paper's own novel contributions, explain what's new. For established frameworks, explain how the paper applies or extends them. Include references to related concepts or methods.
+- **Foundations**: Intellectual traditions, research paradigms, and bodies of work this paper belongs to or builds on. What a reader needs to know to situate this research — the "world" it operates in. A neuroscience paper might list "connectionism" or "diffusion MRI methodology"; a linguistics paper might list "ecological psychology" or "usage-based theory." Include references to related concepts or works.
+- **Methodology**: Research methods, experimental design, analytical approaches, and tools. Include enough detail for a reader to understand what was done and why — key parameters, datasets, participant info, statistical methods. Include references to concepts or data the methodology relies on.
+- **Findings**: Results, conclusions, and key claims — not just "we found X" but what the evidence shows and why it matters. For major findings, include statistical details or key data points. Include references to methods and concepts that produce or support each finding.
+- **Referenced Works**: Important cited papers, books, and foundational texts. Focus on works the paper actively engages with (not just parenthetical citations). Explain how each cited work relates to the current paper — does it provide background, methodology, competing claims, supporting evidence?
+- **Technical Terms**: Domain-specific vocabulary, abbreviations, and concepts a non-specialist reader would need defined. Keep definitions precise and context-specific.
+- **Figures & Data**: Key figures, tables, and datasets described in the paper. For each, capture what it shows and its key takeaway. Readers use this to quickly recall what each figure demonstrates. Omit this category entirely if the paper has no significant figures or data.
+- __STATUS_GUIDANCE__
+- **Discipline adaptation**: Adapt your categorization to the discipline — a neuroscience paper emphasizes methods and data differently than a philosophy paper or a linguistics study. Include what's natural for the field.
+- **Output size**: This is a research companion, not a paper summary. Prioritize depth for central items and brevity for peripheral ones. Include all significant items from the text but keep minor entries concise.
+
+---
+
+{highlight_analysis_nudge}
+
+__CLOSING__
+
+If web search is available, consider searching for the DOI or key referenced works to enrich your analysis with citation context and connections to the broader field.
+
+If you cannot identify this as an academic paper or lack sufficient detail, respond with ONLY this JSON:
+{"error": "I cannot identify this as an academic paper. Please provide more context."}
+Do NOT attempt to construct an X-Ray with fabricated or uncertain details.]]
+
+local ACADEMIC_PARTIAL_REPLACEMENTS = {
+    __SCOPE_LINE__ = [[I'm at {reading_progress}.]],
+    __TEXT_SECTION__ = "{book_text_section}",
+    __SCOPE_INSTRUCTION__ = "Cover ONLY content up to my current position in the paper",
+    __STATUS__ = [["current_position": {
+    "summary": "What has been established so far — the research context, methods described, and any results presented up to this point.",
+    "questions_addressed": ["Research question or sub-question addressed so far"],
+    "building_toward": ["What the paper appears to be building toward based on what's been read"]
+  }]],
+    __STATUS_GUIDANCE__ = "**Current Position**: A paragraph-length summary of what's been established so far, the current section's focus, and what the paper seems to be building toward.",
+    __CLOSING__ = [[CRITICAL: Do not reveal ANYTHING beyond {reading_progress}. Cover only what has been presented so far. Output ONLY valid JSON — no other text. JSON keys must remain in English. Technical terms, concept names, and figure references must match the paper's language. All other string values (descriptions, summaries, significance, definitions, etc.) must follow your language instructions.]],
+}
+
+local ACADEMIC_COMPLETE_REPLACEMENTS = {
+    __SCOPE_LINE__ = "Analyzing the complete paper.",
+    __TEXT_SECTION__ = "{full_document_section}",
+    __SCOPE_INSTRUCTION__ = "Cover the ENTIRE paper comprehensively, including all methods, results, and conclusions",
+    __STATUS__ = [["conclusion": {
+    "summary": "The paper's overall conclusions, key contributions to the field, and lasting significance.",
+    "key_findings": ["Major conclusion or finding"],
+    "implications": ["Practical implication, future direction, or open question"]
+  }]],
+    __STATUS_GUIDANCE__ = "**Conclusion**: A paragraph-length summary of the paper's overall conclusions, key contributions, and implications for the field.",
+    __CLOSING__ = [[Output ONLY valid JSON — no other text. Cover the paper comprehensively, including all methods, results, and conclusions. JSON keys must remain in English. Technical terms, concept names, and figure references must match the paper's language. All other string values (descriptions, summaries, significance, definitions, etc.) must follow your language instructions.]],
+}
+
+local ACADEMIC_SECTION_REPLACEMENTS = {
+    __SCOPE_LINE__ = 'Analyzing a specific section of the paper.',
+    __TEXT_SECTION__ = "{full_document_section}",
+    __SCOPE_INSTRUCTION__ = "Cover this section comprehensively. Focus on what appears within the provided text",
+    __STATUS__ = ACADEMIC_COMPLETE_REPLACEMENTS.__STATUS__,
+    __STATUS_GUIDANCE__ = ACADEMIC_COMPLETE_REPLACEMENTS.__STATUS_GUIDANCE__,
+    __CLOSING__ = [[Output ONLY valid JSON — no other text. Cover the section comprehensively. JSON keys must remain in English. Technical terms, concept names, and figure references must match the paper's language. All other string values (descriptions, summaries, significance, definitions, etc.) must follow your language instructions.]],
+}
+
+--- Build a Section X-Ray prompt for a specific scope.
+--- @param scope_label string The section label (e.g., "Part 1")
+--- @param page_summary string Human-readable page range (e.g., "Ch 1–5, pp 1–120")
+--- @param academic boolean|nil If true, use academic template
+--- @return string prompt The fully resolved prompt
+function Actions.buildSectionXrayPrompt(scope_label, page_summary, academic)
+    local template = academic and ACADEMIC_XRAY_PROMPT_TEMPLATE or XRAY_PROMPT_TEMPLATE
+    local base_replacements = academic and ACADEMIC_SECTION_REPLACEMENTS or XRAY_SECTION_REPLACEMENTS
+    local replacements = {}
+    for k, v in pairs(base_replacements) do replacements[k] = v end
+    replacements.__SCOPE_LINE__ = string.format(
+        'Analyzing section "%s" (%s) of the %s.', scope_label, page_summary,
+        academic and "paper" or "document")
+    return build_xray_prompt(template, replacements)
+end
+
+-- Built-in actions for book context (single book from file browser)
+Actions.book = {
+    book_info = {
+        id = "book_info",
+        reasoning_config = "off",  -- Straightforward recall doesn't benefit from reasoning
+        doi_web_override = true,
+        text = _("About"),
+        description = _("Comprehensive overview: what the work is about, its themes, significance, and reading experience. Based on AI knowledge — no book data needed."),
+        context = "book",
+        template = "book_info",
+        doi_prompt = [[Tell me about "{title}"{author_clause}.{doi_clause} Provide a comprehensive overview of this research:
+
+## About the Paper
+- Research question or problem addressed — what gap this work fills
+- Thesis, hypothesis, or central argument
+- Scope and boundaries of the study
+
+## Key Contributions
+- What's new — novel findings, methods, frameworks, or perspectives introduced
+- How it advances the field beyond prior work
+
+## Research Context
+- Where this fits in the field — intellectual tradition, paradigm, or debate it belongs to
+- Key related work it builds on, extends, or challenges
+- The state of the field when this was published
+
+## Methodology & Approach
+- Research design, methods, and analytical approach (brief overview, not full detail)
+- Why this approach was suitable for the research question
+
+## Impact & Reception
+- Influence on the field — citation impact, follow-up work it inspired
+- How the findings have held up or been challenged since publication
+- Cross-disciplinary relevance, if any
+
+Adapt depth to the paper's nature — an empirical study deserves attention to methods and data, a theoretical paper to frameworks and argumentation, a review article to scope and synthesis.
+
+If web search is available, consider searching for the DOI or title to find citation context, reception, and related work.
+
+Be substantive but not exhaustive. {hallucination_nudge}]],
+        use_response_caching = true,
+        api_params = {
+            temperature = 0.5,  -- Factual overview, lower variance
+        },
+        builtin = true,
+        in_quick_actions = 3,     -- Appears in Quick Actions menu
+        in_file_browser = 1,
+        in_reading_features = 5,  -- After X-Ray Simple (4), AI-knowledge companion
+    },
+    similar_books = {
+        id = "similar_books",
+        doi_web_override = true,
+        text = _("Find Similar"),
+        description = _("Recommends 5-7 similar works, explaining what makes each one similar and who would prefer which."),
+        context = "book",
+        template = "similar_books",
+        doi_prompt = [[Based on "{title}"{author_clause},{doi_clause} recommend 5-7 related academic works.
+
+For each recommendation:
+- **Why it's related** — same research question? competing methodology? extends findings? foundational work? contrasting theoretical framework?
+- **Relationship** — does it build on, challenge, complement, or predate this paper?
+- **Who should read it** — when would a reader choose this over the original, or vice versa?
+
+Include a mix of:
+- **Foundational works** this paper builds on
+- **Competing approaches** to the same problem
+- **Follow-up work** that extends or challenges the findings
+- **Cross-disciplinary connections** if relevant
+
+If web search is available, consider searching for the DOI or citation context to find the most relevant related work.
+
+{hallucination_nudge}]],
+        api_params = {
+            temperature = 0.8,  -- More creative for recommendations
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    explain_author = {
+        id = "explain_author",
+        reasoning_config = "off",  -- Biographical info doesn't benefit from reasoning
+        text = _("About Author"),
+        description = _("Biography, major works, writing style, and suggested reading order for the author."),
+        context = "book",
+        template = "explain_author",
+        api_params = {
+            temperature = 0.7,
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    historical_context = {
+        id = "historical_context",
+        reasoning_config = "off",  -- Factual/contextual recall doesn't benefit from reasoning
+        text = _("Historical Context"),
+        description = _("Explores when the work was written, what was happening at the time, and how it reflects or responds to its era."),
+        context = "book",
+        template = "historical_context",
+        api_params = {
+            temperature = 0.6,
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    -- X-Ray: Structured book reference guide
+    xray = {
+        id = "xray",
+        enable_web_search = false,
+        doi_web_override = true,  -- When DOI: follow global setting instead of forcing off
+        text = _("X-Ray"),
+        description = _("Builds a structured reference guide — characters, themes, locations, timeline — up to your current reading position. Completely spoiler-free. When highlights are shared, adds a personal reader engagement section analyzing what catches your attention and patterns in your highlighting. Without highlights, focuses purely on the text content. Requires text extraction; updates incrementally as you read further. Can generate a complete whole-document X-Ray, or focus on a specific section from the table of contents."),
+        context = "book",
+        behavior_variant = "reader_assistant",
+        requires = {"book_text"},       -- Block if text extraction is off
+        blocked_hint = _("Or use X-Ray (Simple) for an overview based on AI knowledge."),
+        -- Context extraction flags
+        use_book_text = true,
+        use_highlights = true,
+        use_reading_progress = true,
+        prompt = build_xray_prompt(XRAY_PROMPT_TEMPLATE, XRAY_PARTIAL_REPLACEMENTS),
+        complete_prompt = build_xray_prompt(XRAY_PROMPT_TEMPLATE, XRAY_COMPLETE_REPLACEMENTS),
+        -- Academic track (DOI-triggered): research-specific categories
+        doi_prompt = build_xray_prompt(ACADEMIC_XRAY_PROMPT_TEMPLATE, ACADEMIC_PARTIAL_REPLACEMENTS),
+        doi_complete_prompt = build_xray_prompt(ACADEMIC_XRAY_PROMPT_TEMPLATE, ACADEMIC_COMPLETE_REPLACEMENTS),
+        doi_update_prompt = [[Update this research X-Ray for "{title}"{author_clause}.{doi_clause}
+
+Previous analysis (at {cached_progress}):
+{cached_result}
+
+{entity_index}
+
+New content since then (now at {reading_progress}):
+{incremental_book_text_section}
+
+{highlights_section}
+
+Output ONLY the new or changed entries as a JSON object. Use exactly the same JSON keys and structure as shown in the previous analysis. Your output will be programmatically merged with the existing data, so:
+- OMIT categories entirely if nothing changed in them — they will be preserved as-is
+- When adding a new entry to a category, include ONLY the new entries in that category's array
+- When modifying an existing entry, output the COMPLETE entry with all fields (it will replace the old version)
+- To reference an existing entity, use the EXACT name from the entity list above
+- You MUST always include "current_position" — this is always considered changed
+
+If the previous analysis is in plain text rather than JSON, produce a fresh COMPLETE JSON analysis using the academic schema.
+
+Guidelines:
+- Add new concepts, foundations, methods, findings, referenced works, terms, or figures from the new content
+- Update existing entries only when new content reveals significant new information
+- Add new findings with their supporting evidence
+- Track methodology details as they emerge
+- If highlights are provided, consider what the reader found notable
+
+{highlight_analysis_nudge}
+
+CRITICAL: This must cover only content up to {reading_progress}. Output ONLY valid JSON — no other text. JSON keys must remain in English. Technical terms and concept names must match the paper's language. All other string values must follow your language instructions.]],
+        skip_language_instruction = false,
+        skip_domain = true,  -- X-Ray has specific structure
+        -- Inherits global reasoning setting (user choice)
+        api_params = {
+            temperature = 0.5,
+            max_tokens = 65536,  -- X-Ray JSON can be large; Sonnet 4.5 max is 64000
+        },
+        builtin = true,
+        no_duplicate = true,  -- JSON output requires X-Ray browser; duplicates would produce unusable raw JSON in chat
+        in_reading_features = 1,  -- Appears in Reading Features menu + default gesture
+        in_quick_actions = 1,     -- Appears in Quick Actions menu
+        -- Document cache: save result for other actions to reference via {xray_cache_section}
+        cache_as_xray = true,
+        storage_key = "__SKIP__",  -- Result lives in X-Ray cache, not chat history
+        -- Response caching: enables incremental updates as reading progresses
+        use_response_caching = true,
+        update_prompt = [[Update this X-Ray for "{title}"{author_clause}.{doi_clause}
+
+Previous analysis (at {cached_progress}):
+{cached_result}
+
+{entity_index}
+
+New content since then (now at {reading_progress}):
+{incremental_book_text_section}
+
+{highlights_section}
+
+Output ONLY the new or changed entries as a JSON object. Use exactly the same JSON keys and structure as shown in the previous analysis. Your output will be programmatically merged with the existing data, so:
+- OMIT categories entirely if nothing changed in them — they will be preserved as-is
+- When adding a new entry to a category, include ONLY the new entries in that category's array
+- When modifying an existing entry, output the COMPLETE entry with all fields (it will replace the old version)
+- To reference an existing entity, use the EXACT name from the entity list above
+- You MUST always include "current_state" (fiction) or "current_position" (nonfiction) — these are always considered changed
+
+If the previous analysis is in plain text rather than JSON, produce a fresh COMPLETE JSON analysis using the appropriate schema for the content type (fiction or nonfiction).
+
+Guidelines:
+- Add new characters, locations, themes, concepts, or key figures that appeared in the new content
+- Add aliases and connections for new characters/key figures
+- Update existing entries only when the new content reveals significant new information (arc developments, turning points, shifting relationships)
+- Add new timeline/argument_development entries for events in the new content
+- If highlights are provided, consider what the reader found notable
+
+{highlight_analysis_nudge}
+
+CRITICAL: This must remain spoiler-free up to {reading_progress}. Output ONLY valid JSON — no other text. JSON keys must remain in English. Character names, location names, terms, and aliases must be in the same language and script as the source text. All other string values must follow your language instructions.]],
+    },
+    -- X-Ray (Simple): Prose companion from AI knowledge (no text extraction)
+    xray_simple = {
+        id = "xray_simple",
+        doi_web_override = true,
+        text = _("X-Ray (Simple)"),
+        description = _("A prose companion guide from AI knowledge — characters, themes, settings, key terms. No text extraction needed. Uses reading progress to avoid spoilers. Highlights add personal context when shared."),
+        context = "book",
+        behavior_variant = "reader_assistant",
+        use_highlights = true,          -- Optional, gated by enable_highlights_sharing
+        use_reading_progress = true,    -- For spoiler avoidance
+        -- NO use_book_text — intentionally omitted
+        doi_prompt = [[Create a research companion for "{title}"{author_clause}.{doi_clause}
+
+I'm currently at {reading_progress}. Using your knowledge of this paper, provide a reference guide covering ONLY content up to approximately this point.
+
+{highlights_section}
+
+## Key Concepts & Frameworks
+Central ideas, theoretical frameworks, and models introduced or used up to this point:
+- **Concept** — What it means, how the paper uses it, and its significance to the argument
+
+## Methodology
+Research methods, experimental design, or analytical approaches described so far:
+- **Method** — What it is, why it's used, and key parameters or design choices
+
+## Findings & Arguments
+Results, claims, and arguments presented up to this point:
+- **Finding** — What was found or argued, supporting evidence, and why it matters
+
+## Referenced Works
+Key cited papers and foundational texts the paper actively engages with:
+- **Author(s) (Year)** — What this work contributes and how the current paper builds on or challenges it
+
+## Technical Terms
+Domain-specific vocabulary and abbreviations:
+- **Term** — Precise definition as used in this paper
+
+## Where Things Stand
+A paragraph capturing what has been established so far — the research context built up, methods described, any results presented, and what the paper appears to be building toward.
+
+Adapt section depth to the paper's discipline and what's been covered by this point. Use **bold** for names and terms. If highlights are provided, note what caught the reader's attention and how it connects to the paper's argument.
+
+If web search is available, consider searching for the DOI or key referenced works to enrich your descriptions.
+
+CRITICAL: Do not reveal ANYTHING beyond {reading_progress}. No results, conclusions, or findings that appear later in the paper.
+
+{conciseness_nudge}
+{hallucination_nudge}]],
+        prompt = [[Create a reader's companion for "{title}"{author_clause}.{doi_clause}
+
+I'm currently at {reading_progress}. Using your knowledge of this work, provide a spoiler-free reference guide covering ONLY what happens up to approximately this point.
+
+{highlights_section}
+
+## Characters
+For each significant character the reader has encountered by this point:
+- **Name** — Role and who they are
+- Key relationships and connections to other characters
+- Their arc and motivations so far (3-5 sentences for major, 1-2 for minor)
+
+## Themes
+Major themes emerging up to this point:
+- **Theme** — How it manifests through characters, events, or arguments
+- How it's developing (not how it resolves)
+
+## Setting
+Significant places and world-building:
+- **Place** — What it is, its atmosphere, significance, key events there
+
+## Key Terms
+Important terminology, in-world vocabulary, or specialized concepts:
+- **Term** — Definition and relevance
+
+## Where Things Stand
+A paragraph capturing the current state of the narrative or argument — active tensions, open questions, the momentum carrying the reader forward.
+
+Adapt section names for the work type (e.g., "Key Figures" and "Arguments" for non-fiction). Use **bold** for names and terms. If highlights are provided, note what caught the reader's attention and how it connects to the broader work.
+
+CRITICAL: Do not reveal ANYTHING beyond {reading_progress}. No foreshadowing, no future developments, no hints about what comes next.
+
+{conciseness_nudge}
+{hallucination_nudge}]],
+        skip_domain = true,
+        api_params = {
+            temperature = 0.5,
+            max_tokens = 8192,
+        },
+        builtin = true,
+        in_reading_features = 4,        -- After X-Ray(1), Recap(2), Analyze My Notes(3)
+        storage_key = "__SKIP__",       -- Cache, not chat history
+        use_response_caching = true,    -- Saves result to ActionCache for cache-first viewing
+        -- NO update_prompt — every generation is fresh (regenerate, not incremental)
+    },
+    -- Recap: Story summary for re-immersion
+    recap = {
+        id = "recap",
+        enable_web_search = false,
+        text = _("Recap"),
+        description = _("A 'Previously on...' refresher to help you get back into reading after time away. Covers recent events, active threads, and where you left off. Adapts to fiction or non-fiction. When highlights are shared, weaves in what you found notable. Source selection: extracted text (with incremental updates) or AI knowledge. Use KOReader's hidden flows to limit scope to specific chapters."),
+        context = "book",
+        behavior_variant = "reader_assistant",
+        -- Context extraction flags
+        use_book_text = true,
+        use_highlights = true,
+        use_reading_progress = true,
+        use_reading_stats = true,
+        prompt = [[Help me get back into "{title}"{author_clause}.{doi_clause}
+
+I'm at {reading_progress} and last read {time_since_last_read}.
+
+{book_text_section}
+
+{highlights_section}
+
+{text_fallback_nudge}
+
+Write a quick recap to help me re-immerse. Adapt your approach based on content type:
+
+**For FICTION** - Use a "Previously on..." narrative style:
+1. **Sets the scene** - The story's situation at this point
+2. **Recent events** - What happened recently (prioritize recent over early)
+3. **Active threads** - Conflicts, mysteries, or goals in play
+4. **Where I stopped** - The specific moment or scene where I paused
+
+**For NON-FICTION** - Use a "Where we left off..." refresher style:
+1. **Main thesis** - The author's central argument (briefly)
+2. **Recent ground covered** - Key points from recent chapters
+3. **Current focus** - What the author is currently examining
+4. **Building toward** - What questions or arguments are being developed
+
+**For ACADEMIC papers** - Use a "Research progress so far..." refresher style:
+1. **Research question** - What the paper is investigating (briefly)
+2. **Methods & approach** - Research design described so far
+3. **Findings so far** - Results or arguments presented up to this point
+4. **Building toward** - What the paper appears to be establishing or testing
+
+Style guidance:
+- Match the work's tone (suspenseful for thrillers, rigorous for academic, accessible for popular non-fiction)
+- Use **bold** for key names, terms, and concepts
+- Use *italics* for important revelations or claims
+- Keep it concise - this is a refresher, not a full summary
+- If the reader has highlighted passages, note what they found notable
+- No spoilers beyond {reading_progress}
+
+If you don't recognize this work or the title/content seems unclear, tell me honestly rather than guessing. I can provide more context if needed.]],
+        skip_language_instruction = false,
+        skip_domain = true,
+        -- Inherits global reasoning setting (user choice)
+        api_params = {
+            temperature = 0.5,  -- Factual recall, lower variance
+            max_tokens = 8192,
+        },
+        builtin = true,
+        in_reading_features = 2,  -- Appears in Reading Features menu + default gesture
+        in_quick_actions = 2,     -- Appears in Quick Actions menu
+        -- Response caching: enables incremental updates as reading progresses
+        storage_key = "__SKIP__",       -- Cache, not chat history
+        use_response_caching = true,
+        source_selection = true,  -- Unified scope/source popup (scope grayed: no sections; summary grayed: not chronological)
+        update_prompt = [[Update this Recap for "{title}"{author_clause}.{doi_clause}
+
+Previous recap (at {cached_progress}):
+{cached_result}
+
+New content since then (now at {reading_progress}):
+{incremental_book_text_section}
+
+{highlights_section}
+
+Update the recap to reflect where the story/argument now stands.
+
+Guidelines:
+- Build on the previous recap, don't repeat it entirely
+- Focus on what's NEW since {cached_progress}
+- Update the "Where I stopped" or "Current focus" section for the new position
+- Keep the same tone and style as the original recap
+- Maintain the appropriate structure (fiction vs non-fiction)
+- Keep total length concise - summarize earlier content more briefly as you go
+- If the reader has highlighted passages, note what they found notable
+
+CRITICAL: No spoilers beyond {reading_progress}.]],
+    },
+    -- Analyze My Notes: Insights from user's annotations and notebook
+    analyze_highlights = {
+        id = "analyze_highlights",
+        enable_web_search = false,
+        doi_web_override = true,
+        text = _("Analyze Notes"),
+        description = _("Analyzes your note-taking and highlighting patterns to reveal what catches your attention, emerging themes, and connections between your notes. This is about understanding you as a reader, not summarizing the work. Requires highlights or annotations sharing."),
+        context = "book",
+        behavior_variant = "reader_assistant",
+        requires = {"highlights"},      -- Block if no highlight-type data can reach the prompt
+        use_response_caching = true,    -- View/Update popup + per-action cache (pseudo-update)
+        -- Context extraction flags
+        use_highlights = true,
+        use_annotations = true,
+        use_reading_progress = true,
+        use_notebook = true,
+        use_summary_cache = true,       -- Optional enrichment: helps AI understand what reader is engaging with
+        prompt = [[Reflect on my reading of "{title}"{author_clause}{doi_clause} through my highlights and notes.
+
+I'm at {reading_progress}. Do not reference or spoil any events, reveals, or developments beyond this point.
+
+Here's what I've marked:
+
+{annotations_section}
+
+{notebook_section}
+
+{summary_cache_section}
+
+Analyze MY READING PATTERNS, not just the content:
+
+## What Catches My Attention
+What types of passages do I tend to highlight? (ideas, arguments, evidence, methodology, definitions, dialogue, descriptions, emotions?)
+What does this suggest about what I find valuable in this work?
+
+## Emerging Threads
+Looking at my highlights as a collection, what themes or ideas am I tracking?
+Are there connections between highlights I might not have noticed?
+
+## My Notes Tell a Story
+What do my notes reveal about my thinking? How is my understanding or reaction evolving?
+
+## Questions I Seem to Be Asking
+Based on what I highlight, what larger questions might I be exploring?
+What am I curious about or paying attention to?
+
+## Suggestions
+Based on my highlighting patterns:
+- Parts I might want to revisit
+- Themes to watch for going forward
+- Connections to other ideas or works
+
+This is about understanding ME as a reader through my highlights and notes, not summarizing the work.
+
+If you don't recognize this work or the highlights seem insufficient for meaningful analysis, let me know honestly rather than guessing.]],
+        skip_language_instruction = false,
+        skip_domain = true,
+        -- Inherits global reasoning setting (user choice)
+        api_params = {
+            temperature = 0.5,
+            max_tokens = 4096,
+        },
+        builtin = true,
+        in_reading_features = 3,  -- Appears in Reading Features menu + default gesture
+        in_quick_actions = 5,
+    },
+    -- Related Thinkers: Intellectual landscape and influences
+    related_thinkers = {
+        id = "related_thinkers",
+        text = _("Related Thinkers"),
+        description = _("Maps the intellectual landscape: who influenced the author, who the author influenced, and contemporary thinkers working on similar problems. For fiction, focuses on literary influences and movements."),
+        context = "book",
+        -- No behavior_variant - uses user's global behavior
+        -- No skip_domain - domain expertise helps here
+        prompt = [[For "{title}"{author_clause},{doi_clause} map the intellectual landscape:
+
+## Influences (Who shaped this author's thinking)
+- Direct mentors or acknowledged influences
+- Intellectual traditions they draw from
+- Contemporary debates they're responding to
+
+## Influenced (Who this author has shaped)
+- Notable followers or critics
+- Movements or fields impacted
+- How the ideas spread or evolved
+
+## Contemporaries (Working on similar problems)
+- Other thinkers in the same space
+- Key areas of agreement and disagreement
+- Complementary perspectives worth exploring
+
+If this is fiction, focus on literary influences, movements, and stylistic descendants instead.
+
+Aim for the most significant connections, not an exhaustive list. {conciseness_nudge} {hallucination_nudge}]],
+        api_params = {
+            temperature = 0.7,
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    -- Key Arguments: Thesis and argument analysis
+    key_arguments = {
+        id = "key_arguments",
+        enable_web_search = false,
+        doi_web_override = true,
+        text = _("Key Arguments"),
+        description = _("Breaks down the work's thesis, supporting arguments, evidence, assumptions, and potential counterarguments. For fiction, analyzes themes and the author's worldview instead. Source selection: full document text, document summary, or AI knowledge. Can target a specific section. Result is saved as an artifact."),
+        context = "book",
+        use_book_text = true,  -- Permission gate for text extraction
+        use_summary_cache = true,
+        source_selection = true,  -- Show source selection popup
+        use_response_caching = true,
+        -- No behavior_variant - uses user's global behavior
+        -- No skip_domain - domain expertise shapes analysis approach
+        prompt = [[Analyze the main arguments in "{title}"{author_clause}.{doi_clause}
+{document_context_section}
+
+## Core Thesis
+What is the central claim or argument?
+
+## Supporting Arguments
+What are the key sub-claims that support the thesis?
+
+## Evidence & Methodology
+What types of evidence does the author use?
+What's their approach to building the argument?
+
+## Assumptions
+What does the author take for granted?
+What premises underlie the argument?
+
+## Counterarguments
+What would critics say?
+What are the strongest objections to this position?
+
+## Intellectual Context
+What debates is this work participating in?
+What's the "so what" — why does this argument matter?
+
+Adapt to the work's nature:
+- Fiction: Analyze themes, messages, and the author's apparent worldview instead of formal arguments
+- Academic: Emphasize research methodology, limitations, field positioning, and the gap being addressed. "Counterarguments" should focus on methodological critiques and competing interpretations in the literature
+
+This is an overview, not an essay. {conciseness_nudge} {hallucination_nudge}
+
+{text_fallback_nudge}]],
+        api_params = {
+            temperature = 0.6,
+            max_tokens = 4096,
+        },
+        builtin = true,
+        in_quick_actions = 7,
+    },
+    -- Discussion Questions: Book club and classroom prompts
+    discussion_questions = {
+        id = "discussion_questions",
+        enable_web_search = false,
+        text = _("Discussion Questions"),
+        description = _("Generates 8-10 discussion questions spanning comprehension, analysis, interpretation, and personal connection. Good for book clubs or classroom use. Source selection: full document text, document summary, or AI knowledge. Can target a specific section. Result is saved as an artifact."),
+        context = "book",
+        use_book_text = true,  -- Permission gate for text extraction
+        use_summary_cache = true,
+        source_selection = true,  -- Show source selection popup
+        use_response_caching = true,
+        in_quick_actions = 8,     -- Appears in Quick Actions menu
+        -- User can mention reading progress in follow-up if needed
+        prompt = [[Generate thoughtful discussion questions for "{title}"{author_clause}.{doi_clause}
+{document_context_section}
+
+Create 8-10 questions that could spark good conversation:
+
+## Comprehension Questions (2-3)
+Questions that check understanding of key points/events
+
+## Analytical Questions (3-4)
+Questions about how and why — motivations, techniques, implications
+
+## Interpretive Questions (2-3)
+Questions with multiple valid answers that invite debate
+
+## Personal Connection / Broader Implications (1-2)
+Questions that connect the work to the reader's experience, field, or broader questions in the discipline
+
+Adapt to content type:
+- For fiction: Focus on character decisions, themes, craft choices
+- For non-fiction: Focus on arguments, evidence, real-world applications
+- For academic: Focus on methodology, research design, validity of findings, implications for the field, and connections to other research
+
+Use key terms and proper nouns in the work's original language where applicable. {conciseness_nudge}
+
+Note: These are general questions for the complete work. If the reader is mid-book, they can ask for spoiler-free questions in the follow-up. {hallucination_nudge}
+
+{text_fallback_nudge}]],
+        api_params = {
+            temperature = 0.7,
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    -- Generate Quiz: Create comprehension questions
+    generate_quiz = {
+        id = "generate_quiz",
+        enable_web_search = false,
+        text = _("Generate Quiz"),
+        description = _("Creates a comprehension quiz with multiple choice, short answer, and essay questions with model answers. Source selection: full document text, document summary, or AI knowledge. Can target a specific section. Result is saved as an artifact."),
+        context = "book",
+        use_book_text = true,  -- Permission gate for text extraction
+        use_summary_cache = true,
+        source_selection = true,  -- Show source selection popup
+        use_response_caching = true,
+        in_quick_actions = 9,     -- Appears in Quick Actions menu
+        prompt = [[Create a comprehension quiz for "{title}"{author_clause}.{doi_clause}
+
+{document_context_section}
+
+Generate 8-10 questions to test understanding. Present ALL questions first, then ALL answers in a separate Answer Key at the end.
+
+## Questions
+
+### Multiple Choice (3-4 questions)
+Test recall of key facts, concepts, or findings.
+Format: Numbered question, options A-D in a bullet list. Do NOT indicate which option is correct.
+
+### Short Answer (3-4 questions)
+Test understanding of themes, arguments, methods, or motivations.
+Format: Numbered question only (no hints or answer).
+
+### Discussion/Essay (2 questions)
+Open-ended questions requiring synthesis or analysis.
+Format: Numbered question only.
+
+Adapt to content type:
+- Fiction: Focus on plot, characters, themes, narrative choices
+- Non-fiction: Focus on arguments, evidence, key concepts, implications
+- Academic: Focus on methodology, research design, evidence evaluation, theoretical contributions, and limitations
+
+## Answer Key
+After all questions, provide a consolidated answer key:
+- Multiple choice: Correct letter with brief explanation
+- Short answer: Model answer (2-3 sentences)
+- Discussion/Essay: Key points a good answer should cover
+
+Use key terms and proper nouns in the work's original language where applicable. {conciseness_nudge}
+
+Note: These are general questions for the complete work. If the reader is mid-book, they can ask for spoiler-free questions in the follow-up. {hallucination_nudge}
+
+{text_fallback_nudge}]],
+        api_params = {
+            temperature = 0.6,  -- Balanced variety
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    -- Analyze Full Document: Complete document analysis for short content
+    analyze_full_document = {
+        id = "analyze_full_document",
+        enable_web_search = false,
+        doi_web_override = true,
+        text = _("Document Analysis"),
+        description = _("Analyzes the document's thesis, structure, key insights, and audience. The result is saved as an Analyze artifact that other actions can reference. Can target a specific section. Requires text extraction."),
+        context = "book",
+        requires = {"book_text"},       -- Block if text extraction is off
+        use_book_text = true,  -- Permission gate (UI: "Allow text extraction")
+        cache_as_analyze = true,  -- Save for other actions via {analyze_cache_section}
+        use_response_caching = true,  -- Per-action cache + viewer buttons
+        source_selection = true,  -- Unified scope/source popup (source grayed: requires book_text)
+        in_reading_features = 7,  -- After Document Summary (6)
+        storage_key = "__SKIP__",  -- Result lives in document cache, not chat history
+        prompt = [[Analyze this document: "{title}"{author_clause}.{doi_clause}
+
+{full_document_section}
+
+Provide analysis appropriate to this document's type and purpose. Address what's relevant:
+- Core thesis, argument, or narrative
+- Structure and organization of ideas
+- Key insights, findings, or themes
+- Intended audience and context
+- Strengths and areas for improvement
+
+{conciseness_nudge}]],
+        -- No skip_domain, no skip_behavior - relies on user's configured settings
+        api_params = {
+            temperature = 0.5,
+        },
+        builtin = true,
+    },
+    -- Summarize Full Document: Condense content without evaluation
+    -- Used as "Document summary" source by source_selection actions
+    summarize_full_document = {
+        id = "summarize_full_document",
+        enable_web_search = false,
+        doi_web_override = true,
+        text = _("Document Summary"),
+        description = _("Creates a comprehensive summary preserving key details and structure. The result is saved as a Summary artifact, which other actions can use as their document source. Can target a specific section. Requires text extraction."),
+        context = "book",
+        requires = {"book_text"},       -- Block if text extraction is off
+        use_book_text = true,  -- Permission gate (UI: "Allow text extraction")
+        cache_as_summary = true,  -- Save for other actions via {summary_cache_section}
+        use_response_caching = true,  -- Per-action cache + viewer buttons
+        source_selection = true,  -- Unified scope/source popup (source grayed: requires book_text)
+        in_reading_features = 6,  -- After About (5)
+        in_quick_actions = 4,  -- After About (3)
+        storage_key = "__SKIP__",  -- Result lives in document cache, not chat history
+        prompt = [[Summarize: "{title}"{author_clause}.{doi_clause}
+
+{full_document_section}
+
+Provide a comprehensive summary capturing the essential content. Cover the entire work evenly from beginning to end — do not front-load detail on early sections at the expense of later ones. This summary will be used as a stand-in for the full text in future queries and analysis, so preserve key details, arguments, and structure while being as concise as the content's length and density allow.]],
+        api_params = {
+            temperature = 0.4,
+        },
+        builtin = true,
+    },
+    -- Extract Key Insights: Actionable takeaways worth remembering
+    extract_insights = {
+        id = "extract_insights",
+        enable_web_search = false,
+        doi_web_override = true,
+        text = _("Extract Key Insights"),
+        description = _("Distills the most important takeaways: ideas worth remembering, novel perspectives, actionable conclusions, and connections to broader concepts. Source selection: full document text, document summary, or AI knowledge. Can target a specific section. Result is saved as an artifact."),
+        context = "book",
+        use_book_text = true,  -- Permission gate (UI: "Allow text extraction")
+        use_summary_cache = true,
+        source_selection = true,  -- Show source selection popup
+        use_response_caching = true,
+        prompt = [[Extract the key insights from: "{title}"{author_clause}.{doi_clause}
+
+{document_context_section}
+
+Distill what's most worth taking away from this work. For each insight:
+- State the idea clearly and specifically (not just "discusses X" — what is actually claimed or shown?)
+- Why it matters — what makes this insight valuable, surprising, or useful?
+
+Look for:
+- Central ideas that define the work
+- Perspectives that challenge conventional thinking
+- Findings or conclusions with real-world application
+- Connections to larger questions or other fields
+
+Adapt to the work — a novel's insights look different from a research paper's or a religious text's. Focus on quality over quantity: fewer sharp insights beat many vague ones.
+
+{conciseness_nudge} {hallucination_nudge}
+
+{text_fallback_nudge}]],
+        api_params = {
+            temperature = 0.5,
+        },
+        builtin = true,
+        in_quick_actions = 6,
+    },
+    -- Reading Guide: Spoiler-free guide for upcoming content
+    reading_guide = {
+        id = "reading_guide",
+        text = _("Reading Guide"),
+        description = _("A spoiler-free guide to what's ahead — themes developing, questions worth holding, patterns to notice. Uses your reading position to stay safe. Source selection: full document text, document summary, or AI knowledge. Can target a specific section."),
+        context = "book",
+        behavior_variant = "reader_assistant",
+        skip_domain = true,
+        use_book_text = true,
+        use_summary_cache = true,
+        use_reading_progress = true,
+        source_selection = true,  -- Unified scope/source popup
+        use_response_caching = true,
+        prompt = [[Create a spoiler-free reading guide for what lies ahead in "{title}"{author_clause}.{doi_clause}
+
+I'm at {reading_progress}.
+
+{document_context_section}
+
+Based on what I've read so far, help me read more attentively going forward:
+
+## Threads in Motion
+What questions, tensions, or ideas are actively developing at this point? What should I be holding in mind as I continue?
+
+## Patterns Worth Noticing
+Are there recurring elements — images, phrases, structural choices, argumentative moves — that are worth paying attention to? Don't reveal where they lead, just point them out.
+
+## Context That Helps
+Is there background knowledge — historical, cultural, scientific, philosophical — that would deepen my understanding of what's coming? Things the author may assume the reader knows.
+
+## How to Read This
+Any guidance on how to approach the rest — pacing, what to linger on, what benefits rereading, sections that reward close attention?
+
+Adapt to the work's nature:
+- Fiction: narrative threads, character dynamics, motifs, tonal shifts
+- Non-fiction: argument structure, evidence patterns, conceptual building blocks
+- Religious/philosophical: interpretive traditions, key concepts, layers of meaning
+- Academic: methodology to watch unfold, theoretical framework being built, prerequisite concepts, how evidence accumulates toward conclusions
+
+CRITICAL: No spoilers beyond {reading_progress}. Guide attention without revealing outcomes.
+
+{conciseness_nudge} {hallucination_nudge}
+
+{text_fallback_nudge}]],
+        api_params = {
+            temperature = 0.6,
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    -- Web-enhanced book actions (force web search on)
+    book_reviews = {
+        id = "book_reviews",
+        reasoning_config = "off",  -- Review aggregation doesn't benefit from reasoning
+        enable_web_search = true,  -- Force web search even if global setting is off
+        text = _("Reviews"),
+        description = _("Searches the web for critical and reader reviews, awards, and any controversy about the work."),
+        context = "book",
+        skip_domain = true,  -- Reviews format is standardized
+        prompt = [[Find reviews and reception for "{title}"{author_clause}.{doi_clause}
+
+Search for critical and reader responses, then summarize:
+
+**Critical Reception:** What do professional reviewers and critics say? Key praise and criticism.
+
+**Reader Response:** How do general readers respond? Common likes and dislikes.
+
+**Awards & Recognition:** Notable awards, shortlists, or cultural impact.
+
+**Controversy:** Any notable debates or divisive reactions (if applicable).
+
+Attribute opinions to their sources where possible. Distinguish between critical consensus and minority views.
+
+{conciseness_nudge} {hallucination_nudge}]],
+        api_params = {
+            temperature = 0.5,
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+}
+
+-- Built-in actions for multi-book context
+Actions.multi_book = {
+    compare_books = {
+        id = "compare_books",
+        text = _("Compare"),
+        description = _("Compares the selected works, focusing on meaningful contrasts: different approaches, unique strengths, and which readers would prefer which."),
+        context = "multi_book",
+        template = "compare_books",
+        api_params = {
+            temperature = 0.6,
+            max_tokens = 4096,  -- Comparisons can be lengthy
+        },
+        builtin = true,
+    },
+    common_themes = {
+        id = "common_themes",
+        text = _("Find Common Themes"),
+        description = _("Identifies shared themes, intellectual traditions, and deeper patterns across the selected works — beyond surface-level genre labels."),
+        context = "multi_book",
+        template = "common_themes",
+        api_params = {
+            temperature = 0.7,
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    collection_summary = {
+        id = "collection_summary",
+        text = _("Analyze Collection"),
+        description = _("Analyzes what the collection reveals about the reader's interests, perspective, and what might be missing for a more complete picture."),
+        context = "multi_book",
+        template = "collection_summary",
+        api_params = {
+            temperature = 0.7,
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    quick_summaries = {
+        id = "quick_summaries",
+        reasoning_config = "off",  -- Brief summaries don't benefit from reasoning
+        text = _("Quick Summaries"),
+        description = _("A brief 2-3 sentence summary of each selected work, focusing on premise and appeal."),
+        context = "multi_book",
+        template = "quick_summaries",
+        api_params = {
+            temperature = 0.5,
+            max_tokens = 4096,  -- Multiple summaries need space
+        },
+        builtin = true,
+    },
+    reading_order = {
+        id = "reading_order",
+        text = _("Reading Order"),
+        description = _("Suggests an optimal reading order based on conceptual dependencies, difficulty progression, and thematic arc."),
+        context = "multi_book",
+        template = "reading_order",
+        api_params = {
+            temperature = 0.6,
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    recommend_books = {
+        id = "recommend_books",
+        text = _("Recommend"),
+        description = _("Recommends 5-8 new works based on the patterns across your selected works — matching the intersection of your interests, not just similarity to one title."),
+        context = "multi_book",
+        template = "recommend_books",
+        api_params = {
+            temperature = 0.8,  -- Higher creativity for discovery
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+}
+
+-- Built-in actions for general context
+Actions.general = {
+    news_update = {
+        id = "news_update",
+        reasoning_config = "off",  -- News fetching doesn't benefit from reasoning
+        text = _("News Update"),
+        description = _("Fetches today's top global news stories from Al Jazeera with headlines, summaries, and links. Uses web search."),
+        context = "general",
+        prompt = [[Get me a brief news update from Al Jazeera's most important stories today.
+
+For each story provide:
+- Headline
+- 1-2 sentence summary
+- Why it matters
+- Link to the story on aljazeera.com
+
+Focus on the top 3-5 most significant global news stories. Keep it concise and factual.]],
+        enable_web_search = true,  -- Force web search even if global setting is off
+        skip_domain = true,  -- News doesn't need domain context
+        api_params = {
+            temperature = 0.3,  -- Low temp for factual reporting
+            max_tokens = 4096,
+        },
+        builtin = true,
+        in_gesture_menu = true,  -- Available in gesture menu by default
+    },
+}
+
+-- Special actions (context-specific overrides)
+Actions.special = {
+    translate = {
+        id = "translate",
+        enable_web_search = false,
+        text = _("Translate"),
+        description = _("Translates the selected text into your configured translation language. This action also controls the Translate Current Page function."),
+        context = "highlight",  -- Only for highlighted text
+        behavior_variant = "translator_direct",  -- Use built-in translation behavior
+        in_highlight_menu = 1,  -- Default in highlight menu
+        prompt = "Translate this to {translation_language}: {highlighted_text}",
+        include_book_context = false,
+        reasoning_config = "off",  -- Translations don't benefit from reasoning
+        skip_language_instruction = true,  -- Target language already in prompt
+        skip_domain = true,  -- Domain context not relevant for translations
+        translate_view = true,  -- Use special translate view
+        api_params = {
+            temperature = 0.3,  -- Very deterministic for translations
+            max_tokens = 8192,  -- Long passages need room
+        },
+        builtin = true,
+    },
+    quick_define = {
+        id = "quick_define",
+        enable_web_search = false,
+        text = _("Quick Define"),
+        description = _("A brief, one-line dictionary definition of the selected word in your dictionary language."),
+        context = "highlight",  -- Only for highlighted text
+        behavior_variant = "dictionary_direct",  -- Use built-in dictionary behavior
+        in_dictionary_popup = 2,  -- Default order in dictionary popup
+        prompt = [[Define "{highlighted_text}"
+
+Write entirely in {dictionary_language}. Only the headword stays in original language.
+
+**{highlighted_text}**, part of speech — definition
+
+{context_section}
+
+One line only. No etymology, no synonyms. No headers.]],
+        include_book_context = false,  -- Word definitions don't typically need book metadata
+        reasoning_config = "off",  -- Dictionary lookups don't benefit from reasoning
+        skip_language_instruction = true,  -- Target language already in prompt
+        skip_domain = true,  -- Domain context not relevant for dictionary lookups
+        compact_view = true,  -- Always use compact dictionary view
+        minimal_buttons = true,  -- Use dictionary-specific buttons
+        -- storage_key set dynamically based on dictionary_disable_auto_save setting
+        api_params = {
+            temperature = 0.3,  -- Deterministic for definitions
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    dictionary = {
+        id = "dictionary",
+        enable_web_search = false,
+        text = _("Dictionary"),
+        description = _("Full dictionary entry with pronunciation, definitions, etymology, and synonyms."),
+        context = "highlight",  -- Only for highlighted text
+        behavior_variant = "dictionary_direct",  -- Use built-in dictionary behavior
+        in_dictionary_popup = 1,  -- Default order in dictionary popup
+        prompt = [[Dictionary entry for "{highlighted_text}"
+
+Write entirely in {dictionary_language}. Only the headword, lemma, and synonyms stay in original language.
+
+**{highlighted_text}** /IPA/ part of speech of **lemma**
+Definition(s), numbered if multiple
+Etymology (brief)
+Synonyms
+
+{context_section}
+
+All labels and explanations in {dictionary_language}. Inline bold labels, no headers. Concise.]],
+        include_book_context = false,  -- Word definitions don't typically need book metadata
+        reasoning_config = "off",  -- Dictionary lookups don't benefit from reasoning
+        skip_language_instruction = true,  -- Target language already in prompt
+        skip_domain = true,  -- Domain context not relevant for dictionary lookups
+        compact_view = true,  -- Always use compact dictionary view
+        minimal_buttons = true,  -- Use dictionary-specific buttons
+        -- storage_key set dynamically based on dictionary_disable_auto_save setting
+        api_params = {
+            temperature = 0.3,  -- Deterministic for definitions
+            max_tokens = 4096,
+        },
+        builtin = true,
+    },
+    deep = {
+        id = "dictionary_deep",
+        text = _("Deep Analysis"),
+        description = _("Deep linguistic analysis covering morphology, word family, etymology, cognates, and cross-language borrowings. Adapts to the word's language family (Semitic roots, Indo-European stems, etc.)."),
+        context = "highlight",  -- Only for highlighted text
+        behavior_variant = "dictionary_detailed",  -- Use built-in detailed dictionary behavior
+        dictionary_view = true,  -- Full-size dictionary view (more room for detailed analysis)
+        minimal_buttons = true,  -- Dictionary button set
+        in_dictionary_popup = 3,  -- Default order in dictionary popup
+        prompt = [[Deep analysis of "{highlighted_text}":
+
+**{highlighted_text}** /IPA/ — _part of speech_ of **lemma**
+
+**Morphology:** Use labeled bullet points:
+- Root, pattern/wazn, verb form (Semitic) | stem, affixes, compounds (IE) | what's morphologically salient
+- Plural forms, irregular inflection, notable morphophonological processes
+
+**Word Family:** Bulleted list of key derived forms from the same root/stem — show form, gloss, and how derivation shifts meaning
+
+**Etymology:** Origin → transmission path → semantic shifts. Then bullet cognates by language. Do not narrate — use concise chains and labeled points.
+
+{context_section}
+
+When context is provided, note how this specific form or sense fits the passage, but still analyze the lemma comprehensively. Flag homographs or polysemy when relevant.
+
+Format: bold labels, bullet points and labeled fields within sections — not prose paragraphs. Dense and scannable. Non-Latin script: use complete words only, never isolated letters or characters mixed with operators (+, →, =) on the same line — use transliteration for structural breakdowns. Write in {dictionary_language}. Headwords, lemmas, and cognates stay in original script. {hallucination_nudge}]],
+        include_book_context = false,
+        reasoning_config = "off",  -- Structured lookups don't benefit from reasoning
+        skip_language_instruction = true,
+        skip_domain = true,  -- Domain context not relevant for dictionary lookups
+        -- storage_key set dynamically based on dictionary_disable_auto_save setting
+        api_params = {
+            temperature = 0.4,
+            max_tokens = 4096,  -- Detailed analysis needs more space
+        },
+        builtin = true,
+    },
+}
+
+-- Get all actions for a specific context
+-- @param context: "highlight", "book", "multi_book", "general"
+-- @return table: Array of action definitions
+function Actions.getForContext(context)
+    local result = {}
+
+    -- Get context-specific actions
+    local context_actions = Actions[context] or {}
+    for _idx,action in pairs(context_actions) do
+        table.insert(result, action)
+    end
+
+    -- Add special actions that apply to this context
+    for _idx,action in pairs(Actions.special) do
+        if action.context == context or
+           (action.context == "both" and (context == "highlight" or context == "book")) then
+            table.insert(result, action)
+        end
+    end
+
+    -- Sort alphabetically by action text for predictable ordering
+    table.sort(result, function(a, b)
+        return (a.text or "") < (b.text or "")
+    end)
+
+    return result
+end
+
+-- Get a specific action by ID
+-- @param action_id: The action's unique identifier
+-- @return table or nil: Action definition if found
+function Actions.getById(action_id)
+    -- Search all context tables using Constants for context names
+    local context_tables = {
+        Actions[Constants.CONTEXTS.HIGHLIGHT],
+        Actions[Constants.CONTEXTS.BOOK],
+        Actions[Constants.CONTEXTS.MULTI_BOOK],
+        Actions[Constants.CONTEXTS.GENERAL],
+        Actions.special
+    }
+    for _idx, context_table in pairs(context_tables) do
+        if context_table[action_id] then
+            return context_table[action_id]
+        end
+    end
+    return nil
+end
+
+-- Get all built-in actions grouped by context
+-- @return table: { highlight = {...}, book = {...}, multi_book = {...}, general = {...} }
+function Actions.getAllBuiltin()
+    return {
+        highlight = Actions.highlight,
+        book = Actions.book,
+        multi_book = Actions.multi_book,
+        general = Actions.general,
+        special = Actions.special,
+    }
+end
+
+-- Determine if an action requires an open book (dynamically inferred)
+-- Returns true if action uses any data that requires reading mode
+-- Uses centralized OPEN_BOOK_FLAGS list for consistency
+-- @param action: Action definition
+-- @return boolean: true if action requires an open book
+function Actions.requiresOpenBook(action)
+    if not action then return false end
+
+    -- Explicit flag takes precedence
+    if action.requires_open_book then
+        return true
+    end
+
+    -- Check all centralized flags
+    for _idx, flag in ipairs(Actions.OPEN_BOOK_FLAGS) do
+        if action[flag] then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Infer open book flags from prompt/template text
+-- Scans for placeholders that require reading mode and returns the flags to set
+-- @param prompt_text: The action's prompt or template text
+-- @return table: Map of flag_name -> true for inferred flags (empty if none)
+function Actions.inferOpenBookFlags(prompt_text)
+    if not prompt_text or prompt_text == "" then
+        return {}
+    end
+
+    local inferred_flags = {}
+
+    -- Scan for all known placeholders
+    for placeholder, flag in pairs(Actions.PLACEHOLDER_TO_FLAG) do
+        if prompt_text:find(placeholder, 1, true) then -- plain string match
+            inferred_flags[flag] = true
+        end
+    end
+
+    -- Cascade: flags that derive from book text also require use_book_text
+    for _idx, flag in ipairs(Actions.REQUIRES_BOOK_TEXT) do
+        if inferred_flags[flag] then
+            inferred_flags["use_book_text"] = true
+            break
+        end
+    end
+
+    -- Cascade: flags that derive from highlights also require use_highlights
+    for _idx, flag in ipairs(Actions.REQUIRES_HIGHLIGHTS) do
+        if inferred_flags[flag] then
+            inferred_flags["use_highlights"] = true
+            break
+        end
+    end
+
+    -- Cascade: annotations imply highlights (you can't have notes without highlighted text)
+    if inferred_flags["use_annotations"] then
+        inferred_flags["use_highlights"] = true
+    end
+
+    return inferred_flags
+end
+
+-- Check if an action's requirements are met
+-- @param action: Action definition
+-- @param metadata: Available metadata (title, author, has_open_book, etc.)
+--   - has_open_book: nil = don't filter (management mode), false = filter, true = show all
+-- @return boolean: true if requirements are met
+function Actions.checkRequirements(action, metadata)
+    metadata = metadata or {}
+
+    -- Check if action requires an open book (for reading data access)
+    -- Uses dynamic inference from flags, not just explicit requires_open_book
+    -- Only filter when has_open_book is explicitly false (not nil - nil means management mode)
+    if Actions.requiresOpenBook(action) and metadata.has_open_book == false then
+        return false
+    end
+
+    return true
+end
+
+-- Get API parameters for an action, with defaults
+-- @param action: Action definition
+-- @param defaults: Default API parameters
+-- @return table: Merged API parameters
+function Actions.getApiParams(action, defaults)
+    defaults = defaults or {}
+    local params = {}
+
+    -- Start with defaults
+    for k, v in pairs(defaults) do
+        params[k] = v
+    end
+
+    -- Override with action-specific params
+    if action and action.api_params then
+        for k, v in pairs(action.api_params) do
+            params[k] = v
+        end
+    end
+
+    return params
+end
+
+return Actions
