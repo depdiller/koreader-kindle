@@ -1,6 +1,6 @@
 # KOAssistant и отдельные плагины
 
-_Происхождение найденных копий, архитектура KOAssistant 0.19.1 и границы восстановления._
+_Архитектура KOAssistant v0.19.1, изменения проекта и сторонние плагины._
 
 ---
 
@@ -12,7 +12,7 @@ _Происхождение найденных копий, архитектур�
 | SimpleUI | `Downloads/simpleui.koplugin/`, `simpleui.koplugin-main.zip` | Все 62 файла архива совпадают. Версия `_meta.lua` — `1.3.5`. ZIP скачан из `main` официального репозитория, в комментарии ZIP указан Git SHA `053d81bcb0dee80e2be85eb67eb1b1aff70cf52f`. Установочная папка переименована в `simpleui.koplugin`. [Репозиторий SimpleUI](https://github.com/doctorhetfield-cmd/simpleui.koplugin) |
 | Project: Title | `Downloads/projecttitle.koplugin/`, `ProjectTitle-2025-10-v3-6.zip` | Все 70 файлов архива совпадают. Релиз `2025.10-v3.6` (`3b5c14a`) рассчитан на KOReader 2025.10. В `Downloads` сохранился также отдельный архив `ProjectTitle-2026-03-v3-7.zip` для другой версии KOReader. [Релиз Project: Title](https://github.com/joshuacant/ProjectTitle/releases/tag/2025.10-v3.6) |
 
-KOAssistant восстанавливается из [снимка плагина в `addons`](../addons/plugins/koassistant.koplugin/). Архив `old-claude.zip` содержит заметку `reference_koassistant_location.md`, где явно указана отдельная установка на Kindle. Пути `koreader/plugins/` в найденных распакованных сборках 2025.10 и 2026.03 не содержат ни одного из этих трёх плагинов. Установку и фактическую ревизию на подключённом Kindle пока не проверяли. SimpleUI и Project: Title учтены как сторонние зависимости, без локальных правок.
+Рабочая версия KOAssistant находится в [`addons/plugins`](../addons/plugins/koassistant.koplugin/). Архив `old-claude.zip` содержит заметку `reference_koassistant_location.md`, где явно указана отдельная установка на Kindle. Пути `koreader/plugins/` в найденных распакованных сборках 2025.10 и 2026.03 не содержат ни одного из этих трёх плагинов. SimpleUI и Project: Title учтены как сторонние зависимости, без локальных правок.
 
 | Архив | SHA-256 исходного ZIP |
 | --- | --- |
@@ -30,7 +30,7 @@ KOAssistant восстанавливается из [снимка плагина
 | Вызов модели | [`koassistant_gpt_query.lua`](../addons/plugins/koassistant.koplugin/koassistant_gpt_query.lua) выбирает обработчик провайдера. Модули [`koassistant_api/`](../addons/plugins/koassistant.koplugin/koassistant_api/) переводят `config.system`, сообщения и параметры в формат API. Anthropic может добавить признак кэширования системного блока. DeepSeek и совместимые с OpenAI провайдеры передают системный текст сообщением с ролью `system`. |
 | Отрисовка | [`stream_handler.lua`](../addons/plugins/koassistant.koplugin/stream_handler.lua) опрашивает дочерний процесс и порциями перерисовывает `StreamText`. [`koassistant_chatgptviewer.lua`](../addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua) показывает готовый диалог. [Патч `23-koa-popup.lua`](../addons/patches/23-koa-popup.lua) меняет обработку выделения в этом виджете после загрузки плагина. |
 
-Плагин устанавливается в `koreader/plugins/koassistant.koplugin/`. `_meta.lua` и `main.lua` находятся прямо в этой папке. Обновлятор штатного релиза ориентируется на релизы upstream, поэтому для установки восстановленной ревизии и отката используйте версионированный снимок проекта. [Инструкция KOAssistant для версии v0.19.1](https://github.com/zeeyado/koassistant.koplugin/blob/v0.19.1/README.md#1-install-the-plugin)
+Плагин устанавливается в `koreader/plugins/koassistant.koplugin/`. `_meta.lua` и `main.lua` находятся прямо в этой папке. Обновлятор штатного релиза ориентируется на релизы upstream, поэтому для установки версии проекта и отката используйте Git-теги KOAssistant. [Инструкция KOAssistant для версии v0.19.1](https://github.com/zeeyado/koassistant.koplugin/blob/v0.19.1/README.md#1-install-the-plugin)
 
 ## 🔍 Изменения относительно релиза v0.19.1
 
@@ -57,7 +57,7 @@ KOAssistant восстанавливается из [снимка плагина
 | Потоковая отрисовка | На Kindle проверить длинный ответ, отмену и закрытие потока, затем обычные меню и видимость серых элементов. Сравнить отрисовку в том же режиме экрана и на том же устройстве. |
 | Контекстное меню | Открыть ответ KOAssistant, выделить фрагмент, проверить меню патча 23, а затем открыть его снова после перезапуска KOReader. Отдельно проверить обычное выделение текста книги и сохранение заметок. |
 
-При восстановлении синтаксис всех 67 Lua-файлов проверен через LuaJIT `loadfile`. Изолированная проверка `MessageBuilder` и трёх построителей `SystemPrompts` с заглушкой загрузчика поведения подтвердила выбор формата, отключение инструкции и сохранение `**` внутри подставленной цитаты. Рендеринг, сеть и запуск плагина в KOReader этой проверкой не охвачены.
+Синтаксис 67 Lua-файлов проверен через LuaJIT `loadfile`. Изолированная проверка `MessageBuilder` и трёх построителей `SystemPrompts` с заглушкой загрузчика поведения подтвердила выбор формата, отключение инструкции и сохранение `**` внутри подставленной цитаты. Рендеринг, сеть и запуск плагина в KOReader этой проверкой не охвачены.
 
 ## 🔐 Хранимые данные и публикация
 

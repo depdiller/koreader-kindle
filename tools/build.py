@@ -95,13 +95,15 @@ def main():
 
         stage = temp / "output"
         addons = sources / "addons"
-        reader_patch = sources / "runtime/recovered/reader.patch"
         if args.addons_only:
             vocab = stage / VOCAB_BUILDER
             vocab.parent.mkdir(parents=True)
             shutil.copy2(sources / RUNTIME / VOCAB_BUILDER, vocab)
         else:
             shutil.copytree(sources / RUNTIME, stage)
+            reader_patch = sources / "runtime/overrides/reader.patch"
+            if not reader_patch.is_file():
+                reader_patch = sources / "runtime/recovered/reader.patch"
             apply_patch(reader_patch, stage)
         apply_patch(addons / "overrides/vocabbuilder.patch", stage)
         copy_entries(addons / "patches", stage / "koreader/patches")
