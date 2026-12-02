@@ -139,7 +139,7 @@ Actions.highlight = {
         -- Uses global behavior variant (full/minimal)
         api_params = {
             temperature = 0.5,  -- More focused for explanations
-            max_tokens = 4096,
+            max_tokens = 2048,
         },
         include_book_context = true,
         builtin = true,
@@ -155,7 +155,7 @@ Actions.highlight = {
         -- Uses global behavior variant
         api_params = {
             temperature = 0.6,
-            max_tokens = 4096,
+            max_tokens = 2048,
         },
         include_book_context = true,
         builtin = true,
@@ -173,7 +173,7 @@ Actions.highlight = {
         -- Uses global behavior variant
         api_params = {
             temperature = 0.4,  -- More deterministic for summaries
-            max_tokens = 4096,
+            max_tokens = 2048,
         },
         include_book_context = true,
         in_highlight_menu = 6,
@@ -189,7 +189,7 @@ Actions.highlight = {
         -- Uses global behavior variant
         api_params = {
             temperature = 0.7,  -- Balanced for expansive but coherent elaboration
-            max_tokens = 4096,
+            max_tokens = 2048,
         },
         include_book_context = true,
         in_highlight_menu = 5,
@@ -213,7 +213,7 @@ Surface connections that enrich understanding, not tangential trivia. {concisene
         include_book_context = true,
         api_params = {
             temperature = 0.7,
-            max_tokens = 4096,
+            max_tokens = 2048,
         },
         in_highlight_menu = 7,
         builtin = true,
@@ -239,18 +239,7 @@ Surface connections that enrich understanding, not tangential trivia. {concisene
 
 {notebook_section}
 
-Help me connect this to my reading journey:
-
-## Echoes
-Does this passage relate to anything I've already highlighted or written about? What patterns or connections do you see?
-
-## Fresh Angle
-What's new or different about this passage compared to what I've noted before?
-
-## Worth Adding
-Based on this highlight, is there anything I might want to add to my notebook? A question, connection, or thought?
-
-If I have no prior highlights or notebook entries, just reflect on this passage and suggest what might be worth noting.
+Connect this to my prior highlights, annotations, and notebook entries. Note echoes, patterns, and anything new this passage adds. If I have no prior notes, briefly reflect on what's worth noting.
 
 {conciseness_nudge}]],
         skip_domain = true,
@@ -279,12 +268,7 @@ From "{title}"{author_clause}.{doi_clause}
 
 {document_context_section}
 
-Help me understand what this passage means:
-1. **Meaning**: What is being said, argued, or shown here?
-2. **Context**: What leads up to this moment — what has the reader already encountered that makes this passage land?
-3. **References**: Key concepts, terms, or prior ideas it builds on or assumes
-
-Focus on comprehension — help me grasp what I'm reading, not evaluate it. {conciseness_nudge} {hallucination_nudge}
+What does this passage mean, what leads up to it, and what key concepts does it assume? Focus on comprehension. {conciseness_nudge} {hallucination_nudge}
 
 {text_fallback_nudge}]],
         api_params = {
@@ -318,13 +302,7 @@ From "{title}"{author_clause}.{doi_clause}
 
 {notebook_section}
 
-Connect this passage to my engagement with the work:
-1. **Why it matters**: What makes this passage significant at this point in my reading?
-2. **My reading so far**: If I've highlighted or annotated related passages, how does this connect to what I've already found notable?
-3. **Developing threads**: Does this advance, complicate, or echo ideas I've been tracking? If I have notebook entries, do any connect to this passage?
-4. **What to notice**: Based on this passage and my notes, what might be worth paying attention to going forward?
-
-This is about what this passage means for ME as a reader — not just what it means in the abstract. {conciseness_nudge} {hallucination_nudge}
+Why does this passage matter at this point in my reading? Connect it to my highlights, annotations, and notebook entries. What threads does it advance or complicate, and what should I watch for going forward? {conciseness_nudge} {hallucination_nudge}
 
 {text_fallback_nudge}]],
         api_params = {
@@ -353,18 +331,7 @@ From "{title}"{author_clause}.{doi_clause}
 
 {document_context_section}
 
-Examine how this passage works:
-
-## Craft
-How does the author's choice of language, structure, imagery, or placement achieve its effect? What techniques are at play?
-
-## Thematic Weight
-Which major themes does this passage develop, reinforce, or complicate? What is it doing in the larger architecture of the work?
-
-## Patterns
-Does this passage echo, subvert, or resolve patterns established elsewhere? How does it fit into the work's internal logic?
-
-Ground the analysis in the specific passage — what makes THIS particular piece of writing work the way it does. {conciseness_nudge} {hallucination_nudge}
+How does the author's language, structure, and technique achieve its effect here? What themes does it develop or complicate, and what patterns does it echo or subvert? Ground analysis in the specific passage. {conciseness_nudge} {hallucination_nudge}
 
 {text_fallback_nudge}]],
         api_params = {
@@ -387,20 +354,12 @@ Ground the analysis in the specific passage — what makes THIS particular piece
 
 "{highlighted_text}"
 
-Search for current, reliable sources to verify accuracy. For each claim:
-
-**Verdict:** Accurate / Partially accurate / Misleading / Inaccurate / Unverifiable
-
-**Evidence:** What do current sources say? Cite specific findings.
-
-**Nuance:** Important context, caveats, or recent developments that affect the claim's accuracy.
-
-If multiple claims are present, address each separately. If the passage is opinion rather than factual claim, note that and assess the underlying factual premises instead.
+Search for current, reliable sources. For each claim give a verdict (Accurate / Partially accurate / Misleading / Inaccurate / Unverifiable), brief evidence, and important caveats. If it's opinion, assess the factual premises instead.
 
 {conciseness_nudge} {hallucination_nudge}]],
         api_params = {
             temperature = 0.3,  -- Low temp for factual accuracy
-            max_tokens = 4096,
+            max_tokens = 2048,
         },
         builtin = true,
     },
@@ -416,20 +375,12 @@ If multiple claims are present, address each separately. If the passage is opini
 
 "{highlighted_text}"
 
-Search for the latest information and tell me:
-
-**Current State:** What's the situation now? What has changed or developed recently?
-
-**Key Developments:** Major events, discoveries, or shifts since this was written.
-
-**Outlook:** Where are things heading? What to watch for.
-
-Focus on what's genuinely new or different from what the text describes. If the text is still fully current, say so.
+Search for the latest information. What has changed or developed since this was written? Key developments, current situation, and where things are heading. If still fully current, say so.
 
 {conciseness_nudge} {hallucination_nudge}]],
         api_params = {
             temperature = 0.5,
-            max_tokens = 4096,
+            max_tokens = 2048,
         },
         builtin = true,
     },
@@ -452,14 +403,9 @@ Focus on what's genuinely new or different from what the text describes. If the 
 
 {surrounding_context_section}
 
-Use the surrounding text and book context (from "{title}"{author_clause}{doi_clause}) only to disambiguate what topic is being asked about. Do not analyze or reference the source text directly.
+Use surrounding text and book context (from "{title}"{author_clause}{doi_clause}) only to disambiguate the topic. Don't analyze the source text.
 
-Structure the entry as:
-- **Opening paragraph:** Clear definition and significance of the topic
-- **Key sections:** Cover the most important facets — history, concepts, context, impact — as appropriate for the subject
-- **Notable details:** Interesting facts, connections, or developments worth knowing
-
-Write in an encyclopedic tone: factual, neutral, well-organized. Prioritize accuracy over comprehensiveness — it's better to cover fewer points confidently than to speculate.
+Open with a clear definition, then cover the most important facets (history, concepts, impact) as appropriate. Encyclopedic tone: factual, neutral. Accuracy over comprehensiveness.
 
 {conciseness_nudge} {hallucination_nudge}]],
         api_params = {
@@ -472,7 +418,7 @@ Write in an encyclopedic tone: factual, neutral, well-organized. Prioritize accu
         id = "grammar",
         enable_web_search = false,
         text = _("Grammar"),
-        description = _("Breaks down sentence structure with constituency parse and word-by-word grammatical analysis. Shows both modern linguistic and traditional frameworks for Classical Arabic."),
+        description = _("Breaks down sentence structure with constituency parse and word-by-word grammatical analysis."),
         context = "highlight",
         behavior_variant = "dictionary_detailed",
         in_highlight_menu = 10,
@@ -480,25 +426,21 @@ Write in an encyclopedic tone: factual, neutral, well-organized. Prioritize accu
 
 "{highlighted_text}"
 
-If this text is in a different language from your response language, open with a one-line translation. Otherwise skip translation entirely.
+If this text is in a different language from your response language, open with a one-line translation.
 
-**Parse** — constituency parse on one line using parentheses and phrase labels (S, NP, VP, PP, AdjP, etc.). No word-level POS tags — the word list covers those. Words in the same leaf phrase go in one bold span with one set of parens — never split into individual words. Every open paren must have a matching close. Example:
-"She sat on the old bench" → ((**She**)NP ((**sat**) ((**on**) (**the old bench**)NP)PP)VP)S
+PARSE — constituency parse on one line using parentheses and phrase labels (S, NP, VP, PP, AdjP, etc.). Example:
+"She sat on the old bench" → ((Then)AdvP ((he)NP ((met) (Gladys Olding)NP)VP)S)
 
-**Word list** — bullet points, one word per bullet:
-- **word** — POS abbreviation (native term in native script), syntactic role, "gloss"
+WORD LIST — one word per bullet:
+-  word — POS, syntactic role, case/tense/mood if relevant. If response language differs from text language: brief gloss in quotes.
 
-CRITICAL: Write all grammatical terms in their native script, NEVER transliterate. Arabic terms must be in Arabic script (فعل ماض NOT fiʿl māḍī, حرف جر NOT ḥarf jarr). Use standard linguistic abbreviations (n, v, adj, prep, conj) first, then the native term in parentheses. Write all explanations, glosses, and syntactic role labels in your response language.
-
-Per word: POS, case/tense/mood, syntactic role. Root and pattern only for content words (nouns, verbs, adjectives) — skip for particles/pronouns/conjunctions. Skip root when it is identical to the word itself. For Arabic verb patterns, show both form number and wazn: "Form IV (أَفْعَلَ)". If response language differs from text language: brief gloss in quotes.
-
-Keep bullets short — essential grammar only, no explanatory asides or parenthetical notes. No blank lines between bullets. No section headers, no trailing notes or commentary. If uncertain, flag inline. {conciseness_nudge} {hallucination_nudge}]],
+Keep bullets short — essential grammar only. No blank lines between bullets. No trailing notes. Do not use any markdown syntax. {conciseness_nudge} {hallucination_nudge}]],
         include_book_context = false,
         reasoning_config = "off",
         skip_domain = true,
         api_params = {
             temperature = 0.3,
-            max_tokens = 4096,
+            max_tokens = 2048,
         },
         builtin = true,
     },
@@ -1811,10 +1753,11 @@ Actions.special = {
         context = "highlight",  -- Only for highlighted text
         behavior_variant = "translator_direct",  -- Use built-in translation behavior
         in_highlight_menu = 1,  -- Default in highlight menu
-        prompt = "Translate this to {translation_language}: {highlighted_text}",
+        prompt = "Translate this to {translation_language}. Preserve the original capitalization exactly — do not uppercase or lowercase words that aren't that way in the source: {highlighted_text}",
         include_book_context = false,
         reasoning_config = "off",  -- Translations don't benefit from reasoning
         skip_language_instruction = true,  -- Target language already in prompt
+        skip_format_instruction = true,  -- Preserve original text formatting
         skip_domain = true,  -- Domain context not relevant for translations
         translate_view = true,  -- Use special translate view
         api_params = {
@@ -1833,13 +1776,13 @@ Actions.special = {
         in_dictionary_popup = 2,  -- Default order in dictionary popup
         prompt = [[Define "{highlighted_text}"
 
-Write entirely in {dictionary_language}. Only the headword stays in original language.
+Write in {dictionary_language}. Headword stays in original language. Use exactly this format:
 
-**{highlighted_text}**, part of speech — definition
+**{highlighted_text}** (part of speech) — definition
 
 {context_section}
 
-One line only. No etymology, no synonyms. No headers.]],
+One line only. No etymology, no synonyms, no headers, no extras.]],
         include_book_context = false,  -- Word definitions don't typically need book metadata
         reasoning_config = "off",  -- Dictionary lookups don't benefit from reasoning
         skip_language_instruction = true,  -- Target language already in prompt
@@ -1863,16 +1806,17 @@ One line only. No etymology, no synonyms. No headers.]],
         in_dictionary_popup = 1,  -- Default order in dictionary popup
         prompt = [[Dictionary entry for "{highlighted_text}"
 
-Write entirely in {dictionary_language}. Only the headword, lemma, and synonyms stay in original language.
+Write in {dictionary_language}. Headword, lemma, and synonyms stay in original language. Use exactly this format:
 
-**{highlighted_text}** /IPA/ part of speech of **lemma**
-Definition(s), numbered if multiple
-Etymology (brief)
-Synonyms
+**{highlighted_text}** /IPA/ (part of speech) of **lemma**
+1. definition one
+2. definition two (if applicable)
+**Etymology:** brief origin
+**Synonyms:** list
 
 {context_section}
 
-All labels and explanations in {dictionary_language}. Inline bold labels, no headers. Concise.]],
+Follow this structure exactly every time. No headers, no extra commentary.]],
         include_book_context = false,  -- Word definitions don't typically need book metadata
         reasoning_config = "off",  -- Dictionary lookups don't benefit from reasoning
         skip_language_instruction = true,  -- Target language already in prompt

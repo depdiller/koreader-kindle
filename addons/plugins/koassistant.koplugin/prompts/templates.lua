@@ -52,7 +52,7 @@ local Templates = {}
 
 -- Conciseness nudge - standard instruction to reduce verbosity
 -- Available as {conciseness_nudge} placeholder in all contexts
-Templates.CONCISENESS_NUDGE = "Be direct and concise. Don't restate or over-elaborate."
+Templates.CONCISENESS_NUDGE = "Keep your response short. Aim for the minimum needed to answer. No preamble, no recap, no filler."
 
 -- Hallucination nudge - standard instruction to admit uncertainty
 -- Available as {hallucination_nudge} placeholder in all contexts
