@@ -379,8 +379,11 @@ local function buildUnifiedRequestConfig(config, domain_context, action, plugin)
         user_languages = features.user_languages or "",
         primary_language = features.primary_language,
         skip_language_instruction = action and action.skip_language_instruction,
+        skip_format_instruction = action and action.skip_format_instruction,
         -- Research mode: DOI triggers academic nudge in system prompt
         book_metadata = features.book_metadata,
+        -- Output format (markdown or plain_text)
+        output_format = features.output_format,
     })
 
     config.system = system_config
@@ -2412,7 +2415,7 @@ end
 -- @param system_prompt: Optional system prompt override
 -- @param domain_context: Optional domain context text to prepend
 -- @param using_new_format: If true, skip domain/system (they go in system array instead)
-local function buildConsolidatedMessage(prompt, context, data, system_prompt, domain_context, using_new_format)
+local function buildConsolidatedMessage(prompt, context, data, system_prompt, domain_context, using_new_format, output_format)
     return MessageBuilder.build({
         prompt = prompt,
         context = context,
@@ -2420,6 +2423,7 @@ local function buildConsolidatedMessage(prompt, context, data, system_prompt, do
         system_prompt = system_prompt,
         domain_context = domain_context,
         using_new_format = using_new_format,
+        output_format = output_format,
     })
 end
 
@@ -2985,7 +2989,8 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
 
     -- Build and add the consolidated message
     -- System prompt and domain are now in config.system (unified approach)
-    local consolidated_message = buildConsolidatedMessage(prompt, context, message_data, nil, nil, true)
+    local output_format = config.features and config.features.output_format
+    local consolidated_message = buildConsolidatedMessage(prompt, context, message_data, nil, nil, true, output_format)
     history:addUserMessage(consolidated_message, true)
 
     -- Store domain in history for saving with chat

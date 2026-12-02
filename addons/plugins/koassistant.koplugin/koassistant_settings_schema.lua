@@ -450,6 +450,19 @@ local SettingsSchema = {
                     text = _("Content Format"),
                     items = {
                         {
+                            id = "output_format",
+                            type = "dropdown",
+                            text = _("LLM Output Format"),
+                            path = "features.output_format",
+                            default = "markdown",
+                            options = {
+                                { value = "markdown", label = _("Markdown") },
+                                { value = "plain_text", label = _("Structured Plain Text") },
+                            },
+                            help_text = _("Controls how the AI formats its responses.\n\nMarkdown: standard formatting with # headers, **bold**, etc. Best when rendered.\n\nStructured Plain Text: uses ALL CAPS headings, dashes for lists, indentation for code. Better for KOReader notes and plain text display."),
+                            separator = true,
+                        },
+                        {
                             id = "export_style",
                             type = "dropdown",
                             text = _("Export Style"),

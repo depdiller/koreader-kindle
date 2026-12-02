@@ -514,6 +514,7 @@ function ActionService:buildAnthropicSystem(config)
         user_languages = user_languages,
         primary_language = primary_language,
         custom_ai_behavior = custom_ai_behavior,
+        output_format = features.output_format,
     })
 end
 
@@ -560,6 +561,7 @@ function ActionService:buildFlattenedSystem(config)
         user_languages = user_languages,
         primary_language = primary_language,
         custom_ai_behavior = custom_ai_behavior,
+        output_format = features.output_format,
     })
 end
 

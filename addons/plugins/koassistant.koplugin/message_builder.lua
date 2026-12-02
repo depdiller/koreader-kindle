@@ -130,6 +130,12 @@ function MessageBuilder.build(params)
         user_prompt = ""
     end
 
+    -- Strip markdown bold markers from prompt when plain_text output is active,
+    -- so the model doesn't see ** in examples and mimic it in the response
+    if params.output_format == "plain_text" then
+        user_prompt = user_prompt:gsub("%*%*", "")
+    end
+
     -- Substitute utility placeholders (conciseness/hallucination nudges)
     -- These are defined in Templates but used in both template and direct-prompt actions
     -- Hallucination nudge adapts: when web search is active, encourages searching before admitting

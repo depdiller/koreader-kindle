@@ -24,6 +24,18 @@ local SystemPrompts = {}
 -- Fallback behavior text (used if no behaviors can be loaded)
 local FALLBACK_BEHAVIOR = "You are a helpful assistant."
 
+local PLAIN_TEXT_FORMAT_INSTRUCTION = [[Format your response as structured plain text, NOT markdown. Follow these rules:
+- Use ALL CAPS for top-level headings
+- Use Title Case followed by a line of dashes for sub-headings
+- Use dash + two spaces for bullet points (e.g., "-  item")
+- Use numbers for sequential steps (e.g., "1.  step")
+- Indent code by four spaces instead of using code fences
+- Use ALL CAPS for emphasis instead of bold/italic markers
+- Use "NOTE:", "WARNING:", "TIP:" prefixes for callouts
+- Write URLs in full on their own line with a label prefix
+- Never use markdown syntax like #, **, *, `, ```, >, etc.
+CRITICAL: Your output must contain zero markdown. No **, no *, no #, no `, no ```. If you would write **word**, write WORD instead.]]
+
 -- Built-in behaviors that are specialized (designed for specific actions, not general use)
 -- These are sorted at the end of the built-in section in the UI
 local SPECIALIZED_BEHAVIORS = {
@@ -60,6 +72,13 @@ end
 function SystemPrompts.clearBehaviorCache()
     _builtin_cache = nil
     _all_cache = nil
+end
+
+function SystemPrompts.buildFormatInstruction(output_format)
+    if output_format == "plain_text" then
+        return PLAIN_TEXT_FORMAT_INSTRUCTION
+    end
+    return nil
 end
 
 -- Helper function to get behavior prompt by variant name
@@ -212,6 +231,19 @@ function SystemPrompts.buildAnthropicSystemArray(config)
         end
     end
 
+    -- Append output format instruction if plain text is selected
+    local format_instruction = nil
+    if not config.skip_format_instruction then
+        format_instruction = SystemPrompts.buildFormatInstruction(config.output_format)
+        if format_instruction then
+            if cacheable then
+                cacheable = cacheable .. "\n\n" .. format_instruction
+            else
+                cacheable = format_instruction
+            end
+        end
+    end
+
     -- If nothing to put in system array, return empty
     if not cacheable then
         return blocks
@@ -221,23 +253,22 @@ function SystemPrompts.buildAnthropicSystemArray(config)
     local label
     local has_domain = config.domain_context and config.domain_context ~= ""
     local has_language = language_instruction ~= nil
-    if behavior_source == "none" then
-        if has_domain and has_language then
-            label = "domain+language"
-        elseif has_domain then
-            label = "domain"
-        elseif has_language then
-            label = "language"
-        end
-    elseif has_domain and has_language then
-        label = "behavior+domain+language"
-    elseif has_domain then
-        label = "behavior+domain"
-    elseif has_language then
-        label = "behavior+language"
-    else
-        label = "behavior"
+    local has_format = format_instruction ~= nil
+    local parts = {}
+    if behavior_source ~= "none" then
+        table.insert(parts, "behavior")
     end
+    if has_domain then
+        table.insert(parts, "domain")
+    end
+    if has_language then
+        table.insert(parts, "language")
+    end
+    if has_format then
+        table.insert(parts, "format")
+    end
+    label = table.concat(parts, "+")
+    if label == "" then label = nil end
 
     local block = {
         type = "text",
@@ -255,6 +286,9 @@ function SystemPrompts.buildAnthropicSystemArray(config)
     end
     if language_instruction then
         table.insert(block.debug_components, { name = "language", text = language_instruction })
+    end
+    if format_instruction then
+        table.insert(block.debug_components, { name = "format", text = format_instruction })
     end
 
     -- Add cache_control if caching is enabled (default true)
@@ -298,6 +332,18 @@ function SystemPrompts.buildFlattenedPrompt(config)
         content = content .. "\n\n" .. language_instruction
     else
         content = language_instruction
+    end
+
+    -- Append output format instruction if plain text is selected
+    if not config.skip_format_instruction then
+        local format_instruction = SystemPrompts.buildFormatInstruction(config.output_format)
+        if format_instruction then
+            if content then
+                content = content .. "\n\n" .. format_instruction
+            else
+                content = format_instruction
+            end
+        end
     end
 
     return content or ""
@@ -364,6 +410,19 @@ function SystemPrompts.buildUnifiedSystem(config)
         end
     end
 
+    -- Append output format instruction if plain text is selected
+    local format_instruction = nil
+    if not config.skip_format_instruction then
+        format_instruction = SystemPrompts.buildFormatInstruction(config.output_format)
+        if format_instruction then
+            if content then
+                content = content .. "\n\n" .. format_instruction
+            else
+                content = format_instruction
+            end
+        end
+    end
+
     -- Append research nudge when DOI detected (academic paper)
     -- The nudge text is self-conditional ("if web search is available")
     local research_nudge = nil
@@ -384,6 +443,7 @@ function SystemPrompts.buildUnifiedSystem(config)
             behavior = (behavior_source ~= "none") and behavior_text or nil,
             domain = config.domain_context,
             language = language_instruction,
+            format = format_instruction,
             research = research_nudge,
         },
     }
