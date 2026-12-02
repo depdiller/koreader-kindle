@@ -9,6 +9,7 @@ local Screen = Device.screen
 local ButtonDialog = require("ui/widget/buttondialog")
 local Notification = require("ui/widget/notification")
 local Event = require("ui/event")
+local util = require("util")
 local _ = require("gettext")
 
 local ICON_SIZE = Screen:scaleBySize(30)
@@ -18,14 +19,13 @@ local REMOVE_BUTTON_IDS = {
     wikipedia = true,
     search = true,
     close = true,
-    vocabulary = true,
 }
 
 local SHORT_LABELS = {
     ["Dictionary AI"] = "Dict AI",
 }
 
-local function modifyDictButtons(buttons, dict_popup)
+local function modifyDictButtons(buttons)
     local koa_buttons = {}
 
     for i = #buttons, 1, -1 do
@@ -57,27 +57,24 @@ local function modifyDictButtons(buttons, dict_popup)
     end
 end
 
-local _modify_next_bt = nil
 local orig_ButtonTable_init = ButtonTable.init
-ButtonTable.init = function(bt_self)
-    if _modify_next_bt then
-        local dict_popup = _modify_next_bt
-        _modify_next_bt = nil
-        modifyDictButtons(bt_self.buttons, dict_popup)
+function ButtonTable:init()
+    local owner = self.show_parent
+    if self.zero_sep and getmetatable(owner) == DictQuickLookup and not owner.is_wiki
+            and not owner.is_wiki_fullpage and Device:isTouchDevice() then
+        modifyDictButtons(self.buttons)
     end
-    orig_ButtonTable_init(bt_self)
+    return orig_ButtonTable_init(self)
 end
 
 local orig_init = DictQuickLookup.init
 function DictQuickLookup:init()
-    if not self.is_wiki_fullpage then
-        _modify_next_bt = self
-    end
-
     orig_init(self)
 
-    if self.is_wiki_fullpage then return end
+    local hold_release = self.ges_events and self.ges_events.HoldReleaseText
+    if self.is_wiki or self.is_wiki_fullpage or not hold_release then return end
 
+    local lookup_selection = hold_release.args
     local dict_self = self
     local orig_onGesture = self.onGesture
     self.onGesture = function(inst, ev)
@@ -87,15 +84,20 @@ function DictQuickLookup:init()
         return orig_onGesture(inst, ev)
     end
 
-    self.ges_events.HoldReleaseText.args = function(text, hold_duration)
+    hold_release.args = function(text, hold_duration)
         local hold_pos = dict_self._last_hold_pos
-        if not hold_pos then return end
+        dict_self._last_hold_pos = nil
+        if not hold_pos then return lookup_selection(text, hold_duration) end
 
         local text_w = dict_self.stw_widget and dict_self.stw_widget.text_widget
                     or dict_self.shw_widget and dict_self.shw_widget.htmlbox_widget
         local line_h = text_w and text_w.line_height_px or Screen:scaleBySize(30)
         local zone_h = math.floor(line_h * 1.5)
         local zone_y = hold_pos.y - math.floor(zone_h / 2)
+
+        local ui = dict_self.ui
+        local book_highlight = dict_self.highlight
+        if not ui or book_highlight ~= ui.highlight then book_highlight = nil end
 
         local popup
         popup = ButtonDialog:new{
@@ -106,20 +108,19 @@ function DictQuickLookup:init()
                         icon = "hl.add-note",
                         icon_width = ICON_SIZE,
                         icon_height = ICON_SIZE,
+                        enabled = book_highlight ~= nil and book_highlight.selected_text ~= nil,
                         callback = function()
                             UIManager:close(popup)
                             dict_self:clearDictionaryHighlight()
-                            local highlight = dict_self.ui and dict_self.ui.highlight
-                            if highlight then
-                                local index = highlight:saveHighlightFormatted(true, "none", nil)
-                                if index then
-                                    highlight:editNote(index, true, text)
-                                end
+                            local index = book_highlight:saveHighlightFormatted(true, "none", nil)
+                            if index then
+                                book_highlight:editNote(index, true, text)
                             end
                         end,
                     },
                     {
                         icon = "hl.copy",
+                        enabled = Device:hasClipboard(),
                         icon_width = ICON_SIZE,
                         icon_height = ICON_SIZE,
                         callback = function()
@@ -136,7 +137,8 @@ function DictQuickLookup:init()
                         icon_width = ICON_SIZE,
                         icon_height = ICON_SIZE,
                         callback = function()
-                            dict_self.ui:handleEvent(Event:new("LookupWord", text))
+                            UIManager:close(popup)
+                            lookup_selection(text, 0)
                         end,
                     },
                     {
@@ -154,58 +156,47 @@ function DictQuickLookup:init()
                                     UIManager:show(Notification:new{ text = _("No word to add.") })
                                     return
                                 end
-                                local ui = dict_self.ui
-                                local prev_context, next_context, highlight
-                                if ui and ui.highlight then
-                                    if ui.highlight.selected_text then
-                                        local sel = ui.highlight.selected_text
-                                        if sel.text then
-                                            local util = require("util")
-                                            highlight = util.cleanupSelectedText(sel.text)
-                                            if highlight == source_word then highlight = nil end
-                                        end
-                                        pcall(function()
-                                            prev_context, next_context = ui.highlight:getSelectedWordContext(15)
-                                        end)
-                                        pcall(function()
-                                            local index = ui.highlight:saveHighlightFormatted(true, "none", nil)
-                                            if index then
-                                                local annotation = ui.annotation.annotations[index]
-                                                if annotation then
-                                                    annotation.note = text
-                                                    ui:handleEvent(Event:new("AnnotationsModified",
-                                                        { annotation, nb_highlights_added = -1, nb_notes_added = 1 }))
-                                                end
-                                            end
-                                        end)
-                                    end
-                                end
-                                dict_self:clearDictionaryHighlight()
                                 local VocabNotes = package.loaded["vocab_notes"]
                                 if not VocabNotes then
                                     UIManager:show(Notification:new{ text = _("Vocabulary notes not available.") })
                                     return
                                 end
-                                local book_title = ui and ui.document and ui.document.file
-                                    and ui.document.file:match("([^/]+)%.[^.]+$") or ""
-                                local existing = VocabNotes.hasWord(source_word)
-                                if existing then
-                                    VocabNotes.updateNote(source_word, text)
-                                else
-                                    VocabNotes.insertOrUpdate({
-                                        word = source_word,
-                                        book_title = book_title,
-                                        time = os.time(),
-                                        note = text,
-                                        prev_context = prev_context,
-                                        next_context = next_context,
-                                        highlight = highlight,
-                                    })
+                                local selected = book_highlight and book_highlight.selected_text
+                                local entry = {
+                                    word = source_word,
+                                    book_title = VocabNotes.getBookTitle(ui),
+                                    note = text,
+                                    time = os.time(),
+                                }
+                                if selected then
+                                    local highlight = util.cleanupSelectedText(selected.text)
+                                    if highlight ~= source_word then entry.highlight = highlight end
+                                    entry.prev_context, entry.next_context = book_highlight:getSelectedWordContext(15)
+                                end
+                                local saved, save_error = VocabNotes.saveDefinition(entry)
+                                if not saved then error(save_error or "could not save vocabulary definition", 0) end
+                                if selected then
+                                    local note_saved, note_error = pcall(function()
+                                        local index = book_highlight:saveHighlightFormatted(true, "none", nil)
+                                        local annotation = index and ui.annotation.annotations[index]
+                                        if not annotation then error("could not save book note", 0) end
+                                        annotation.note = text
+                                        ui:handleEvent(Event:new("AnnotationsModified",
+                                            { annotation, nb_highlights_added = -1, nb_notes_added = 1 }))
+                                    end)
+                                    if not note_saved then
+                                        logger.warn("Dictionary vocabulary saved, book note failed:", note_error)
+                                        UIManager:show(Notification:new{
+                                            text = _("Saved to vocabulary builder, but the book note could not be saved."),
+                                        })
+                                        return
+                                    end
                                 end
                                 UIManager:show(Notification:new{
                                     text = _("Saved to vocabulary builder."),
                                 })
                             end)
+                            dict_self:clearDictionaryHighlight()
                             if not ok then
                                 logger.warn("Vocab add error:", err)
                                 UIManager:show(Notification:new{

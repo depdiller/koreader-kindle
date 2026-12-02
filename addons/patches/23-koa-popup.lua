@@ -19,44 +19,43 @@ userpatch.registerPatchPluginFunc("koassistant", function()
         return
     end
 
-    local orig_cgv_init = ChatGPTViewer.init
-    function ChatGPTViewer:init()
-        orig_cgv_init(self)
-        local inner = self.scroll_text_w and
-            (self.scroll_text_w.text_widget or self.scroll_text_w.htmlbox_widget)
-        if inner and inner.onHoldReleaseText then
-            local viewer = self
-            local orig_onHoldRelease = inner.onHoldReleaseText
-            inner.onHoldReleaseText = function(tw_self, callback, ges)
-                if ges and ges.pos then
-                    viewer._last_hold_pos = { x = ges.pos.x, y = ges.pos.y }
-                end
-                return orig_onHoldRelease(tw_self, callback, ges)
-            end
+    if ChatGPTViewer._compact_selection_popup_installed then return end
+
+    local orig_handleEvent = ChatGPTViewer.handleEvent
+    function ChatGPTViewer:handleEvent(event)
+        if event.handler ~= "onHoldReleaseText" then
+            return orig_handleEvent(self, event)
         end
+        local gesture = event.args[2]
+        self._selection_hold_pos = gesture and gesture.pos
+        local ok, handled = pcall(orig_handleEvent, self, event)
+        self._selection_hold_pos = nil
+        if not ok then error(handled, 0) end
+        return handled
     end
 
     function ChatGPTViewer:handleTextSelection(text, hold_duration, start_idx, end_idx, to_source_index_func)
+        local hold_pos = self._selection_hold_pos
+        self._selection_hold_pos = nil
         if self.text_selection_callback then
-            self.text_selection_callback(text, hold_duration, start_idx, end_idx, to_source_index_func)
-            return
+            return self.text_selection_callback(text, hold_duration, start_idx, end_idx, to_source_index_func)
         end
-        self:showTextSelectionPopup(text)
+        if text and text ~= "" then self:showTextSelectionPopup(text, hold_pos) end
     end
 
-    function ChatGPTViewer:showTextSelectionPopup(text)
+    function ChatGPTViewer:showTextSelectionPopup(text, hold_pos)
         local ui = self._ui or (self.configuration and self.configuration._rerun_ui)
         local document_path = self.configuration and self.configuration.document_path
-        local plugin = self._plugin
         local self_ref = self
 
         ChatGPTViewer.buildTextSelectionPopup(text, {
             ui = ui,
-            plugin = plugin,
-            document_path = document_path,
+            plugin = self._plugin,
             configuration = self.configuration,
+            document_path = document_path,
+            selection = self.selection_data,
             original_highlighted_text = self.original_highlighted_text,
-            hold_pos = self._last_hold_pos,
+            hold_pos = hold_pos,
             scroll_text_w = self.scroll_text_w,
             append_to_notebook = function(selected_text)
                 self_ref:appendSelectionToNotebook(selected_text)
@@ -65,6 +64,24 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                 self_ref:clearTextHighlight()
             end,
         })
+    end
+
+    local function getBookHighlight(opts)
+        local ui = opts.ui
+        if ui and ui == require("apps/reader/readerui").instance
+                and ui.document and ui.document.file == opts.document_path
+                and opts.selection and opts.selection.pos0 and opts.selection.pos1 then
+            return ui.highlight
+        end
+    end
+
+    local function withSelection(highlight, selection, action, ...)
+        local previous = highlight.selected_text
+        highlight.selected_text = selection
+        local ok, first, second = pcall(action, highlight, ...)
+        highlight.selected_text = previous
+        if not ok then error(first, 0) end
+        return first, second
     end
 
     function ChatGPTViewer.buildTextSelectionPopup(text, opts)
@@ -83,19 +100,20 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                 icon = "hl.add-note",
                 icon_width = ICON_SIZE,
                 icon_height = ICON_SIZE,
+                enabled = getBookHighlight(opts) ~= nil,
                 callback = function()
                     close_and_clear()
-                    local ui = require("apps/reader/readerui").instance
-                    if ui and ui.highlight then
-                        local index = ui.highlight:saveHighlightFormatted(true, "none", nil)
-                        if index then
-                            ui.highlight:editNote(index, true, text)
-                        end
+                    local highlight = getBookHighlight(opts)
+                    if highlight then
+                        local index = withSelection(highlight, opts.selection,
+                            highlight.saveHighlightFormatted, true, "none", nil)
+                        if index then highlight:editNote(index, true, text) end
                     end
                 end,
             },
             {
                 icon = "hl.copy",
+                enabled = Device:hasClipboard(),
                 icon_width = ICON_SIZE,
                 icon_height = ICON_SIZE,
                 callback = function()
@@ -110,9 +128,11 @@ userpatch.registerPatchPluginFunc("koassistant", function()
             },
             {
                 icon = "hl.dict",
+                enabled = opts.ui ~= nil and opts.ui.dictionary ~= nil,
                 icon_width = ICON_SIZE,
                 icon_height = ICON_SIZE,
                 callback = function()
+                    close_and_clear()
                     local ui_ref = opts.ui
                     if ui_ref and ui_ref.dictionary then
                         ui_ref.dictionary._koassistant_non_reader_lookup = true
@@ -135,52 +155,43 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                             UIManager:show(Notification:new{ text = _("No word to add.") })
                             return
                         end
-                        local ui_ref = opts.ui or require("apps/reader/readerui").instance
-                        local prev_context, next_context, highlight
-                        if ui_ref and ui_ref.highlight then
-                            if ui_ref.highlight.selected_text then
-                                local sel = ui_ref.highlight.selected_text
-                                if sel.text then
-                                    local util = require("util")
-                                    highlight = util.cleanupSelectedText(sel.text)
-                                    if highlight == source_word then highlight = nil end
-                                end
-                                pcall(function()
-                                    prev_context, next_context = ui_ref.highlight:getSelectedWordContext(15)
-                                end)
-                                pcall(function()
-                                    local index = ui_ref.highlight:saveHighlightFormatted(true, "none", nil)
-                                    if index then
-                                        local annotation = ui_ref.annotation.annotations[index]
-                                        if annotation then
-                                            annotation.note = text
-                                            ui_ref:handleEvent(Event:new("AnnotationsModified",
-                                                { annotation, nb_highlights_added = -1, nb_notes_added = 1 }))
-                                        end
-                                    end
-                                end)
-                            end
-                        end
                         local VocabNotes = package.loaded["vocab_notes"]
                         if not VocabNotes then
                             UIManager:show(Notification:new{ text = _("Vocabulary notes not available.") })
                             return
                         end
-                        local book_title = ui_ref and ui_ref.document and ui_ref.document.file
-                            and ui_ref.document.file:match("([^/]+)%.[^.]+$") or ""
-                        local existing = VocabNotes.hasWord(source_word)
-                        if existing then
-                            VocabNotes.updateNote(source_word, text)
-                        else
-                            VocabNotes.insertOrUpdate({
-                                word = source_word,
-                                book_title = book_title,
-                                time = os.time(),
-                                note = text,
-                                prev_context = prev_context,
-                                next_context = next_context,
-                                highlight = highlight,
-                            })
+                        local highlight = getBookHighlight(opts)
+                        local entry = {
+                            word = source_word,
+                            book_title = highlight and VocabNotes.getBookTitle(opts.ui),
+                            note = text,
+                            time = os.time(),
+                        }
+                        if highlight then
+                            local selected_text = require("util").cleanupSelectedText(opts.selection.text)
+                            if selected_text ~= source_word then entry.highlight = selected_text end
+                            entry.prev_context, entry.next_context = withSelection(highlight, opts.selection,
+                                highlight.getSelectedWordContext, 15)
+                        end
+                        local saved, save_error = VocabNotes.saveDefinition(entry)
+                        if not saved then error(save_error or "could not save vocabulary definition", 0) end
+                        if highlight then
+                            local note_saved, note_error = pcall(function()
+                                local index = withSelection(highlight, opts.selection,
+                                    highlight.saveHighlightFormatted, true, "none", nil)
+                                local annotation = index and opts.ui.annotation.annotations[index]
+                                if not annotation then error("could not save book note", 0) end
+                                annotation.note = text
+                                opts.ui:handleEvent(Event:new("AnnotationsModified",
+                                    { annotation, nb_highlights_added = -1, nb_notes_added = 1 }))
+                            end)
+                            if not note_saved then
+                                logger.warn("KOAssistant vocabulary saved, book note failed:", note_error)
+                                UIManager:show(Notification:new{
+                                    text = _("Saved to vocabulary builder, but the book note could not be saved."),
+                                })
+                                return
+                            end
                         end
                         UIManager:show(Notification:new{
                             text = _("Saved to vocabulary builder."),
@@ -198,25 +209,41 @@ userpatch.registerPatchPluginFunc("koassistant", function()
 
         local buttons = { icon_row }
 
+        local actions = {}
+        if opts.plugin and opts.ui and opts.configuration then
+            actions[#actions + 1] = {
+                text = _("Translate"),
+                callback = function()
+                    close_and_clear()
+                    local action = require("prompts/actions").getById("translate")
+                    local config = {}
+                    for key, value in pairs(opts.configuration) do config[key] = value end
+                    config.features = {}
+                    for key, value in pairs(opts.configuration.features or {}) do
+                        if key ~= "selection_data" then config.features[key] = value end
+                    end
+                    require("koassistant_dialogs").executeDirectAction(opts.ui, action, text, config, opts.plugin)
+                end,
+            }
+        end
         local document_path = opts.document_path
         if opts.append_to_notebook and document_path
                 and document_path ~= "__GENERAL_CHATS__"
                 and document_path ~= "__MULTI_BOOK_CHATS__" then
             local Notebook = require("koassistant_notebook")
             if Notebook.getPath(document_path) then
-                table.insert(buttons, {
-                    {
-                        text = _("Add to notebook"),
-                        font_size = 18,
-                        font_bold = false,
-                        callback = function()
-                            close_and_clear()
-                            opts.append_to_notebook(text)
-                        end,
-                    },
-                })
+                actions[#actions + 1] = {
+                    text = _("Add to notebook"),
+                    font_size = 18,
+                    font_bold = false,
+                    callback = function()
+                        close_and_clear()
+                        opts.append_to_notebook(text)
+                    end,
+                }
             end
         end
+        if #actions > 0 then buttons[#buttons + 1] = actions end
 
         local hold_pos = opts.hold_pos
         local anchor_fn
@@ -245,5 +272,6 @@ userpatch.registerPatchPluginFunc("koassistant", function()
         UIManager:show(dialog_ref.dialog)
     end
 
+    ChatGPTViewer._compact_selection_popup_installed = true
     logger.info("KOA popup patch applied successfully")
 end)

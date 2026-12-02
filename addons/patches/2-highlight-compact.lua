@@ -27,22 +27,17 @@ local SHORT_LABELS = {
 }
 
 local orig_init = ReaderHighlight.init
-local orig_onClose = ReaderHighlight.onClose
 local orig_clear = ReaderHighlight.clear
 
-function ReaderHighlight:onClose(keep_highlight)
-    if self._keep_popup_open then
-        return
-    end
-    self._popup_visible = nil
-    orig_onClose(self, keep_highlight)
-end
-
 function ReaderHighlight:clear(clear_id)
-    if self.highlight_dialog and self._popup_visible then
+    if self.highlight_dialog then
+        -- A dictionary close may deliver a delayed clear while the source menu is still open.
+        if clear_id and clear_id == self.clear_id then
+            self.clear_id = nil
+        end
         return
     end
-    orig_clear(self, clear_id)
+    return orig_clear(self, clear_id)
 end
 
 function ReaderHighlight:init()
@@ -63,10 +58,9 @@ function ReaderHighlight:init()
             icon_width = ICON_SIZE,
             icon_height = ICON_SIZE,
             enabled = this.hold_pos ~= nil,
-            _closes_popup = true,
             callback = function()
-                this:saveHighlightFormatted(true, "lighten", self.view.highlight.saved_color)
-                orig_onClose(this)
+                this:saveHighlightFormatted(true)
+                this:onClose()
             end,
         }
     end
@@ -137,8 +131,9 @@ function ReaderHighlight:onShowHighlightMenu(index)
         return
     end
 
-    local saved_selected_text = self.selected_text
-    local saved_hold_pos = self.hold_pos
+    if self.highlight_dialog then
+        UIManager:close(self.highlight_dialog)
+    end
 
     local icon_buttons = {}
     local text_buttons = {}
@@ -150,18 +145,6 @@ function ReaderHighlight:onShowHighlightMenu(index)
                 if button.text then
                     button.text = button.text:gsub(" %(KOA%)$", " AI")
                     button.text = SHORT_LABELS[button.text] or button.text
-                end
-                if not button._closes_popup then
-                    local orig_callback = button.callback
-                    button.callback = function()
-                        if not self.selected_text then
-                            self.selected_text = saved_selected_text
-                            self.hold_pos = saved_hold_pos
-                        end
-                        self._keep_popup_open = true
-                        orig_callback()
-                        self._keep_popup_open = nil
-                    end
                 end
                 if button.icon then
                     table.insert(icon_buttons, button)
@@ -182,23 +165,32 @@ function ReaderHighlight:onShowHighlightMenu(index)
         table.insert(rows, text_buttons)
     end
 
-    self.highlight_dialog = ButtonDialog:new{
+    local dialog
+    dialog = ButtonDialog:new{
         buttons = rows,
         anchor = function()
-            return self:_getHighlightAnchor(index)
+            return self:_getHighlightAnchor(dialog, index)
         end,
         tap_close_callback = function()
-            self._popup_visible = nil
-            if self.hold_pos then
-                self:clear()
-            else
-                self.selected_text = nil
-                UIManager:setDirty(self.dialog, "ui")
+            if self.highlight_dialog == dialog then
+                self.highlight_dialog = nil
+                if self.hold_pos then
+                    self:clear()
+                else
+                    self.selected_text = nil
+                    UIManager:setDirty(self.dialog, "ui")
+                end
             end
         end,
+        onCloseWidget = function(closing_dialog)
+            if self.highlight_dialog == closing_dialog then
+                self.highlight_dialog = nil
+            end
+            return ButtonDialog.onCloseWidget(closing_dialog)
+        end,
     }
-    self._popup_visible = true
-    UIManager:show(self.highlight_dialog, "[ui]")
+    self.highlight_dialog = dialog
+    UIManager:show(dialog, "[ui]")
 end
 
 function ReaderHighlight:addNote(text)
@@ -210,14 +202,20 @@ function ReaderHighlight:addNote(text)
     self:editNote(index, true, text)
 end
 
-function ReaderHighlight:_getHighlightAnchor(index)
+function ReaderHighlight:_getHighlightAnchor(dialog, index)
+    local position = G_reader_settings:readSetting("highlight_dialog_position", "gesture")
+    if position == "center" then return end
+    if position == "top" or position == "bottom" then
+        return self:_getDialogAnchor(dialog, index)
+    end
+
     local padding = Size.padding.small
-    local dialog_box = self.highlight_dialog:getContentSize()
+    local dialog_box = dialog:getContentSize()
     local anchor_x = math.floor((self.screen_w - dialog_box.w) / 2)
 
     local boxes = index and self:getHighlightVisibleBoxes(index)
         or (self.selected_text and (self.selected_text.sboxes or self.selected_text.pboxes))
-    if boxes == nil then return end
+    if not boxes or #boxes == 0 then return end
 
     local box0, box1 = boxes[1], boxes[#boxes]
     if box0.y > box1.y then
@@ -259,25 +257,29 @@ function ReaderHighlight:saveHighlightFormatted(extend_to_sentence, hlStyle, hlC
         else
             pg_or_xp = self.selected_text.pos0.page
         end
+        local note_only = hlStyle == "none"
         local item = {
             page = self.ui.paging and self.selected_text.pos0.page or self.selected_text.pos0,
             pos0 = self.selected_text.pos0,
             pos1 = self.selected_text.pos1,
             text = util.cleanupSelectedText(self.selected_text.text),
-            drawer = hlStyle,
-            color = hlColor,
+            datetime = not note_only and self.selected_text.datetime or nil,
+            drawer = hlStyle or self.selected_text.drawer or self.view.highlight.saved_drawer,
+            color = not note_only and (hlColor or self.selected_text.color or self.view.highlight.saved_color) or nil,
+            note = not note_only and self.selected_text.note or nil,
             chapter = table.concat(self.ui.toc:getFullTocTitleByPage(pg_or_xp), " \u{25b8} "),
         }
         if self.ui.paging then
             item.pboxes = self.selected_text.pboxes
             item.ext = self.selected_text.ext
-            if hlStyle ~= "none" then
+            if item.drawer ~= "none" then
                 self:writePdfAnnotation("save", item)
             end
         end
         local idx = self.ui.annotation:addItem(item)
         self.view.footer:maybeUpdateFooter()
-        self.ui:handleEvent(Event:new("AnnotationsModified", { item, nb_highlights_added = 1, index_modified = idx }))
+        self.ui:handleEvent(Event:new("AnnotationsModified",
+            { item, nb_highlights_added = 1, index_modified = idx, modify_datetime = not note_only and self.selected_text.is_extended }))
         return idx
     end
 end
