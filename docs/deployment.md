@@ -72,7 +72,7 @@ git diff koassistant-default-v0.19.1 main -- addons/plugins/koassistant.koplugin
 
 ```sh
 release_tag=kindlehf-2025.10-3
-package=koreader-${release_tag}
+package=koreader-kindlehf-v${release_tag#kindlehf-}
 git tag -a "$release_tag" -m "KOReader KindleHF ${release_tag#kindlehf-}"
 python3 tools/build.py --ref "$release_tag" --distribution --output "builds/$package"
 (cd "builds/$package" && zip -q -r -X "../$package.zip" README-KINDLE.md koreader extensions optional-plugins)
