@@ -2065,49 +2065,28 @@ When "Ask every time" is selected, a picker dialog appears letting you choose wh
 - **Set Custom Folder**: Set the custom directory path (appears when Custom folder is selected)
 
 ### AI Language Settings
-These settings control what language the AI responds in.
 
-**Auto-detection:** KOAssistant automatically detects your language from KOReader's UI language setting. If you haven't configured any languages, the AI will respond in your KOReader language (e.g., if KOReader is set to Français, the AI responds in French). This also applies to translation and dictionary actions. The auto-detected language is shown as "(auto)" in Quick Settings. Once you explicitly set a language, auto-detection is no longer used.
+KOAssistant matches the language of your latest question or request. When an action only has selected or pasted text, KOAssistant follows that text. If the language is unclear, it uses your primary language, which can default to the KOReader UI language. You can also ask for a specific response language.
 
-**Existing users:** If you completed the setup wizard before this feature was added and haven't configured languages, KOAssistant will show a one-time prompt offering to use your detected KOReader language (non-English users only).
+- **Your Languages** lists languages you understand and makes them available in the language pickers.
+- **Primary Language** sets the fallback response language.
+- **Additional Languages** adds languages to the translation and dictionary pickers.
+- **Dictionary Language** defaults to **Follow Input**. Select a language, **Follow Primary**, or **Follow Translation** to use an explicit dictionary setting.
+- **Translation Language** sets the target for Translate. Change it in **Settings → Translate Settings**.
 
-- **Your Languages**: Languages you speak/understand. Opens a picker with 47 pre-loaded languages displayed in their native scripts (日本語, Français, Español, etc.). Select multiple languages. These are sent to the AI in the system prompt ("The user understands: ...").
-- **Primary Language**: Pick which of your languages the AI should respond in by default. Defaults to first in your list.
-- **Additional Languages**: Extra languages for translation/dictionary targets without affecting AI response language. These are NOT sent to the AI in the system prompt but appear in translation/dictionary language pickers and the Language button in dictionary/translate views. Use cases: scholarly work (Latin, Sanskrit, Ancient Greek), language learning (translate TO a language you're studying), or occasional use of languages you understand but don't want the AI defaulting to.
-
-**Native script display:** Languages appear in their native scripts in menus and settings (日本語, Français, etc.). System prompts sent to the AI use English names for better language model comprehension. Classical/scholarly languages (Ancient Greek, Biblical Hebrew, Classical Arabic, Latin, Sanskrit) are displayed in English only.
-
-**Custom languages:** Use "Add Custom Language..." at the top of each picker to enter languages not in the pre-loaded list. Custom languages are remembered and appear in future pickers.
-
-**Note:** Translation target language settings are in **Settings → Translate Settings**.
-
-**How language responses work:**
-- AI responds in your primary language by default (auto-detected or explicitly set)
-- If you type in another language from your list, AI switches to that language
-- The AI only auto-switches between Your Languages—it will never spontaneously respond in an Additional Language, even when working with content in that language. This is because Additional Languages are not included in the system-level language instruction sent to the AI; they exist solely for translation/dictionary targeting.
-
-**Examples:**
-- Your Languages: `English` - AI always responds in English
-- Your Languages: `Deutsch, English, Français` with Primary: `English` - English by default, switches if you type in German or French
-- Additional Languages: `Latin, Sanskrit` - Available in translation/dictionary pickers only; AI won't auto-switch to these languages even when you're reading Latin text
-
-**How it works technically:** Your interaction languages are sent as part of the system message (after behavior and domain). The instruction tells the AI to respond in your primary language and switch if you type in another configured language. Language names in system prompts use English (e.g., "Japanese" not "日本語") for more reliable AI comprehension. See [How the AI Prompt Works](#how-the-ai-prompt-works).
-
-**Built-in actions that skip this:** Translate and Dictionary actions set `skip_language_instruction` because they specify the target language directly in their prompt templates (via `{translation_language}` and `{dictionary_language}` placeholders). This avoids conflicting instructions.
-
-**For custom actions:** If your action prompt already specifies a response language, enable "Skip language instruction" to prevent conflicts. If you want the AI to follow your global language preference, leave it disabled (the default).
+Language pickers display native names where available. To add a language, use **Add Custom Language...**. If a custom action sets its own response language, enable **Skip language instruction** for that action.
 
 #### How Language Settings Work Together
 
 KOAssistant has four language-related settings that work together:
 
 1. **Your Languages** — Languages you speak (sent to AI in system prompt)
-2. **Primary Language** — Default response language for all AI interactions (selected from Your Languages)
+2. **Primary Language** — Fallback when the input language is unclear (selected from Your Languages)
 3. **Translation Language** — Target language for Translate action
    - Can be set to follow Primary (`↵` symbol) or set independently
    - Picker shows both Your Languages and Additional Languages
 4. **Dictionary Language** — Response language for dictionary lookups
-   - Can follow Primary (`↵`) or Translation (`↵T`) or be set independently
+   - Defaults to Follow Input. Can follow Primary (`↵`) or Translation (`↵T`) or use a specified language
    - Picker shows both Your Languages and Additional Languages
 
 **Return symbols:**
@@ -2121,7 +2100,7 @@ KOAssistant has four language-related settings that work together:
 - Translation: `↵` (follows Primary → English)
 - Dictionary: `↵T` (follows Translation → English)
 
-This setup means: AI knows you understand English and Spanish, responds in English, translates to English, defines words in English. Latin is available in translation/dictionary pickers for scholarly texts.
+The AI follows your question or selection in general actions. Translate and Dictionary respond in English with these settings. Latin is available in the translation and dictionary pickers.
 
 **Another example:**
 - Your Languages: English
