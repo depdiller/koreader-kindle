@@ -67,7 +67,7 @@ local function dismissNotification(text)
     UIManager:close(notification)
 end
 
-local function checkAiDictionary(reader, output)
+local function checkAiDictionary(reader, output, finish, on_ready)
     local Viewer = require("koassistant_chatgptviewer")
     local viewer = Viewer:new{
         title = "Quick Define",
@@ -80,21 +80,194 @@ local function checkAiDictionary(reader, output)
         } },
         _ui = reader,
     }
+    local screen = Device.screen
+    local function tapBox(box)
+        UIManager:sendEvent(Event:new("Gesture", {
+            ges = "tap", pos = Geom:new{
+                x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h / 2),
+            }, time = time.now(),
+        }))
+    end
+    local function shot(name)
+        UIManager:forceRePaint()
+        screen:shot(output .. "/ai-dictionary" .. name .. ".png")
+    end
     UIManager:show(viewer)
-    UIManager:forceRePaint()
-    Device.screen:shot(output .. "/ai-dictionary.png")
+    shot("")
     assert(not vocabularyRow("AI fixture"), "AI dictionary lookup saved a word automatically")
-    local button = assert(viewer.button_table:getButtonById("vocab_add"), "AI dictionary manual action disappeared")
-    button.callback()
+    local toolbar = viewer.button_table
+    local copy = assert(toolbar:getButtonById("copy_chat"))
+    local button = assert(toolbar:getButtonById("vocab_add"), "AI dictionary manual action disappeared")
+    local more = assert(toolbar:getButtonById("dictionary_actions"))
+    local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
+    local geometry = assert(io.open(output .. "/ai-dictionary-buttons.tsv", "w"))
+    geometry:write("id\tx\ty\tw\th\n")
+    assert(#toolbar.buttons == 1 and #toolbar.buttons[1] == 5, "AI dictionary toolbar changed shape")
+    for _, spec in ipairs(toolbar.buttons[1]) do
+        local box = toolbar:getButtonById(spec.id).dimen
+        assertOnScreen(box)
+        assert(box.w >= minimum and box.h >= minimum, "AI dictionary touch target is too small: " .. spec.id)
+        geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", spec.id, box.x, box.y, box.w, box.h))
+    end
+    geometry:close()
+
+    local updates = {}
+    local original_log = dbg.v
+    dbg.v = function(self, message, update, ...)
+        if message == "triggering refresh" then updates[#updates + 1] = update end
+        return original_log(self, message, update, ...)
+    end
+    local ok, err = pcall(function()
+        tapBox(more.dimen)
+        shot("-more")
+        local menu = assert(viewer._dictionary_actions_menu)
+        local box = menu.movable.dimen
+        assertOnScreen(box)
+        assert(box.w < viewer.frame.dimen.w and box.y + box.h <= more.dimen.y,
+            "AI actions menu covers its trigger or spills past the frame")
+        assert(not menu:getButtonById("save_to_note"), "AI actions expose unavailable note saving")
+        local shown = #updates
+        tapBox(Geom:new{ x = viewer.frame.dimen.x + 1, y = viewer.frame.dimen.y + 1, w = 1, h = 1 })
+        UIManager:forceRePaint()
+        assert(not viewer._dictionary_actions_menu and UIManager:isWidgetShown(viewer),
+            "Dismissing AI actions did not return to the response")
+        assert(shown > 0 and #updates > shown, "Missing AI menu refresh")
+        local refresh = assert(io.open(output .. "/ai-dictionary-refresh.tsv", "w"))
+        refresh:write("phase\tmode\tx\ty\tw\th\n")
+        for i, update in ipairs(updates) do
+            local r = update.region
+            assert(r and r.w * r.h < screen:getWidth() * screen:getHeight(),
+                "AI actions refreshed the entire screen")
+            refresh:write(string.format("%s\t%s\t%d\t%d\t%d\t%d\n",
+                i <= shown and "open" or "dismiss", update.mode, r.x, r.y, r.w, r.h))
+        end
+        refresh:close()
+    end)
+    dbg.v = original_log
+    assert(ok, err)
+
+    tapBox(more.dimen)
+    UIManager:forceRePaint()
+    local markdown = viewer.render_markdown
+    local format = assert(viewer._dictionary_actions_menu:getButtonById("toggle_markdown"))
+    tapBox(format.dimen)
+    assert(viewer.render_markdown ~= markdown and not viewer._dictionary_actions_menu,
+        "Format switch did not stay in the response")
+    viewer.selection_data = {}
+    viewer.configuration.document_path = "/offline/original-book.epub"
+    viewer:saveToNote()
+    dismissNotification("The original book is no longer open")
+    viewer.selection_data = nil
+    viewer.configuration.document_path = nil
+
+    tapBox(copy.dimen)
+    shot("-error")
+    dismissNotification("No response to copy")
+    tapBox(button.dimen)
     assert(vocabularyRow("AI fixture") and viewer._vocab_word_added, "AI dictionary manual action did not save")
     UIManager:close(UIManager:getTopmostVisibleWidget()) -- the successful add notification
+    shot("-saved")
+    assert(button.icon == "check" and not button.enabled, "Vocabulary saved state is ambiguous")
+    tapBox(more.dimen)
+    local menu = assert(viewer._dictionary_actions_menu)
     UIManager:close(viewer)
+    assert(not UIManager:isWidgetShown(menu), "AI dictionary left its actions menu open")
+    local current_action = { id = "quick_define", text = "Quick Define" }
+    local alternate_action = { id = "dictionary", text = "Dictionary" }
+    local plugin = { action_service = { getDictionaryPopupActionObjects = function()
+        return { current_action, alternate_action }
+    end } }
+    local selected_viewer = Viewer:new{
+        title = "Quick Define", text = "A second definition.", _ui = reader, _plugin = plugin,
+        selection_data = {}, original_highlighted_text = "AI fixture", _vocab_word_added = true,
+        configuration = {
+            features = { compact_view = true, minimal_buttons = true },
+            _rerun_action = current_action, _rerun_ui = reader, _rerun_plugin = plugin,
+        },
+    }
+    UIManager:show(selected_viewer)
+    UIManager:forceRePaint()
+
+    tapBox(selected_viewer.button_table:getButtonById("dictionary_actions").dimen)
+    shot("-compact-more")
+    local all_actions = assert(selected_viewer._dictionary_actions_menu)
+    assertOnScreen(all_actions.movable.dimen)
+    for _, action in ipairs({ "toggle_markdown", "save_to_note", "lookup_wikipedia", "change_language",
+        "toggle_context", "switch_action" }) do
+        local item = assert(all_actions:getButtonById(action))
+        assertOnScreen(item.dimen)
+        assert(not item.did_truncation_tweaks, "AI menu changed font size for " .. action)
+    end
+    all_actions:onClose()
+    UIManager:forceRePaint()
+
+    local text_box = selected_viewer.scroll_text_w.dimen
+    selected_viewer:showTextSelectionPopup("definition", Geom:new{
+        x = text_box.x + 40, y = text_box.y + 20,
+    })
+    local selection = assert(selected_viewer._text_selection_popup)
+    shot("-selection")
+    for _, action in ipairs(selection.buttontable.buttons_layout[1]) do
+        assertOnScreen(action.dimen)
+        assert(action.dimen.h >= minimum and action.dimen.w >= minimum,
+            "KOAssistant selection touch target is too small")
+    end
+    assert(not selection.buttontable.buttons_layout[1][1].enabled,
+        "KOAssistant offered to add a note without a valid book selection")
+    selection:onClose()
+    assert(not selected_viewer._text_selection_popup and UIManager:isWidgetShown(selected_viewer),
+        "KOAssistant did not dismiss only the selection menu")
+    selected_viewer:showTextSelectionPopup("definition", Geom:new{ x = text_box.x + 40, y = text_box.y + 20 })
+    selection = assert(selected_viewer._text_selection_popup)
+    UIManager:close(selected_viewer)
+    assert(not UIManager:isWidgetShown(selection), "KOAssistant left its selection menu open")
+
+    local compact = Viewer:new{
+        title = "Quick Define", text = "A third definition.", _ui = reader, _plugin = plugin,
+        original_highlighted_text = "AI fixture", _vocab_word_added = true,
+        configuration = { features = { compact_view = true, minimal_buttons = true } },
+    }
+    local function afterExpansion(check)
+        UIManager:scheduleIn(0.15, function()
+            local expanded, problem = xpcall(check, debug.traceback)
+            if not expanded then finish(false, problem) end
+        end)
+    end
+    UIManager:show(compact)
+    UIManager:forceRePaint()
+    tapBox(compact.button_table:getButtonById("expand_view").dimen)
+    afterExpansion(function()
+        local dictionary = UIManager:getTopmostVisibleWidget()
+        assert(dictionary.dictionary_view and not dictionary.compact_view and dictionary._ui == reader
+            and dictionary._plugin == plugin and dictionary.button_table:getButtonById("vocab_add").icon == "check",
+            "Expanding AI Dictionary lost its reader, plugin or saved word")
+        UIManager:forceRePaint()
+        tapBox(dictionary.button_table:getButtonById("expand_view").dimen)
+        afterExpansion(function()
+            local chat = UIManager:getTopmostVisibleWidget()
+            assert(not chat.dictionary_view and not chat.minimal_buttons and chat._ui == reader
+                and chat.button_table:getButtonById("export_chat"), "AI Dictionary did not expand to the full chat")
+            shot("-full-chat")
+            chat:onClose()
+            on_ready()
+        end)
+    end)
 end
 
 local function checkVocabularyMenu(reader, output)
+    local db_path = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
+    local db = SQ3.open(db_path)
+    db:exec("UPDATE vocabulary SET due_time = 0 WHERE word = 'Reader'")
+    db:close()
     reader:handleEvent(Event:new("ShowVocabBuilder"))
     local widget = UIManager:getTopmostVisibleWidget()
-    assert(widget._view_mode == "list", "Vocabulary did not open in List")
+    assert(widget._view_mode == "list" and widget._list_pages == 1, "Expected a one-page Vocabulary List")
+    local function listFooter()
+        UIManager:forceRePaint()
+        return widget.main_content[#widget.main_content - 1][1]
+    end
+    local initial_footer = listFooter()
+    Device.screen:shot(output .. "/vocabulary-list.png")
     widget:onShowMenu()
     UIManager:forceRePaint()
     local menu = UIManager:getTopmostVisibleWidget()
@@ -107,7 +280,9 @@ local function checkVocabularyMenu(reader, output)
     assert(not UIManager:isWidgetShown(menu) and cloud.title == "Cloud sync settings", "Cloud sync settings did not open")
     cloud:onClose()
     widget._toggle_button.callback()
-    assert(widget._view_mode == "card", "Vocabulary did not enter Review")
+    assert(widget._view_mode == "card" and widget.review_queue, "Vocabulary did not enter Review")
+    UIManager:forceRePaint()
+    Device.screen:shot(output .. "/vocabulary-review-front.png")
     widget:onShowMenu()
     UIManager:forceRePaint()
     local review_menu = UIManager:getTopmostVisibleWidget()
@@ -122,6 +297,86 @@ local function checkVocabularyMenu(reader, output)
     assert(configured.title:find("Fixture", 1, true) and configured.buttons[1][3].text == "Synchronize now",
         "Configured WebDAV menu did not preserve the manual sync action")
     UIManager:close(configured)
+    widget._toggle_button.callback()
+
+    db = SQ3.open(db_path)
+    local seed_count = widget._list_items_per_page + 1 - #widget._list_items
+    local seed = db:prepare([[
+        INSERT INTO vocabulary (word, title_id, create_time, due_time)
+            VALUES (?, (SELECT title_id FROM vocabulary WHERE word = 'Reader'), ?, ?)
+    ]])
+    local now = os.time()
+    for i = 1, seed_count do
+        seed:bind("Pagination fixture " .. i, now + i, now + 3600):step()
+        seed:clearbind():reset()
+    end
+    seed:close()
+    db:close()
+    widget:reloadItems()
+    assert(widget._list_pages == 2 and widget._list_page == 1, "Expected two fixture pages")
+    local first = listFooter()
+    Device.screen:shot(output .. "/vocabulary-list-first.png")
+
+    local function swipe(direction)
+        UIManager:sendEvent(Event:new("Gesture", {
+            ges = "swipe", direction = direction, time = time.now(),
+            pos = Geom:new{ x = widget.dimen.x + 10, y = widget.dimen.y + 10 },
+        }))
+    end
+    swipe("east")
+    assert(widget._list_page == 2, "Previous-page swipe did not wrap to the last page")
+    local last = listFooter()
+    Device.screen:shot(output .. "/vocabulary-list-last.png")
+    local geometry = assert(io.open(output .. "/vocabulary-pagination.tsv", "w"))
+    geometry:write("state\tbutton\tx\ty\tw\th\tenabled\trow_height\titems_per_page\n")
+    local ppi = Device.screen:getDPI()
+    local adequate_target_sizes = true
+    for _, state in ipairs({ { "first", first }, { "last", last } }) do
+        for index, control in ipairs(state[2]) do
+            local box = control.dimen
+            assertOnScreen(box)
+            geometry:write(("%s\t%d\t%d\t%d\t%d\t%d\t%s\t%d\t%d\n")
+                :format(state[1], index, box.x, box.y, box.w, box.h, tostring(control.enabled),
+                    widget._list_row_height, widget._list_items_per_page))
+            if control.enabled then
+                adequate_target_sizes = adequate_target_sizes and math.min(box.w, box.h) * 25.4 / ppi >= 9.6
+            end
+        end
+    end
+    geometry:close()
+    local function tapNavEdge(button, x_offset)
+        local box = button.dimen
+        UIManager:sendEvent(Event:new("Gesture", {
+            ges = "tap", time = time.now(),
+            pos = Geom:new{ x = box.x + x_offset, y = box.y + 1 },
+        }))
+    end
+    tapNavEdge(last[4], last[4].dimen.w - 2)
+    assert(widget._list_page == 1, "Next-page button did not wrap to the first page")
+    tapNavEdge(listFooter()[5], 1)
+    assert(widget._list_page == 2, "Last-page button did not respond near its edge")
+    tapNavEdge(listFooter()[1], 1)
+    assert(widget._list_page == 1, "First-page button did not respond near its edge")
+    swipe("west")
+    assert(widget._list_page == 2, "Next-page swipe did not reach the last page")
+
+    local word = widget._list_items[#widget._list_items].word
+    widget._list_selected[word] = true
+    widget:_deleteSelectedItems()
+    local confirmation = UIManager:getTopmostVisibleWidget()
+    confirmation.ok_callback()
+    UIManager:close(confirmation)
+    dismissNotification("1 words deleted.")
+    local final_footer = listFooter()
+    Device.screen:shot(output .. "/vocabulary-list-after-delete.png")
+    assert(not vocabularyRow(word) and widget._list_pages == 1 and widget._list_page == 1,
+        "Deleting the last item did not return to the last valid page")
+    assert(initial_footer.text and final_footer.text, "A one-page List has navigation controls")
+    assert(not first[1].enabled and first[2].enabled and first[4].enabled and first[5].enabled,
+        "First page disabled wraparound or offered a jump to itself")
+    assert(last[1].enabled and last[2].enabled and last[4].enabled and not last[5].enabled,
+        "Last page disabled wraparound or offered a jump to itself")
+    assert(adequate_target_sizes, "An active Vocabulary navigation control is smaller than 9.6 mm")
     widget:onClose()
 end
 
@@ -394,9 +649,10 @@ return function(reader, point, output, finish)
             popup:onClose()
             assert(#DictQuickLookup.window_list == 0, "Closed dictionaries retained in window_list")
             if mode == "manual-legacy" then
-                checkAiDictionary(reader, output)
-                checkVocabularyMenu(reader, output)
-                checkConfiguredActions(reader, output, finish)
+                checkAiDictionary(reader, output, finish, function()
+                    checkVocabularyMenu(reader, output)
+                    checkConfiguredActions(reader, output, finish)
+                end)
             else
                 finish(true)
             end

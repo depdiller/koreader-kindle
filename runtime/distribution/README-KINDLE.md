@@ -15,7 +15,7 @@ _Готовая сборка KindleHF с KOAssistant и нашими Lua-пат�
 ## 🧩 Дополнительный интерфейс
 
 - **Project: Title** подобран под версию KOReader в этом ZIP. Сначала отключи штатный Cover Browser в менеджере плагинов и перезапусти KOReader. Затем скопируй `optional-plugins/projecttitle.koplugin/` в `koreader/plugins/`, включи Project: Title и снова перезапусти KOReader.[^1]
-- **SimpleUI** находится в `optional-plugins/simpleui.koplugin/`. Она сохранена в той версии, которая была в материалах проекта. Проверка её совместимости с этим устройством и сборкой зависит от установки. При пробе SimpleUI используй штатный Cover Browser и устанавливай SimpleUI отдельно от Project: Title.[^2]
+- **SimpleUI** находится в `optional-plugins/simpleui.koplugin/`. Она сохранена в той версии, которая была в материалах проекта. Проверка её совместимости с этим устройством и сборкой зависит от установки. При пробе SimpleUI используй штатный Cover Browser и устанавливай SimpleUI отдельно от Project: Title. При одновременном включении Project: Title может убрать панель SimpleUI после пересоздания библиотеки.[^2]
 
 ## 📚 Исходники
 

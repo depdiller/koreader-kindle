@@ -906,7 +906,10 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 self._action_btn_h = probe:getSize().h
                 probe:free()
                 local nav_probe = Button:new{ icon = "chevron.right", bordersize = 0, radius = 0, width = Screen:scaleBySize(30) }
-                self._nav_row_h = nav_probe:getSize().h
+                local ppi = Device:getDeviceScreenDPI() or Screen:getDPI()
+                local target_px = math.ceil(9.6 * ppi / 25.4)
+                self._nav_button_w = math.min(math.max(Screen:scaleBySize(40), target_px), math.floor(self.item_width / 5))
+                self._nav_row_h = math.max(nav_probe:getSize().h, target_px)
                 nav_probe:free()
                 self._action_bar_h = self._action_btn_h + 2 * Size.line.medium + Size.padding.default + self._nav_row_h + Size.padding.default
             end
@@ -1161,75 +1164,81 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             self.pages = self._list_pages
             self.show_page = self._list_page
 
-            -- Build inline page nav — compute widths from content_w
-            local page_label
-            if self._list_pages > 1 then
-                page_label = T(_("Page %1 of %2"), self._list_page, self._list_pages)
+            local nav_content
+            if self._list_pages == 1 then
+                nav_content = TextWidget:new{
+                    text = T(_("%1 words"), #self._list_items),
+                    face = Font:getFace("pgfont"),
+                }
             else
-                page_label = T(_("%1 words"), #self._list_items)
+                local nav_btn_w, nav_btn_h = self._nav_button_w, self._nav_row_h
+                local nav_page_btn = Button:new{
+                    text = T(_("Page %1 of %2"), self._list_page, self._list_pages),
+                    bordersize = 0, radius = 0, margin = 0,
+                    width = content_w - 4 * nav_btn_w,
+                    height = nav_btn_h, padding_v = 0,
+                    text_font_face = "pgfont",
+                    text_font_bold = false,
+                    hold_input = {
+                        title = _("Enter page number"),
+                        input_type = "number",
+                        hint_func = function()
+                            return string.format("(1 - %s)", self._list_pages)
+                        end,
+                        callback = function(input)
+                            local page = tonumber(input)
+                            if page and page >= 1 and page <= self._list_pages then
+                                self:goToPage(page)
+                            end
+                        end,
+                        ok_text = _("Go to page"),
+                    },
+                    call_hold_input_on_tap = true,
+                }
+                local BD = require("ui/bidi")
+                local chevron_left = "chevron.left"
+                local chevron_right = "chevron.right"
+                local chevron_first = "chevron.first"
+                local chevron_last = "chevron.last"
+                if BD.mirroredUILayout() then
+                    chevron_left, chevron_right = chevron_right, chevron_left
+                    chevron_first, chevron_last = chevron_last, chevron_first
+                end
+                local nav_first = Button:new{
+                    icon = chevron_first,
+                    width = nav_btn_w,
+                    height = nav_btn_h, padding_v = 0,
+                    bordersize = 0, radius = 0,
+                    enabled = self._list_page > 1,
+                    callback = function() self:goToPage(1) end,
+                }
+                local nav_prev = Button:new{
+                    icon = chevron_left,
+                    width = nav_btn_w,
+                    height = nav_btn_h, padding_v = 0,
+                    bordersize = 0, radius = 0,
+                    callback = function() self:prevPage() end,
+                }
+                local nav_next = Button:new{
+                    icon = chevron_right,
+                    width = nav_btn_w,
+                    height = nav_btn_h, padding_v = 0,
+                    bordersize = 0, radius = 0,
+                    callback = function() self:nextPage() end,
+                }
+                local nav_last = Button:new{
+                    icon = chevron_last,
+                    width = nav_btn_w,
+                    height = nav_btn_h, padding_v = 0,
+                    bordersize = 0, radius = 0,
+                    enabled = self._list_page < self._list_pages,
+                    callback = function() self:goToPage(self._list_pages) end,
+                }
+                nav_content = HorizontalGroup:new{ nav_first, nav_prev, nav_page_btn, nav_next, nav_last }
             end
-            local nav_btn_w = Screen:scaleBySize(40)
-            local nav_center_w = content_w - 4 * nav_btn_w
-            local nav_page_btn = Button:new{
-                text = page_label,
-                bordersize = 0, radius = 0, margin = 0,
-                width = nav_center_w,
-                text_font_face = "pgfont",
-                text_font_bold = false,
-                hold_input = self._list_pages > 1 and {
-                    title = _("Enter page number"),
-                    input_type = "number",
-                    hint_func = function()
-                        return string.format("(1 - %s)", self._list_pages)
-                    end,
-                    callback = function(input)
-                        local page = tonumber(input)
-                        if page and page >= 1 and page <= self._list_pages then
-                            self:goToPage(page)
-                        end
-                    end,
-                    ok_text = _("Go to page"),
-                } or nil,
-                call_hold_input_on_tap = self._list_pages > 1,
-            }
-            local BD = require("ui/bidi")
-            local chevron_left = "chevron.left"
-            local chevron_right = "chevron.right"
-            local chevron_first = "chevron.first"
-            local chevron_last = "chevron.last"
-            if BD.mirroredUILayout() then
-                chevron_left, chevron_right = chevron_right, chevron_left
-                chevron_first, chevron_last = chevron_last, chevron_first
-            end
-            local nav_first = Button:new{
-                icon = chevron_first,
-                width = nav_btn_w,
-                bordersize = 0, radius = 0,
-                callback = function() self:goToPage(1) end,
-            }
-            local nav_prev = Button:new{
-                icon = chevron_left,
-                width = nav_btn_w,
-                bordersize = 0, radius = 0,
-                callback = function() self:prevPage() end,
-            }
-            local nav_next = Button:new{
-                icon = chevron_right,
-                width = nav_btn_w,
-                bordersize = 0, radius = 0,
-                callback = function() self:nextPage() end,
-            }
-            local nav_last = Button:new{
-                icon = chevron_last,
-                width = nav_btn_w,
-                bordersize = 0, radius = 0,
-                callback = function() self:goToPage(self._list_pages) end,
-            }
             local nav_row = CenterContainer:new{
                 dimen = Geom:new{ w = center_w, h = self._nav_row_h },
-                HorizontalGroup:new{
-                    nav_first, nav_prev, nav_page_btn, nav_next, nav_last,
-                },
+                nav_content,
             }
             -- Spacing between action bar and page nav
             table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })

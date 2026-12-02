@@ -11,6 +11,7 @@ local Event = require("ui/event")
 local saveVocabularySelection = package.loaded.vocab_selection
 local Device = require("device")
 local Screen = Device.screen
+local Size = require("ui/size")
 local util = require("util")
 local _ = require("gettext")
 
@@ -36,9 +37,6 @@ end
 
 local function showSelectionPopup(tv, context, text, hold_pos)
     local text_widget = tv.scroll_text_w.text_widget
-    local line_h = text_widget.line_height_px or Screen:scaleBySize(30)
-    local zone_h = math.floor(line_h * 1.5)
-    local zone_y = hold_pos.y - math.floor(zone_h / 2)
 
     local function clearHighlight()
         if text_widget:clearHighlight() then
@@ -47,91 +45,131 @@ local function showSelectionPopup(tv, context, text, hold_pos)
     end
 
     local reader = getSourceReader(context)
+    local highlight = getSourceHighlight(context, reader)
     local popup
     local function closePopup()
         UIManager:close(popup)
         clearHighlight()
     end
-    popup = ButtonDialog:new{
-        width_factor = 0.4,
-        buttons = {
-            {
-                {
-                    icon = "hl.add-note",
-                    icon_width = ICON_SIZE,
-                    icon_height = ICON_SIZE,
-                    enabled = getSourceHighlight(context, reader) ~= nil,
-                    callback = function()
-                        closePopup()
-                        local source_reader = getSourceReader(context)
-                        local highlight = getSourceHighlight(context, source_reader)
-                        if not highlight then return end
-                        local index = context.annotation_index
-                        if index then
-                            if context.annotation and source_reader.annotation.annotations[index] == context.annotation then
-                                highlight:editNote(index, false, text)
-                            end
-                        else
-                            index = highlight:saveHighlightFormatted(true, "none", nil)
-                            if index then
-                                highlight:editNote(index, true, text)
-                            end
-                        end
-                    end,
-                },
-                {
-                    icon = "hl.copy",
-                    icon_width = ICON_SIZE,
-                    icon_height = ICON_SIZE,
-                    enabled = Device:hasClipboard(),
-                    callback = function()
-                        closePopup()
-                        Device.input.setClipboardText(text)
-                        UIManager:show(Notification:new{ text = _("Copied to clipboard.") })
-                    end,
-                },
-                {
-                    icon = "hl.dict",
-                    icon_width = ICON_SIZE,
-                    icon_height = ICON_SIZE,
-                    enabled = reader ~= nil,
-                    callback = function()
-                        closePopup()
-                        local source_reader = getSourceReader(context)
-                        if source_reader then
-                            source_reader:handleEvent(Event:new("LookupWord", text))
-                        end
-                    end,
-                },
-                {
-                    icon = "hl.vocab",
-                    icon_width = ICON_SIZE,
-                    icon_height = ICON_SIZE,
-                    enabled = context.source_word ~= nil,
-                    callback = function()
-                        closePopup()
-                        local source_reader = getSourceReader(context)
-                        local selection = getSourceHighlight(context, source_reader) and context.selection
-                        saveVocabularySelection(context.source_word, text, source_reader,
-                            selection, context.annotation_index ~= nil)
-                    end,
-                },
-            },
+    local actions = {
+        {
+            icon = "hl.add-note",
+            icon_width = ICON_SIZE,
+            icon_height = ICON_SIZE,
+            enabled = highlight ~= nil and (context.annotation_index ~= nil or highlight.saveHighlightFormatted ~= nil),
+            callback = function()
+                closePopup()
+                local source_reader = getSourceReader(context)
+                local highlight = getSourceHighlight(context, source_reader)
+                if not highlight then return end
+                local index = context.annotation_index
+                if index then
+                    if context.annotation and source_reader.annotation.annotations[index] == context.annotation then
+                        highlight:editNote(index, false, text)
+                    end
+                elseif highlight.saveHighlightFormatted then
+                    index = highlight:saveHighlightFormatted(true, "none", nil)
+                    if index then
+                        highlight:editNote(index, true, text)
+                    end
+                end
+            end,
         },
+        {
+            icon = "hl.copy",
+            icon_width = ICON_SIZE,
+            icon_height = ICON_SIZE,
+            enabled = Device:hasClipboard(),
+            callback = function()
+                closePopup()
+                Device.input.setClipboardText(text)
+                UIManager:show(Notification:new{ text = _("Copied to clipboard.") })
+            end,
+        },
+        {
+            icon = "hl.dict",
+            icon_width = ICON_SIZE,
+            icon_height = ICON_SIZE,
+            enabled = reader ~= nil,
+            callback = function()
+                closePopup()
+                local source_reader = getSourceReader(context)
+                if source_reader then
+                    source_reader:handleEvent(Event:new("LookupWord", text))
+                end
+            end,
+        },
+        {
+            icon = "hl.vocab",
+            icon_width = ICON_SIZE,
+            icon_height = ICON_SIZE,
+            enabled = context.source_word ~= nil,
+            callback = function()
+                closePopup()
+                local source_reader = getSourceReader(context)
+                local source_highlight = getSourceHighlight(context, source_reader)
+                local selection = source_highlight and context.selection
+                local skip_note = context.annotation_index ~= nil or (source_highlight and not source_highlight.saveHighlightFormatted)
+                saveVocabularySelection(context.source_word, text, source_reader, selection, skip_note)
+            end,
+        },
+    }
+    local target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
+    local inset = 2 * (Size.border.window + Size.padding.button)
+    local separator = Size.line.medium
+    local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+    local columns = math.max(1, math.min(#actions, math.floor((screen_w - inset + separator) / (target + separator))))
+    local width = math.min(screen_w, math.max(math.floor(math.min(screen_w, screen_h) * 0.4),
+        columns * target + (columns - 1) * separator + inset))
+    local rows = {}
+    for i, action in ipairs(actions) do
+        action.height = math.max(ICON_SIZE, target - 2 * Size.padding.buttontable)
+        local row = math.ceil(i / columns)
+        rows[row] = rows[row] or {}
+        table.insert(rows[row], action)
+    end
+
+    local top, bottom
+    for _, rect in ipairs(text_widget and text_widget.highlight_rects or {}) do
+        local y = text_widget.dimen.y + rect.y
+        top = math.min(top or y, y)
+        bottom = math.max(bottom or y + rect.h, y + rect.h)
+    end
+    local gap = Size.margin.small
+    local anchor_top = math.max(0, (top or hold_pos.y) - gap)
+    local anchor_bottom = math.min(screen_h, (bottom or hold_pos.y) + gap)
+
+    popup = ButtonDialog:new{
+        width = width,
+        buttons = rows,
         anchor = function()
             local content = popup:getContentSize()
-            if not content then return { x = hold_pos.x, y = zone_y, h = zone_h, w = 0 } end
-            local anchor_x = hold_pos.x - math.floor(content.w / 2)
-            anchor_x = math.max(0, math.min(anchor_x, Screen:getWidth() - content.w))
-            return { x = anchor_x, y = zone_y, h = zone_h, w = 0 }
+            local x = math.floor(hold_pos.x - content.w / 2)
+            local frame = tv.movable.dimen
+            if content.w + 2 * gap <= frame.w then
+                x = math.max(frame.x + gap, math.min(x, frame.x + frame.w - gap - content.w))
+            end
+            return { x = x, y = anchor_top, w = content.w, h = anchor_bottom - anchor_top }
         end,
         tap_close_callback = clearHighlight,
+        onCloseWidget = function(closing)
+            tv._translation_popup = nil
+            return ButtonDialog.onCloseWidget(closing)
+        end,
     }
+    tv._translation_popup = popup
     UIManager:show(popup)
+end
+
+local orig_tv_close = TextViewer.onCloseWidget
+function TextViewer:onCloseWidget()
+    if self._translation_popup then UIManager:close(self._translation_popup) end
+    return orig_tv_close(self)
 end
 
 local orig_tv_init = TextViewer.init
 function TextViewer:init(reinit)
+    if reinit and self._translation_popup then UIManager:close(self._translation_popup) end
     orig_tv_init(self, reinit)
 
     -- The pinned Translator creates a TextViewer with text_type "lookup".

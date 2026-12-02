@@ -120,6 +120,12 @@ function ButtonTable:init()
     return orig_ButtonTable_init(self)
 end
 
+local orig_onCloseWidget = DictQuickLookup.onCloseWidget
+function DictQuickLookup:onCloseWidget()
+    if self._definition_popup then UIManager:close(self._definition_popup) end
+    return orig_onCloseWidget(self)
+end
+
 local orig_init = DictQuickLookup.init
 function DictQuickLookup:init()
     orig_init(self)
@@ -154,80 +160,109 @@ function DictQuickLookup:init()
 
         local text_w = dict_self.stw_widget and dict_self.stw_widget.text_widget
                     or dict_self.shw_widget and dict_self.shw_widget.htmlbox_widget
-        local line_h = text_w and text_w.line_height_px or Screen:scaleBySize(30)
-        local zone_h = math.floor(line_h * 1.5)
-        local zone_y = hold_pos.y - math.floor(zone_h / 2)
 
         local ui = dict_self.ui
 
+        local can_add_note = book_highlight and book_highlight.saveHighlightFormatted
         local popup
-        popup = ButtonDialog:new{
-            width_factor = 0.4,
-            buttons = {
-                {
-                    {
-                        icon = "hl.add-note",
-                        icon_width = ICON_SIZE,
-                        icon_height = ICON_SIZE,
-                        enabled = getBookSelection() ~= nil,
-                        callback = function()
-                            UIManager:close(popup)
-                            dict_self:clearDictionaryHighlight()
-                            if not getBookSelection() then return end
-                            local index = book_highlight:saveHighlightFormatted(true, "none", nil)
-                            if index then
-                                book_highlight:editNote(index, true, text)
-                            end
-                        end,
-                    },
-                    {
-                        icon = "hl.copy",
-                        enabled = Device:hasClipboard(),
-                        icon_width = ICON_SIZE,
-                        icon_height = ICON_SIZE,
-                        callback = function()
-                            UIManager:close(popup)
-                            Device.input.setClipboardText(text)
-                            dict_self:clearDictionaryHighlight()
-                            UIManager:show(Notification:new{
-                                text = _("Copied to clipboard."),
-                            })
-                        end,
-                    },
-                    {
-                        icon = "hl.dict",
-                        icon_width = ICON_SIZE,
-                        icon_height = ICON_SIZE,
-                        callback = function()
-                            UIManager:close(popup)
-                            lookup_selection(text, 0)
-                        end,
-                    },
-                    {
-                        icon = "hl.vocab",
-                        icon_width = ICON_SIZE,
-                        icon_height = ICON_SIZE,
-                        callback = function()
-                            UIManager:close(popup)
-                            local word = dict_self.word or dict_self.lookupword
-                            if not word or word == "" then word = text end
-                            saveVocabularySelection(word, text, ui, getBookSelection())
-                            dict_self:clearDictionaryHighlight()
-                        end,
-                    },
-                },
+        local actions = {
+            {
+                icon = "hl.add-note",
+                icon_width = ICON_SIZE,
+                icon_height = ICON_SIZE,
+                enabled = can_add_note ~= nil and getBookSelection() ~= nil,
+                callback = function()
+                    UIManager:close(popup)
+                    dict_self:clearDictionaryHighlight()
+                    if not can_add_note or not getBookSelection() then return end
+                    local index = can_add_note(book_highlight, true, "none", nil)
+                    if index then
+                        book_highlight:editNote(index, true, text)
+                    end
+                end,
             },
+            {
+                icon = "hl.copy",
+                enabled = Device:hasClipboard(),
+                icon_width = ICON_SIZE,
+                icon_height = ICON_SIZE,
+                callback = function()
+                    UIManager:close(popup)
+                    Device.input.setClipboardText(text)
+                    dict_self:clearDictionaryHighlight()
+                    UIManager:show(Notification:new{
+                        text = _("Copied to clipboard."),
+                    })
+                end,
+            },
+            {
+                icon = "hl.dict",
+                icon_width = ICON_SIZE,
+                icon_height = ICON_SIZE,
+                callback = function()
+                    UIManager:close(popup)
+                    lookup_selection(text, 0)
+                end,
+            },
+            {
+                icon = "hl.vocab",
+                icon_width = ICON_SIZE,
+                icon_height = ICON_SIZE,
+                callback = function()
+                    UIManager:close(popup)
+                    local word = dict_self.word or dict_self.lookupword
+                    if not word or word == "" then word = text end
+                    saveVocabularySelection(word, text, ui, getBookSelection(), not can_add_note)
+                    dict_self:clearDictionaryHighlight()
+                end,
+            },
+        }
+        local target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
+        local inset = 2 * (Size.border.window + Size.padding.button)
+        local separator = Size.line.medium
+        local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+        local columns = math.max(1, math.min(#actions, math.floor((screen_w - inset + separator) / (target + separator))))
+        local width = math.min(screen_w, math.max(math.floor(math.min(screen_w, screen_h) * 0.4),
+            columns * target + (columns - 1) * separator + inset))
+        local rows = {}
+        for i, action in ipairs(actions) do
+            action.height = math.max(ICON_SIZE, target - 2 * Size.padding.buttontable)
+            local row = math.ceil(i / columns)
+            rows[row] = rows[row] or {}
+            table.insert(rows[row], action)
+        end
+
+        local top, bottom
+        for _, rect in ipairs(text_w and text_w.highlight_rects or {}) do
+            local y = text_w.dimen.y + rect.y
+            top = math.min(top or y, y)
+            bottom = math.max(bottom or y + rect.h, y + rect.h)
+        end
+        local gap = Size.margin.small
+        local anchor_top = math.max(0, (top or hold_pos.y) - gap)
+        local anchor_bottom = math.min(screen_h, (bottom or hold_pos.y) + gap)
+
+        popup = ButtonDialog:new{
+            width = width,
+            buttons = rows,
             anchor = function()
                 local content = popup:getContentSize()
-                if not content then return { x = hold_pos.x, y = zone_y, h = zone_h, w = 0 } end
-                local anchor_x = hold_pos.x - math.floor(content.w / 2)
-                anchor_x = math.max(0, math.min(anchor_x, Screen:getWidth() - content.w))
-                return { x = anchor_x, y = zone_y, h = zone_h, w = 0 }
+                local x = math.floor(hold_pos.x - content.w / 2)
+                local frame = dict_self.dict_frame.dimen
+                if content.w + 2 * gap <= frame.w then
+                    x = math.max(frame.x + gap, math.min(x, frame.x + frame.w - gap - content.w))
+                end
+                return { x = x, y = anchor_top, w = content.w, h = anchor_bottom - anchor_top }
             end,
             tap_close_callback = function()
                 dict_self:clearDictionaryHighlight()
             end,
+            onCloseWidget = function(closing)
+                dict_self._definition_popup = nil
+                return ButtonDialog.onCloseWidget(closing)
+            end,
         }
+        dict_self._definition_popup = popup
         UIManager:show(popup)
     end
 end

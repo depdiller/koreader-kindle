@@ -11153,3 +11153,19 @@ msgstr "Глубокий анализ"
 msgid ""
 "Deep linguistic analysis covering morphology, word family, etymology, cognates, and cross-language borrowings. Adapts to the word's language family (Semitic roots, Indo-European stems, etc.)."
 msgstr "Глубокий лингвистический анализ, охватывающий морфологию, словообразовательное гнездо, этимологию, когнаты и межъязыковые заимствования. Адаптируется к языковой семье слова (семитские корни, индоевропейские основы и т.д.)."
+
+#: koassistant_chatgptviewer.lua
+msgid "More"
+msgstr "Ещё"
+
+#: koassistant_chatgptviewer.lua
+msgid "Re-run with context"
+msgstr "Повторить с контекстом"
+
+#: koassistant_chatgptviewer.lua
+msgid "Re-run without context"
+msgstr "Повторить без контекста"
+
+#: koassistant_chatgptviewer.lua
+msgid "The original book is no longer open"
+msgstr "Исходная книга больше не открыта"

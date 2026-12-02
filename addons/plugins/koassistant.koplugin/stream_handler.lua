@@ -306,23 +306,13 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         finishStream()
     end
 
-    -- Dialog size configuration (uses UIConstants for consistency)
-    local width, text_height, is_movable
+    local target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
+    local button_height = math.max(Screen:scaleBySize(26), target - 2 * Size.padding.buttontable)
+    local chrome_height = Screen:scaleBySize(120) + math.max(0, target - Screen:scaleBySize(38))
     local large_dialog = settings and settings.large_stream_dialog ~= false
-    if large_dialog then
-        -- Large streaming dialog (95% of screen)
-        -- Streaming dialog chrome: title bar (~50px), 1 button row (~50px), borders/padding (~20px)
-        local chrome_height = Screen:scaleBySize(120)
-        width = UIConstants.CHAT_WIDTH()
-        text_height = UIConstants.CHAT_HEIGHT() - chrome_height
-        is_movable = false
-    else
-        -- Compact streaming dialog (same size as compact chat view)
-        local chrome_height = Screen:scaleBySize(120)
-        width = UIConstants.CHAT_WIDTH()
-        text_height = UIConstants.COMPACT_DIALOG_HEIGHT() - chrome_height
-        is_movable = true
-    end
+    local width = UIConstants.CHAT_WIDTH()
+    local text_height = (large_dialog and UIConstants.CHAT_HEIGHT() or UIConstants.COMPACT_DIALOG_HEIGHT())
+        - chrome_height
 
     local font_size = (settings and settings.response_font_size) or 20
     local auto_scroll = settings and settings.stream_auto_scroll ~= false
@@ -334,7 +324,6 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
 
     -- Display throttling for performance (affects both auto-scroll and manual modes)
     local display_interval_sec = ((settings and settings.display_interval_ms) or 250) / 1000
-    local pending_ui_update = false
 
     -- Apply page-based scroll: advance page if overflowed, pad text to fill page, scroll
     -- Must be called after iw:setText(display, true) so widget dimensions are available.
@@ -371,10 +360,8 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
 
     -- Throttled UI update function - batches multiple chunks into single display refresh
     local function scheduleUIUpdate()
-        if pending_ui_update or completed then return end
-        pending_ui_update = true
-        ui_update_task = UIManager:scheduleIn(display_interval_sec, function()
-            pending_ui_update = false
+        if ui_update_task or completed then return end
+        ui_update_task = function()
             ui_update_task = nil
             if not completed and streamDialog and streamDialog._input_widget then
                 local iw = streamDialog._input_widget
@@ -393,11 +380,14 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                     end
                 end
             end
-        end)
+        end
+        UIManager:scheduleIn(display_interval_sec, ui_update_task)
     end
 
     -- Functions to toggle auto-scroll (forward declarations)
     local turnOffAutoScroll, turnOnAutoScroll
+    local autoscroll_on = (_("Autoscroll ON ↓"):gsub(" ↓$", ""))
+    local autoscroll_off = (_("Autoscroll OFF ↓"):gsub(" ↓$", ""))
 
     turnOffAutoScroll = function()
         if auto_scroll_active then
@@ -405,7 +395,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             -- Update button to show current state (OFF)
             local btn = streamDialog.button_table:getButtonById("scroll_control")
             if btn then
-                btn:setText(_("Autoscroll OFF ↓"), btn.width)
+                btn:setText(autoscroll_off, btn.width)
                 btn.callback = turnOnAutoScroll
                 UIManager:setDirty(streamDialog, "ui")
             end
@@ -442,7 +432,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         -- Update button to show current state (ON)
         local btn = streamDialog.button_table:getButtonById("scroll_control")
         if btn then
-            btn:setText(_("Autoscroll ON ↓"), btn.width)
+            btn:setText(autoscroll_on, btn.width)
             btn.callback = turnOffAutoScroll
             UIManager:setDirty(streamDialog, "ui")
         end
@@ -454,12 +444,15 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             {
                 text = _("Stop"),
                 id = "close",
+                height = button_height,
                 callback = _closeStreamDialog,
             },
             {
                 -- Button shows current state, click toggles
-                text = auto_scroll and _("Autoscroll ON ↓") or _("Autoscroll OFF ↓"),
+                text = auto_scroll and autoscroll_on or autoscroll_off,
                 id = "scroll_control",
+                height = button_height,
+                font_bold = false,
                 callback = auto_scroll and turnOffAutoScroll or turnOnAutoScroll,
             },
         }
@@ -473,7 +466,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         -- size parameters
         width = width,
         text_height = text_height,
-        is_movable = is_movable,
+        is_movable = not large_dialog,
 
         -- behavior parameters
         readonly = true,
@@ -493,8 +486,8 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     streamDialog.title_bar:init()
     UIManager:show(streamDialog)
 
-    -- Hook into scroll callbacks to auto-pause when user scrolls
-    if auto_scroll then
+    -- Install manual-scroll handlers even when auto-scroll starts disabled.
+    do
         -- Hook scroll buttons on InputText (called by △/▽ button callbacks)
         local original_scrollUp = streamDialog._input_widget.scrollUp
         streamDialog._input_widget.scrollUp = function(self_widget, ...)
@@ -556,13 +549,13 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     -- Set up waiting animation
     local animation = self:createWaitingAnimation()
     streamDialog._input_widget:setText(animation:getNextFrame(), true)
-    local function updateAnimation()
+    animation_task = function()
         if not first_content_received and not completed then
             streamDialog._input_widget:setText(animation:getNextFrame(), true)
-            animation_task = UIManager:scheduleIn(0.4, updateAnimation)
+            UIManager:scheduleIn(0.4, animation_task)
         end
     end
-    animation_task = UIManager:scheduleIn(0.4, updateAnimation)
+    UIManager:scheduleIn(0.4, animation_task)
 
     -- Mark streaming as active (for update checker to defer popups)
     _G.KOAssistantStreaming = true
@@ -577,7 +570,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     end
 
     -- Polling function to check for data
-    local function pollForData()
+    poll_task = function()
         if completed or self.user_interrupted then
             return
         end
@@ -878,12 +871,12 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         if eof then
             finishStream()
         else
-            poll_task = UIManager:scheduleIn(check_interval_sec, pollForData)
+            UIManager:scheduleIn(check_interval_sec, poll_task)
         end
     end
 
     -- Start polling
-    poll_task = UIManager:scheduleIn(check_interval_sec, pollForData)
+    UIManager:scheduleIn(check_interval_sec, poll_task)
 end
 
 --- Check if an SSE event indicates the response was truncated (max tokens)

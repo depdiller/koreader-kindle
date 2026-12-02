@@ -1,12 +1,16 @@
 local ffi = require("ffi")
 local ffiutil = require("ffi/util")
 local UIManager = require("ui/uimanager")
+local Device = require("device")
+local Event = require("ui/event")
+local Geom = require("ui/geometry")
+local time = require("ui/time")
 
 local function writeResponse(fd, text)
     ffiutil.writeToFD(fd, text, true)
 end
 
-return function(reader, _, _, finish)
+return function(reader, _, output, finish)
     local StreamHandler = require("stream_handler")
     local body = 'data: {"choices":[{"delta":{"content":"fixture"}}]}'
     local cases = {
@@ -15,19 +19,44 @@ return function(reader, _, _, finish)
         { response = '{"message":{"content":"fixture"}}', content = "fixture" },
         { response = body .. '\n\n{"error":"provider failed"}', error = "provider failed" },
         { response = body .. '\n\ndata: {"error":{"message":"provider failed"}}\n\n', error = "provider failed" },
-        { response = body, cancel = true, error = "Request cancelled by user." },
+        { response = body, cancel = "waiting", error = "Request cancelled by user." },
+        { response = body .. "\n\n", cancel = "content", error = "Request cancelled by user." },
+        { response = body .. "\n\n", cancel = "content", manual_scroll = true, error = "Request cancelled by user." },
     }
+    local scheduleIn = UIManager.scheduleIn
+    local tasks, saw_display_task
+    function UIManager:scheduleIn(seconds, action, ...)
+        local source = debug.getinfo(action, "S").source
+        if source:match("/stream_handler%.lua$") and seconds ~= 0.1 then
+            -- The 0.1s child reaper is allowed to outlive the dialog.
+            tasks[action] = seconds
+            if seconds == 0.5 then saw_display_task = true end
+        end
+        return scheduleIn(self, seconds, action, ...)
+    end
+    local function done(ok, error)
+        UIManager.scheduleIn = scheduleIn
+        finish(ok, error)
+    end
     local function step(index)
         local case = cases[index]
         if not case then
-            finish(true)
+            done(true)
             return
         end
         local completed = false
+        tasks = {}
+        saw_display_task = false
         StreamHandler:new():showStreamDialog(function(_, fd)
-            if case.cancel then ffiutil.usleep(250000) end
+            if case.cancel == "waiting" then ffiutil.usleep(250000) end
             writeResponse(fd, case.response)
-        end, "Fixture", "Fixture", { poll_interval_ms = 25 }, function(ok, text, err)
+            if case.cancel == "content" then ffiutil.usleep(500000) end
+        end, "Fixture", "Fixture", {
+            poll_interval_ms = 25,
+            display_interval_ms = 500,
+            stream_auto_scroll = not case.manual_scroll,
+            large_stream_dialog = not case.manual_scroll,
+        }, function(ok, text, err)
             local success, problem = xpcall(function()
                 assert(not completed, "Stream callback ran twice")
                 completed = true
@@ -35,24 +64,70 @@ return function(reader, _, _, finish)
                     ("Stream case %d got %s, %q, %q"):format(index, tostring(ok), text or "", err or ""))
                 assert(not _G.KOAssistantStreaming, "Stream still marked active")
                 assert(UIManager:getTopmostVisibleWidget() == reader, "Stream dialog still open")
+                for _, queued in ipairs(UIManager._task_queue) do
+                    local delay = tasks[queued.action]
+                    assert(not delay, ("Stream case %d retained a %.3fs callback after close"):format(index, delay or 0))
+                end
                 local pid = tostring(ffi.C.getpid())
                 UIManager:scheduleIn(0.25, function()
                     local children = assert(io.open("/proc/self/task/" .. pid .. "/children"))
                     local remaining = children:read("*a")
                     children:close()
                     if remaining ~= "" then
-                        finish(false, "Stream subprocess was not reaped")
+                        done(false, "Stream subprocess was not reaped")
                     else
                         step(index + 1)
                     end
                 end)
             end, debug.traceback)
-            if not success then finish(false, problem) end
+            if not success then done(false, problem) end
         end)
         if case.cancel then
-            UIManager:scheduleIn(0.05, function()
-                UIManager:getTopmostVisibleWidget().button_table:getButtonById("close").callback()
-            end)
+            local retries = 0
+            local function stop()
+                if completed then return end
+                if case.cancel == "content" and not saw_display_task then
+                    retries = retries + 1
+                    if retries == 20 then
+                        done(false, "Stream fixture never queued a display callback")
+                        return
+                    end
+                    UIManager:scheduleIn(0.02, stop)
+                    return
+                end
+                local success, problem = xpcall(function()
+                    local dialog = UIManager:getTopmostVisibleWidget()
+                    UIManager:forceRePaint()
+                    local screen = Device.screen
+                    local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
+                    local function tap(button)
+                        local box = button.dimen
+                        assert(box.x >= 0 and box.y >= 0 and box.w >= minimum and box.h >= minimum
+                            and box.x + box.w <= screen:getWidth() and box.y + box.h <= screen:getHeight(),
+                            "Stream action is too small or extends off screen")
+                        UIManager:sendEvent(Event:new("Gesture", {
+                            ges = "tap", pos = Geom:new{
+                                x = box.x + math.floor(box.w / 2), y = box.y + 2,
+                            }, time = time.now(),
+                        }))
+                    end
+                    if case.cancel == "waiting" then screen:shot(output .. "/stream-actions.png") end
+                    if case.manual_scroll then
+                        local toggle = dialog.button_table:getButtonById("scroll_control")
+                        screen:shot(output .. "/stream-actions-compact.png")
+                        assert(toggle.text == "Autoscroll OFF" and not toggle.did_truncation_tweaks)
+                        tap(toggle)
+                        assert(toggle.text == "Autoscroll ON")
+                        dialog._input_widget:scrollUp()
+                        assert(toggle.text == "Autoscroll OFF",
+                            "Manual scroll did not pause autoscroll enabled after start")
+                        UIManager:forceRePaint()
+                    end
+                    tap(dialog.button_table:getButtonById("close"))
+                end, debug.traceback)
+                if not success then done(false, problem) end
+            end
+            UIManager:scheduleIn(0.05, stop)
         end
     end
     step(1)

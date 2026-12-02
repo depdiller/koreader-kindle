@@ -894,7 +894,7 @@ local ChatGPTViewer = InputContainer:extend {
   dictionary_view = false,
 
   -- Minimal buttons mode (used for dictionary lookups)
-  -- Shows only: MD/Text, Copy, Expand, Close
+  -- Frequent commands and a menu for the rest
   minimal_buttons = false,
 
   -- Translate view mode (special view for translations)
@@ -956,6 +956,50 @@ local ChatGPTViewer = InputContainer:extend {
   -- Configuration passed from dialogs.lua (must be in defaults to ensure proper option merging)
   configuration = nil,
 }
+
+-- ButtonTable's height override excludes the vertical padding.
+local function actionButtonHeight()
+  local ppi = Device.display_dpi or Screen:getDPI()
+  return math.max(Screen:scaleBySize(26), math.ceil(9.6 * ppi / 25.4) - 2 * Size.padding.buttontable)
+end
+
+function ChatGPTViewer:showDictionaryActions(actions)
+  local trigger = self.button_table:getButtonById("dictionary_actions").dimen
+  local frame = self.frame.dimen
+  local gap = Size.margin.default
+  local menu
+  local rows = {}
+  for _, action in ipairs(actions) do
+    rows[#rows + 1] = { {
+      id = action.id,
+      text = action.text_func and action.text_func() or action.text,
+      height = actionButtonHeight(),
+      align = "left",
+      font_bold = false,
+      hold_callback = action.hold_callback,
+      callback = function()
+        menu:onClose()
+        action.callback()
+      end,
+    } }
+  end
+  menu = ButtonDialog:new{
+    width = math.min(Screen:scaleBySize(330), frame.w - 2 * gap),
+    buttons = rows,
+    anchor = function()
+      local width = menu:getContentSize().w
+      local x = BD.mirroredUILayout() and trigger.x or trigger.x + trigger.w - width
+      x = math.max(frame.x + gap, math.min(x, frame.x + frame.w - gap - width))
+      return { x = x, y = trigger.y - gap, w = width, h = trigger.h + 2 * gap }, true
+    end,
+    onCloseWidget = function(dialog)
+      self._dictionary_actions_menu = nil
+      return ButtonDialog.onCloseWidget(dialog)
+    end,
+  }
+  self._dictionary_actions_menu = menu
+  UIManager:show(menu)
+end
 
 function ChatGPTViewer:init()
   -- calculate window dimension using shared constants
@@ -1474,18 +1518,17 @@ function ChatGPTViewer:init()
     end
   end
 
-  -- Minimal buttons for compact dictionary view
-  -- Row 1: MD/Text, Copy, Wiki, +Vocab
-  -- Row 2: Expand, Lang, Ctx, Close
-  local minimal_button_row1 = {}
-  local minimal_button_row2 = {}
+  -- Compact dictionary toolbar and optional actions
+  local dictionary_actions = {}
+  local dictionary_buttons = {}
+  local icon_size = Screen:scaleBySize(30)
 
-  -- Row 1: MD/Text toggle
-  table.insert(minimal_button_row1, {
+  table.insert(dictionary_actions, {
     text_func = function()
-      return self.render_markdown and "MD ON" or "TXT ON"
+      return self.render_markdown and _("Plain Text") or _("Markdown")
     end,
     id = "toggle_markdown",
+    enabled = true,
     callback = function()
       self:toggleMarkdown()
     end,
@@ -1497,9 +1540,10 @@ function ChatGPTViewer:init()
     end,
   })
 
-  -- Row 1: Copy button (uses dictionary_copy_content setting)
-  table.insert(minimal_button_row1, {
-    text = _("Copy"),
+  table.insert(dictionary_buttons, {
+    icon = "hl.copy",
+    icon_width = icon_size,
+    icon_height = icon_size,
     id = "copy_chat",
     callback = function()
       local chat_history = self._message_history or self.original_history
@@ -1539,12 +1583,14 @@ function ChatGPTViewer:init()
         doCopy(content)
       end
     end,
-    hold_callback = self.default_hold_callback,
+    hold_callback = function()
+      UIManager:show(Notification:new{ text = _("Copy"), timeout = 2 })
+    end,
   })
 
-  -- Row 1: +Note button (save to KOReader highlight note)
-  table.insert(minimal_button_row1, {
-    text = _("+Note"),
+  -- Save the AI response to the original book selection.
+  table.insert(dictionary_actions, {
+    text = _("Save to Note"),
     id = "save_to_note",
     enabled = self.selection_data ~= nil,
     callback = function()
@@ -1560,9 +1606,10 @@ function ChatGPTViewer:init()
     end,
   })
 
-  -- Row 1: Wiki button
-  table.insert(minimal_button_row1, {
-    text = _("Wiki"),
+  -- Wikipedia lookup
+  table.insert(dictionary_actions, {
+    text = _("Wikipedia"),
+    enabled = self.original_highlighted_text ~= nil and self.original_highlighted_text ~= "",
     id = "lookup_wikipedia",
     callback = function()
       local word = self.original_highlighted_text
@@ -1592,12 +1639,14 @@ function ChatGPTViewer:init()
     end,
   })
 
-  -- Row 1: Vocab builder button
   if self._vocab_word_added then
-    table.insert(minimal_button_row1, {
-      text = _("Added"),
-      id = "vocab_added",
+    table.insert(dictionary_buttons, {
+      icon = "check",
+      icon_width = icon_size,
+      icon_height = icon_size,
+      id = "vocab_add",
       enabled = false,
+      allow_hold_when_disabled = true,
       hold_callback = function()
         UIManager:show(Notification:new{
           text = _("Word added to vocabulary builder"),
@@ -1606,8 +1655,11 @@ function ChatGPTViewer:init()
       end,
     })
   else
-    table.insert(minimal_button_row1, {
-      text = _("+Vocab"),
+    table.insert(dictionary_buttons, {
+      icon = "hl.vocab",
+      icon_width = icon_size,
+      icon_height = icon_size,
+      enabled = self.original_highlighted_text ~= nil and self.original_highlighted_text ~= "",
       id = "vocab_add",
       callback = function()
         local word = self.original_highlighted_text
@@ -1625,8 +1677,9 @@ function ChatGPTViewer:init()
             })
             local button = self.button_table and self.button_table.button_by_id and self.button_table.button_by_id["vocab_add"]
             if button then
-              button:setText(_("Added"), button.width)
+              button:setIcon("check", button.width)
               button:disable()
+              button.allow_hold_when_disabled = true
               UIManager:setDirty(self, function()
                 return "ui", button.dimen
               end)
@@ -1641,17 +1694,18 @@ function ChatGPTViewer:init()
       end,
       hold_callback = function()
         UIManager:show(Notification:new{
-          text = _("Add word to vocabulary builder"),
+          text = self._vocab_word_added and _("Word added to vocabulary builder")
+            or _("Add word to vocabulary builder"),
           timeout = 2,
         })
       end,
     })
   end
 
-  -- Row 2: Expand / → Chat button
+  -- Expand / → Chat button
   if self.compact_view then
     -- Compact view: Expand to full-size dictionary view
-    table.insert(minimal_button_row2, {
+    table.insert(dictionary_buttons, {
       text = _("Expand"),
       id = "expand_view",
       callback = function()
@@ -1666,7 +1720,7 @@ function ChatGPTViewer:init()
     })
   else
     -- Dictionary view (or fallback): → Chat to open full chat viewer
-    table.insert(minimal_button_row2, {
+    table.insert(dictionary_buttons, {
       text = _("→ Chat"),
       id = "expand_view",
       callback = function()
@@ -1681,10 +1735,10 @@ function ChatGPTViewer:init()
     })
   end
 
-  -- Row 2: Language button (re-run with different dictionary language)
+  -- Language (re-run with a different dictionary language)
   local rerun_features = self.configuration and self.configuration.features
   local has_rerun = self.configuration and self.configuration._rerun_action
-  table.insert(minimal_button_row2, {
+  table.insert(dictionary_actions, {
     text = _("Language"),
     id = "change_language",
     enabled = has_rerun and true or false,
@@ -1748,7 +1802,7 @@ function ChatGPTViewer:init()
     end,
   })
 
-  -- Row 2: Context toggle button (re-run with context ON/OFF)
+  -- Context toggle (re-run with context ON/OFF)
   -- Disable entirely for non-reader lookups (ChatGPT viewer, nested dictionary)
   -- where book page context would be irrelevant
   local no_context_available = rerun_features and rerun_features._no_context_available
@@ -1756,8 +1810,8 @@ function ChatGPTViewer:init()
     rerun_features.dictionary_context_mode ~= "none" and
     rerun_features.dictionary_context and
     rerun_features.dictionary_context ~= ""
-  table.insert(minimal_button_row2, {
-    text = has_context and _("Ctx: ON") or _("Ctx: OFF"),
+  table.insert(dictionary_actions, {
+    text = has_context and _("Re-run without context") or _("Re-run with context"),
     id = "toggle_context",
     enabled = has_rerun and not no_context_available or false,
     callback = function()
@@ -1806,10 +1860,9 @@ function ChatGPTViewer:init()
     end,
   })
 
-  -- Row 2: Action switcher button (re-run with different dictionary action)
+  -- Action switcher (re-run with another dictionary action)
   -- Get current action and other dictionary popup actions
   local current_action = self.configuration and self.configuration._rerun_action
-  local current_action_text = current_action and current_action.text or "?"
   local other_actions = {}
   if has_rerun and self.configuration._rerun_plugin then
     local action_service = self.configuration._rerun_plugin.action_service
@@ -1824,8 +1877,8 @@ function ChatGPTViewer:init()
     end
   end
 
-  table.insert(minimal_button_row2, {
-    text = current_action_text,
+  table.insert(dictionary_actions, {
+    text = _("Dictionary Action"),
     id = "switch_action",
     enabled = has_rerun and #other_actions > 0,
     callback = function()
@@ -1891,8 +1944,21 @@ function ChatGPTViewer:init()
     end,
   })
 
-  -- Row 2: Close button
-  table.insert(minimal_button_row2, {
+  table.insert(dictionary_buttons, {
+    id = "dictionary_actions",
+    text = _("More"),
+    callback = function()
+      local available = {}
+      for _, action in ipairs(dictionary_actions) do
+        if action.enabled then
+          available[#available + 1] = action
+        end
+      end
+      self:showDictionaryActions(available)
+    end,
+  })
+  table.insert(dictionary_buttons, {
+    id = "close",
     text = _("Close"),
     callback = function()
       self:onClose()
@@ -2585,12 +2651,26 @@ function ChatGPTViewer:init()
   -- Always use two rows (row 2 has MD/TXT toggle + Close at minimum)
   local simple_view_buttons = { simple_view_row1, simple_view_row2 }
 
-  local buttons = self.buttons_table or {}
+  local buttons = {}
+  for _, row in ipairs(self.buttons_table or {}) do
+    local copy = {}
+    for _, button in ipairs(row) do
+      local entry = {}
+      for key, value in pairs(button) do
+        entry[key] = value
+      end
+      copy[#copy + 1] = entry
+    end
+    buttons[#buttons + 1] = copy
+  end
   if self.add_default_buttons or not self.buttons_table then
     -- Use minimal buttons in minimal mode, translate buttons in translate mode, simple view in simple mode, otherwise full default buttons
     if self.minimal_buttons then
-      table.insert(buttons, minimal_button_row1)
-      table.insert(buttons, minimal_button_row2)
+      local height = actionButtonHeight()
+      for _, button in ipairs(dictionary_buttons) do
+        button.height = height
+      end
+      table.insert(buttons, dictionary_buttons)
     elseif self.simple_view then
       for _idx, row in ipairs(simple_view_buttons) do
         table.insert(buttons, row)
@@ -2820,6 +2900,10 @@ function ChatGPTViewer:askAnotherQuestion()
 end
 
 function ChatGPTViewer:onCloseWidget()
+  if self._dictionary_actions_menu then
+    UIManager:close(self._dictionary_actions_menu)
+    self._dictionary_actions_menu = nil
+  end
   UIManager:setDirty(nil, function()
     return "partial", self.frame.dimen
   end)
@@ -2980,7 +3064,7 @@ function ChatGPTViewer:expandToFullView()
   -- This is needed because the original text was generated without prefixes
   local expanded_text = self.text
   local expanded_config = nil  -- Will hold config with compact_view=false
-  if self._message_history and self.configuration then
+  if self.configuration then
     -- Create a config copy with compact_view=false to regenerate with prefixes
     expanded_config = {}
     for k, v in pairs(self.configuration) do
@@ -3017,7 +3101,9 @@ function ChatGPTViewer:expandToFullView()
       -- Compact view hides debug, but expanded view can show it
     end
     -- Regenerate text with prefixes
-    expanded_text = self._message_history:createResultText(self.original_highlighted_text, expanded_config)
+    if self._message_history then
+      expanded_text = self._message_history:createResultText(self.original_highlighted_text, expanded_config)
+    end
   end
 
   -- Collect current state
@@ -3038,6 +3124,8 @@ function ChatGPTViewer:expandToFullView()
     _message_history = message_history,
     original_history = message_history,
     original_highlighted_text = self.original_highlighted_text,
+    _ui = self._ui,
+    _plugin = self._plugin,
     configuration = config_for_full_view,
     onAskQuestion = self.onAskQuestion,
     save_callback = self.save_callback,
@@ -3125,6 +3213,9 @@ function ChatGPTViewer:expandToDictionaryView()
     _message_history = message_history,
     original_history = message_history,
     original_highlighted_text = self.original_highlighted_text,
+    _ui = self._ui,
+    _plugin = self._plugin,
+    _vocab_word_added = self._vocab_word_added,
     configuration = config_for_dict_view,
     onAskQuestion = self.onAskQuestion,
     save_callback = self.save_callback,
@@ -3586,7 +3677,7 @@ function ChatGPTViewer:toggleMarkdown()
   self.render_markdown = not self.render_markdown
 
   -- Update configuration
-  if self.configuration.features then
+  if self.configuration and self.configuration.features then
     self.configuration.features.render_markdown = self.render_markdown
   end
 
@@ -3688,13 +3779,27 @@ function ChatGPTViewer:saveToNote()
   -- Get ReaderUI instance
   local ReaderUI = require("apps/reader/readerui")
   local reader_ui = ReaderUI.instance
-  if not reader_ui or not reader_ui.highlight then
+  if not reader_ui or not reader_ui.document or not reader_ui.highlight then
     UIManager:show(Notification:new{
       text = _("No document open"),
       timeout = 2,
     })
     return
   end
+
+  local document = reader_ui.document
+  local document_path = self.configuration and self.configuration.document_path
+  local function hasOriginalDocument()
+    if ReaderUI.instance == reader_ui and reader_ui.document == document
+        and (not document_path or document.file == document_path) then
+      return true
+    end
+    UIManager:show(Notification:new{
+      text = _("The original book is no longer open"),
+      timeout = 2,
+    })
+  end
+  if not hasOriginalDocument() then return end
 
   local history = self._message_history or self.original_history
   if not history then
@@ -3730,6 +3835,7 @@ function ChatGPTViewer:saveToNote()
 
   -- Helper to perform the save
   local function doSave(selected_content)
+    if not hasOriginalDocument() then return end
     local Export = require("koassistant_export")
     local book_metadata = features.book_metadata
     local books_info = features.is_multi_book_context and features.books_info or nil
@@ -3750,16 +3856,19 @@ function ChatGPTViewer:saveToNote()
     end
 
     -- Restore selected_text to ReaderHighlight so saveHighlight() can create the highlight
+    local previous_selection = reader_ui.highlight.selected_text
     reader_ui.highlight.selected_text = self.selection_data
 
     -- For dictionary: bypass addNote() which forces sentence extension
     -- Call saveHighlight(false) directly to preserve word-only highlight
     if not extend_to_sentence then
-      local index = reader_ui.highlight:saveHighlight(false)  -- false = no sentence extension
-      if index then
+      local ok, index = pcall(reader_ui.highlight.saveHighlight, reader_ui.highlight, false)
+      if ok and index then
         reader_ui.highlight:clear()
         reader_ui.highlight:editNote(index, true, note_text)
       else
+        reader_ui.highlight.selected_text = previous_selection
+        if not ok then logger.warn("KOAssistant: failed to create note highlight", index) end
         UIManager:show(Notification:new{
           text = _("Failed to create highlight"),
           timeout = 2,

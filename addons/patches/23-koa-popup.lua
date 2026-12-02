@@ -5,6 +5,7 @@ local userpatch = require("userpatch")
 local UIManager = require("ui/uimanager")
 local ButtonDialog = require("ui/widget/buttondialog")
 local Notification = require("ui/widget/notification")
+local Size = require("ui/size")
 local Event = require("ui/event")
 local saveVocabularySelection = package.loaded.vocab_selection
 local Device = require("device")
@@ -44,12 +45,22 @@ userpatch.registerPatchPluginFunc("koassistant", function()
         if text and text ~= "" then self:showTextSelectionPopup(text, hold_pos) end
     end
 
+    local close_viewer = ChatGPTViewer.onCloseWidget
+    function ChatGPTViewer:onCloseWidget()
+        if self._text_selection_popup then
+            UIManager:close(self._text_selection_popup)
+            self._text_selection_popup = nil
+        end
+        return close_viewer(self)
+    end
+
     function ChatGPTViewer:showTextSelectionPopup(text, hold_pos)
+        if self._text_selection_popup then UIManager:close(self._text_selection_popup) end
         local ui = self._ui or (self.configuration and self.configuration._rerun_ui)
         local document_path = self.configuration and self.configuration.document_path
         local self_ref = self
 
-        ChatGPTViewer.buildTextSelectionPopup(text, {
+        self._text_selection_popup = ChatGPTViewer.buildTextSelectionPopup(text, {
             ui = ui,
             plugin = self._plugin,
             configuration = self.configuration,
@@ -60,6 +71,9 @@ userpatch.registerPatchPluginFunc("koassistant", function()
             scroll_text_w = self.scroll_text_w,
             append_to_notebook = function(selected_text)
                 self_ref:appendSelectionToNotebook(selected_text)
+            end,
+            on_close = function()
+                self_ref._text_selection_popup = nil
             end,
             clear_highlight = function()
                 self_ref:clearTextHighlight()
@@ -76,15 +90,6 @@ userpatch.registerPatchPluginFunc("koassistant", function()
         end
     end
 
-    local function withSelection(highlight, selection, action, ...)
-        local previous = highlight.selected_text
-        highlight.selected_text = selection
-        local ok, first, second = pcall(action, highlight, ...)
-        highlight.selected_text = previous
-        if not ok then error(first, 0) end
-        return first, second
-    end
-
     function ChatGPTViewer.buildTextSelectionPopup(text, opts)
         local clear_highlight = opts.clear_highlight
         local dialog_ref = {}
@@ -96,19 +101,28 @@ userpatch.registerPatchPluginFunc("koassistant", function()
             if clear_highlight then clear_highlight() end
         end
 
+        local highlight = getBookHighlight(opts)
+        local target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
+        local height = math.max(ICON_SIZE, target - 2 * Size.padding.buttontable)
         local icon_row = {
             {
                 icon = "hl.add-note",
                 icon_width = ICON_SIZE,
                 icon_height = ICON_SIZE,
-                enabled = getBookHighlight(opts) ~= nil,
+                enabled = highlight and highlight.saveHighlightFormatted ~= nil or false,
                 callback = function()
                     close_and_clear()
                     local highlight = getBookHighlight(opts)
-                    if highlight then
-                        local index = withSelection(highlight, opts.selection,
-                            highlight.saveHighlightFormatted, true, "none", nil)
-                        if index then highlight:editNote(index, true, text) end
+                    if not highlight or not highlight.saveHighlightFormatted then return end
+                    local previous = highlight.selected_text
+                    highlight.selected_text = opts.selection
+                    local ok, index = pcall(highlight.saveHighlightFormatted, highlight, true, "none", nil)
+                    highlight.selected_text = previous
+                    if ok and index then
+                        highlight:editNote(index, true, text)
+                    else
+                        if not ok then logger.warn("KOA popup: failed to create note highlight", index) end
+                        UIManager:show(Notification:new{ text = _("Failed to create highlight") })
                     end
                 end,
             },
@@ -143,6 +157,7 @@ userpatch.registerPatchPluginFunc("koassistant", function()
             },
             {
                 icon = "hl.vocab",
+                enabled = saveVocabularySelection ~= nil,
                 icon_width = ICON_SIZE,
                 icon_height = ICON_SIZE,
                 callback = function()
@@ -150,7 +165,10 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                     local word = opts.original_highlighted_text
                     if not word or word == "" then word = text end
                     local highlight = getBookHighlight(opts)
-                    saveVocabularySelection(word, text, highlight and opts.ui, highlight and opts.selection)
+                    if saveVocabularySelection then
+                        saveVocabularySelection(word, text, highlight and opts.ui, highlight and opts.selection,
+                            highlight and not highlight.saveHighlightFormatted)
+                    end
                 end,
             },
         }
@@ -192,6 +210,12 @@ userpatch.registerPatchPluginFunc("koassistant", function()
             end
         end
         if #actions > 0 then buttons[#buttons + 1] = actions end
+        for _, row in ipairs(buttons) do
+            for _, button in ipairs(row) do
+                button.height = height
+                button.font_bold = false
+            end
+        end
 
         local hold_pos = opts.hold_pos
         local anchor_fn
@@ -210,14 +234,22 @@ userpatch.registerPatchPluginFunc("koassistant", function()
             end
         end
 
+        local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+        local min_width = #icon_row * target + (#icon_row - 1) * Size.line.medium
+            + 2 * (Size.border.window + Size.padding.button)
         dialog_ref.dialog = ButtonDialog:new{
-            width_factor = 0.4,
+            width = math.min(screen_w, math.max(math.floor(math.min(screen_w, screen_h) * 0.4), min_width)),
             buttons = buttons,
             anchor = anchor_fn,
             dismissable = true,
             tap_close_callback = clear_highlight,
+            onCloseWidget = function(dialog)
+                if opts.on_close then opts.on_close() end
+                return ButtonDialog.onCloseWidget(dialog)
+            end,
         }
         UIManager:show(dialog_ref.dialog)
+        return dialog_ref.dialog
     end
 
     ChatGPTViewer._compact_selection_popup_installed = true
