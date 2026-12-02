@@ -126,7 +126,6 @@ local function step()
             for name, loaded in pairs(status) do
                 assert(loaded, "Patch failed to load: " .. name)
             end
-            reader = assert(require("apps/reader/readerui").instance, "Test book failed to open")
             UIManager:forceRePaint()
             point = find_word()
             metrics = assert(io.open(output .. "/memory.tsv", "w"))
@@ -154,5 +153,19 @@ local function step()
     end
 end
 
--- Let the three-second notification from initializing the book cache expire.
-UIManager:scheduleIn(3.2, step)
+local startup_deadline = time.now() + time.s(10)
+local function start_when_ready()
+    reader = require("apps/reader/readerui").instance
+    local top = UIManager:getTopmostVisibleWidget()
+    if reader and top == reader then
+        step()
+    elseif time.now() < startup_deadline then
+        -- A fresh profile displays a timed book-cache notice after opening the book.
+        UIManager:scheduleIn(0.1, start_when_ready)
+    else
+        io.stderr:write("Test book did not become visible: " .. tostring(top and (top.text or top.name)) .. "\n")
+        UIManager:quit(1)
+    end
+end
+
+UIManager:nextTick(start_when_ready)
