@@ -361,7 +361,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
             return dialog, position, blocked, connected, selection
         end
         local dialog, position, blocked, connected, selection = place(rows)
-        if (blocked > 0 or not connected) and #rows >= 3 and #rows <= 4 then
+        if (blocked > 0 or selection > 0 or not connected) and #rows >= 2 and #rows <= 4 then
             -- A clipped vertical space can fit the same commands in two columns.
             local widths = { 0, 0 }
             for i, row in ipairs(rows) do
@@ -388,7 +388,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
                 alternate:free()
             end
         end
-        if (blocked == 0 and not dialog.cropping_widget) or #rows <= 2 then
+        if (blocked == 0 and connected and not dialog.cropping_widget) or #rows <= 2 then
             showSubmenu(self, dialog, position)
             return
         end
@@ -621,6 +621,7 @@ function action_layout.anchor(box, trigger, options)
     for _, rect in ipairs(parents) do addEdges(rect, gap) end
     for _, rect in ipairs(selection) do addEdges(rect, 0) end
 
+    local trigger_gap = gap + Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)
     local best, blocked, covered, detached, distance, side, alignment
     local trigger_rects = { trigger }
     local function consider(x, y)
@@ -632,11 +633,11 @@ function action_layout.anchor(box, trigger, options)
         local g = dx + dy
         local align = dy > 0 and math.abs(x - xc) or math.abs(y - yc)
         -- A nearby corner alone does not visually connect the menu to the button.
-        local d = (dx == 0 and dy > 0 and align <= box.w / 2
+        local d = g <= trigger_gap and (dx == 0 and dy > 0 and align <= box.w / 2
             or dy == 0 and dx > 0 and align <= box.h / 2) and 0 or 1
         local lateral = dy == 0 and 1 or 0
-        if not best or b < blocked or (b == blocked and (c < covered
-                or (c == covered and (d < detached or (d == detached and (g < distance
+        if not best or b < blocked or (b == blocked and (d < detached
+                or (d == detached and (c < covered or (c == covered and (g < distance
                     or (g == distance and (lateral < side or (lateral == side and align < alignment))))))))) then
             best, blocked, covered, detached, distance, side, alignment =
                 { x = x, y = y, w = box.w, h = 0 }, b, c, d, g, lateral, align
@@ -652,8 +653,14 @@ function action_layout.anchor(box, trigger, options)
     for _, cx in ipairs(xs) do
         for _, cy in ipairs(ys) do consider(cx, cy) end
     end
-    local trigger_gap = gap + Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)
-    return best, blocked, detached == 0 and distance <= trigger_gap, covered
+    if detached ~= 0 or covered > 0 then
+        -- In tight spaces, allow the gap between frames to shrink to a pixel.
+        for _, rect in ipairs(parents) do addEdges(rect, 1) end
+        for _, cx in ipairs(xs) do
+            for _, cy in ipairs(ys) do consider(cx, cy) end
+        end
+    end
+    return best, blocked, detached == 0, covered
 end
 
 function action_layout.textSelection(widget)

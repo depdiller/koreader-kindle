@@ -166,6 +166,19 @@ local function checkSubmenu(parent, selection, name)
     return submenu
 end
 
+local function checkTightAnchor()
+    local layout = require("kindle_action_layout")
+    local padding = Size.padding.small
+    local allowance = Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)
+    local box = { w = 54, h = 47 }
+    local parent = { x = 0, y = box.h + padding + 10, w = 94, h = allowance + 45 }
+    local trigger = { x = 18, y = parent.y + allowance + 1, w = 22, h = 25 }
+    local viewport = { x = 0, y = 0, w = parent.w, h = parent.y + parent.h + padding + 3 }
+    local position, overlap, attached = layout.anchor(box, trigger, { parents = { parent }, viewport = viewport })
+    assert(attached and overlap == 0 and position.y + box.h < parent.y,
+        "Popup lost its trigger when the normal gap above the parent was too wide")
+end
+
 local function checkAnchorEdges(highlight)
     local w, h = screen:getWidth(), screen:getHeight()
     local x_left, x_right = 7, w - 61
@@ -486,6 +499,7 @@ local function run_cycle()
         assert(not UIManager:isWidgetShown(pending), "Closing the main panel stranded the AI submenu")
         checkClear()
         repaint("direct-close")
+        checkTightAnchor()
         checkAnchorEdges(highlight)
         if menu == "defaults" then
             checkRightWord(highlight)
