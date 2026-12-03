@@ -281,6 +281,7 @@ function Layout.anchor(box, trigger, options)
         if not best then return true end
         if p ~= obscured then return p < obscured end
         if b ~= blocked then return b < blocked end
+        if options.keep_selection_visible and c ~= covered then return c < covered end
         if d ~= detached then return d < detached end
         if c ~= covered then return c < covered end
         if g ~= distance then return g < distance end

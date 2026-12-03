@@ -1505,6 +1505,8 @@ function ChatGPTViewer:init()
     end
     return false
   end
+  local notebook_action = self:getNotebookAction()
+  notebook_action.enabled = notebook_action.enabled and not self._language_control
   local chat_actions = {
     {{
       text = _("Book note"),
@@ -1520,23 +1522,7 @@ function ChatGPTViewer:init()
           timeout = 2,
         })
       end,
-    }, {
-      text = _("Notebook"),
-      id = "save_to_notebook",
-      opens_submenu = true,
-      enabled = not self._language_control and self.configuration and self.configuration.document_path
-                and self.configuration.document_path ~= "__GENERAL_CHATS__"
-                and self.configuration.document_path ~= "__MULTI_BOOK_CHATS__",
-      callback = function(anchor, parent)
-        self:showNotebookPopup(anchor, parent)
-      end,
-      hold_callback = function()
-        UIManager:show(Notification:new{
-          text = _("Add chat to notebook, view, or edit"),
-          timeout = 2,
-        })
-      end,
-    }},
+    }, notebook_action},
     {{
       text = _("Tags"),
       id = "tag_chat",
@@ -1989,7 +1975,8 @@ function ChatGPTViewer:init()
   end
 
   table.insert(dictionary_actions, {
-    text = _("Switch Action"),
+    text = #other_actions == 1 and require("action_service").getActionDisplayText(
+        other_actions[1], self.configuration.features) or _("Switch action…"),
     id = "switch_action",
     enabled = has_rerun and #other_actions > 0,
     opens_submenu = #other_actions > 1,
@@ -2006,7 +1993,7 @@ function ChatGPTViewer:init()
       local action_buttons = {}
       for _i, action in ipairs(other_actions) do
         table.insert(action_buttons, {
-          text = action.text,
+          text = require("action_service").getActionDisplayText(action, self.configuration.features),
           callback = function()
             self:rerunAction(action)
           end,
@@ -2024,22 +2011,33 @@ function ChatGPTViewer:init()
     end,
   })
 
-  table.insert(dictionary_buttons, {
+  local available = {}
+  for _, action in ipairs(dictionary_actions) do
+    if action.enabled then
+      if action.text_func then action.text = action.text_func() end
+      available[#available + 1] = action
+    end
+  end
+  local more = {
     id = "dictionary_actions",
     text = _("More…"),
     callback = function()
-      local available = {}
-      for _, action in ipairs(dictionary_actions) do
-        if action.enabled then
-          if action.text_func then action.text = action.text_func() end
-          available[#available + 1] = action
-        end
+      for _, action in ipairs(available) do
+        if action.text_func then action.text = action.text_func() end
       end
       local max_width = math.min(Screen:scaleBySize(356), self.frame.dimen.w - 2 * Size.margin.default)
       local rows, menu_width = ActionGrid.layout(available, max_width)
       self:showActionsMenu("dictionary_actions", rows, menu_width)
     end,
-  })
+  }
+  local control = ActionGrid.actionOrMenu(available, more)
+  if control then
+    if control.opens_submenu then
+      local callback = control.callback
+      control.callback = function() callback(self.button_table:getButtonById(control.id).dimen:copy()) end
+    end
+    table.insert(dictionary_buttons, control)
+  end
   -- Translate view buttons (2 rows)
   -- Row 1: MD/Text, Copy, Note (if highlighting)
   -- Row 2: → Chat, Show/Hide Original, Lang, Close
@@ -2158,47 +2156,34 @@ function ChatGPTViewer:init()
     end,
   })
 
-  -- Translate Row 2: Language button (re-run with different translation language)
-  local translate_has_rerun = self.configuration and self.configuration._rerun_action
-  table.insert(translate_button_row2, {
-    text = _("Language"),
-    id = "change_language",
-    enabled = translate_has_rerun and true or false,
-    callback = function()
-      if not translate_has_rerun then return end
-      local plugin = self.configuration._rerun_plugin
-      local languages = plugin and plugin.getCombinedLanguages and plugin:getCombinedLanguages() or {}
-      if #languages == 0 then
-        UIManager:show(Notification:new{
-          text = _("Configure languages in Settings first"),
-          timeout = 2,
-        })
-        return
-      end
-      local lang_buttons = {}
-      local current = self.configuration.features.translation_language
-      for _i, lang in ipairs(languages) do
-        local selected = lang == current
-        table.insert(lang_buttons, {
-          text = (selected and "✓  " or "") .. Languages.getDisplay(lang),
+  if self.translate_view and self.configuration._rerun_action then
+    local plugin = self.configuration._rerun_plugin
+    local languages = plugin and plugin.getCombinedLanguages and plugin:getCombinedLanguages() or {}
+    local current = self.configuration.features.translation_language
+    local choices, seen = {}, {}
+    for _i, language in ipairs(languages) do
+      if language ~= current and not seen[language] then
+        seen[language] = true
+        choices[#choices + 1] = {
+          text = T(_("Translate to %1"), Languages.getDisplay(language)),
           callback = function()
-            if selected then return end
             self:rerunAction(nil, function(request)
-              request.translation_language = lang
+              request.translation_language = language
               request.translation_use_primary = false
             end)
           end,
-        })
+        }
       end
-      self:showShortMenu("change_language", _("Translate To"), lang_buttons)
-    end,
-    hold_callback = function()
-      UIManager:show(Notification:new{
-        text = _("Re-run translation with a different target language"),
-        timeout = 2,
-      })
-    end,
-  })
+    end
+    local language = ActionGrid.actionOrMenu(choices, {
+      text = _("Translate to…"),
+      callback = function() self:showShortMenu("change_language", _("Translate to"), choices) end,
+    })
+    if language then
+      language.id = "change_language"
+      table.insert(translate_button_row2, language)
+    end
+  end
 
   -- Translate Row 2: Close button
   table.insert(translate_button_row2, {
@@ -2699,10 +2684,19 @@ function ChatGPTViewer:init()
   local simple_view_buttons = { simple_view_row1, simple_view_row2 }
 
   if self._language_control then
+    local destinations = self:getSaveDestinations()
     local save = {
-      text = _("Save…"),
+      text = #destinations == 1 and destinations[1].text or #destinations > 1 and _("Save…") or _("Save"),
       id = "save_destinations",
-      callback = function() self:showSaveDestinations() end,
+      enabled = #destinations > 0,
+      callback = function()
+        local actions = self:getSaveDestinations()
+        local button = self.button_table:getButtonById("save_destinations")
+        local action = ActionGrid.actionOrMenu(actions, {
+          callback = function() self:showShortMenu(button.dimen, _("Save reply"), actions) end,
+        })
+        if action then action.callback(button.dimen:copy()) end
+      end,
     }
     chat_toolbar[2] = save
     table.insert(dictionary_buttons, 2, save)
@@ -4212,7 +4206,7 @@ function ChatGPTViewer:hasBookNoteAnchor()
   return path and reader and reader.document and reader.document.file == path and reader.highlight ~= nil
 end
 
-function ChatGPTViewer:showSaveDestinations()
+function ChatGPTViewer:getSaveDestinations()
   local buttons = {}
   if self:hasBookNoteAnchor() then
     buttons[#buttons + 1] = {
@@ -4222,23 +4216,12 @@ function ChatGPTViewer:showSaveDestinations()
       callback = function(anchor, parent) self:saveToNote(anchor, parent) end,
     }
   end
-  local path = self.configuration and self.configuration.document_path
-  if path and path ~= "__GENERAL_CHATS__" and path ~= "__MULTI_BOOK_CHATS__" then
-    buttons[#buttons + 1] = {
-      text = _("Notebook"),
-      id = "save_to_notebook",
-      opens_submenu = true,
-      callback = function(anchor, parent) self:showNotebookPopup(anchor, parent) end,
-    }
-  end
+  local notebook = self:getNotebookAction()
+  if notebook.enabled then buttons[#buttons + 1] = notebook end
   if self.save_callback then
     buttons[#buttons + 1] = { text = _("Chat History"), id = "save_chat", callback = function() self.save_callback(self) end }
   end
-  if #buttons == 0 then
-    UIManager:show(Notification:new{ text = _("No save destinations available"), timeout = 2 })
-    return
-  end
-  self:showShortMenu("save_destinations", _("Save reply"), buttons)
+  return buttons
 end
 
 function ChatGPTViewer:saveToNote(anchor, parent)
@@ -4356,6 +4339,20 @@ function ChatGPTViewer:saveToNote(anchor, parent)
   end
 end
 
+function ChatGPTViewer:getNotebookAction()
+  local Notebook = require("koassistant_notebook")
+  local path = self.configuration and self.configuration.document_path
+  local enabled = Notebook.getPath(path) ~= nil
+  local expands = enabled and self._plugin and Notebook.exists(path)
+  return {
+    id = "save_to_notebook",
+    text = expands and _("Notebook…") or _("Add to Notebook"),
+    enabled = enabled,
+    opens_submenu = expands == true,
+    callback = function(anchor, parent) self:showNotebookPopup(anchor, parent) end,
+  }
+end
+
 function ChatGPTViewer:showNotebookPopup(anchor, parent)
   local Notebook = require("koassistant_notebook")
   local document_path = self.configuration and self.configuration.document_path
@@ -4384,7 +4381,11 @@ function ChatGPTViewer:showNotebookPopup(anchor, parent)
       callback = function() self._plugin:openNotebookForFile(document_path, true, self) end,
     }
   end
-  self:showShortMenu(anchor, _("Notebook"), buttons, false, parent)
+  local action = ActionGrid.actionOrMenu(buttons, {
+    callback = function() self:showShortMenu(anchor, _("Notebook"), buttons, false, parent) end,
+  })
+  if #buttons == 1 then ActionMenu.close(self) end
+  action.callback()
 end
 
 function ChatGPTViewer:saveToNotebook()
@@ -4432,6 +4433,14 @@ function ChatGPTViewer:saveToNotebook()
       G_reader_settings:flush()
     end
 
+    local save = self.button_table and self.button_table:getButtonById("save_destinations")
+    if save then
+      local destinations = self:getSaveDestinations()
+      if #destinations == 1 then
+        save:setText(destinations[1].text, save.width)
+        UIManager:setDirty(self, "ui", save.dimen)
+      end
+    end
     UIManager:show(Notification:new{
       text = _("Saved to notebook"),
       timeout = 2,

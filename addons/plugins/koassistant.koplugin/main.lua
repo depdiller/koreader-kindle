@@ -3679,7 +3679,7 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
   -- Helper function to create a button for an action
   local function createActionButton(action)
     local label = ActionService.getActionDisplayText(action, features)
-    local compact_label = action.id == "dictionary" and label == _("Dictionary") and _("Dict AI") or label
+    local compact_label = action.id == "dictionary" and label == _("Dictionary") and _("AI Definition") or label
     return {
       id = "koa_dictionary_" .. action.id,
       text = label .. " (KOA)",

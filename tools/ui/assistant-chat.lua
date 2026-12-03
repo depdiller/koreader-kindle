@@ -500,12 +500,9 @@ local function checkReplacementRequests(reader, output)
         respond(true, "Previous translation")
         local previous_translation = current("Previous translation")
         local language_button = previous_translation.button_table:getButtonById("change_language")
+        assert(language_button.text == "Translate to Russian")
         tapButton(language_button)
-        tapLabel(assert(previous_translation._actions_menu), "✓  English")
-        assert(not complete and UIManager:getTopmostVisibleWidget() == previous_translation,
-            "Selecting the current translation language sent another request")
-        tapButton(language_button)
-        tapLabel(assert(previous_translation._actions_menu), "Russian")
+        assert(not previous_translation._actions_menu, "One alternative language opened a picker")
         local language = { label = "Translate Language", language = "Russian" }
         assertPending(previous_translation, language)
         respond(false, nil, "Cancelled", nil, nil, "Incomplete translation", true)
@@ -874,8 +871,13 @@ local function checkSaveDestinations(reader, output, finish)
     end
 
     local function openNotebook(viewer, command)
-        tapButton(assert(openSave(viewer):getButtonById("save_to_notebook")))
-        tapButton(assert(viewer._actions_menu:getButtonById(command)))
+        local button = assert(openSave(viewer):getButtonById("save_to_notebook"))
+        tapButton(button)
+        if command == "append_chat" and button.text == "Add to Notebook" then
+            assert(not viewer._actions_menu, "Adding the first notebook entry opened a menu")
+        else
+            tapButton(assert(viewer._actions_menu:getButtonById(command)))
+        end
         return UIManager:getTopmostVisibleWidget()
     end
 
@@ -1111,7 +1113,7 @@ local function checkMoreWorkflows(reader, output, finish)
 
     local function save(viewer, title)
         tapButton(assert(viewer.button_table:getButtonById("save_destinations")))
-        tapButton(assert(viewer._actions_menu:getButtonById("save_chat")))
+        if viewer._actions_menu then tapButton(assert(viewer._actions_menu:getButtonById("save_chat"))) end
         local editor = titleEditor("Save Chat")
         editor:setInputText(title, true)
         tapButton(buttonByText(editor, "Save"))
@@ -1447,8 +1449,10 @@ local function checkMultiBookSave(reader, output, finish)
                 local auto_saved = assert(history:getChatById(key, id), "Compare books saved to the wrong origin")
                 assert(#auto_saved.metadata.books_info == 2, "Auto-save did not record both books")
                 UIManager:forceRePaint()
-                assert(viewer.button_table:getButtonById("save_destinations")).callback()
-                assert(viewer._actions_menu:getButtonById("save_chat")).callback()
+                local history_action = assert(viewer.button_table:getButtonById("save_destinations"))
+                assert(history_action.text == "Chat History")
+                history_action.callback()
+                assert(not viewer._actions_menu, "Chat History opened a one-item Save menu")
                 local general_same = #history:getGeneralChats() == general_count
                 local saved = assert(history:getChatById(key, id))
                 assert(#saved.metadata.books_info == 2, "Manual Save removed the book list")
@@ -1598,7 +1602,10 @@ return function(reader, point, output, finish)
         local screen = Device.screen
         local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
         local submitted, saved, pinned
+        local notebook_store = require("koassistant_notebook")
+        if not notebook_store.exists(reader.document.file) then assert(notebook_store.create(reader.document.file)) end
         local viewer = Viewer:new{
+            _plugin = reader.koassistant,
             title = "Chat", text = ("A reply that can be read on a Kindle.\n\n"):rep(100),
             original_highlighted_text = "A book quote.", selection_data = {},
             configuration = {
@@ -1972,16 +1979,18 @@ return function(reader, point, output, finish)
 
         local notebook_owner = Viewer:new{
             title = "Chat", text = "Chat attached to a book.",
+            _plugin = reader.koassistant,
             configuration = { document_path = reader.document.file, features = {} },
         }
         UIManager:show(notebook_owner)
         UIManager:forceRePaint()
-        tapButton(assert(notebook_owner.button_table:getButtonById("save_destinations")))
-        local notebook_parent = assert(notebook_owner._actions_menu)
-        tapButton(assert(notebook_parent:getButtonById("save_to_notebook")))
+        local notebook_button = assert(notebook_owner.button_table:getButtonById("save_destinations"))
+        assert(notebook_button.text == "Notebook…")
+        tapButton(notebook_button)
         local nested_notebook = assert(notebook_owner._actions_menu)
+        assert(nested_notebook.title == "Notebook" and nested_notebook:getButtonById("view_notebook"))
         UIManager:close(notebook_owner)
-        assert(not UIManager:isWidgetShown(notebook_parent) and not UIManager:isWidgetShown(nested_notebook)
+        assert(not UIManager:isWidgetShown(nested_notebook)
             and not notebook_owner._actions_menu, "Closing Chat left Notebook open")
 
         local autosaved = Viewer:new{
@@ -1991,7 +2000,7 @@ return function(reader, point, output, finish)
         UIManager:show(autosaved)
         UIManager:forceRePaint()
         local save_button = autosaved.button_table:getButtonById("save_destinations")
-        assert(save_button.text == "Save…")
+        assert(save_button.text == "Save" and not save_button.enabled)
         check("autosaved", save_button)
         UIManager:close(autosaved)
         local assistant = reader.koassistant

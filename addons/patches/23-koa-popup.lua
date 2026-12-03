@@ -131,7 +131,7 @@ userpatch.registerPatchPluginFunc("koassistant", function()
         if opts.ui and opts.ui.dictionary then
             actions[#actions + 1] = {
                 id = "lookup_selection",
-                text = _("Dictionary"),
+                text = _("Look up"),
                 callback = function()
                     closeMenu()
                     local ui = opts.ui
@@ -192,7 +192,7 @@ userpatch.registerPatchPluginFunc("koassistant", function()
             return
         end
         local screen_w = Screen:getWidth()
-        local buttons, width = Layout.menu(actions, math.floor(screen_w * 0.8))
+        local buttons, width = Layout.menu(actions, math.min(Screen:scaleBySize(356), math.floor(screen_w * 0.9)))
 
         local scroll = opts.scroll_text_w or (owner and owner.scroll_text_w)
         local inner = scroll and (scroll.text_widget or scroll.htmlbox_widget)
@@ -212,7 +212,14 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                 return ButtonDialog.onCloseWidget(closing)
             end,
         }
-        if trigger then Layout.attach(dialog, trigger, { selection = selection, protected = opts.protected }) end
+        Layout.installWrappedLabels(dialog)
+        if trigger then
+            Layout.attach(dialog, trigger, {
+                selection = selection,
+                keep_selection_visible = true,
+                protected = opts.protected,
+            })
+        end
         Windows.show(owner, dialog, "_text_selection_popup")
         return dialog
     end

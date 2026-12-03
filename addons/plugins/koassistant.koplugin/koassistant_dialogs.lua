@@ -3720,8 +3720,8 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
             end
         end
 
-        if show_all_actions then
-            -- Expanded: append all remaining actions after favorites
+        if show_all_actions or (#more_actions == 1 and input_context ~= "general") then
+            -- A single extra action also fits inline without an expansion control.
             for _idx2, action in ipairs(more_actions) do
                 table.insert(action_buttons, {
                     text = ActionServiceModule.getActionDisplayText(action, (configuration or {}).features),

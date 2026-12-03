@@ -124,6 +124,7 @@ function TranslationView:showActions(actions, anchor)
     Layout.attach(menu, anchor, {
         parents = { self.button_table.dimen },
         selection = Layout.textSelection(self.scroll_text_w.text_widget),
+        keep_selection_visible = true,
         viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
     })
     self:showChild(menu)

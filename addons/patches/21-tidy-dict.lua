@@ -11,6 +11,7 @@ local Notification = require("ui/widget/notification")
 local BD = require("ui/bidi")
 local Size = require("ui/size")
 local Font = require("ui/font")
+local util = require("util")
 local TextWidget = require("ui/widget/textwidget")
 local Layout = require("kindle_action_layout")
 local Windows = require("kindle_dialog_ownership")
@@ -91,32 +92,31 @@ local function compactDictButtons(dict, buttons, width)
         if not button then return end
         button.height = height
         button.font_size = 18
-        button.font_bold = false
+        button.font_bold = button.font_bold == true
         toolbar[#toolbar + 1] = button
     end
 
-    local function labelWidth(text)
-        local label = TextWidget:new{ text = text, face = Font:getFace("cfont", 18) }
+    local function labelWidth(text, bold)
+        local label = TextWidget:new{ text = text, face = Font:getFace("cfont", 18), bold = bold }
         local width = math.max(target, label:getSize().w + 2 * label_padding)
         label:free()
         return width
     end
 
-    local assistant
-    if #actions > 0 then
-        local label = _("AI…")
-        assistant = {
-            id = "koa_dictionary_more",
-            text = label,
-            width = labelWidth(label),
-            callback = function() showAssistantActions(dict, actions) end,
-        }
+    local assistant = Layout.actionOrMenu(actions, {
+        id = "koa_dictionary_more",
+        text = _("AI…"),
+        callback = function() showAssistantActions(dict, actions) end,
+    })
+    if assistant then
+        assistant.width = math.min(labelWidth(assistant.text), width)
     end
     local navigation_width = navigable and 2 * (target + Size.line.medium) or 0
     if vocab then
+        vocab.font_bold = true
         -- A single flexible cell uses the remaining width. Reserve room for both labels
         -- before choosing the layout so recording a word cannot move its neighbours.
-        local vocab_width = math.max(labelWidth(_("Add to Vocabulary")), labelWidth(_("View card")))
+        local vocab_width = math.max(labelWidth(_("Add to Vocabulary"), true), labelWidth(_("View card"), true))
         local assistant_width = assistant and assistant.width + Size.line.medium or 0
         if navigation_width + vocab_width + assistant_width > width then
             add(vocab)
@@ -126,6 +126,12 @@ local function compactDictButtons(dict, buttons, width)
         end
     end
 
+    if assistant and navigation_width + assistant.width > width then
+        add(assistant)
+        result[#result + 1] = toolbar
+        toolbar = {}
+        assistant = nil
+    end
     if navigable then
         prev.width = target
         next.width = target
@@ -235,6 +241,8 @@ function DictQuickLookup:init()
             dict_self._definition_popup.keep_selection = true
             UIManager:close(dict_self._definition_popup)
         end
+        text = util.cleanupSelectedText(text)
+        if text == "" then return dict_self:clearDictionaryHighlight() end
         local text_w = dict_self.stw_widget and dict_self.stw_widget.text_widget
                     or dict_self.shw_widget and dict_self.shw_widget.htmlbox_widget
 
@@ -250,7 +258,7 @@ function DictQuickLookup:init()
                 callback = function()
                     UIManager:close(popup)
                     if not getBookSelection() then return end
-                    local index = can_add_note(book_highlight, true, "none", nil)
+                    local index = can_add_note(book_highlight, book_selection, true)
                     if index then book_highlight:editNote(index, true, text) end
                 end,
             }
@@ -281,6 +289,7 @@ function DictQuickLookup:init()
             actions[#actions + 1] = {
                 id = "save_definition",
                 text = _("Save as definition"),
+                font_bold = true,
                 callback = function()
                     saveVocabularySelection(word, text, ui, getBookSelection(), {
                         owner = popup,
@@ -293,7 +302,7 @@ function DictQuickLookup:init()
             }
         end
         local frame = dict_self.dict_frame.dimen
-        local rows, width = Layout.menu(actions, frame.w - 2 * Size.margin.small)
+        local rows, width = Layout.menu(actions, math.min(Screen:scaleBySize(356), frame.w - 2 * Size.margin.small))
 
         popup = ButtonDialog:new{
             width = width,
@@ -305,8 +314,11 @@ function DictQuickLookup:init()
                 return ButtonDialog.onCloseWidget(closing)
             end,
         }
+        Layout.installWrappedLabels(popup)
         Layout.attach(popup, { x = hold_pos.x, y = hold_pos.y, w = 1, h = 1 }, {
             selection = Layout.textSelection(text_w),
+            keep_selection_visible = true,
+            protected = { dict_self.dict_title.dimen, dict_self.lookup_word_text.dimen, dict_self.button_table.dimen },
             viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
         })
         Windows.show(dict_self, popup, "_definition_popup")

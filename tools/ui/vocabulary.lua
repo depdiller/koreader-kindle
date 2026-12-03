@@ -61,7 +61,12 @@ local function selectDefinition(popup)
     assert(menu ~= popup and menu.getButtonById and menu:getButtonById("lookup_selection")
         and menu:getButtonById("save_definition"), "Definition menu did not open")
     UIManager:forceRePaint()
-    assertOnScreen(menu.movable.dimen)
+    local box = menu.movable.dimen
+    assertOnScreen(box)
+    local layout = require("kindle_action_layout")
+    local selection = layout.textSelection(inner)
+    assert(#selection > 0 and layout.overlapArea(box.x, box.y, box, selection) == 0,
+        "Definition menu covers the selected words despite available space")
     return menu
 end
 
@@ -73,6 +78,14 @@ local function dismissNotification(text)
         end
     end
     error("Expected Vocabulary notification: " .. text)
+end
+
+local function tapBox(box)
+    UIManager:sendEvent(Event:new("Gesture", {
+        ges = "tap", pos = Geom:new{
+            x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h / 2),
+        }, time = time.now(),
+    }))
 end
 
 local function checkAiDictionary(reader, output, finish, original_selection, on_ready)
@@ -89,13 +102,6 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
         _ui = reader,
     }
     local screen = Device.screen
-    local function tapBox(box)
-        UIManager:sendEvent(Event:new("Gesture", {
-            ges = "tap", pos = Geom:new{
-                x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h / 2),
-            }, time = time.now(),
-        }))
-    end
     local function shot(name)
         UIManager:forceRePaint()
         screen:shot(output .. "/ai-dictionary" .. name .. ".png")
@@ -945,11 +951,12 @@ end
 local function checkDictionaryToolbar(popup, output, scene, saved)
     local toolbar = popup.button_table
     local vocab = assert(toolbar:getButtonById("vocabulary"))
-    local ai = assert(toolbar:getButtonById("koa_dictionary_more"))
+    local more = toolbar:getButtonById("koa_dictionary_more")
+    local ai = more or assert(toolbar:getButtonById("koa_dictionary_dictionary"))
     local minimum = math.ceil(9.6 * (Device.display_dpi or Device.screen:getDPI()) / 25.4)
     local metrics = assert(io.open(output .. "/dictionary-toolbar-" .. scene .. ".tsv", "w"))
     metrics:write("button\tx\ty\tw\th\tlabel-width\tlabel\n")
-    for _, id in ipairs({ "prev_dict", "vocabulary", "koa_dictionary_more", "next_dict" }) do
+    for _, id in ipairs({ "prev_dict", "vocabulary", more and "koa_dictionary_more" or "koa_dictionary_dictionary", "next_dict" }) do
         local item = toolbar:getButtonById(id)
         if item then
             local box = item.dimen
@@ -961,7 +968,7 @@ local function checkDictionaryToolbar(popup, output, scene, saved)
     end
     metrics:close()
     assert(vocab.dimen.w > ai.dimen.w, "Vocabulary should have more space than the AI trigger")
-    assert(ai.text == _("AI…") and not ai.did_truncation_tweaks)
+    assert(ai.text == _(more and "AI…" or "AI Definition") and not ai.did_truncation_tweaks)
     assert(ai.dimen.w <= math.max(minimum, ai.label_widget:getSize().w + 2 * (Size.padding.button + Size.margin.default)),
         "The AI trigger takes more than its physical target or label width")
     assert(vocab.text == (saved and _("View card") or _("Add to Vocabulary")) and not vocab.did_truncation_tweaks)
@@ -1197,10 +1204,19 @@ local function checkConfiguredActions(reader, output, finish)
             assert(#single.results == 1)
             assert(not single.button_table:getButtonById("koa_dictionary_dictionary"))
             UIManager:forceRePaint()
-            local _, trigger = checkDictionaryToolbar(single, output, "single-ai")
-            checkActionsMenu(single, trigger.dimen, { "quick_define" }, "below")
+            assert(not single.button_table:getButtonById("koa_dictionary_more"))
+            local direct = assert(single.button_table:getButtonById("koa_dictionary_quick_define"))
+            assert(not direct.did_truncation_tweaks and direct.dimen.h >= require("kindle_action_layout").target())
+            local run = network.runWhenOnline
+            local calls = 0
+            network.runWhenOnline = function() calls = calls + 1 end
+            tapBox(direct.dimen)
+            network.runWhenOnline = run
+            assert(calls == 1 and UIManager:getTopmostVisibleWidget() == single,
+                "Single dictionary action did not run directly")
             Device.screen:shot(output .. "/dictionary-ai-actions-only.png")
             single:onClose()
+            koassistant.settings:saveSetting("dictionary_popup_actions", { "dictionary", "wiki", "quick_define", "dictionary_deep" })
             checkLocalizedToolbar(reader, output, finish)
         end, finish)
     end, finish)
@@ -1245,6 +1261,23 @@ return function(reader, point, output, finish)
             local notes = assert(package.loaded.vocab_notes)
             local menu = selectDefinition(popup)
             Device.screen:shot(output .. "/dictionary-selection.png")
+            local note = assert(menu:getButtonById("book_note"))
+            tapBox(note.dimen)
+            local editor
+            for widget in UIManager:topdown_widgets_iter() do
+                if widget._input_widget then editor = widget; break end
+            end
+            assert(editor and #reader.annotation.annotations == annotations + 1
+                and editor:getInputText() == "person", "Dictionary selection did not open a populated book note")
+            local close
+            for _, row in ipairs(editor.button_table.buttons_layout) do
+                for _, button in ipairs(row) do
+                    if button.text == "Cancel" then close = button end
+                end
+            end
+            assert(close, "Dictionary note editor has no Cancel").callback()
+            assert(#reader.annotation.annotations == annotations, "Cancelling a Dictionary note kept a blank annotation")
+            menu = selectDefinition(popup)
             local save = assert(menu:getButtonById("save_definition"))
             local save_definition = notes.saveDefinition
             notes.saveDefinition = function() return nil, "injected definition write failure" end
@@ -1482,10 +1515,10 @@ return function(reader, point, output, finish)
             Device.screen:shot(output .. "/vocabulary-review-scroll.png")
             review:scrollToRatio(0)
             assert(#words.layout[1] == 2, "Review with an original sentence duplicates the Back control")
-            local original_action = widgetAction(words, "Read original sentence")
+            local original_action = widgetAction(words, "Read source excerpt")
             assert(not original_action.did_truncation_tweaks, "Review original sentence action shrank to fit")
             original_action.callback()
-            assert(UIManager:getTopmostVisibleWidget().title == "Original sentence")
+            assert(UIManager:getTopmostVisibleWidget().title == "Source excerpt")
             UIManager:close(UIManager:getTopmostVisibleWidget())
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-back.png")

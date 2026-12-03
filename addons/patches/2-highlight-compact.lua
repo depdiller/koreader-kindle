@@ -552,20 +552,19 @@ local function getSelectionBoxes(highlight, index)
     end
     if highlight.ui.paging then
         for _, page in ipairs(highlight.view:getCurrentPageList()) do
-            if selection.ext then
-                local part = selection.ext[page]
-                if part then
-                    collect(highlight.document:getPageBoxesFromPositions(page, part.pos0, part.pos1), page)
+            local part = selection.ext and selection.ext[page]
+            if part then
+                collect(highlight.document:getPageBoxesFromPositions(page, part.pos0, part.pos1), page)
+            elseif not selection.ext and selection.pos0 and page == selection.pos0.page then
+                if index then
+                    collect(highlight.document:getPageBoxesFromPositions(page, selection.pos0, selection.pos1), page)
+                else
+                    collect(selection.sboxes or selection.pboxes, page)
                 end
-            elseif selection.pos0 and page == selection.pos0.page then
-                local rectangles = index and highlight:getHighlightVisibleBoxes(index)
-                    or selection.sboxes or selection.pboxes
-                collect(rectangles, page)
             end
         end
     else
-        local rectangles = index and highlight:getHighlightVisibleBoxes(index) or selection.sboxes or selection.pboxes
-        collect(rectangles)
+        collect(index and highlight:getHighlightVisibleBoxes(index) or selection.sboxes or selection.pboxes)
     end
     return boxes
 end
