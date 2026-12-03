@@ -149,7 +149,8 @@ return function(reader, point, output, finish)
         checkCopy(assert(viewer.button_table:getButtonById("copy_translation")), translation)
         local function checkMore(label, value)
             local trigger = viewer.button_table:getButtonById("translation_actions")
-            assert(trigger.text_font_size == 16 and not trigger.text_font_bold and not trigger.did_truncation_tweaks)
+            assert(trigger.label_widget.face.orig_size == 16 and not trigger.label_widget.bold
+                and not trigger.did_truncation_tweaks)
             assert(viewer.button_table:getButtonById("copy_translation").dimen.w
                 == require("kindle_action_layout").target(), "Translate Copy grew past a toolbar slot")
             trigger.callback()
@@ -241,7 +242,12 @@ return function(reader, point, output, finish)
 
         viewer = open("Reader")
         selectWord(viewer)
-        assert(viewer.button_table:getButtonById("save_definition")).callback()
+        local save = assert(viewer.button_table:getButtonById("save_definition"))
+        local cancel = assert(viewer.button_table:getButtonById("cancel_selection"))
+        local save_label, cancel_label = save.label_widget, cancel.label_widget
+        assert(save_label.face.size == cancel_label.face.size and save_label.bold and not cancel_label.bold
+            and not save.did_truncation_tweaks and not cancel.did_truncation_tweaks, "Translator selection toolbar typography")
+        save.callback()
         assert(not viewer.selected_translation and require("vocab_notes").getDefinition("Reader") == "Fixture")
         assert(#reader.annotation.annotations == 0, "Saving a definition created a book note")
         local saved_notification = UIManager:getTopmostVisibleWidget()

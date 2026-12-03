@@ -347,8 +347,10 @@ local function checkDefinitionVocabulary(reader, point, output)
             "Icon slots in Quick Define expanded to fill the toolbar")
         local more = assert(first.button_table:getButtonById("dictionary_actions"))
         local chat = assert(first.button_table:getButtonById("open_in_chat"))
-        assert(more.text_font_size == chat.text_font_size and not more.text_font_bold
-            and not more.did_truncation_tweaks and not more.label_widget:isTruncated())
+        local more_label, chat_label = more.label_widget, chat.label_widget
+        assert(more_label.face.size == chat_label.face.size and chat_label.bold and not more_label.bold
+            and not chat.did_truncation_tweaks and not more.did_truncation_tweaks
+            and not chat_label:isTruncated() and not more_label:isTruncated(), "Quick Define toolbar typography")
         assert(more.dimen.w - more.label_widget:getSize().w >= 2 * Size.padding.large,
             "Quick Define More lacks horizontal whitespace")
         local add_size = add.label_widget:getSize()
@@ -1767,8 +1769,11 @@ return function(reader, point, output, finish)
             and reply.dimen.w > toolbar:getButtonById("chat_actions").dimen.w)
         local save = toolbar:getButtonById("save_destinations")
         local more = toolbar:getButtonById("chat_actions")
-        assert(more.text_font_size == save.text_font_size and more.text_font_size == reply.text_font_size
-            and not more.text_font_bold and not more.label_widget:isTruncated(), "Chat More typography")
+        local save_label, reply_label, more_label = save.label_widget, reply.label_widget, more.label_widget
+        assert(reply_label.face.size == save_label.face.size and reply_label.face.size == more_label.face.size
+            and reply_label.bold and not save_label.bold and not more_label.bold
+            and not reply_label:isTruncated() and not save_label:isTruncated() and not more_label:isTruncated(),
+            "Chat toolbar typography")
         assert(more.dimen.w - more.label_widget:getSize().w >= 2 * Size.padding.large,
             "Chat More lacks horizontal whitespace")
         assert(more.dimen.y == save.dimen.y and more.dimen.y == reply.dimen.y,

@@ -992,7 +992,9 @@ local function checkDictionaryToolbar(popup, output, scene, saved)
     metrics:close()
     assert(vocab.dimen.w > ai.dimen.w, "Vocabulary should have more space than the AI trigger")
     assert(ai.text == _(more and "AI…" or "AI Definition") and not ai.did_truncation_tweaks)
-    assert(not ai.text_font_bold and ai.text_font_size == vocab.text_font_size, "Dictionary AI toolbar typography")
+    local vocab_label, ai_label = vocab.label_widget, ai.label_widget
+    assert(vocab_label.face.size == ai_label.face.size and vocab_label.bold and not ai_label.bold
+        and not ai_label:isTruncated(), "Dictionary Vocabulary and AI must share a size, with only Vocabulary bold")
     if more then assert(ai.dimen.w == minimum, "Short Dictionary AI trigger grew past a toolbar slot") end
     assert(ai.dimen.w <= math.max(minimum, ai.label_widget:getSize().w + 2 * (Size.padding.button + Size.margin.default)),
         "The AI trigger takes more than its physical target or label width")
