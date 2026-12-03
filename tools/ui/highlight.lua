@@ -659,7 +659,7 @@ local function run_cycle()
         local icons = {}
         for _, row in ipairs(dialog.buttons) do
             for _, action in ipairs(row) do
-                if action.icon then icons[#icons + 1] = action.icon end
+                if action.icon and action.id ~= "highlight_ai" then icons[#icons + 1] = action.icon end
             end
         end
         assert(table.concat(icons, ",") == table.concat(expected_icons, ","), "Book actions are out of order")
@@ -706,23 +706,15 @@ local function run_cycle()
         local selection = highlight.selected_text
         local ai = assert(shown.buttontable:getButtonById("highlight_ai"))
         local ai_box = ai.dimen
-        assert(ai.text == "AI…" and ai_box.w <= shown:getContentSize().w, "AI trigger overflows the main bar")
-        local ai_font_size = menu == "defaults" and 18 or 16
-        assert(not ai.text_font_bold and ai.text_font_size == ai_font_size and not ai.did_truncation_tweaks,
-            "The AI label should match the controls in its row")
+        assert(ai.icon == "hl.ai" and ai_box.w <= shown:getContentSize().w,
+            "The AI trigger should use the toolbar stroke and fit its icon slot")
         if menu == "defaults" then
-            local qr = grid[#grid][1]
-            local frame = shown:getContentSize()
-            local center = qr.dimen.x + qr.frame._padding_left + qr.label_container.dimen.w / 2
-            assert(qr.text == "Generate QR code" and qr.text_font_size == ai.text_font_size
-                and not qr.text_font_bold and not qr.label_widget:isTruncated(), "QR label typography")
-            assert(math.abs(center - (frame.x + frame.w / 2)) <= 1, "QR label is off the center of the toolbar")
-            checkActionHit(shown.buttons[#grid][1], qr)
+            assert(type(highlight._highlight_buttons["12_generate_qr_code"]) == "function",
+                "The full profile should load QR Clipboard to exercise the selection toolbar")
         end
-        if menu == "four-actions" then
-            assert(#grid == 1 and ai_box.y == first.y and ai_box.h == first.h and ai_box.w == first.w,
-                "The six book actions and AI do not share one row")
-        end
+        assert(#grid == 1 and #grid[1] == #expected_icons + 1 and ai_box.y == first.y
+            and ai_box.h == first.h and ai_box.w == first.w,
+            "The toolbar should show only the six book actions and AI in one row")
         repaint("ai-menu", function() tapButton(ai_box) end)
         local submenu = checkSubmenu(shown, selection, "AI submenu")
         local menu_box = submenu:getContentSize()

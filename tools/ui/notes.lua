@@ -51,9 +51,13 @@ return function(reader, point, output, finish)
         elseif name == "bookmark-details-first" then
             assert(visible_lines >= 3, "Bookmark actions leave fewer than three lines of the note")
         end
-        local layout = window.button_table.buttons_layout
+        local buttons = window.button_table
+        local layout = buttons.buttons_layout
+        local up, down = buttons:getButtonById("up"), buttons:getButtonById("down")
         local offset = #layout - #(window.buttons_table or window.buttons)
         for ri = offset + 1, #layout do
+            local font_size
+            local bold_count = 0
             for ci, button in ipairs(layout[ri]) do
                 local box = button.dimen
                 local label = button.text or button.icon
@@ -65,7 +69,14 @@ return function(reader, point, output, finish)
                     tostring(button.did_truncation_tweaks), keyboard_height, visible_lines))
                 assert(box.w >= threshold and box.h >= threshold, "Small target " .. label)
                 assert(not button.did_truncation_tweaks, "Reduced text " .. label)
+                if button.text and not button.icon and button ~= up and button ~= down then
+                    local text_label = button.label_widget
+                    font_size = font_size or text_label.face.size
+                    assert(font_size == text_label.face.size, "Different text sizes in " .. name .. ": " .. label)
+                    if text_label.bold then bold_count = bold_count + 1 end
+                end
             end
+            assert(bold_count <= 1, "Multiple bold buttons in " .. name)
         end
     end
 
@@ -158,6 +169,7 @@ return function(reader, point, output, finish)
             dialog:setInputText(body)
         end
         local row = dialog.button_table.buttons_layout[1]
+        assert(row[3].label_widget.bold, "Save note lost its bold label")
         tap(row[3], row[3].dimen.w - 2)
         assert(not UIManager:isWidgetShown(dialog) and not dialog:isKeyboardVisible(), "Save did not close the editor")
         return_to_book()
@@ -195,6 +207,8 @@ return function(reader, point, output, finish)
         inspect(nav, "note-viewer-first")
         local remove_button = assert(nav.button_table:getButtonById("remove_book_note"))
         assert(not nav.button_table:getButtonById("book_note_actions"))
+        assert(nav.button_table:getButtonById("edit_book_note").label_widget.bold,
+            "Edit note lost its bold label")
         tap(remove_button)
         local confirmation = UIManager:getTopmostVisibleWidget()
         assert(confirmation.text == "Remove this note?" and UIManager:isWidgetShown(nav))
@@ -242,7 +256,9 @@ return function(reader, point, output, finish)
         assert(next_details ~= details and next_details.buttons_table[1][2].enabled
             and not next_details.buttons_table[1][3].enabled, "Details navigation did not advance")
         inspect(next_details, "bookmark-details-next")
-        tap(viewer_button(next_details, 3, 2))
+        local edit = viewer_button(next_details, 3, 2)
+        assert(edit.label_widget.bold, "Bookmark Details edit lost its bold label")
+        tap(edit)
         local editor = assert(find_editor())
         assert(editor:getInputText() == annotations[2].note and editor:isKeyboardVisible(),
             "Edit from Details did not open the correct note")
@@ -271,6 +287,18 @@ return function(reader, point, output, finish)
         local ordinary = annotations[assert(highlight:saveHighlightFormatted(false))]
         highlight:clear()
         ordinary.note = "Text stored on an ordinary highlight."
+        highlight:showHighlightNoteOrDialog(1)
+        local highlight_note = UIManager:getTopmostVisibleWidget()
+        local more = assert(highlight_note.button_table:getButtonById("book_note_actions"))
+        assert(highlight_note.text == ordinary.note)
+        inspect(highlight_note, "note-viewer-highlight")
+        assert(highlight_note.button_table:getButtonById("edit_book_note").label_widget.bold,
+            "Edit highlight note lost its bold label")
+        tap(more)
+        local menu = UIManager:getTopmostVisibleWidget()
+        assert(menu:getButtonById("remove_note_text"), "More did not open the highlight note actions")
+        UIManager:close(menu)
+        UIManager:close(highlight_note)
         local persisted_note = ordinary.note
         local original_writer = highlight.writePdfAnnotation
         highlight.writePdfAnnotation = function(self, action, item, contents)

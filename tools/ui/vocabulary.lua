@@ -990,20 +990,29 @@ local function checkDictionaryToolbar(popup, output, scene, saved)
         end
     end
     metrics:close()
-    assert(vocab.dimen.w > ai.dimen.w, "Vocabulary should have more space than the AI trigger")
     assert(ai.text == _(more and "AI…" or "AI Definition") and not ai.did_truncation_tweaks)
-    assert(not ai.text_font_bold and ai.text_font_size == vocab.text_font_size, "Dictionary AI toolbar typography")
-    if more then assert(ai.dimen.w == minimum, "Short Dictionary AI trigger grew past a toolbar slot") end
-    assert(ai.dimen.w <= math.max(minimum, ai.label_widget:getSize().w + 2 * (Size.padding.button + Size.margin.default)),
-        "The AI trigger takes more than its physical target or label width")
+    local vocab_label, ai_label = vocab.label_widget, ai.label_widget
+    assert(vocab_label.face.size == ai_label.face.size and vocab_label.bold and not ai_label.bold
+        and not ai_label:isTruncated(), "Dictionary Vocabulary and AI must share a size, with only Vocabulary bold")
+    local navigable = toolbar:getButtonById("prev_dict") ~= nil
+    if more or navigable then
+        assert(vocab.dimen.w > ai.dimen.w, "Vocabulary should have more space than the compact AI trigger")
+        if more then assert(ai.dimen.w == minimum, "Short Dictionary AI trigger grew past a toolbar slot") end
+        assert(ai.dimen.w <= math.max(minimum, ai_label:getSize().w + 2 * (Size.padding.button + Size.margin.default)),
+            "The compact AI trigger takes more than its physical target or label width")
+    else
+        local row = toolbar.buttons[#toolbar.buttons]
+        assert(#row == 2 and row[1].no_vertical_sep and math.abs(vocab.dimen.w - ai.dimen.w) <= 1,
+            "The two Dictionary actions should have equal cells without a divider")
+        assert(ai.dimen.w - ai_label:getSize().w >= 2 * Size.padding.large,
+            "The direct AI action needs space on either side of its label")
+    end
     assert(vocab.text == (saved and _("View card") or _("Add to Vocabulary")) and not vocab.did_truncation_tweaks)
     assert(vocab.label_container.dimen.w >= vocab.label_widget:getSize().w and not vocab.label_widget:isTruncated(),
         "The Vocabulary label lacks horizontal space")
-    if more then
-        local center = vocab.dimen.x + vocab.frame._padding_left + vocab.label_container.dimen.w / 2
-        local pane = popup.dict_frame.dimen
-        assert(math.abs(center - (pane.x + pane.w / 2)) <= 1, "Vocabulary label is off the center of the toolbar")
-    end
+    local center = vocab.dimen.x + vocab.frame._padding_left + vocab.label_container.dimen.w / 2
+    assert(math.abs(center - (vocab.dimen.x + vocab.dimen.w / 2)) <= 1,
+        "Vocabulary label is off the center of its button")
     assert(not not popup._vocabulary_badge_visible == not not saved, "In Vocabulary visibility is incorrect")
     return vocab, ai
 end
@@ -1126,9 +1135,10 @@ local function checkConfiguredActions(reader, output, finish)
         assert(#toolbar.buttons == 1 and not prev.enabled and next.enabled)
         assert(prev.icon == "chevron.left" and next.icon == "chevron.right",
             "Dictionary does not use native navigation icons")
-        next.callback()
+        UIManager:forceRePaint()
+        tap(next.dimen.x + 1, next.dimen.y + math.floor(next.dimen.h / 2))
         assert(popup.dict_index == 2 and prev.enabled and not next.enabled)
-        prev.callback()
+        tap(prev.dimen.x + prev.dimen.w - 2, prev.dimen.y + math.floor(prev.dimen.h / 2))
         assert(popup.dict_index == 1)
         local more = assert(toolbar:getButtonById("koa_dictionary_more"))
         UIManager:forceRePaint()
@@ -1136,8 +1146,22 @@ local function checkConfiguredActions(reader, output, finish)
             assertOnScreen(button.dimen)
         end
         Device.screen:shot(output .. "/dictionary-navigation.png")
-        local _, real_more = checkDictionaryToolbar(popup, output, "multiple")
+        local vocab, real_more = checkDictionaryToolbar(popup, output, "multiple")
         assert(real_more == more)
+        local left, right = prev.dimen.x, next.dimen.x + next.dimen.w
+        assert(right - left == toolbar.width, "Navigation arrows no longer anchor the toolbar edges")
+        local prev_visible = prev.icon_width * 19.67 / 48
+        local next_visible = next.icon_width * 19.67 / 48
+        local vocab_visible = vocab.label_widget:getSize().w
+        local ai_visible = more.label_widget:getSize().w
+        local before_vocab = vocab.dimen.x - prev.dimen.x - (prev.dimen.w + prev_visible) / 2
+            + (vocab.dimen.w - vocab_visible) / 2
+        local between_labels = more.dimen.x - vocab.dimen.x - (vocab.dimen.w + vocab_visible) / 2
+            + (more.dimen.w - ai_visible) / 2
+        local after_ai = next.dimen.x - more.dimen.x - (more.dimen.w + ai_visible) / 2
+            + (next.dimen.w - next_visible) / 2
+        assert(math.max(before_vocab, between_labels, after_ai) - math.min(before_vocab, between_labels, after_ai) <= 2,
+            "The four Dictionary controls do not have even visible gaps")
         local selection_menu = selectDefinition(popup)
         local inner = popup.stw_widget.text_widget
         assert(inner.highlight_rects, "Fixture has no dictionary selection to clear")
@@ -1239,6 +1263,10 @@ local function checkConfiguredActions(reader, output, finish)
             assert(not single.button_table:getButtonById("koa_dictionary_more"))
             local direct = assert(single.button_table:getButtonById("koa_dictionary_quick_define"))
             assert(not direct.did_truncation_tweaks and direct.dimen.h >= require("kindle_action_layout").target())
+            local vocab = assert(single.button_table:getButtonById("vocabulary"))
+            assert(math.abs(vocab.dimen.w - direct.dimen.w) <= 1
+                and direct.dimen.w - direct.label_widget:getSize().w >= 2 * Size.padding.large,
+                "The configured direct action should share the toolbar with Vocabulary")
             local run = network.runWhenOnline
             local calls = 0
             network.runWhenOnline = function() calls = calls + 1 end

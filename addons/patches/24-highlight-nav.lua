@@ -12,6 +12,7 @@ local BD = require("ui/bidi")
 local T = require("ffi/util").template
 local _ = require("gettext")
 
+local Button = require("ui/widget/button")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local Blitbuffer = require("ffi/blitbuffer")
@@ -328,11 +329,13 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
     local dock_width = width - 2 * TextViewer.button_padding
     local secondary = item.drawer == "none"
         and { text = _("Remove note…"), id = "remove_book_note", callback = function() remove(false) end }
-        or Layout.compactTrigger{ text = _("More…"), id = "book_note_actions", callback = showMore }
+        or Layout.compactTrigger{
+            text = _("More…"), id = "book_note_actions", font_size = Button.text_font_size, callback = showMore,
+        }
     secondary.height = button_height
     secondary.font_bold = false
     local actions = {
-        { text = _("Edit note"), height = button_height, font_bold = true, callback = edit },
+        { text = _("Edit note"), id = "edit_book_note", height = button_height, font_bold = true, callback = edit },
         secondary,
     }
     local rows = { actions }

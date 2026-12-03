@@ -82,12 +82,6 @@ function Layout.installWrappedLabels(dialog)
     end
 end
 
--- Balance a trailing control inside the label area while keeping the native tap target.
-function Layout.centerLabelInRow(button, trailing_width)
-    button.frame.padding_left = button.frame.padding_left + trailing_width
-    button.label_container.dimen.w = button.label_container.dimen.w - trailing_width
-end
-
 function Layout.compactTrigger(action)
     action.font_size = action.font_size or 16
     action.font_bold = false
@@ -155,6 +149,7 @@ local selection_icons = {
     book_note = "hl.note",
     search_selection = "hl.search",
     copy_selection = "hl.copy",
+    highlight_ai = "hl.ai",
 }
 
 function Layout.selectionIcon(action, role)
