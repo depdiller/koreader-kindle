@@ -725,7 +725,7 @@ local function run_cycle()
         local next_label = 1
         for row, actions in ipairs(submenu.buttons) do
             for column, spec in ipairs(actions) do
-                if spec.text == expected_labels[next_label] then
+                if expected_labels[next_label] and spec.text == expected_labels[next_label] then
                     checkActionHit(spec, submenu.buttontable.buttons_layout[row][column])
                     next_label = next_label + 1
                 end

@@ -479,7 +479,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
     })
     if ai_button then
         local width = Layout.measure(ai_button, target)
-        if ai_button.compact_trigger and width == target then
+        if #tools == 0 and ai_button.compact_trigger and width == target then
             primary[#primary + 1] = ai_button
         else
             tools[#tools + 1] = ai_button
