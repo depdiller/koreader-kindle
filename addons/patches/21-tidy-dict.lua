@@ -168,6 +168,7 @@ end
 
 local orig_update = DictQuickLookup.update
 function DictQuickLookup:update()
+    Windows.closeChildren(self)
     -- KOReader can reuse the same selection widget for the next definition.
     local text_w = self.stw_widget and self.stw_widget.text_widget
         or self.shw_widget and self.shw_widget.htmlbox_widget

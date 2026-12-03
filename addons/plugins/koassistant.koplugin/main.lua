@@ -3792,26 +3792,15 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
             -- Store selection_data for "Save to Note" feature (word position only)
             dict_config.features.selection_data = selection_data
 
-            -- Skip auto-save for dictionary if setting is enabled (default: true)
+            -- Keep the dictionary's request policies independent of the selected action's view.
             if features.dictionary_disable_auto_save ~= false then
               dict_config.features.storage_key = "__SKIP__"
             end
-
-            -- Apply view mode from action definition (respects user overrides)
-            if action.compact_view then
-              dict_config.features.compact_view = true
-              dict_config.features.hide_highlighted_text = true
-              dict_config.features.minimal_buttons = action.minimal_buttons ~= false
-              dict_config.features.large_stream_dialog = false  -- Small streaming dialog
-            elseif action.dictionary_view then
-              dict_config.features.dictionary_view = true
-              dict_config.features.hide_highlighted_text = true
-              dict_config.features.minimal_buttons = action.minimal_buttons ~= false
-            end
-
-            -- Check dictionary streaming setting
             if features.dictionary_enable_streaming == false then
               dict_config.features.enable_streaming = false
+            end
+            if action.compact_view or action.dictionary_view then
+              dict_config.features.minimal_buttons = action.minimal_buttons ~= false
             end
 
             -- Execute the action
@@ -9469,26 +9458,15 @@ function AskGPT:syncDictionaryBypass()
           -- Store selection_data for "Save to Note" feature (word position only)
           dict_config.features.selection_data = selection_data
 
-          -- Skip auto-save for dictionary if setting is enabled (default: true)
+          -- Keep the dictionary's request policies independent of the selected action's view.
           if features.dictionary_disable_auto_save ~= false then
             dict_config.features.storage_key = "__SKIP__"
           end
-
-          -- Apply view mode from action definition (respects user overrides)
-          if bypass_action.compact_view then
-            dict_config.features.compact_view = true
-            dict_config.features.hide_highlighted_text = true
-            dict_config.features.minimal_buttons = bypass_action.minimal_buttons ~= false
-            dict_config.features.large_stream_dialog = false
-          elseif bypass_action.dictionary_view then
-            dict_config.features.dictionary_view = true
-            dict_config.features.hide_highlighted_text = true
-            dict_config.features.minimal_buttons = bypass_action.minimal_buttons ~= false
-          end
-
-          -- Check dictionary streaming setting
           if features.dictionary_enable_streaming == false then
             dict_config.features.enable_streaming = false
+          end
+          if bypass_action.compact_view or bypass_action.dictionary_view then
+            dict_config.features.minimal_buttons = bypass_action.minimal_buttons ~= false
           end
 
           -- Execute the action

@@ -870,8 +870,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 buttons = {{
                     { id = "clear_search", text = _("Clear search"), font_bold = false,
                         height = touchTarget(), callback = function()
-                            UIManager:close(dialog)
-                            self:_setWordsSearch(nil)
+                            self:_setWordsSearch(nil, dialog)
                         end },
                     { id = "edit_search", text = _("Edit search"), font_bold = true,
                         height = touchTarget(), callback = changeSearch },
@@ -888,14 +887,20 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             Windows.show(self, dialog)
         end
 
-        function vbw:_setWordsSearch(query)
+        function vbw:_setWordsSearch(query, dialog)
             if query == "" then query = nil end
-            if query == self._search_query then return end
-            local items = getWords(query)
-            if not items then
-                UIManager:show(Notification:new{ text = _("Couldn’t load your cards") })
-                return
+            local items
+            if query ~= self._search_query then
+                local err
+                items, err = getWords(query)
+                if not items then
+                    logger.warn("Vocab Words: unable to search", err)
+                    UIManager:show(Notification:new{ text = _("Couldn’t load your cards") })
+                    return
+                end
             end
+            if dialog then UIManager:close(dialog) end
+            if not items then return end
             if query and #items == 0 then
                 self:_showNoMatchingWords(query)
                 return
@@ -912,11 +917,9 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             dialog = InputDialog:new{
                 title = _("Search words"), input = draft or self._search_query or "",
                 buttons = {{
-                    { text = _("Cancel"), callback = function() UIManager:close(dialog) end },
+                    { id = "close", text = _("Cancel"), callback = function() UIManager:close(dialog) end },
                     { text = _("Search"), is_enter_default = true, callback = function()
-                        local query = dialog:getInputText()
-                        UIManager:close(dialog)
-                        self:_setWordsSearch(query)
+                        self:_setWordsSearch(dialog:getInputText(), dialog)
                     end },
                 }},
             }

@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 import build
 import dependencies
@@ -38,7 +39,7 @@ def git(*args):
 
 
 def write_selection_pdf(path):
-    pages = ("Anchorage begins the range.", "Midway continues the range.", "Harbour ends the range.")
+    pages = ("Anchorage begins the range.", "", "Midway continues the range.", "Harbour ends the range.")
     kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(len(pages)))
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
@@ -46,7 +47,9 @@ def write_selection_pdf(path):
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ]
     for i, line in enumerate(pages):
-        content = f"BT /F1 23 Tf 60 656 Td ({line}) Tj 0 -32 Td (A second line of print.) Tj ET\n".encode()
+        content = b""
+        if line:
+            content = f"BT /F1 23 Tf 60 656 Td ({line}) Tj 0 -32 Td (A second line of print.) Tj ET\n".encode()
         objects.extend([
             (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 540 720] "
              f"/Resources << /Font << /F1 3 0 R >> >> /Contents {5 + 2 * i} 0 R >>").encode(),
@@ -63,6 +66,39 @@ def write_selection_pdf(path):
         pdf += f"{offset:010d} 00000 n \n".encode()
     pdf += f"trailer << /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
     path.write_bytes(pdf)
+
+
+def write_selection_epub(path):
+    chapters = {
+        "start": '<p>Anchorage starts the selection.</p>'
+                 '<p><a href="end.xhtml#landing">Gateway</a> links to the ending.</p>'
+                 + "<p>The lighthouse marks a familiar part of the coast.</p>" * 25,
+        "end": '<p id="landing">Harbour finishes the selection.</p>'
+               '<p dir="rtl" lang="ar">مرفأ دفتر القراءة</p>'
+               + "<p>The other side of the bay is visible here.</p>" * 25,
+    }
+    manifest = "".join(f'<item id="{name}" href="{name}.xhtml" media-type="application/xhtml+xml"/>'
+                       for name in chapters)
+    spine = "".join(f'<itemref idref="{name}"/>' for name in chapters)
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("mimetype", "application/epub+zip")
+        archive.writestr("META-INF/container.xml", """
+            <container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">
+              <rootfiles><rootfile full-path="package.opf" media-type="application/oebps-package+xml"/></rootfiles>
+            </container>""")
+        archive.writestr("package.opf", f"""
+            <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+              <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                <dc:title>Selection journeys</dc:title>
+                <dc:language>en</dc:language>
+                <dc:identifier id="id">kindlehf-selection-fixture</dc:identifier>
+              </metadata>
+              <manifest>{manifest}</manifest>
+              <spine>{spine}</spine>
+            </package>""")
+        for name, content in chapters.items():
+            archive.writestr(f"{name}.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml">'
+                             f"<head><title>{name}</title></head><body>{content}</body></html>")
 
 
 def exercise(args, output, core, source, digest):
@@ -87,6 +123,7 @@ def exercise(args, output, core, source, digest):
         "library": args.library,
         "translation": args.translation,
         "pdf_selection": args.pdf_selection,
+        "epub_selection": args.epub_selection,
         "xray": args.xray,
         "legacy_russian_ui": legacy_russian_ui,
     }
@@ -239,6 +276,11 @@ def exercise(args, output, core, source, digest):
             env["KINDLE_NOTES_SCENARIO"] = str(ASSETS / "notes.lua")
         if args.translation:
             env["KINDLE_TRANSLATION_SCENARIO"] = str(ASSETS / "translation.lua")
+        if args.epub_selection:
+            epub = workspace / "selection.epub"
+            write_selection_epub(epub)
+            env["KINDLE_SELECTION_EPUB"] = str(epub)
+            env["KINDLE_EPUB_SELECTION_SCENARIO"] = str(ASSETS / "epub-selection.lua")
         if args.pdf_selection:
             pdf = workspace / "selection.pdf"
             write_selection_pdf(pdf)
@@ -289,6 +331,7 @@ def main():
     scenario.add_argument("--notes", action="store_true", help="exercise book notes and the virtual keyboard")
     scenario.add_argument("--library", action="store_true", help="exercise Simple UI and a locked PDF")
     scenario.add_argument("--translation", action="store_true", help="exercise the Translator with fixed local text")
+    scenario.add_argument("--epub-selection", action="store_true", help="exercise EPUB saved selections and links")
     scenario.add_argument("--pdf-selection", action="store_true", help="exercise multipage PDF selection")
     scenario.add_argument("--xray", action="store_true", help="exercise the X-Ray Details selection menu")
     scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")

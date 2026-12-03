@@ -5281,22 +5281,52 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
             book_title = cfg_metadata and cfg_metadata.title or _("AI Dictionary lookup"),
         }
     end
-    local function onComplete(history, temp_config_or_error, partial, stopped)
+    local function finishRequest()
         if prior_history then prior_history._regenerating = nil end
         local active = _G.ActiveChatViewer
-        if previous_viewer and active ~= previous_viewer
-                and (not active or not prior_history or active._message_history ~= prior_history) then
-            return
+        local stale = previous_viewer and active ~= previous_viewer
+            and (not active or not prior_history or active._message_history ~= prior_history)
+        return active, stale
+    end
+    local function replaceAnswer(active)
+        if not previous_viewer then return end
+        UIManager:close(active)
+        if _G.ActiveChatViewer == active then _G.ActiveChatViewer = nil end
+    end
+    local function showFailure(active, err, partial, stopped)
+        local error_msg = err or _("Unknown error")
+        if previous_viewer then
+            active:showRequestFailure{
+                err = error_msg, partial = partial, stopped = stopped,
+                retry = function(current)
+                    executeDirectAction(ui, action, highlighted_text, configuration, plugin, current, vocabulary_entry)
+                end,
+            }
+        elseif partial then
+            ChatGPTViewer.showPartialResponse(partial, {
+                err = error_msg, stopped = stopped,
+                retry = function()
+                    executeDirectAction(ui, action, highlighted_text, configuration, plugin, nil, vocabulary_entry)
+                end,
+            })
+        else
+            UIManager:show(InfoMessage:new{ text = _("Error: ") .. error_msg, timeout = 3 })
         end
+    end
+    local function onComplete(history, temp_config_or_error, partial, stopped)
+        local active, stale = finishRequest()
+        if stale then return end
         if history then
+            replaceAnswer(active)
             local temp_config = temp_config_or_error
             -- Keep runtime objects at the top level and serializable options under features.
-            if temp_config and temp_config.features and (temp_config.features.minimal_buttons or temp_config.features.translate_view
-                    or action.id == "explain") then
+            if temp_config and temp_config.features and (temp_config.features.compact_view or temp_config.features.dictionary_view
+                    or temp_config.features.minimal_buttons or temp_config.features.translate_view or action.id == "explain") then
                 -- Store complex objects at config top level (not in features, to avoid deepCopy)
                 temp_config._rerun_action = action
                 temp_config._rerun_ui = ui
                 temp_config._rerun_plugin = plugin
+                temp_config._rerun_config = configuration or CONFIGURATION
                 -- Preserve original context across re-runs (don't overwrite if already set)
                 if not temp_config.features._original_context then
                     temp_config.features._original_context = temp_config.features.dictionary_context or ""
@@ -5474,24 +5504,7 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
             showResponseDialog(action.text, history, highlighted_text, addMessage, temp_config, document_path,
                 plugin, book_metadata, nil, ui, vocabulary_entry)
         else
-            local error_msg = temp_config_or_error or _("Unknown error")
-            if previous_viewer then
-                active:showRequestFailure{
-                    err = error_msg, partial = partial, stopped = stopped,
-                    retry = function(current)
-                        executeDirectAction(ui, action, highlighted_text, configuration, plugin, current)
-                    end,
-                }
-            elseif partial then
-                ChatGPTViewer.showPartialResponse(partial, {
-                    err = error_msg, stopped = stopped,
-                    retry = function()
-                        executeDirectAction(ui, action, highlighted_text, configuration, plugin, nil, vocabulary_entry)
-                    end,
-                })
-            else
-                UIManager:show(InfoMessage:new{ text = _("Error: ") .. error_msg, timeout = 3 })
-            end
+            showFailure(active, temp_config_or_error, partial, stopped)
         end
     end
 
@@ -5550,22 +5563,24 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
 
         local cached_wiki = ActionCache.getWikiEntry(document_path, wiki_category, normalized)
         if cached_wiki and cached_wiki.result then
-            showWikiArtifact(cached_wiki.result)
+            local active, stale = finishRequest()
+            if not stale then
+                replaceAnswer(active)
+                showWikiArtifact(cached_wiki.result)
+            end
             return
         end
 
-        -- No cached wiki: run headless, store as artifact, show in simple_view
+        -- No cached wiki: run headless, store as artifact, show in simple_view.
+        if prior_history then prior_history._regenerating = true end
         executeActionForResult(action, highlighted_text, ui, configuration, plugin, book_metadata,
-            function(result, metadata)
-                if result then
-                    ActionCache.setWikiEntry(document_path, wiki_category, normalized, result, metadata)
-                    showWikiArtifact(result)
-                else
-                    UIManager:show(InfoMessage:new{
-                        text = _("Error: ") .. (metadata or "Unknown error"),
-                        timeout = 3,
-                    })
-                end
+            function(result, metadata, partial, stopped)
+                local active, stale = finishRequest()
+                if stale then return end
+                if not result then return showFailure(active, metadata, partial, stopped) end
+                ActionCache.setWikiEntry(document_path, wiki_category, normalized, result, metadata)
+                replaceAnswer(active)
+                showWikiArtifact(result)
             end)
         return
     end
@@ -5587,7 +5602,7 @@ end
 --- @param book_metadata table Book title/author metadata
 --- @param on_result function Callback: on_result(result_text, metadata) or on_result(nil, error_string)
 executeActionForResult = function(action, highlighted_text, ui, configuration, plugin, book_metadata, on_result)
-    handlePredefinedPrompt(action, highlighted_text, ui, configuration, nil, plugin, nil, function(history, temp_config_or_error)
+    handlePredefinedPrompt(action, highlighted_text, ui, configuration, nil, plugin, nil, function(history, temp_config_or_error, partial, stopped)
         if history then
             local messages = history:getMessages()
             local last = messages[#messages]
@@ -5602,7 +5617,7 @@ executeActionForResult = function(action, highlighted_text, ui, configuration, p
                 on_result(nil, "No response received")
             end
         else
-            on_result(nil, temp_config_or_error or "Unknown error")
+            on_result(nil, temp_config_or_error or "Unknown error", partial, stopped)
         end
     end, book_metadata)
 end

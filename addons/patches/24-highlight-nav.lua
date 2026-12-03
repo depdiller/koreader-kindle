@@ -150,17 +150,49 @@ package.loaded.kindle_book_passage = {
     confirm = showNoteConfirmation, closeConfirmation = closeNoteConfirmation,
 }
 
+local orig_getExtendedHighlightPage = ReaderHighlight.getExtendedHighlightPage
+
+function ReaderHighlight:getExtendedHighlightPage(pos0, pos1, page)
+    local boxes = self.document:getTextBoxes(page)
+    if not boxes or not boxes[1] or not boxes[1][1] then
+        -- The native range keeps a slot for each page, including pages without text.
+        return {
+            text = "",
+            pboxes = {},
+            pos0 = { page = page, x = 0, y = 0 },
+            pos1 = { page = page, x = 0, y = 0 },
+        }
+    end
+    local part = orig_getExtendedHighlightPage(self, pos0, pos1, page)
+    if page < pos1.page and part.text ~= "" then part.text = part.text .. " " end
+    return part
+end
+
 local orig_writePdfAnnotation = ReaderHighlight.writePdfAnnotation
 
 function ReaderHighlight:writePdfAnnotation(action, item, content)
-    -- Note-only items have no corresponding markup in the PDF.
-    if item.drawer ~= "none" then
-        if action == "content" and content == nil and self.document.is_pdf then
-            -- MuPDF requires a C string when clearing the annotation contents.
-            content = ""
-        end
-        return orig_writePdfAnnotation(self, action, item, content)
+    if item.drawer == "none" then return end -- Note-only items have no markup in the PDF.
+    if action == "content" and content == nil and self.document.is_pdf then
+        -- MuPDF requires a C string when clearing the annotation contents.
+        content = ""
     end
+    if item.ext and self.highlight_write_into_pdf then
+        for _, part in pairs(item.ext) do
+            if part.pboxes and #part.pboxes == 0 then
+                -- Write only visible markup. MuPDF needs at least one quad per annotation.
+                for page = item.pos0.page, item.pos1.page do
+                    local page_part = item.ext[page]
+                    if page_part and page_part.pboxes and #page_part.pboxes > 0 then
+                        local markup = self:getSavedExtendedHighlightPage(item, page)
+                        orig_writePdfAnnotation(self, action, markup, content)
+                        if action == "save" then page_part.pboxes = markup.pboxes end
+                    end
+                end
+                return
+            end
+        end
+    end
+    return orig_writePdfAnnotation(self, action, item, content)
 end
 
 function ReaderHighlight:removeBookNoteText(item)

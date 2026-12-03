@@ -66,10 +66,13 @@ local function selectDefinition(popup)
 end
 
 local function dismissNotification(text)
-    local notification = UIManager:getTopmostVisibleWidget()
-    assert(notification and notification.text == text,
-        "Expected vocabulary notification " .. text .. ", got " .. tostring(notification and notification.text))
-    UIManager:close(notification)
+    for widget in UIManager:topdown_widgets_iter() do
+        if widget.toast and widget.text == text then
+            UIManager:close(widget)
+            return
+        end
+    end
+    error("Expected Vocabulary notification: " .. text)
 end
 
 local function checkAiDictionary(reader, output, finish, original_selection, on_ready)
@@ -354,11 +357,135 @@ local function tap(x, y)
     }))
 end
 
-local function wordsSearchDialog()
+local function vocabularyInputDialog(title)
     for widget in UIManager:topdown_widgets_iter() do
-        if widget.title == "Search words" and widget.getInputText then return widget end
+        if widget.title == title and widget.getInputText then return widget end
     end
-    error("Vocabulary search dialog did not open")
+    error("Missing Vocabulary input dialog: " .. title)
+end
+
+local function tapCenter(box)
+    tap(box.x + math.floor(box.w / 2), box.y + math.floor(box.h / 2))
+end
+
+local function failWordsRead(callback)
+    local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
+    db:exec("ALTER TABLE vocabulary RENAME TO unavailable_vocabulary")
+    local ok, err = pcall(callback)
+    db:exec("ALTER TABLE unavailable_vocabulary RENAME TO vocabulary")
+    db:close()
+    assert(ok, err)
+end
+
+local function checkFilterRecovery(words)
+    local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
+    local source_id = assert(tonumber(db:rowexec("SELECT title_id FROM vocabulary WHERE word = 'Reader'")))
+    local shared_prefix = ("A very long shared book title "):rep(12)
+    local first_title = shared_prefix .. "one"
+    local second_title = shared_prefix .. "two"
+    local stmt = db:prepare("UPDATE title SET name = ? WHERE id = ?")
+    stmt:bind(first_title, source_id):step()
+    stmt:close()
+    stmt = db:prepare("INSERT INTO title (name) VALUES (?)")
+    stmt:bind(second_title):step()
+    stmt:close()
+    local second_id = assert(tonumber(db:rowexec("SELECT last_insert_rowid()")))
+    words:reloadItems()
+
+    local function openFilter()
+        widgetAction(words, "Filter books").callback()
+        local books = UIManager:getTopmostVisibleWidget()
+        assert(books.title == "Filter words from books")
+        UIManager:forceRePaint()
+        return books
+    end
+    local function findBook(books, title)
+        for _, row in ipairs(books.main_content) do
+            if row.item and row.item.text == title then return row end
+        end
+        error("Missing Vocabulary book: " .. title)
+    end
+    local function filters()
+        return db:rowexec("SELECT SUM(filter) FROM title WHERE id IN (" .. source_id .. "," .. second_id .. ")")
+    end
+    local books = openFilter()
+    local first = findBook(books, first_title)
+    local second = findBook(books, second_title)
+    tapCenter(first[1].dimen)
+    UIManager:forceRePaint()
+    tapCenter(findBook(books, second_title)[1].dimen)
+    UIManager:forceRePaint()
+    assert(not first.item.checked_func() and not second.item.checked_func())
+    local cancel_filter = assert(books.title_bar.right_button)
+    tapCenter(cancel_filter.dimen)
+    assert(not UIManager:isWidgetShown(books) and tonumber(filters()) == 2,
+        "Closing the book filter applied draft changes")
+
+    books = openFilter()
+    first = findBook(books, first_title)
+    second = findBook(books, second_title)
+    tapCenter(first[1].dimen)
+    UIManager:forceRePaint()
+    tapCenter(findBook(books, second_title)[1].dimen)
+    UIManager:forceRePaint()
+    db:execsql(([=[
+        CREATE TRIGGER reject_filter BEFORE UPDATE OF filter ON title
+        WHEN (SELECT SUM(filter) FROM title WHERE id IN (%d, %d)) = 1
+        BEGIN SELECT RAISE(FAIL, 'test rejection after the first filter write'); END;
+    ]=]):format(source_id, second_id))
+    assert(tonumber(db:rowexec("SELECT COUNT(*) FROM sqlite_master WHERE name = 'reject_filter'")) == 1)
+    local ok, err = pcall(tapCenter, books.footer_ok.dimen)
+    db:exec("DROP TRIGGER reject_filter")
+    assert(ok, "Applying the book filter raised its SQLite error: " .. tostring(err))
+    dismissNotification("Unable to update the book filter.")
+    assert(UIManager:isWidgetShown(books) and not first.item.checked_func() and not second.item.checked_func()
+        and tonumber(filters()) == 2 and #words._list_items == 4,
+        "A failed book filter changed stored filters, active results or the draft")
+    tapCenter(books.footer_ok.dimen)
+    assert(not UIManager:isWidgetShown(books) and tonumber(filters()) == 0 and #words._list_items == 0,
+        "Retrying the filter did not apply the displayed checks")
+
+    books = openFilter()
+    first = findBook(books, first_title)
+    tapCenter(first[1].dimen)
+    UIManager:forceRePaint()
+    tapCenter(findBook(books, second_title)[1].dimen)
+    UIManager:forceRePaint()
+    tapCenter(books.footer_ok.dimen)
+    assert(tonumber(filters()) == 2 and #words._list_items == 4, "Clearing the filter did not restore Words")
+
+    books = openFilter()
+    first = findBook(books, first_title)
+    local row = first[1].dimen
+    UIManager:sendEvent(Event:new("Gesture", {
+        ges = "hold", pos = Geom:new{ x = row.x + math.floor(row.w / 2), y = row.y + math.floor(row.h / 2) },
+        time = time.now(),
+    }))
+    local actions = UIManager:getTopmostVisibleWidget()
+    local change_title = assert(actions:getButtonById("change_title"))
+    UIManager:forceRePaint()
+    tapCenter(change_title.dimen)
+    local title = vocabularyInputDialog("Change book title to:")
+    assert(title:getInputText() == first_title, "Book actions lost the identity of a truncated title")
+    title:setInputText(second_title)
+    title.buttons[1][2].callback()
+    dismissNotification("Book title already in use.")
+    assert(UIManager:isWidgetShown(title) and title:isKeyboardVisible() and title:getInputText() == second_title,
+        "A duplicate title lost the rename draft or its keyboard")
+    local new_title = "Renamed source"
+    title:setInputText(new_title)
+    title.buttons[1][2].callback()
+    assert(not UIManager:isWidgetShown(title) and not title:isKeyboardVisible(), "Renaming left the input visible")
+    assert(findBook(books, new_title) and findBook(books, second_title))
+    UIManager:forceRePaint()
+    tapCenter(books.title_bar.right_button.dimen)
+    assert(not UIManager:isWidgetShown(books) and #words._list_items == 4)
+    for _, item in ipairs(words._list_items) do
+        assert(item.book_title == new_title, "Closing the filter exposed the stale source title in Words")
+    end
+    assert(db:rowexec("SELECT name FROM title WHERE id = " .. second_id) == second_title,
+        "Renaming changed the wrong long title")
+    db:close()
 end
 
 local function checkVocabularyBackdrop(words, output)
@@ -1197,8 +1324,13 @@ return function(reader, point, output, finish)
             db:close()
             words:reloadItems()
             widgetAction(words, "Search words").callback()
-            local search = wordsSearchDialog()
+            local search = vocabularyInputDialog("Search words")
             search:setInputText(long_word)
+            failWordsRead(search.buttons[1][2].callback)
+            dismissNotification("Couldn’t load your cards")
+            assert(UIManager:isWidgetShown(search) and search:isKeyboardVisible() and search:getInputText() == long_word
+                and words._search_query == nil and #words._list_items == 4,
+                "A failed search lost the draft, keyboard or active Words list")
             search.buttons[1][2].callback()
             assert(#words._list_items == 1 and words._list_items[1].word == long_word,
                 "Words did not keep or match the complete Cyrillic search")
@@ -1206,8 +1338,17 @@ return function(reader, point, output, finish)
             assert(not search_action.did_truncation_tweaks, "Search reduced its action font for a long query")
             Device.screen:shot(output .. "/vocabulary-long-search.png")
             search_action.callback()
-            search = wordsSearchDialog()
+            search = vocabularyInputDialog("Search words")
             assert(search:getInputText() == long_word, "Search did not restore its full query")
+            search:setInputText("Unapplied search draft")
+            UIManager:forceRePaint()
+            tap(0, 0)
+            assert(UIManager:isWidgetShown(search) and not search:isKeyboardVisible(), "First outside tap did not dismiss only the keyboard")
+            tap(0, 0)
+            assert(not UIManager:isWidgetShown(search) and words._search_query == long_word and #words._list_items == 1,
+                "Cancel did not restore the applied search")
+            search_action.callback()
+            search = vocabularyInputDialog("Search words")
             search:setInputText(long_word .. "!")
             search.buttons[1][2].callback()
             local feedback = UIManager:getTopmostVisibleWidget()
@@ -1220,12 +1361,12 @@ return function(reader, point, output, finish)
                 and words._search_query == long_word, "Outside tap lost the prior Words search")
             local search_again = widgetAction(words, "Search active")
             search_again.callback()
-            search = wordsSearchDialog()
+            search = vocabularyInputDialog("Search words")
             search:setInputText(long_word .. "!")
             search.buttons[1][2].callback()
             feedback = UIManager:getTopmostVisibleWidget()
             feedback:getButtonById("edit_search").callback()
-            search = wordsSearchDialog()
+            search = vocabularyInputDialog("Search words")
             assert(search:getInputText() == long_word .. "!", "Edit search lost the full failed query")
             search:setInputText("pigeon")
             search.buttons[1][2].callback()
@@ -1233,9 +1374,14 @@ return function(reader, point, output, finish)
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-no-matches.png")
             local clear = feedback:getButtonById("clear_search")
-            tap(clear.dimen.x + math.floor(clear.dimen.w / 2), clear.dimen.y + math.floor(clear.dimen.h / 2))
+            failWordsRead(function() tapCenter(clear.dimen) end)
+            dismissNotification("Couldn’t load your cards")
+            assert(UIManager:isWidgetShown(feedback) and words._search_query == long_word and #words._list_items == 1,
+                "A failed Clear search dismissed the retry action or discarded results")
+            tapCenter(clear.dimen)
             assert(#words._list_items == 4 and words._list_page == 1 and words._search_query == nil,
                 "Clearing a failed search did not restore Words")
+            checkFilterRecovery(words)
             local start_review = widgetAction(words, "Start review · 3 due")
             local open = SQ3.open
             local reads = 0

@@ -4,10 +4,16 @@ local Size = require("ui/size")
 local Geom = require("ui/geometry")
 local Font = require("ui/font")
 local TextWidget = require("ui/widget/textwidget")
+local TextBoxWidget = require("ui/widget/textboxwidget")
+local Bidi = require("ui/bidi")
 local Button = require("ui/widget/button")
 local UIManager = require("ui/uimanager")
 
 local Layout = {}
+
+local function labelPadding(action)
+    return action.align == "left" and Size.padding.large or Size.padding.button
+end
 
 function Layout.measure(action, target)
     local label_w, label_h = action.icon_width or Button.icon_width, action.icon_height or Button.icon_height
@@ -22,9 +28,56 @@ function Layout.measure(action, target)
         label_w, label_h = size.w, size.h
         label:free()
     end
-    local padding = action.align == "left" and Size.padding.large or Size.padding.button
-    return math.max(target, label_w + 2 * padding),
+    return math.max(target, label_w + 2 * labelPadding(action)),
         math.max(label_h, target - 2 * Size.padding.buttontable)
+end
+
+local function wrappedLabel(action, fgcolor)
+    local face = Font:getFace(action.font_face or Button.text_font_face, action.font_size)
+    local line_height = 0.2
+    local alignment = action.align == "left" and (Bidi.mirroredUILayout() and "right" or "left") or "center"
+    return TextBoxWidget:new{
+        text = action.text,
+        face = face,
+        bold = action.font_bold,
+        lang = action.lang,
+        width = action.width - 2 * labelPadding(action),
+        height = action.label_lines * math.floor((1 + line_height) * face.size + 0.5),
+        height_adjust = true,
+        height_overflow_show_ellipsis = true,
+        line_height = line_height,
+        alignment = alignment,
+        alignment_strict = true,
+        auto_para_direction = true,
+        fgcolor = fgcolor,
+    }
+end
+
+function Layout.wrapLabel(action, max_lines)
+    action.label_lines = max_lines
+    action.avoid_text_truncation = false
+    local label = wrappedLabel(action)
+    action.height = math.max(action.height, label:getSize().h)
+    local overflow = label.line_with_ellipsis ~= nil
+    label:free(true)
+    return overflow
+end
+
+function Layout.installWrappedLabels(dialog)
+    for i, row in ipairs(dialog.buttons) do
+        for j, action in ipairs(row) do
+            if action.label_lines then
+                local button = dialog.buttontable.buttons_layout[i][j]
+                local original = button.label_widget
+                local label = wrappedLabel(action, original.fgcolor)
+                -- ButtonTable has already reserved the measured label height.
+                -- Keep the original frame, focus and gesture ranges.
+                button.label_widget = label
+                button.label_container[1] = label
+                original:free(true)
+            end
+        end
+    end
 end
 
 -- ButtonTable takes explicit pixel widths and puts padding outside its height override.

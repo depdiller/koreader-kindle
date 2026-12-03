@@ -1132,6 +1132,41 @@ function ChatGPTViewer:getResponseLanguageLabel()
   return self:isDefinitionView() and _("Follow lookup") or _("Follow input")
 end
 
+function ChatGPTViewer:rerunAction(action, update_features)
+  local config = self.configuration
+  local current_action = config._rerun_action
+  action = action or current_action
+  local switching = action ~= current_action
+  local base = config._rerun_config or config
+  local request = {}
+  for key, value in pairs(base) do
+    if type(key) ~= "string" or not key:match("^_rerun_") then request[key] = value end
+  end
+  local features = {}
+  for key, value in pairs(base.features or {}) do features[key] = value end
+  request.features = features
+  if switching then
+    features.compact_view = nil
+    features.dictionary_view = nil
+    features.minimal_buttons = nil
+    features.translate_view = nil
+    features.translate_hide_quote = nil
+    features.is_full_page_translate = nil
+  end
+  local displayed = config.features or {}
+  features._original_context = displayed._original_context
+  features._original_context_mode = displayed._original_context_mode
+  local nearby = features._original_context
+  if self._pending_request_nearby ~= nil and nearby and nearby ~= "" then
+    local mode = features._original_context_mode or features.dictionary_context_mode
+    features.dictionary_context_mode = self._pending_request_nearby and (mode ~= "none" and mode or "sentence") or "none"
+    features.dictionary_context = self._pending_request_nearby and nearby or ""
+  end
+  if update_features then update_features(features) end
+  local Dialogs = require("koassistant_dialogs")
+  Dialogs.executeDirectAction(config._rerun_ui, action, self.original_highlighted_text, request, config._rerun_plugin, self)
+end
+
 function ChatGPTViewer:showResponseLanguage()
   if self._reply_pending then return end
   local config = self.configuration
@@ -1181,17 +1216,8 @@ function ChatGPTViewer:showResponseLanguage()
               self._titlebar:setSubTitle(self:getResponseLanguageLabel())
               return
             end
-            local new_config = {}
-            for key, value in pairs(config) do
-              if type(key) ~= "string" or not key:match("^_rerun_") then new_config[key] = value end
-            end
-            new_config.features = {}
-            for key, value in pairs(features) do new_config.features[key] = value end
             local key = definition and "dictionary_language" or "response_language"
-            new_config.features[key] = language
-            local Dialogs = require("koassistant_dialogs")
-            Dialogs.executeDirectAction(config._rerun_ui, action, self.original_highlighted_text,
-              new_config, config._rerun_plugin, self)
+            self:rerunAction(action, function(request) request[key] = language end)
           end,
         })
       end,
@@ -1970,31 +1996,9 @@ function ChatGPTViewer:init()
     callback = function(anchor, parent)
       if not has_rerun or #other_actions == 0 then return end
 
-      -- Helper to switch to a different action
-      local function switchToAction(action)
-        -- Build new config copy
-        local new_config = {}
-        for k, v in pairs(self.configuration) do
-          if type(k) ~= "string" or not k:match("^_rerun_") then
-            new_config[k] = v
-          end
-        end
-        new_config.features = {}
-        for k, v in pairs(self.configuration.features) do
-          new_config.features[k] = v
-        end
-        -- Close viewer and execute new action
-        UIManager:close(self)
-        local Dialogs = require("koassistant_dialogs")
-        Dialogs.executeDirectAction(
-          self.configuration._rerun_ui, action,
-          self.original_highlighted_text, new_config, self.configuration._rerun_plugin
-        )
-      end
-
       -- If only one other action, switch directly
       if #other_actions == 1 then
-        switchToAction(other_actions[1])
+        self:rerunAction(other_actions[1])
         return
       end
 
@@ -2004,7 +2008,7 @@ function ChatGPTViewer:init()
         table.insert(action_buttons, {
           text = action.text,
           callback = function()
-            switchToAction(action)
+            self:rerunAction(action)
           end,
         })
       end
@@ -2155,7 +2159,6 @@ function ChatGPTViewer:init()
   })
 
   -- Translate Row 2: Language button (re-run with different translation language)
-  local translate_rerun_features = self.configuration and self.configuration.features
   local translate_has_rerun = self.configuration and self.configuration._rerun_action
   table.insert(translate_button_row2, {
     text = _("Language"),
@@ -2173,32 +2176,17 @@ function ChatGPTViewer:init()
         return
       end
       local lang_buttons = {}
+      local current = self.configuration.features.translation_language
       for _i, lang in ipairs(languages) do
+        local selected = lang == current
         table.insert(lang_buttons, {
-          text = Languages.getDisplay(lang),
+          text = (selected and "✓  " or "") .. Languages.getDisplay(lang),
           callback = function()
-            -- Build new config copy with changed language
-            -- Exclude _rerun_* keys (complex objects that can't be deep-copied)
-            local new_config = {}
-            for k, v in pairs(self.configuration) do
-              if type(k) ~= "string" or not k:match("^_rerun_") then
-                new_config[k] = v
-              end
-            end
-            new_config.features = {}
-            for k, v in pairs(self.configuration.features) do
-              new_config.features[k] = v
-            end
-            new_config.features.translation_language = lang  -- Keep English ID for RTL detection
-            -- Override the "use primary" toggle so the explicit selection takes effect (runtime only)
-            new_config.features.translation_use_primary = false
-            -- Close viewer and re-execute
-            UIManager:close(self)
-            local Dialogs = require("koassistant_dialogs")
-            Dialogs.executeDirectAction(
-              self.configuration._rerun_ui, self.configuration._rerun_action,
-              self.original_highlighted_text, new_config, self.configuration._rerun_plugin
-            )
+            if selected then return end
+            self:rerunAction(nil, function(request)
+              request.translation_language = lang
+              request.translation_use_primary = false
+            end)
           end,
         })
       end
@@ -3117,20 +3105,7 @@ function ChatGPTViewer:showDefinitionRequestOptions(draft)
     owner = self,
     reopen = ChatGPTViewer.showDefinitionRequestOptions,
     apply = function(enabled) self._pending_request_nearby = enabled end,
-    regenerate = function()
-      local request = {}
-      for key, value in pairs(config) do
-        if type(key) ~= "string" or not key:match("^_rerun_") then request[key] = value end
-      end
-      request.features = {}
-      for key, value in pairs(features) do request.features[key] = value end
-      local mode = features._original_context_mode or features.dictionary_context_mode
-      request.features.dictionary_context_mode = self._pending_request_nearby and (mode ~= "none" and mode or "sentence") or "none"
-      request.features.dictionary_context = self._pending_request_nearby and nearby or ""
-      local Dialogs = require("koassistant_dialogs")
-      Dialogs.executeDirectAction(config._rerun_ui, config._rerun_action, self.original_highlighted_text,
-        request, config._rerun_plugin, self)
-    end,
+    regenerate = function() self:rerunAction() end,
   })
 end
 
@@ -3227,7 +3202,7 @@ function ChatGPTViewer:showRequestFailure(failure)
   elseif failure.retry then
     local ConfirmBox = require("ui/widget/confirmbox")
     dialog = ConfirmBox:new{
-      text = _("Could not regenerate the answer.") .. "\n" .. failure.err,
+      text = failure.stopped and _("Regeneration stopped.") or _("Could not regenerate the answer.") .. "\n" .. failure.err,
       ok_text = _("Retry"),
       cancel_text = _("Keep answer"),
       ok_callback = retry,

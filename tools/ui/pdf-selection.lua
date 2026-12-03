@@ -71,16 +71,20 @@ return function(current_reader, _, output, finish)
         assert(reader.view.page_scroll)
         select(reader, 1, "Anchorage")
         chooseRange(highlight)
-        gotoPage(reader, 3)
+        local end_page = reader.document:getPageCount()
+        gotoPage(reader, end_page)
         for _, page in ipairs(reader.view:getCurrentPageList()) do
             assert(page ~= 1, "Fixture must hide the start of the PDF selection")
         end
-        local last = select(reader, 3, "Harbour")
+        local last = select(reader, end_page, "Harbour")
         local root = assert(highlight.highlight_dialog, "Ending the range did not open its actions")
         local selection = assert(highlight.selected_text)
-        assert(selection.pos0.page == 1 and selection.pos1.page == 3 and selection.ext[3])
+        assert(selection.pos0.page == 1 and selection.pos1.page == end_page and selection.ext[end_page])
         assert(selection.text:find("Anchorage", 1, true) and selection.text:find("Midway", 1, true)
             and selection.text:find("Harbour", 1, true), "PDF selection lost text from a page")
+        assert(selection.text:find("print. Midway", 1, true) and selection.text:find("print. Harbour", 1, true),
+            "Text across PDF pages has no word separator")
+        assert(selection.ext[2] and #selection.ext[2].pboxes == 0, "Blank page contributed selection boxes")
         Device.screen:shot(output .. "/pdf-selection-end.png")
 
         local lookup = reader.dictionary.onLookupWord
@@ -110,11 +114,12 @@ return function(current_reader, _, output, finish)
         assert(not UIManager:isWidgetShown(root))
 
         -- Save through the selection toolbar and reopen the annotation from its visible end.
+        highlight.highlight_write_into_pdf = true
         highlight:onShowHighlightMenu()
         UIManager:forceRePaint()
         tapButton(highlight.highlight_dialog, "save_book_highlight")
         local saved = assert(reader.annotation.annotations[1], "Highlight button did not save the PDF range")
-        assert(saved.ext[1] and saved.ext[2] and saved.ext[3])
+        assert(saved.ext[1] and saved.ext[2] and #saved.ext[2].pboxes == 0 and saved.ext[end_page])
         gesture("tap", last)
         local editor = UIManager:getTopmostVisibleWidget()
         assert(editor ~= reader and editor.buttons[1][6].text == "…")
@@ -122,6 +127,24 @@ return function(current_reader, _, output, finish)
         Device.screen:shot(output .. "/pdf-saved-selection-end.png")
         checkLookup()
         assert(#reader.annotation.annotations == 1)
+
+        local function pdfData(name)
+            local path = output .. "/" .. name .. ".pdf"
+            -- A fresh copy exposes the active object values after an incremental update.
+            reader.document._document:writeDocument(path)
+            local pdf = assert(io.open(path, "rb"))
+            local content = pdf:read("*a")
+            pdf:close()
+            return content
+        end
+        local note = "Reviewing the coast"
+        saved.note = note
+        highlight:writePdfAnnotation("content", saved, note)
+        assert(pdfData("pdf-with-note"):find(note, 1, true), "MuPDF did not save note content in the annotation")
+        highlight:removeBookNoteText(saved)
+        local content = pdfData("pdf-after-remove-note")
+        assert(not saved.note and content:find("/Subtype/Highlight", 1, true)
+            and not content:find(note, 1, true), "MuPDF did not clear the note and preserve highlight markup")
     end, debug.traceback)
     finish(ok, err)
 end

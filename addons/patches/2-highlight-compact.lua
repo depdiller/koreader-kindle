@@ -13,6 +13,7 @@ local Size = require("ui/size")
 local Geom = require("ui/geometry")
 local ffiUtil = require("ffi/util")
 local ButtonDialog = require("ui/widget/buttondialog")
+local TextViewer = require("ui/widget/textviewer")
 local Layout = require("kindle_action_layout")
 local Windows = require("kindle_dialog_ownership")
 
@@ -161,7 +162,7 @@ local ICON_ACTIONS = {
 }
 
 local function newHighlightDialog(rows, width)
-    return ButtonDialog:new{
+    local dialog = ButtonDialog:new{
         width = width,
         buttons = rows,
         onShow = function(shown)
@@ -170,6 +171,8 @@ local function newHighlightDialog(rows, width)
             end)
         end,
     }
+    Layout.installWrappedLabels(dialog)
+    return dialog
 end
 
 local function showHighlightDialog(highlight, index, rows, width)
@@ -184,6 +187,26 @@ end
 local function showSubmenu(parent, dialog, position)
     Layout.attachAt(dialog, position)
     Windows.show(parent, dialog, "highlight_submenu")
+end
+
+local function showFullActionName(owner, text, run)
+    local height = Layout.buttonHeight()
+    local viewer
+    viewer = TextViewer:new{
+        title = _("Action"),
+        text = text,
+        justified = false,
+        show_menu = false,
+        buttons_table = { {
+            {
+                id = "close_full_action", text = _("Close"), height = height,
+                callback = function() viewer:onClose() end,
+            },
+            { id = "run_full_action", text = _("Run"), height = height, callback = run },
+        } },
+    }
+    Layout.dismissOnViewportChange(viewer)
+    Windows.show(owner, viewer, "highlight_submenu")
 end
 
 function ReaderHighlight:onShowHighlightMenu(index)
@@ -248,17 +271,27 @@ function ReaderHighlight:onShowHighlightMenu(index)
                 end
             end
             local width, height = Layout.measure(item, target)
+            item.width = width
             inner = math.max(inner, width)
             row_height = math.max(row_height, height)
             rows[#rows + 1] = { item }
         end
         inner = math.min(max_inner, inner)
-        local function setRowWidths()
-            for _, row in ipairs(rows) do
-                row[1].width, row[1].height = inner, row_height
+        local has_wrapped_labels = false
+        for _, row in ipairs(rows) do
+            local item = row[1]
+            local wrap = not item.icon and item.text and (item.width > inner or item.text:find("\n", 1, true))
+            item.width, item.height = inner, row_height
+            if wrap then
+                has_wrapped_labels = true
+                if Layout.wrapLabel(item, 3) then
+                    local run = item.callback
+                    item.callback = function()
+                        showFullActionName(parent.highlight_submenu, item.text, run)
+                    end
+                end
             end
         end
-        setRowWidths()
 
         local function place(items, width)
             local dialog = newHighlightDialog(items, (width or inner) + frame)
@@ -267,7 +300,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
             return dialog, position, blocked, connected, selection
         end
         local dialog, position, blocked, connected, selection = place(rows)
-        if (blocked > 0 or selection > 0 or not connected) and #rows >= 2 and #rows <= 4 then
+        if not has_wrapped_labels and (blocked > 0 or selection > 0 or not connected) and #rows >= 2 and #rows <= 4 then
             -- A clipped vertical space can fit the same commands in two columns.
             local widths = { 0, 0 }
             for i, row in ipairs(rows) do
@@ -294,7 +327,8 @@ function ReaderHighlight:onShowHighlightMenu(index)
                 alternate:free()
             end
         end
-        if (blocked == 0 and connected and not dialog.cropping_widget) or #rows <= 2 then
+        if (blocked == 0 and connected and not dialog.cropping_widget)
+                or #rows == 1 or (#rows == 2 and not has_wrapped_labels) then
             showSubmenu(parent, dialog, position)
             return
         end
@@ -302,10 +336,10 @@ function ReaderHighlight:onShowHighlightMenu(index)
 
         -- Keep the parent visible even when the enabled actions exceed the free space.
         local page_size = math.max(1, math.min(#rows - 1, math.floor(Screen:getHeight() / target) - 1))
-        local function pageRows(first, count, previous, following)
+        local function pageRows(items, first, count, previous, following)
             local page = {}
-            for i = first, math.min(first + count - 1, #rows) do
-                page[#page + 1] = rows[i]
+            for i = first, math.min(first + count - 1, #items) do
+                page[#page + 1] = items[i]
             end
             local controls = {
                 { text = mirrored and "›" or "‹", font_size = 18, enabled = previous ~= nil, callback = previous },
@@ -316,9 +350,15 @@ function ReaderHighlight:onShowHighlightMenu(index)
             return page
         end
         inner = math.max(2 * target + Size.line.medium, inner)
-        setRowWidths()
+        for _, row in ipairs(rows) do row[1].width = inner end
+        -- A later page may contain taller labels than the first one.
+        local largest_rows = rows
+        if has_wrapped_labels then
+            largest_rows = { unpack(rows) }
+            table.sort(largest_rows, function(a, b) return a[1].height > b[1].height end)
+        end
         while page_size > 1 do
-            local probe, _, overlap, attached = place(pageRows(1, page_size))
+            local probe, _, overlap, attached = place(pageRows(largest_rows, 1, page_size))
             local fits = overlap == 0 and attached and not probe.cropping_widget
             probe:free()
             if fits then break end
@@ -331,7 +371,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
                     showPage(next_first)
                 end
             end
-            local items = pageRows(first, page_size,
+            local items = pageRows(rows, first, page_size,
                 first > 1 and changePage(first - page_size) or nil,
                 first + page_size <= #rows and changePage(first + page_size) or nil)
             local page, anchor = place(items)
