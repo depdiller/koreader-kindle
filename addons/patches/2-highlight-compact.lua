@@ -346,6 +346,11 @@ function ReaderHighlight:onShowHighlightMenu(index)
             row_height = math.max(row_height, height)
             rows[#rows + 1] = { item }
         end
+        local more = rows[#rows][1]
+        local footer_width = more.opens_submenu and (measureAction(more, target)
+            + measureAction(back, target) + Size.line.medium)
+        local combine_footer = footer_width and footer_width <= max_inner
+        if combine_footer then inner = math.max(inner, footer_width) end
         inner = math.min(max_inner, inner)
         local function setRowWidths()
             for _, row in ipairs(rows) do
@@ -356,7 +361,13 @@ function ReaderHighlight:onShowHighlightMenu(index)
         setRowWidths()
 
         local complete = { unpack(rows) }
-        complete[#complete + 1] = { back }
+        if combine_footer then
+            local footer = { more, back }
+            fitActionRow(footer, inner, target)
+            complete[#complete] = footer
+        else
+            complete[#complete + 1] = { back }
+        end
         local function place(items)
             local dialog = newHighlightDialog(items, inner + frame)
             local position, covered = self:_getSubmenuAnchor(index, dialog.movable[1]:getSize(), trigger)
@@ -588,7 +599,7 @@ function ReaderHighlight:_getSubmenuAnchor(index, box, trigger)
     for _, rect in ipairs(parents) do addEdges(rect, padding) end
     for _, rect in ipairs(selection) do addEdges(rect, 0) end
 
-    local best, blocked, covered, gap, alignment
+    local best, blocked, covered, detached, gap, alignment
     local function consider(x, y)
         local b = overlapArea(x, y, box, parents)
         if blocked and b > blocked then return end
@@ -597,9 +608,13 @@ function ReaderHighlight:_getSubmenuAnchor(index, box, trigger)
         local dy = math.max(trigger.y - y - box.h, y - trigger.y - trigger.h, 0)
         local g = dx + dy
         local align = dy > 0 and math.abs(x - xc) or math.abs(y - yc)
+        -- A nearby corner alone does not visually connect the menu to the button.
+        local d = (dx == 0 and dy > 0 and align <= box.w / 2
+            or dy == 0 and dx > 0 and align <= box.h / 2) and 0 or 1
         if not best or b < blocked or (b == blocked and (c < covered
-                or (c == covered and (g < gap or (g == gap and align < alignment))))) then
-            best, blocked, covered, gap, alignment = { x = x, y = y, w = box.w, h = 0 }, b, c, g, align
+                or (c == covered and (d < detached
+                    or (d == detached and (g < gap or (g == gap and align < alignment))))))) then
+            best, blocked, covered, detached, gap, alignment = { x = x, y = y, w = box.w, h = 0 }, b, c, d, g, align
         end
     end
     local x, y = clamp(xc, xmin, xmax), clamp(yc, ymin, ymax)

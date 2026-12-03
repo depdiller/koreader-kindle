@@ -70,6 +70,11 @@ local function tapButton(box)
     tap(box.x + math.floor(box.w / 2), box.y + 2)
 end
 
+local function backButton(dialog)
+    local row = dialog.buttontable.buttons_layout[#dialog.buttons]
+    return row[#row]
+end
+
 local function select_word()
     gesture("hold", point)
     local highlight = reader.highlight
@@ -88,7 +93,10 @@ local function checkNextTo(box, trigger, label)
     local dx = math.max(box.x - trigger.x - trigger.w, trigger.x - box.x - box.w, 0)
     local dy = math.max(box.y - trigger.y - trigger.h, trigger.y - box.y - box.h, 0)
     local gap = Size.padding.small + Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)
-    assert((dx == 0 and dy <= gap) or (dy == 0 and dx <= gap),
+    local cx, cy = trigger.x + trigger.w / 2, trigger.y + trigger.h / 2
+    local aligned_x = box.x <= cx and cx <= box.x + box.w
+    local aligned_y = box.y <= cy and cy <= box.y + box.h
+    assert((aligned_x and dy <= gap) or (aligned_y and dx <= gap),
         string.format("%s did not open next to its trigger: %s vs %s (gap %d)", label, box, trigger, gap))
 end
 
@@ -202,13 +210,48 @@ local function checkAnchorEdges(highlight)
         if #rects == 1 then
             assert(coveredSelection(main, rects) == 0, name .. " panel covers the selected text")
         end
-        local back = popup.buttontable.buttons_layout[#popup.buttons][1]
+        local back = backButton(popup)
         repaint(name .. "-back", function() tapButton(back.dimen) end)
         assert(UIManager:getTopmostVisibleWidget() == panel and highlight.selected_text == selection)
         UIManager:close(panel)
     end
     reader.view.highlight.temp = {}
     repaint("edges-cleanup")
+end
+
+local function checkRightWord(highlight)
+    local w, h = screen:getWidth(), screen:getHeight()
+    local position
+    for x = w - 12, math.floor(w * 0.88), -4 do
+        for y = math.floor(h * 0.45), math.floor(h * 0.55), 4 do
+            local probe = Geom:new{ x = x, y = y }
+            local page = reader.view:screenToPageTransform(probe)
+            local word = page and reader.document:getWordFromPosition(page, true)
+            local bounds = word and word.sbox
+            if bounds and bounds.x <= x and bounds.x + bounds.w >= x
+                and bounds.y <= y and bounds.y + bounds.h >= y then
+                position = probe
+                break
+            end
+        end
+        if position then break end
+    end
+    assert(position, "Could not locate a real word near the right screen edge")
+    gesture("hold", position)
+    local selection = assert(highlight.selected_text)
+    assert(selection.pos0 and selection.pos1 and selection.sboxes[1].x + selection.sboxes[1].w >= w * 0.88)
+    gesture("hold_release", position)
+    local panel = assert(highlight.highlight_dialog)
+    repaint("right-word-panel")
+    local ai = panel:getButtonById("highlight_ai").dimen:copy()
+    repaint("right-word-ai", function() tapButton(ai) end)
+    local popup = checkSubmenu(panel, selection, "Right-edge word submenu")
+    local box = measureSelection(selection, popup, "highlight-right-word", ai)
+    checkNextTo(box, ai, "Right-edge word submenu")
+    assert(coveredSelection(box, selection.sboxes) == 0, "Submenu covers the selected word")
+    checkTargets(popup)
+    UIManager:close(panel)
+    checkClear()
 end
 
 local function checkLongSelection()
@@ -240,7 +283,7 @@ local function checkLongSelection()
         assert(coveredSelection(menu_box, selection.sboxes) <= coveredSelection(edge, selection.sboxes),
             "AI submenu unnecessarily covers more of the long selection")
     end
-    local back = submenu.buttontable.buttons_layout[#submenu.buttons][1]
+    local back = backButton(submenu)
     repaint("long-ai-back", function() tapButton(back.dimen) end)
     local returned = assert(highlight.highlight_dialog)
     assert(returned == dialog and UIManager:getTopmostVisibleWidget() == dialog
@@ -384,7 +427,8 @@ local function run_cycle()
         assert(menu_box:notIntersectWith(Geom.boundingBox(selection.sboxes)), "AI submenu covers selected text")
         screen:shot(output .. "/highlight-ai.png")
         checkTargets(submenu)
-        assert(submenu.buttons[#submenu.buttons][1].align == "left", "Back is misaligned with the AI actions")
+        local footer = submenu.buttons[#submenu.buttons]
+        assert(footer[#footer].align == "left", "Back is misaligned with the AI actions")
         for index, label in ipairs(expected_labels) do
             local spec = submenu.buttons[index][1]
             assert(spec.text == label, "Unexpected AI action: " .. tostring(spec.text))
@@ -401,11 +445,11 @@ local function run_cycle()
                 "More AI covers or replaces its parent")
             checkNextTo(extras:getContentSize(), more_box, "More AI submenu")
             checkActionHit(extras.buttons[1][1], extras.buttontable.buttons_layout[1][1])
-            local back = extras.buttontable.buttons_layout[#extras.buttons][1]
+            local back = backButton(extras)
             repaint("more-ai-back", function() tapButton(back.dimen) end)
             assert(UIManager:getTopmostVisibleWidget() == submenu and not UIManager:isWidgetShown(extras))
         end
-        local back = submenu.buttontable.buttons_layout[#submenu.buttons][1]
+        local back = backButton(submenu)
         repaint("ai-back", function() tapButton(back.dimen) end)
         local returned = assert(highlight.highlight_dialog)
         assert(returned == shown and UIManager:getTopmostVisibleWidget() == shown and highlight.selected_text == selection,
@@ -429,7 +473,10 @@ local function run_cycle()
         checkClear()
         repaint("direct-close")
         checkAnchorEdges(highlight)
-        if menu == "defaults" then checkLongSubmenu(highlight) end
+        if menu == "defaults" then
+            checkRightWord(highlight)
+            checkLongSubmenu(highlight)
+        end
     end
 
     local proc = assert(io.open("/proc/self/status", "r"))
