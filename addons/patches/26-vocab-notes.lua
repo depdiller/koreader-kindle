@@ -60,6 +60,45 @@ local function hasWord(word)
     end)
 end
 
+local function readSource(encoded)
+    if not encoded then return end
+    local ok, source = pcall(JSON.decode, encoded)
+    if ok and type(source) == "table" and type(source[1]) == "string"
+            and type(source[2]) == "string" and type(source[4]) == "string"
+            and type(source[5]) == "string" and type(source[6]) == "string" then
+        return source
+    end
+end
+
+local function getBookId(conn, entry)
+    local identity = entry.book_identity or readSource(entry.source)
+    if identity then
+        -- A renamed group is reusable only when its saved passages establish a single match.
+        local matching, mismatched = {}, {}
+        local stmt = conn:prepare([[
+            SELECT id, source FROM vocabulary JOIN title ON title_id = id
+            WHERE source IS NOT NULL AND id IN (
+                SELECT title_id FROM vocabulary WHERE instr(source, ?) > 0
+            )
+        ]])
+        stmt:bind(identity[2])
+        for row in stmt:rows() do
+            local id, source = tonumber(row[1]), readSource(row[2])
+            if source and source[1] == identity[1] and source[2] == identity[2] then
+                matching[id] = true
+            else
+                mismatched[id] = true
+            end
+        end
+        stmt:close()
+        local id = next(matching)
+        if id and not next(matching, id) and not mismatched[id] then return id end
+    end
+    local title = entry.book_title or ""
+    runStatement(conn, "INSERT OR IGNORE INTO title (name) VALUES (?)", title)
+    return assert(runStatement(conn, "SELECT id FROM title WHERE name = ?", title))[1]
+end
+
 local function saveDefinition(entry, expected, word_only)
     return withDatabase("rw", function(conn)
         conn:exec("BEGIN IMMEDIATE")
@@ -76,12 +115,11 @@ local function saveDefinition(entry, expected, word_only)
                 conn:exec("ROLLBACK")
                 return false, current
             elseif entry.source then
-                local title = entry.book_title or ""
-                runStatement(conn, "INSERT OR IGNORE INTO title (name) VALUES (?)", title)
+                local book_id = getBookId(conn, entry)
                 runStatement(conn, [[
-                    UPDATE vocabulary SET note = ?, source = ?, title_id = (SELECT id FROM title WHERE name = ?),
+                    UPDATE vocabulary SET note = ?, source = ?, title_id = ?,
                         prev_context = ?, next_context = ?, highlight = ? WHERE word = ?
-                ]], entry.note, source, title, entry.prev_context, entry.next_context, entry.highlight, entry.word)
+                ]], entry.note, source, book_id, entry.prev_context, entry.next_context, entry.highlight, entry.word)
             else
                 runStatement(conn, "UPDATE vocabulary SET note = ? WHERE word = ?", entry.note, entry.word)
             end
@@ -89,14 +127,13 @@ local function saveDefinition(entry, expected, word_only)
             conn:exec("ROLLBACK")
             return nil, "Vocabulary card was removed"
         else
-            local title = entry.book_title or ""
+            local book_id = getBookId(conn, entry)
             local timestamp = entry.time or os.time()
-            runStatement(conn, "INSERT OR IGNORE INTO title (name) VALUES (?)", title)
             runStatement(conn, [[
                 INSERT INTO vocabulary (word, title_id, create_time, due_time, review_time,
                     prev_context, next_context, highlight, note, source)
-                VALUES (?, (SELECT id FROM title WHERE name = ?), ?, ?, ?, ?, ?, ?, ?, ?)
-            ]], entry.word, title, timestamp, timestamp + 300, timestamp,
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ]], entry.word, book_id, timestamp, timestamp + 300, timestamp,
                 entry.prev_context, entry.next_context, entry.highlight, entry.note, entry.source)
         end
         conn:exec("COMMIT")
@@ -133,7 +170,12 @@ end
 
 local function capture(word, text, reader, selection)
     local entry = { word = word, note = text, book_title = getBookTitle(reader) }
-    if not selection or not reader or not reader.document then return entry end
+    local document = reader and reader.document
+    if not document then return entry end
+    local file = document.file
+    local fingerprint = file and util.partialMD5(file)
+    if fingerprint then entry.book_identity = { file, fingerprint } end
+    if not selection then return entry end
 
     local highlight = reader.highlight
     local settings = G_reader_settings:readSetting("vocabulary_builder", {})
@@ -149,10 +191,7 @@ local function capture(word, text, reader, selection)
     if quote and quote ~= word then entry.highlight = quote end
     local pos0 = selection.pos0
     local position = type(pos0) == "table" and pos0.page or pos0
-    if not canLocate(reader, position) then return entry end
-    local file = reader.document.file
-    local fingerprint = file and util.partialMD5(file)
-    if not fingerprint then return entry end
+    if not fingerprint or not canLocate(reader, position) then return entry end
 
     local props = reader.doc_props or {}
     -- An array keeps the encoding stable for identical source snapshots.
@@ -163,18 +202,8 @@ local function capture(word, text, reader, selection)
     return entry
 end
 
-local function decodeSource(card)
-    if not card.source then return end
-    local ok, source = pcall(JSON.decode, card.source)
-    if ok and type(source) == "table" and type(source[1]) == "string"
-            and type(source[2]) == "string" and type(source[4]) == "string"
-            and type(source[5]) == "string" and type(source[6]) == "string" then
-        return source
-    end
-end
-
 local function resolveSource(card, reader)
-    local source = decodeSource(card)
+    local source = readSource(card.source)
     local document = reader and reader.document
     if source and document and document.file == source[1] and canLocate(reader, source[3])
             and util.partialMD5(document.file) == source[2] then
@@ -196,7 +225,7 @@ package.loaded.vocab_notes = {
     end,
     getBookTitle = getBookTitle,
     capture = capture,
-    decodeSource = decodeSource,
+    decodeSource = function(card) return readSource(card.source) end,
     resolveSource = resolveSource,
 }
 

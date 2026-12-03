@@ -73,7 +73,8 @@ end
 local function select_word()
     gesture("hold", point)
     local highlight = reader.highlight
-    assert(highlight.selected_text and highlight.selected_text.text == "Reader", "Wrong word selected")
+    local selected = highlight.selected_text and highlight.selected_text.text
+    assert(selected == "Reader", "Expected Reader, selected " .. tostring(selected))
     gesture("hold_release", point)
     return assert(highlight.highlight_dialog, "Highlight dialog did not open")
 end
@@ -107,8 +108,7 @@ end
 
 local function checkClear()
     local highlight = reader.highlight
-    assert(not highlight.highlight_dialog and not next(highlight._highlight_submenus or {})
-        and not highlight.selected_text and not highlight.hold_pos,
+    assert(not highlight.highlight_dialog and not highlight.selected_text and not highlight.hold_pos,
         "Closing the selection menu left the selection active")
 end
 
@@ -372,6 +372,136 @@ local function checkLongSubmenu(highlight)
     end
 end
 
+local function checkLongActionLabels(highlight)
+    local Bidi = require("ui/bidi")
+    local called
+    local targets = assert(io.open(output .. "/long-actions.tsv", "w"))
+    targets:write("id\tfont\tvisible_lines\tfull_lines\tx\ty\tw\th\n")
+    local stock = {}
+    for id, factory in pairs(highlight._highlight_buttons) do
+        if id:match("^90_%d+_koassistant_") and not id:match("_quick_define$") and not id:match("_explain$") then
+            stock[id] = factory
+            highlight._highlight_buttons[id] = nil
+        end
+    end
+    local long_prefix = "Contrast this scene with the chapters before and after the conversation. " ..
+        "Use the narrator’s account of the last meeting to build "
+    local function open(labels, rtl)
+        if rtl then Bidi.setup("ar") end
+        for i, label in ipairs(labels) do
+            local id = "90_10" .. i .. "_koassistant_long_label"
+            highlight._highlight_buttons[id] = function()
+                return { id = id, text = label, callback = function()
+                    called = id
+                    highlight:onClose()
+                end }
+            end
+        end
+        called = nil
+        local panel = select_word()
+        repaint("long-labels-panel")
+        local selection = highlight.selected_text
+        repaint("long-labels-ai", function() tapButton(panel:getButtonById("highlight_ai").dimen) end)
+        local ai = checkSubmenu(panel, selection, "AI for long labels")
+        local trigger = ai:getButtonById("highlight_more_ai").dimen
+        repaint("long-labels-more", function() tapButton(trigger) end)
+        local actions = checkSubmenu(panel, selection, "More AI with long labels")
+        checkBounds(actions:getContentSize(), "More AI with long labels")
+        checkNextTo(actions:getContentSize(), trigger, "More AI with long labels")
+        return actions
+    end
+    local function cleanup(labels)
+        for i in ipairs(labels) do highlight._highlight_buttons["90_10" .. i .. "_koassistant_long_label"] = nil end
+        Bidi.setup("en")
+        checkClear()
+    end
+    local function checkLabel(actions, label, index, overflow)
+        local id = "90_10" .. index .. "_koassistant_long_label"
+        local button = assert(actions:getButtonById(id), "Action missing from page: " .. id)
+        local drawn = button.label_widget
+        local hit = button.ges_events.TapSelectButton[1].range
+        local visible = drawn.getVisLineCount and drawn:getVisLineCount() or 1
+        local full = drawn.getAllLineCount and drawn:getAllLineCount() or 1
+        targets:write(string.format("%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n",
+            id, drawn.face.orig_size, math.min(visible, full), full, hit.x, hit.y, hit.w, hit.h))
+        targets:flush()
+        assert(full > 1, "The action name did not wrap")
+        assert(overflow or visible >= full, "A distinctive part of the name is offscreen")
+        assert(drawn.face.orig_size == 18, "The action name was rendered at a smaller font")
+        assert(drawn.text == label, "The displayed label lost part of the action name")
+        assert((drawn.line_with_ellipsis ~= nil) == (overflow == true), "Unexpected ellipsis in a long action")
+        assert(drawn:getSize().h <= button.dimen.h, "Wrapped label extends past its touch target")
+        checkTargets(actions)
+        return button, id
+    end
+
+    local labels = { long_prefix .. "a timeline.", long_prefix .. "a map." }
+    for i, label in ipairs(labels) do
+        local actions = open(labels)
+        screen:shot(output .. "/long-actions-en.png")
+        local button, id = checkLabel(actions, label, i)
+        local peer = assert(actions:getButtonById("90_10" .. (3 - i) .. "_koassistant_long_label"))
+        assert(not button.dimen:intersectWith(peer.dimen), "Long action targets overlap")
+        repaint("long-label-selected", function()
+            tap(button.dimen.x + button.dimen.w - 3, button.dimen.y + button.dimen.h - 3)
+        end)
+        assert(called == id, "Tapping a wrapped action ran a different action")
+        cleanup(labels)
+    end
+    for _, sample in ipairs{
+        { label = ("詳しく比較して重要な場面を説明"):rep(3) .. "関係図", name = "cjk" },
+        { label = "Handlungszusammenhangsverständniszusatzinformationenübersicht" ..
+            "Figurenentwicklungsschlüsselentscheidungsvergleich", name = "de" },
+        { label = "حلل هذا الحوار الطويل وقارن نبرة الشخصيات مع الفصول السابقة واحدة بعد الأخرى " ..
+            "ثم اقترح عنوانا جديدا لهذا المقطع", name = "rtl", rtl = true },
+    } do
+        labels = { sample.label }
+        local actions = open(labels, sample.rtl)
+        local button, id = checkLabel(actions, sample.label, 1)
+        if sample.rtl then assert(button.label_widget.alignment == "right", "RTL label is not right aligned") end
+        screen:shot(output .. "/long-actions-" .. sample.name .. ".png")
+        repaint("long-label-selected-" .. sample.name, function() tapButton(button.dimen) end)
+        assert(called == id)
+        cleanup(labels)
+    end
+
+    labels = { ("A custom instruction for this book. "):rep(40) .. "Distinct final clause." }
+    local actions = open(labels)
+    local button, id = checkLabel(actions, labels[1], 1, true)
+    repaint("long-label-full", function() tapButton(button.dimen) end)
+    local viewer = UIManager:getTopmostVisibleWidget()
+    assert(viewer ~= actions and viewer.text == labels[1] and not called, "The full title was not shown before running")
+    local inner = viewer.scroll_text_w.text_widget
+    assert(inner:getAllLineCount() > inner:getVisLineCount(), "The full action title cannot be scrolled")
+    screen:shot(output .. "/long-actions-full.png")
+    local scrollbar = assert(viewer.scroll_text_w.v_scroll_bar.ges_events.TapScroll[1].range())
+    repaint("long-label-scroll", function()
+        tap(scrollbar.x + math.floor(scrollbar.w / 2), scrollbar.y + scrollbar.h - 1)
+    end)
+    local _, ending = inner:getVisibleHeightRatios()
+    local lines = inner.vertical_string_list
+    local suffix
+    if inner._xtext then
+        suffix = inner._xtext:getText(lines[#lines - 1].offset, lines[#lines].end_offset)
+    else
+        suffix = inner:_getLineText(lines[#lines - 1]) .. " " .. inner:_getLineText(lines[#lines])
+    end
+    assert(ending == 1 and suffix:find("Distinct final clause.", 1, true),
+        "The suffix did not become visible after scrolling")
+    screen:shot(output .. "/long-actions-full-end.png")
+    local cancel = assert(viewer.button_table:getButtonById("close_full_action"))
+    repaint("long-label-close", function() tapButton(cancel.dimen) end)
+    assert(UIManager:getTopmostVisibleWidget() == actions and not called, "Closing the name should leave More AI open")
+    repaint("long-label-full-again", function() tapButton(button.dimen) end)
+    viewer = UIManager:getTopmostVisibleWidget()
+    local run = assert(viewer.button_table:getButtonById("run_full_action"))
+    repaint("long-label-full-run", function() tapButton(run.dimen) end)
+    assert(called == id and not UIManager:isWidgetShown(viewer), "Run did not execute the displayed action")
+    cleanup(labels)
+    for id, factory in pairs(stock) do highlight._highlight_buttons[id] = factory end
+    targets:close()
+end
+
 local function run_cycle()
     local highlight = reader.highlight
     local started = time.now()
@@ -406,7 +536,7 @@ local function run_cycle()
         local extra = checkSubmenu(root, highlight.selected_text, "Repeated More AI submenu")
         repaint("repeat-close-root", function() UIManager:close(root) end)
         assert(not UIManager:isWidgetShown(child) and not UIManager:isWidgetShown(extra)
-            and #highlight._highlight_submenus == 0, "Closing the main panel left nested menus")
+            and not root.highlight_submenu, "Closing the main panel left nested menus")
         checkClear()
     end
 
@@ -504,6 +634,7 @@ local function run_cycle()
         if menu == "defaults" then
             checkRightWord(highlight)
             checkLongSubmenu(highlight)
+            checkLongActionLabels(highlight)
         end
     end
 
@@ -527,6 +658,85 @@ local function finish(ok, err)
     end
 end
 
+local function checkOutsideCascade()
+    local highlight = reader.highlight
+    local root = select_word()
+    repaint("cascade-open")
+    repaint("cascade-ai", function() tapButton(root:getButtonById("highlight_ai").dimen) end)
+    local ai = assert(UIManager:getTopmostVisibleWidget())
+    repaint("cascade-more-ai", function() tapButton(ai:getButtonById("highlight_more_ai").dimen) end)
+    local more = assert(UIManager:getTopmostVisibleWidget())
+    local menu_bounds = { root:getContentSize(), ai:getContentSize(), more:getContentSize() }
+    local outside
+    for _, corner in ipairs({
+        { x = 8, y = 8 },
+        { x = screen:getWidth() - 9, y = 8 },
+        { x = 8, y = screen:getHeight() - 9 },
+        { x = screen:getWidth() - 9, y = screen:getHeight() - 9 },
+    }) do
+        local probe = Geom:new{ x = corner.x, y = corner.y, w = 1, h = 1 }
+        local overlaps = false
+        for _, bounds in ipairs(menu_bounds) do
+            overlaps = overlaps or bounds:intersectWith(probe)
+        end
+        if not overlaps then
+            outside = corner
+            break
+        end
+    end
+    assert(outside, "No common outside tap for the three menus")
+    local selection = highlight.selected_text
+    for i, current in ipairs({ more, ai, root }) do
+        repaint("cascade-outside-" .. i, function() tap(outside.x, outside.y) end)
+        assert(not UIManager:isWidgetShown(current), "Outside tap did not dismiss its menu level")
+        if i < 3 then
+            assert(UIManager:getTopmostVisibleWidget() == (i == 1 and ai or root)
+                and highlight.selected_text == selection, "Outside tap skipped a surviving level")
+        else
+            checkClear()
+        end
+        screen:shot(output .. "/cascade-outside-" .. i .. ".png")
+    end
+end
+
+local function checkRotatedCascade()
+    local original_rotation, original_width = screen:getRotationMode(), screen:getWidth()
+    local root = select_word()
+    UIManager:forceRePaint()
+    tapButton(root:getButtonById("highlight_ai").dimen)
+    UIManager:forceRePaint()
+    local ai = assert(UIManager:getTopmostVisibleWidget())
+    tapButton(ai:getButtonById("highlight_more_ai").dimen)
+    UIManager:forceRePaint()
+    local more = assert(UIManager:getTopmostVisibleWidget())
+    assert(more ~= ai and ai ~= root)
+    UIManager:broadcastEvent(Event:new("SetRotationMode", (original_rotation + 1) % 4))
+    UIManager:tickAfterNext(function()
+        local ok, err = xpcall(function()
+            assert(screen:getWidth() ~= original_width, "Selection cascade prevented viewport rotation")
+            assert(not UIManager:isWidgetShown(root) and not UIManager:isWidgetShown(ai)
+                and not UIManager:isWidgetShown(more), "Viewport change left a stale selection menu")
+            checkClear()
+            UIManager:forceRePaint()
+            screen:shot(output .. "/highlight-after-live-rotation.png")
+        end, debug.traceback)
+        finish(ok, err)
+    end)
+end
+
+local function waitForReader(ready, deadline)
+    deadline = deadline or (time.now() + time.s(10))
+    reader = require("apps/reader/readerui").instance
+    local top = UIManager:getTopmostVisibleWidget()
+    if reader and top == reader then
+        ready()
+    elseif time.now() < deadline then
+        UIManager:scheduleIn(0.1, function() waitForReader(ready, deadline) end)
+    else
+        finish(false, "Test book did not become visible: " .. tostring(top and (top.text or top.name)))
+    end
+end
+
 local function step()
     local ok, err = xpcall(function()
         if cycle == 0 then
@@ -547,27 +757,32 @@ local function step()
         run_cycle()
     end, debug.traceback)
     if ok and cycle < cycles then
-        UIManager:tickAfterNext(step)
+        -- Fresh profiles can still display a timed startup notice between cycles.
+        UIManager:tickAfterNext(function() waitForReader(step) end)
         return
     end
     local vocabulary_scenario = os.getenv("KINDLE_VOCABULARY_SCENARIO")
     local scenario = vocabulary_scenario or os.getenv("KINDLE_ASSISTANT_STREAM_SCENARIO")
         or os.getenv("KINDLE_ASSISTANT_CHAT_SCENARIO")
         or os.getenv("KINDLE_NOTES_SCENARIO") or os.getenv("KINDLE_LIBRARY_SCENARIO")
-        or os.getenv("KINDLE_TRANSLATION_SCENARIO")
+        or os.getenv("KINDLE_TRANSLATION_SCENARIO") or os.getenv("KINDLE_XRAY_SCENARIO")
+        or os.getenv("KINDLE_PDF_SELECTION_SCENARIO") or os.getenv("KINDLE_EPUB_SELECTION_SCENARIO")
     if ok and scenario then
         local start = dofile(scenario)
         start(reader, point, output, finish)
+    elseif ok and menu == "defaults" then
+        ok, err = xpcall(function()
+            checkOutsideCascade()
+            checkRotatedCascade()
+        end, debug.traceback)
+        if not ok then finish(ok, err) end
     else
         finish(ok, err)
     end
 end
 
-local startup_deadline = time.now() + time.s(10)
-local function start_when_ready()
-    reader = require("apps/reader/readerui").instance
-    local top = UIManager:getTopmostVisibleWidget()
-    if reader and top == reader then
+UIManager:nextTick(function()
+    waitForReader(function()
         if os.getenv("KINDLE_LEGACY_RUSSIAN_UI") then
             local ok, err = pcall(function()
                 assert(G_reader_settings:readSetting("language") == "C", "KOReader did not return to English")
@@ -588,13 +803,5 @@ local function start_when_ready()
             end
         end
         step()
-    elseif time.now() < startup_deadline then
-        -- A fresh profile displays a timed book-cache notice after opening the book.
-        UIManager:scheduleIn(0.1, start_when_ready)
-    else
-        io.stderr:write("Test book did not become visible: " .. tostring(top and (top.text or top.name)) .. "\n")
-        UIManager:quit(1)
-    end
-end
-
-UIManager:nextTick(start_when_ready)
+    end)
+end)

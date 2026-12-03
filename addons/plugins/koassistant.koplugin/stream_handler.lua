@@ -99,7 +99,7 @@ end
 --- @param provider_name string: Name of the provider (for display)
 --- @param model string: Model name (for display)
 --- @param settings table: Plugin settings (optional)
---- @param on_complete function: Callback with (success, content, error) when stream completes
+--- @param on_complete function: Callback with (success, content, error, reasoning, web_search_used, partial, stopped)
 function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, model, settings, on_complete)
     self.user_interrupted = false
     local streamDialog
@@ -114,6 +114,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     local partial_data = ""
     local result_buffer = {}
     local reasoning_buffer = {}  -- Capture reasoning content during stream
+    local has_answer_content = false
     local non200 = false
     local completed = false
     local in_reasoning_phase = false  -- Track if we're currently showing reasoning
@@ -229,21 +230,17 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         if resize_task then UIManager:unschedule(resize_task) end
         if UIManager:isWidgetShown(streamDialog) then UIManager:close(streamDialog) end
 
-        local result = table.concat(result_buffer):match("^%s*(.-)%s*$") or "" -- trim
-
+        local raw_result = table.concat(result_buffer)
         if self.user_interrupted then
-            local partial = table.concat(result_buffer)
-            if on_complete then
-                on_complete(false, nil, _("Request cancelled by user."), nil, nil, partial ~= "" and partial or nil)
-            end
-            return
+            stream_error = _("Request cancelled by user.")
         end
-
         if stream_error then
-            if on_complete then on_complete(false, nil, stream_error) end
+            local partial = (self.user_interrupted or has_answer_content) and raw_result ~= "" and raw_result or nil
+            if on_complete then on_complete(false, nil, stream_error, nil, nil, partial, self.user_interrupted) end
             return
         end
 
+        local result = raw_result:match("^%s*(.-)%s*$") or "" -- trim
         if non200 then
             -- Try to parse error from JSON in result
             -- The opening '{' may have been consumed by the NDJSON branch
@@ -810,6 +807,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                                     end
 
                                     table.insert(result_buffer, content)
+                                    has_answer_content = true
 
                                     -- Update UI
                                     if not first_content_received then
@@ -901,6 +899,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                                     end
 
                                     table.insert(result_buffer, content)
+                                    has_answer_content = true
 
                                     if not first_content_received then
                                         first_content_received = true
@@ -919,9 +918,14 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                             logger.warn("Failed to parse NDJSON line:", line)
                         end
                     elseif line:sub(1, #PROTOCOL_NON_200) == PROTOCOL_NON_200 then
-                        non200 = true
-                        table.insert(result_buffer, "\n\n" .. line:sub(#PROTOCOL_NON_200 + 1))
-                        finishStream()
+                        local status = line:sub(#PROTOCOL_NON_200 + 1)
+                        if has_answer_content then
+                            finishStream(status)
+                        else
+                            non200 = true
+                            table.insert(result_buffer, "\n\n" .. status)
+                            finishStream()
+                        end
                         return
                     else
                         if #line:match("^%s*(.-)%s*$") > 0 then

@@ -17,6 +17,7 @@ local ConfirmBox = require("ui/widget/confirmbox")
 local Blitbuffer = require("ffi/blitbuffer")
 local Font = require("ui/font")
 local Layout = require("kindle_action_layout")
+local Windows = require("kindle_dialog_ownership")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
@@ -26,8 +27,10 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 
 local function closeBookPassage(owner)
     local passage = owner._book_passage_view
-    owner._book_passage_view = nil
-    if passage then UIManager:close(passage) end
+    if passage then
+        passage.keep_keyboard_hidden = true
+        Windows.close(passage)
+    end
 end
 
 local function showBookPassage(passage, owner)
@@ -41,20 +44,17 @@ local function showBookPassage(passage, owner)
         auto_para_direction = true,
     }
     function viewer:onCloseWidget()
-        if owner._book_passage_view == self then
-            owner._book_passage_view = nil
-            if keyboard and UIManager:isWidgetShown(owner) then owner:onShowKeyboard() end
+        if keyboard and not self.keep_keyboard_hidden and not Windows.isClosing(owner)
+                and UIManager:isWidgetShown(owner) then
+            owner:onShowKeyboard()
         end
         return TextViewer.onCloseWidget(self)
     end
-    owner._book_passage_view = viewer
-    UIManager:show(viewer)
+    Windows.show(owner, viewer, "_book_passage_view")
 end
 
 local function closeNoteConfirmation(owner)
-    local confirmation = owner._note_confirmation
-    owner._note_confirmation = nil
-    if confirmation then UIManager:close(confirmation) end
+    Windows.close(owner._note_confirmation)
 end
 
 local function showNoteConfirmation(owner, opts)
@@ -65,28 +65,14 @@ local function showNoteConfirmation(owner, opts)
         closeNoteConfirmation(owner)
         confirmed()
     end
-    opts.onCloseWidget = function(closing)
-        if owner._note_confirmation == closing then owner._note_confirmation = nil end
-        return ConfirmBox.onCloseWidget(closing)
-    end
-    owner._note_confirmation = ConfirmBox:new(opts)
-    UIManager:show(owner._note_confirmation)
+    Windows.show(owner, ConfirmBox:new(opts), "_note_confirmation")
 end
 
 local function noteButtonHeight()
-    return math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4) - 2 * Size.padding.buttontable
+    return Layout.buttonHeight()
 end
 
 local BookNoteViewer = TextViewer:extend{}
-
-function BookNoteViewer:onCloseWidget()
-    local actions = self._note_actions
-    self._note_actions = nil
-    if actions then UIManager:close(actions) end
-    closeBookPassage(self)
-    closeNoteConfirmation(self)
-    return TextViewer.onCloseWidget(self)
-end
 
 function BookNoteViewer:init(reinit)
     local vertical = VerticalGroup:new{ align = "left" }
@@ -164,17 +150,57 @@ package.loaded.kindle_book_passage = {
     confirm = showNoteConfirmation, closeConfirmation = closeNoteConfirmation,
 }
 
+local orig_getExtendedHighlightPage = ReaderHighlight.getExtendedHighlightPage
+
+function ReaderHighlight:getExtendedHighlightPage(pos0, pos1, page)
+    local boxes = self.document:getTextBoxes(page)
+    if not boxes or not boxes[1] or not boxes[1][1] then
+        -- The native range keeps a slot for each page, including pages without text.
+        return {
+            text = "",
+            pboxes = {},
+            pos0 = { page = page, x = 0, y = 0 },
+            pos1 = { page = page, x = 0, y = 0 },
+        }
+    end
+    local part = orig_getExtendedHighlightPage(self, pos0, pos1, page)
+    if page < pos1.page and part.text ~= "" then part.text = part.text .. " " end
+    return part
+end
+
 local orig_writePdfAnnotation = ReaderHighlight.writePdfAnnotation
 
 function ReaderHighlight:writePdfAnnotation(action, item, content)
-    -- Note-only items have no corresponding markup in the PDF.
-    if item.drawer ~= "none" then
-        if action == "content" and content == nil and self.document.is_pdf then
-            -- MuPDF requires a C string when clearing the annotation contents.
-            content = ""
-        end
-        return orig_writePdfAnnotation(self, action, item, content)
+    if item.drawer == "none" then return end -- Note-only items have no markup in the PDF.
+    if action == "content" and content == nil and self.document.is_pdf then
+        -- MuPDF requires a C string when clearing the annotation contents.
+        content = ""
     end
+    if item.ext and self.highlight_write_into_pdf then
+        for _, part in pairs(item.ext) do
+            if part.pboxes and #part.pboxes == 0 then
+                -- Write only visible markup. MuPDF needs at least one quad per annotation.
+                for page = item.pos0.page, item.pos1.page do
+                    local page_part = item.ext[page]
+                    if page_part and page_part.pboxes and #page_part.pboxes > 0 then
+                        local markup = self:getSavedExtendedHighlightPage(item, page)
+                        orig_writePdfAnnotation(self, action, markup, content)
+                        if action == "save" then page_part.pboxes = markup.pboxes end
+                    end
+                end
+                return
+            end
+        end
+    end
+    return orig_writePdfAnnotation(self, action, item, content)
+end
+
+function ReaderHighlight:removeBookNoteText(item)
+    self:writePdfAnnotation("content", item, nil)
+    item.note = nil
+    self.ui:handleEvent(Event:new("AnnotationsModified",
+        { item, nb_highlights_added = 1, nb_notes_added = -1 }))
+    if self.view.highlight.note_mark then UIManager:setDirty(self.dialog, "ui") end
 end
 
 local orig_showChooseHighlightDialog = ReaderHighlight.showChooseHighlightDialog
@@ -228,11 +254,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
                 if not current then return end
                 UIManager:close(textviewer)
                 if not only_text then return self:deleteHighlight(current) end
-                item.note = nil
-                self.ui:handleEvent(Event:new("AnnotationsModified",
-                    { item, nb_highlights_added = 1, nb_notes_added = -1 }))
-                self:writePdfAnnotation("content", item, nil)
-                if self.view.highlight.note_mark then UIManager:setDirty(self.dialog, "ui") end
+                self:removeBookNoteText(item)
             end,
         })
     end
@@ -277,12 +299,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             parents = { textviewer.button_table.dimen },
             viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
         })
-        function dialog:onCloseWidget()
-            if textviewer._note_actions == self then textviewer._note_actions = nil end
-            return ButtonDialog.onCloseWidget(self)
-        end
-        textviewer._note_actions = dialog
-        UIManager:show(dialog)
+        Windows.show(textviewer, dialog, "_note_actions")
     end
     local function edit()
         local current = currentIndex()

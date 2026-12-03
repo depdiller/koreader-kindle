@@ -1,0 +1,326 @@
+local Device = require("device")
+local Screen = Device.screen
+local Size = require("ui/size")
+local Geom = require("ui/geometry")
+local Font = require("ui/font")
+local TextWidget = require("ui/widget/textwidget")
+local TextBoxWidget = require("ui/widget/textboxwidget")
+local Bidi = require("ui/bidi")
+local Button = require("ui/widget/button")
+local UIManager = require("ui/uimanager")
+
+local Layout = {}
+
+local function labelPadding(action)
+    return action.align == "left" and Size.padding.large or Size.padding.button
+end
+
+function Layout.measure(action, target)
+    local label_w, label_h = action.icon_width or Button.icon_width, action.icon_height or Button.icon_height
+    if not action.icon and action.text then
+        local label = TextWidget:new{
+            text = action.text,
+            face = Font:getFace(action.font_face or Button.text_font_face, action.font_size),
+            bold = action.font_bold,
+            lang = action.lang,
+        }
+        local size = label:getSize()
+        label_w, label_h = size.w, size.h
+        label:free()
+    end
+    return math.max(target, label_w + 2 * labelPadding(action)),
+        math.max(label_h, target - 2 * Size.padding.buttontable)
+end
+
+local function wrappedLabel(action, fgcolor)
+    local face = Font:getFace(action.font_face or Button.text_font_face, action.font_size)
+    local line_height = 0.2
+    local alignment = action.align == "left" and (Bidi.mirroredUILayout() and "right" or "left") or "center"
+    return TextBoxWidget:new{
+        text = action.text,
+        face = face,
+        bold = action.font_bold,
+        lang = action.lang,
+        width = action.width - 2 * labelPadding(action),
+        height = action.label_lines * math.floor((1 + line_height) * face.size + 0.5),
+        height_adjust = true,
+        height_overflow_show_ellipsis = true,
+        line_height = line_height,
+        alignment = alignment,
+        alignment_strict = true,
+        auto_para_direction = true,
+        fgcolor = fgcolor,
+    }
+end
+
+function Layout.wrapLabel(action, max_lines)
+    action.label_lines = max_lines
+    action.avoid_text_truncation = false
+    local label = wrappedLabel(action)
+    action.height = math.max(action.height, label:getSize().h)
+    local overflow = label.line_with_ellipsis ~= nil
+    label:free(true)
+    return overflow
+end
+
+function Layout.installWrappedLabels(dialog)
+    for i, row in ipairs(dialog.buttons) do
+        for j, action in ipairs(row) do
+            if action.label_lines then
+                local button = dialog.buttontable.buttons_layout[i][j]
+                local original = button.label_widget
+                local label = wrappedLabel(action, original.fgcolor)
+                -- ButtonTable has already reserved the measured label height.
+                -- Keep the original frame, focus and gesture ranges.
+                button.label_widget = label
+                button.label_container[1] = label
+                original:free(true)
+            end
+        end
+    end
+end
+
+-- ButtonTable takes explicit pixel widths and puts padding outside its height override.
+function Layout.fit(actions, width)
+    local target = Layout.target()
+    local available = width - Size.line.medium * (#actions - 1)
+    local widths, total = {}, 0
+    for i, action in ipairs(actions) do
+        widths[i], action.height = Layout.measure(action, target)
+        total = total + widths[i]
+    end
+    if total > available then return end
+    for i, action in ipairs(actions) do
+        local remainder = available - total
+        action.width = widths[i] + math.floor(i * remainder / #actions)
+            - math.floor((i - 1) * remainder / #actions)
+    end
+    return actions
+end
+
+function Layout.target(touch_mm)
+    return math.ceil((touch_mm or 9.6) * (Device:getDeviceScreenDPI() or Screen:getDPI()) / 25.4)
+end
+
+function Layout.buttonHeight()
+    return Layout.target() - 2 * Size.padding.buttontable
+end
+
+function Layout.menu(actions, width)
+    local inner = width - 2 * (Size.border.window + Size.padding.button)
+    local rows, row = {}, {}
+    for _, action in ipairs(actions) do
+        action.font_size = action.font_size or 18
+        action.font_bold = false
+        table.insert(row, action)
+        if #row > 1 and not Layout.fit(row, inner) then
+            table.remove(row)
+            Layout.fit(row, inner)
+            table.insert(rows, row)
+            row = { action }
+        end
+    end
+    if #row > 0 then
+        Layout.fit(row, inner)
+        table.insert(rows, row)
+    end
+    return rows, width
+end
+
+-- Menus use screen-space anchors and hit regions. A changed viewport invalidates both.
+function Layout.dismissOnViewportChange(dialog)
+    local width, height = Screen:getWidth(), Screen:getHeight()
+    local rotation = Screen:getRotationMode()
+    local function dismiss()
+        if UIManager:isWidgetShown(dialog) and (width ~= Screen:getWidth()
+                or height ~= Screen:getHeight() or rotation ~= Screen:getRotationMode()) then
+            UIManager:close(dialog)
+        end
+    end
+    local function watch(event)
+        local handler = dialog[event]
+        dialog[event] = function(self, ...)
+            UIManager:unschedule(dismiss)
+            UIManager:nextTick(dismiss)
+            if handler then return handler(self, ...) end
+        end
+    end
+    watch("onSetRotationMode")
+    watch("onScreenResize")
+end
+
+function Layout.attachAt(dialog, position)
+    -- Matching the popup width keeps this screen position in both layout directions.
+    dialog.movable.anchor = function() return position, true end
+    -- Keep it attached to the trigger while allowing its own buttons to receive taps.
+    dialog.movable.ges_events = {}
+    dialog.movable.key_events = {}
+    Layout.dismissOnViewportChange(dialog)
+end
+
+function Layout.overlapArea(x, y, box, rectangles)
+    local area = 0
+    for _, rect in ipairs(rectangles) do
+        local w = math.min(rect.x + rect.w, x + box.w) - math.max(rect.x, x)
+        local h = math.min(rect.y + rect.h, y + box.h) - math.max(rect.y, y)
+        area = area + math.max(0, w) * math.max(0, h)
+    end
+    return area
+end
+
+function Layout.selectionAnchor(box, boxes, position)
+    local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+    local padding = Size.padding.small
+    local x_min, x_max = padding, screen_w - padding - box.w
+    local y_min, y_max = padding, screen_h - padding - box.h
+    local center = math.floor((screen_w - box.w) / 2)
+    local function at(x, y)
+        -- Supplying the menu width keeps MovableContainer's RTL alignment symmetric.
+        return { x = x, y = y, w = box.w, h = 0 }, true
+    end
+
+    if position == "center" then return end
+    if position == "top" then return at(center, y_min) end
+    if position == "bottom" then return at(center, y_max) end
+
+    if #boxes == 0 then return end
+    local bounds = Geom.boundingBox(boxes)
+    local x = math.max(x_min, math.min(x_max, math.floor(bounds.x + (bounds.w - box.w) / 2)))
+    local y = math.max(y_min, math.min(y_max, math.floor(bounds.y + (bounds.h - box.h) / 2)))
+    local above, below = bounds.y - padding - box.h, bounds.y + bounds.h + padding
+    if below <= y_max then return at(x, below) end
+    if above >= y_min then return at(x, above) end
+
+    -- A tall selection can leave usable room beside the text, especially in landscape.
+    local left, right = bounds.x - padding - box.w, bounds.x + bounds.w + padding
+    if left >= x_min and (right > x_max or x - left <= right - x) then return at(left, y) end
+    if right <= x_max then return at(right, y) end
+
+    if Layout.overlapArea(x, y_min, box, boxes) < Layout.overlapArea(x, y_max, box, boxes) then
+        return at(x, y_min)
+    end
+    return at(x, y_max)
+end
+
+function Layout.anchor(box, trigger, options)
+    options = options or {}
+    local viewport = options.viewport or { x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
+    local gap = Size.padding.small
+    local parents, selection = options.parents or {}, options.selection or {}
+    local protected = options.protected or {}
+    local parent = parents[#parents] or trigger
+    local xmin, ymin = viewport.x + gap, viewport.y + gap
+    local xmax = math.max(xmin, viewport.x + viewport.w - box.w - gap)
+    local ymax = math.max(ymin, viewport.y + viewport.h - box.h - gap)
+    local xc = math.floor(trigger.x + (trigger.w - box.w) / 2)
+    local yc = math.floor(trigger.y + (trigger.h - box.h) / 2)
+    local function clamp(value, lo, hi)
+        return math.max(lo, math.min(hi, value))
+    end
+    local xs, ys, has_x, has_y = {}, {}, {}, {}
+    local function addX(x)
+        x = clamp(x, xmin, xmax)
+        if has_x[x] then return end
+        has_x[x], xs[#xs + 1] = true, x
+    end
+    local function addY(y)
+        y = clamp(y, ymin, ymax)
+        if has_y[y] then return end
+        has_y[y], ys[#ys + 1] = true, y
+    end
+
+    -- The smallest overlap occurs at an edge or where the popup is centered on the trigger.
+    addX(xc)
+    addY(yc)
+    addX(xmin)
+    addX(xmax)
+    addY(ymin)
+    addY(ymax)
+    local function addEdges(rect, padding)
+        local right, bottom = rect.x + rect.w, rect.y + rect.h
+        addX(rect.x - box.w - padding)
+        addX(right + padding)
+        addY(rect.y - box.h - padding)
+        addY(bottom + padding)
+        if padding == 0 then
+            addX(rect.x)
+            addX(right - box.w)
+            addY(rect.y)
+            addY(bottom - box.h)
+        end
+    end
+    addEdges(trigger, gap)
+    for _, rect in ipairs(parents) do addEdges(rect, gap) end
+    for _, rect in ipairs(selection) do addEdges(rect, 0) end
+    for _, rect in ipairs(protected) do addEdges(rect, gap) end
+
+    local trigger_gap = gap + Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)
+    local best, obscured, blocked, covered, detached, distance, side, alignment
+    local trigger_rects = { trigger }
+    local function improves(p, b, d, c, g, lateral, align)
+        if not best then return true end
+        if p ~= obscured then return p < obscured end
+        if b ~= blocked then return b < blocked end
+        if d ~= detached then return d < detached end
+        if c ~= covered then return c < covered end
+        if g ~= distance then return g < distance end
+        if lateral ~= side then return lateral < side end
+        return align < alignment
+    end
+    local function consider(x, y)
+        local p = Layout.overlapArea(x, y, box, protected)
+        if obscured and p > obscured then return end
+        local b = Layout.overlapArea(x, y, box, parents) + Layout.overlapArea(x, y, box, trigger_rects)
+        if p == obscured and b > blocked then return end
+        local c = Layout.overlapArea(x, y, box, selection)
+        local dx = math.max(trigger.x - x - box.w, x - trigger.x - trigger.w, 0)
+        local dy = math.max(trigger.y - y - box.h, y - trigger.y - trigger.h, 0)
+        local g = dx + dy
+        local align = dy > 0 and math.abs(x - xc) or math.abs(y - yc)
+        -- A nearby corner alone does not visually connect the menu to the button.
+        local d = g <= trigger_gap and (dx == 0 and dy > 0 and align <= box.w / 2
+            or dy == 0 and dx > 0 and align <= box.h / 2) and 0 or 1
+        local lateral = dy == 0 and 1 or 0
+        if improves(p, b, d, c, g, lateral, align) then
+            best, obscured, blocked, covered, detached, distance, side, alignment =
+                { x = x, y = y, w = box.w, h = 0 }, p, b, c, d, g, lateral, align
+        end
+    end
+    local x, y = clamp(xc, xmin, xmax), clamp(yc, ymin, ymax)
+    local above = clamp(parent.y - box.h - gap, ymin, ymax)
+    local below = clamp(parent.y + parent.h + gap, ymin, ymax)
+    consider(x, options.prefer_down and below or above)
+    consider(x, options.prefer_down and above or below)
+    consider(clamp(parent.x - box.w - gap, xmin, xmax), y)
+    consider(clamp(parent.x + parent.w + gap, xmin, xmax), y)
+    for _, cx in ipairs(xs) do
+        for _, cy in ipairs(ys) do consider(cx, cy) end
+    end
+    if detached ~= 0 or covered > 0 or obscured > 0 then
+        -- In tight spaces, allow the gap between frames to shrink to a pixel.
+        for _, rect in ipairs(parents) do addEdges(rect, 1) end
+        for _, rect in ipairs(protected) do addEdges(rect, 0) end
+        for _, cx in ipairs(xs) do
+            for _, cy in ipairs(ys) do consider(cx, cy) end
+        end
+    end
+    return best, blocked, detached == 0, covered
+end
+
+function Layout.textSelection(widget)
+    local rects = {}
+    if widget and widget.dimen then
+        for i, rect in ipairs(widget.highlight_rects or {}) do
+            rects[i] = { x = widget.dimen.x + rect.x, y = widget.dimen.y + rect.y, w = rect.w, h = rect.h }
+        end
+    end
+    return rects
+end
+
+function Layout.attach(dialog, trigger, options)
+    local position, blocked = Layout.anchor(dialog.movable[1]:getSize(), trigger, options)
+    Layout.attachAt(dialog, position)
+    return position, blocked
+end
+
+package.loaded.kindle_action_layout = Layout

@@ -201,7 +201,7 @@
              {reverse_button},
              {sync_button},
              {search_button},
-@@ -317,65 +227,28 @@
+@@ -317,65 +227,29 @@
              background = Blitbuffer.COLOR_WHITE,
              bordersize = Size.border.window,
              radius = Size.radius.window,
@@ -255,6 +255,7 @@
 +    local dialog
 
      local change_title_button = {
++        id = "change_title",
          text = _("Change book title"),
          callback = function()
 -            self:onClose()
@@ -275,7 +276,7 @@
                  if item == sort_item then
                      if not item.checked_func() then
                          item.callback() -- toggle checkmark
-@@ -384,68 +257,86 @@
+@@ -384,68 +258,86 @@
                      item.callback()
                  end
              end
@@ -393,7 +394,7 @@
  end
 
  function MenuDialog:onShow()
-@@ -476,29 +367,6 @@
+@@ -476,29 +368,6 @@
      return true
  end
 
@@ -423,7 +424,7 @@
  --[[--
  Individual word info dialogue widget
  --]]--
-@@ -575,8 +443,7 @@
+@@ -575,8 +444,7 @@
      local update_button = {
          text = _("Overwrite"),
          callback = function()
@@ -433,7 +434,7 @@
          end
      }
 
-@@ -632,6 +499,7 @@
+@@ -632,6 +500,7 @@
      self:mergeLayoutInVertical(focus_button)
 
      local has_context = self.prev_context or self.next_context
@@ -441,7 +442,7 @@
      self[1] = CenterContainer:new{
          dimen = Screen:getSize(),
          MovableContainer:new{
-@@ -667,7 +535,14 @@
+@@ -667,7 +536,14 @@
                                  alignment = self.title_align or "left",
                              }
                              or VerticalSpan:new{ width = Size.padding.default },
@@ -457,7 +458,7 @@
                              TextBoxWidget:new{
                                  text = self.dates,
                                  width = width,
-@@ -1062,6 +937,7 @@
+@@ -1062,6 +938,7 @@
      local date_str = T(_("Added on %1"), os.date("%Y-%m-%d", self.item.create_time))
      -- @translators Used in vocabbuilder: %1 time
      local time_str = T(_("Review scheduled at %1"), os.date("%Y-%m-%d %H:%M", self.item.due_time))
@@ -465,7 +466,7 @@
      local dialogue = WordInfoDialog:new{
          title = self.item.word,
          highlighted_word = self.item.highlight,
-@@ -1069,6 +945,7 @@
+@@ -1069,6 +946,7 @@
          dates = date_str .. " | " .. time_str,
          prev_context = self.item.prev_context,
          next_context = self.item.next_context,
@@ -473,7 +474,7 @@
          remove_callback = function()
              self:remover()
          end,
-@@ -1502,26 +1379,10 @@
+@@ -1502,26 +1380,10 @@
          margin = 0,
          show_parent = self,
          callback = function()
@@ -503,7 +504,7 @@
              end
          end
      }
-@@ -1777,6 +1638,82 @@
+@@ -1777,6 +1639,82 @@
      end
      self.reload_time = os.time()
      self:_populateItems()
@@ -586,7 +587,38 @@
  end
 
  function VocabularyBuilderWidget:onShowMenu()
-@@ -1827,11 +1764,7 @@
+@@ -1808,30 +1746,32 @@
+
+
+ function VocabularyBuilderWidget:onShowFilter()
++    local ok, book_data = pcall(DB.selectBooks, DB)
++    if not ok then
++        vocabularyError(_("Unable to read Vocabulary."), book_data)
++        return
++    end
+     local sort_items = {}
+-    local book_data = DB:selectBooks()
+-    local toggled = {}
++    local filters = {}
+     local sort_widget
+-    for _, info in pairs(book_data) do
++    for _, info in ipairs(book_data) do
++        local original_filter = info.filter
+         table.insert(sort_items, {
++            id = info.id,
+             text = info.name or "",
+             callback = function()
+                 info.filter = not info.filter
+-                if toggled[info.id] then
+-                    toggled[info.id] = nil
++                if info.filter == original_filter then
++                    filters[info.id] = nil
+                 else
+-                    toggled[info.id] = true
++                    filters[info.id] = info.filter
+                 end
+             end,
+             checked_func = function()
                  return info.filter
              end,
              hold_callback = function(sort_item, onSuccess)
@@ -599,7 +631,29 @@
              end,
          })
      end
-@@ -1861,10 +1794,11 @@
+@@ -1840,13 +1780,16 @@
+         title = _("Filter words from books"),
+         item_table = sort_items,
+         sort_disabled = true,
+-        callback = function()
+-            if #toggled then
+-                DB:toggleBookFilter(toggled)
++        onReturn = function(widget)
++            if next(filters) then
++                local saved, err = pcall(DB.updateBookFilters, DB, filters)
++                if not saved then
++                    vocabularyError(_("Unable to update the book filter."), err)
++                    return true
++                end
+                 self:reloadItems()
+             end
+-
+-            UIManager:setDirty(nil, "ui")
++            return widget:onClose()
+         end,
+         show_parent = self
+     }
+@@ -1861,10 +1804,11 @@
          end
      end
 
@@ -613,7 +667,42 @@
      local dialog
      dialog = InputDialog:new {
          title = _("Change book title to:"),
-@@ -1906,7 +1840,8 @@
+@@ -1882,31 +1826,26 @@
+                     text = _("Change title"),
+                     is_enter_default = true,
+                     callback = function()
+-                        if dialog:getInputText() == "" then return end
+                         local new_book_title = dialog:getInputText()
+-                        local ok = pcall(DB.changeBookTitle, DB, sort_item.text, new_book_title)
+-                        if ok then
+-                            for i=1, #self.item_table do
+-                                if self.item_table[i].book_title == sort_item.text then
+-                                    self.item_table[i].book_title = new_book_title
+-                                end
+-                            end
+-                            sort_item.text = new_book_title
+-                            UIManager:close(dialog)
+-                            if onSuccess then onSuccess() end
+-                            self:_populateItems()
+-                        else
+-                            UIManager:show(require("ui/widget/notification"):new {
+-                                text = _("Book title already in use."),
+-                                timeout = 3
+-                            })
++                        if new_book_title == "" then return end
++                        local ok, err = pcall(DB.changeBookTitle, DB, sort_item.id, new_book_title)
++                        if not ok then
++                            local message = tostring(err):find("UNIQUE constraint failed: title.name", 1, true)
++                                and _("Book title already in use.") or _("Unable to change the book title.")
++                            vocabularyError(message, err)
++                            return
+                         end
++                        sort_item.text = new_book_title
++                        UIManager:close(dialog)
++                        if onSuccess then onSuccess() end
++                        self:reloadItems()
+                     end,
+                 },
              }
          },
      }
@@ -623,7 +712,7 @@
      dialog:onShowKeyboard()
  end
 
-@@ -2046,44 +1981,62 @@
+@@ -2046,44 +1985,62 @@
  end
 
  function VocabBuilder:onDictButtonsReady(dict_popup, buttons)
@@ -716,17 +805,20 @@
      }})
  end
 
-@@ -2092,58 +2045,50 @@
+@@ -2092,58 +2049,51 @@
          {category="none", event="ShowVocabBuilder", title=_("Open vocabulary builder"), general=true, separator=true})
  end
 
 -function VocabBuilder:onShowVocabBuilder()
 +function VocabBuilder:onShowVocabBuilder(word, dict_popup)
++    local card
++    if word then
++        local notes = package.loaded.vocab_notes
++        card = notes and notes.getCard(word)
++        if not card then return end
++    end
 +    if self.widget and UIManager:isWidgetShown(self.widget) then
-+        if word and self.widget._showSingleCard then
-+            local card = package.loaded.vocab_notes.getCard(word)
-+            if card then self.widget:_showSingleCard(card) end
-+        end
++        if card and self.widget._showSingleCard then self.widget:_showSingleCard(card, dict_popup) end
 +        return true
 +    end
      self.widget = VocabularyBuilderWidget:new{
@@ -737,11 +829,10 @@
 +        ui = self.ui,
 +        _opened_from_dictionary = dict_popup,
      }
-     UIManager:show(self.widget)
-+    if word and self.widget._showSingleCard then
-+        local card = package.loaded.vocab_notes.getCard(word)
-+        if card then self.widget:_showSingleCard(card) end
-+    end
+-    UIManager:show(self.widget)
++    local windows = package.loaded.vocab_windows
++    if windows then windows.show(dict_popup, self.widget) else UIManager:show(self.widget) end
++    if card and self.widget._showSingleCard then self.widget:_showSingleCard(card, dict_popup) end
 +    return true
  end
 
@@ -788,7 +879,7 @@
 -        UIManager:show(dialog)
 -    else
 -        update()
-+-- Manual calls serve the legacy AI Dictionary toolbar.
++-- Preserve the manual WordLookedUp event for integrations.
 +function VocabBuilder:onWordLookedUp(word, title, is_manual, origin)
 +    if not is_manual or not word or word == "" then return end
 +    local notes = package.loaded.vocab_notes
@@ -954,7 +1045,65 @@
      if result then
          return {
              book_title = result[1],
-@@ -391,13 +370,11 @@
+@@ -323,14 +302,15 @@
+     end
+ end
+
+-function VocabularyBuilder:toggleBookFilter(ids)
+-    local id_string = ""
+-    for key, _ in pairs(ids) do
+-        id_string = id_string .. (id_string == "" and "" or ",") .. key
+-    end
+-    local conn = SQ3.open(db_location)
+-    conn:exec("UPDATE title SET filter = (filter | 1) - (filter & 1) WHERE id in ("..id_string..");")
+-    conn:close()
++function VocabularyBuilder:updateBookFilters(filters)
++    writeVocabulary(function(conn)
++        local stmt = conn:prepare("UPDATE title SET filter = ? WHERE id = ?")
++        for id, filter in pairs(filters) do
++            stmt:bind(filter and 1 or 0, id):step()
++            stmt:clearbind():reset()
++        end
++        stmt:close()
++    end)
+ end
+
+ function VocabularyBuilder:updateBookIdOfWord(word, id)
+@@ -355,20 +335,22 @@
+     return tonumber(result[1])
+ end
+
+-function VocabularyBuilder:changeBookTitle(old_title, title)
+-    local conn = SQ3.open(db_location)
+-    local stmt = conn:prepare("UPDATE title SET name = ? WHERE name = ?;")
+-    stmt:bind(title, old_title):step()
+-    stmt:clearbind():reset()
+-    conn:close()
++function VocabularyBuilder:changeBookTitle(id, title)
++    writeVocabulary(function(conn)
++        local stmt = conn:prepare("UPDATE title SET name = ? WHERE id = ?")
++        stmt:bind(title, id):step()
++        stmt:close()
++        if tonumber(conn:rowexec("SELECT changes()")) ~= 1 then
++            error("Vocabulary book was not renamed")
++        end
++    end)
+ end
+
+ function VocabularyBuilder:selectBooks()
+-    local conn = SQ3.open(db_location)
+-    local sql = string.format("SELECT * FROM title")
+-
+-    local results = conn:exec(sql)
+-    conn:close()
++    local conn = SQ3.open(db_location, "ro")
++    local ok, results = pcall(conn.exec, conn, "SELECT id, name, filter FROM title")
++    conn:close()
++    if not ok then error(results) end
+
+     local items = {}
+     if not results then return items end
+@@ -391,13 +373,11 @@
  end
 
  function VocabularyBuilder:remove(item)
@@ -973,7 +1122,7 @@
  end
 
  function VocabularyBuilder:resetProgress()
-@@ -414,105 +391,295 @@
+@@ -414,105 +394,295 @@
  end
 
 

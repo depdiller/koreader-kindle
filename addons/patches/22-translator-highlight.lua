@@ -24,6 +24,7 @@ local T = require("ffi/util").template
 local util = require("util")
 local _ = require("gettext")
 local Layout = require("kindle_action_layout")
+local Windows = require("kindle_dialog_ownership")
 local saveVocabularySelection = package.loaded.vocab_selection
 local Screen = Device.screen
 
@@ -72,20 +73,11 @@ end
 local TranslationView = TextViewer:extend{}
 
 function TranslationView:closeChild()
-    local child = self.child
-    self.child = nil
-    if child then UIManager:close(child) end
+    Windows.close(self.child)
 end
 
 function TranslationView:showChild(child)
-    self:closeChild()
-    self.child = child
-    local onCloseWidget = child.onCloseWidget
-    child.onCloseWidget = function(widget)
-        if self.child == widget then self.child = nil end
-        return onCloseWidget(widget)
-    end
-    UIManager:show(child)
+    Windows.show(self, child, "child")
 end
 
 function TranslationView:showOriginal()
@@ -106,20 +98,16 @@ function TranslationView:addBookNote(text)
         return
     end
     local highlight = not context.annotation_index and sourceSelection(context, reader)
-    if highlight and highlight.saveHighlightFormatted then
-        index = highlight:saveHighlightFormatted(true, "none", nil)
-        if index then
-            -- Creating the note can extend the active highlight to its sentence.
-            context.selection = highlight.selected_text
-            highlight:editNote(index, true, text)
-        end
+    if highlight then
+        index = highlight:saveBookNote(context.selection, true)
+        if index then highlight:editNote(index, true, text) end
     end
 end
 
 function TranslationView:showActions(actions, anchor)
     local menu
     local rows = {}
-    local height = Layout.target() - 2 * Size.padding.buttontable
+    local height = Layout.buttonHeight()
     for _, action in ipairs(actions) do
         table.insert(rows, {{ text = action.text or action.label, height = height, font_size = 18,
             font_bold = false, align = "left",
@@ -150,7 +138,7 @@ function TranslationView:makeDockRow()
     local reader = readSource(context)
     local highlight = sourceSelection(context, reader)
     if sourceAnnotation(context, reader)
-            or (not context.annotation_index and highlight and highlight.saveHighlightFormatted) then
+            or (not context.annotation_index and highlight) then
         note = {
             id = "book_note",
             text = _("Add to book note…"),
@@ -235,7 +223,7 @@ function TranslationView:makeDockRow()
         table.insert(extras, 1, table.remove(actions, #actions - 1))
     end
     Layout.fit(actions, width)
-    local height = Layout.target() - 2 * Size.padding.buttontable
+    local height = Layout.buttonHeight()
     for _, action in ipairs(actions) do action.height = height end
     return actions
 end
@@ -345,7 +333,7 @@ function TranslationView:init(reinit)
             width = preview_width,
             buttons = {{
                 { text = _("Read full original…"), align = "left", font_size = 18, font_bold = false,
-                    height = Layout.target() - 2 * Size.padding.buttontable,
+                    height = Layout.buttonHeight(),
                     callback = function() self:showOriginal() end },
             }},
         }
@@ -377,6 +365,12 @@ function TranslationView:init(reinit)
     local contents = self.frame[1]
     table.insert(contents, #contents, source_section)
     self.frame[1]:resetLayout()
+
+    local scroll_callback = self.scroll_text_w.scroll_callback
+    self.scroll_text_w.scroll_callback = function(low, high)
+        scroll_callback(low, high)
+        self:clearTranslationSelection()
+    end
 
     local hold_start = self.ges_events and self.ges_events.HoldStartText
     if hold_start then

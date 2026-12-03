@@ -1073,6 +1073,53 @@ function ChatGPTViewer:isDefinitionView()
   return self.minimal_buttons or self.compact_view or self.dictionary_view
 end
 
+function ChatGPTViewer:refreshVocabularyAction()
+  local button = self.button_table and self.button_table:getButtonById("vocab_add")
+  local notes = package.loaded.vocab_notes
+  local word = self.original_highlighted_text
+  if not button or not button.enabled or not notes or not word then return end
+  local saved, err = notes.hasWord(word)
+  if saved == nil then
+    logger.warn("KOAssistant: failed to read Vocabulary state", err)
+    return
+  end
+  local icon = saved and "check" or "hl.vocab"
+  if button.icon == icon then return end
+  button:setIcon(icon, button.width)
+  UIManager:setDirty(self, "ui", button.dimen)
+end
+
+function ChatGPTViewer:activateVocabularyCard()
+  local notes = package.loaded.vocab_notes
+  local word = self.original_highlighted_text
+  if not notes or not word or word == "" then return end
+  local saved, err = notes.hasWord(word)
+  local message
+  if saved == nil then
+    logger.warn("KOAssistant: failed to read Vocabulary state", err)
+    message = _("Unable to read Vocabulary.")
+  elseif saved then
+    local ReaderUI = require("apps/reader/readerui")
+    local opened = notes.openCard(word, ReaderUI.instance or self._ui, self)
+    self:refreshVocabularyAction()
+    if opened then return end
+    message = _("Unable to open Vocabulary card.")
+  else
+    local features = self.configuration.features or {}
+    local book = features.book_metadata
+    local entry = self._vocabulary_entry or { word = word, book_title = book and book.title or _("AI Dictionary lookup") }
+    local ok, detail = notes.addWord(entry)
+    if ok then
+      self:refreshVocabularyAction()
+      message = T(_("Added '%1' to vocabulary"), word)
+    else
+      logger.warn("KOAssistant: failed to add Vocabulary word", detail)
+      message = _("Error adding to vocabulary.")
+    end
+  end
+  UIManager:show(Notification:new{ text = message, timeout = 2 })
+end
+
 function ChatGPTViewer:getResponseLanguage()
   local features = self.configuration.features or {}
   if self:isDefinitionView() then return features.dictionary_language end
@@ -1083,6 +1130,41 @@ function ChatGPTViewer:getResponseLanguageLabel()
   local language = self:getResponseLanguage()
   if language and language ~= "" then return Languages.getDisplay(language) end
   return self:isDefinitionView() and _("Follow lookup") or _("Follow input")
+end
+
+function ChatGPTViewer:rerunAction(action, update_features)
+  local config = self.configuration
+  local current_action = config._rerun_action
+  action = action or current_action
+  local switching = action ~= current_action
+  local base = config._rerun_config or config
+  local request = {}
+  for key, value in pairs(base) do
+    if type(key) ~= "string" or not key:match("^_rerun_") then request[key] = value end
+  end
+  local features = {}
+  for key, value in pairs(base.features or {}) do features[key] = value end
+  request.features = features
+  if switching then
+    features.compact_view = nil
+    features.dictionary_view = nil
+    features.minimal_buttons = nil
+    features.translate_view = nil
+    features.translate_hide_quote = nil
+    features.is_full_page_translate = nil
+  end
+  local displayed = config.features or {}
+  features._original_context = displayed._original_context
+  features._original_context_mode = displayed._original_context_mode
+  local nearby = features._original_context
+  if self._pending_request_nearby ~= nil and nearby and nearby ~= "" then
+    local mode = features._original_context_mode or features.dictionary_context_mode
+    features.dictionary_context_mode = self._pending_request_nearby and (mode ~= "none" and mode or "sentence") or "none"
+    features.dictionary_context = self._pending_request_nearby and nearby or ""
+  end
+  if update_features then update_features(features) end
+  local Dialogs = require("koassistant_dialogs")
+  Dialogs.executeDirectAction(config._rerun_ui, action, self.original_highlighted_text, request, config._rerun_plugin, self)
 end
 
 function ChatGPTViewer:showResponseLanguage()
@@ -1134,17 +1216,8 @@ function ChatGPTViewer:showResponseLanguage()
               self._titlebar:setSubTitle(self:getResponseLanguageLabel())
               return
             end
-            local new_config = {}
-            for key, value in pairs(config) do
-              if type(key) ~= "string" or not key:match("^_rerun_") then new_config[key] = value end
-            end
-            new_config.features = {}
-            for key, value in pairs(features) do new_config.features[key] = value end
             local key = definition and "dictionary_language" or "response_language"
-            new_config.features[key] = language
-            local Dialogs = require("koassistant_dialogs")
-            Dialogs.executeDirectAction(config._rerun_ui, action, self.original_highlighted_text,
-              new_config, config._rerun_plugin, self)
+            self:rerunAction(action, function(request) request[key] = language end)
           end,
         })
       end,
@@ -1360,7 +1433,7 @@ function ChatGPTViewer:init()
       id = "save_chat",
       callback = function()
         if self.save_callback then
-          self.save_callback()
+          self.save_callback(self)
         else
           local Notification = require("ui/widget/notification")
           UIManager:show(Notification:new{
@@ -1450,11 +1523,12 @@ function ChatGPTViewer:init()
     }, {
       text = _("Notebook"),
       id = "save_to_notebook",
+      opens_submenu = true,
       enabled = not self._language_control and self.configuration and self.configuration.document_path
                 and self.configuration.document_path ~= "__GENERAL_CHATS__"
                 and self.configuration.document_path ~= "__MULTI_BOOK_CHATS__",
-      callback = function()
-        self:showNotebookPopup()
+      callback = function(anchor, parent)
+        self:showNotebookPopup(anchor, parent)
       end,
       hold_callback = function()
         UIManager:show(Notification:new{
@@ -1468,7 +1542,7 @@ function ChatGPTViewer:init()
       id = "tag_chat",
       callback = function()
         if self.tag_callback then
-          self.tag_callback()
+          self.tag_callback(self)
         else
           UIManager:show(Notification:new{
             text = _("Tag function not available"),
@@ -1852,71 +1926,22 @@ function ChatGPTViewer:init()
     end,
   })
 
-  if self._vocab_word_added then
+  if self:isDefinitionView() then
+    local notes = package.loaded.vocab_notes
+    local word = self.original_highlighted_text
+    local enabled = notes and word and word ~= ""
+    local saved = enabled and notes.hasWord(word)
     table.insert(dictionary_buttons, {
-      icon = "check",
+      icon = saved and "check" or "hl.vocab",
       icon_width = icon_size,
       icon_height = icon_size,
       id = "vocab_add",
-      enabled = false,
-      allow_hold_when_disabled = true,
+      enabled = enabled == true,
+      callback = function() self:activateVocabularyCard() end,
       hold_callback = function()
+        local button = self.button_table:getButtonById("vocab_add")
         UIManager:show(Notification:new{
-          text = _("Word added to vocabulary builder"),
-          timeout = 2,
-        })
-      end,
-    })
-  else
-    table.insert(dictionary_buttons, {
-      icon = "hl.vocab",
-      icon_width = icon_size,
-      icon_height = icon_size,
-      enabled = self.original_highlighted_text ~= nil and self.original_highlighted_text ~= "",
-      id = "vocab_add",
-      callback = function()
-        local word = self.original_highlighted_text
-        if word and word ~= "" then
-          local ReaderUI = require("apps/reader/readerui")
-          local reader_ui = ReaderUI.instance
-          if reader_ui then
-            local config = self.configuration or {}
-            local source_path = config.document_path
-            local source_book = config.features and config.features.book_metadata
-            local same_book = reader_ui.document and reader_ui.document.file == source_path
-            local book_title = (same_book and reader_ui.doc_props and reader_ui.doc_props.display_title)
-              or (source_book and source_book.title) or _("AI Dictionary lookup")
-            local Event = require("ui/event")
-            if not reader_ui:handleEvent(Event:new("WordLookedUp", word, book_title, true, {
-              document_path = source_path,
-              selection = self.selection_data,
-            })) then return end
-            self._vocab_word_added = true
-            UIManager:show(Notification:new{
-              text = T(_("Added '%1' to vocabulary"), word),
-              timeout = 2,
-            })
-            local button = self.button_table and self.button_table.button_by_id and self.button_table.button_by_id["vocab_add"]
-            if button then
-              button:setIcon("check", button.width)
-              button:disable()
-              button.allow_hold_when_disabled = true
-              UIManager:setDirty(self, function()
-                return "ui", button.dimen
-              end)
-            end
-          else
-            UIManager:show(Notification:new{
-              text = _("Vocabulary builder not available"),
-              timeout = 2,
-            })
-          end
-        end
-      end,
-      hold_callback = function()
-        UIManager:show(Notification:new{
-          text = self._vocab_word_added and _("Word added to vocabulary builder")
-            or _("Add word to vocabulary builder"),
+          text = button.icon == "check" and _("View card") or _("Add to Vocabulary"),
           timeout = 2,
         })
       end,
@@ -1938,41 +1963,12 @@ function ChatGPTViewer:init()
     callback = function() self:expandToFullView() end,
   })
 
-  local rerun_features = self.configuration and self.configuration.features
   local has_rerun = self.configuration and self.configuration._rerun_action
   table.insert(dictionary_actions, {
     text = _("Request options…"),
     id = "toggle_context",
     enabled = has_rerun and self.original_highlighted_text and self.original_highlighted_text ~= "",
-    callback = function()
-      local nearby = rerun_features._original_context
-      local pending = self._pending_request_options
-      local active_features = pending and pending.features or rerun_features
-      local included = active_features.dictionary_context and active_features.dictionary_context ~= ""
-      ChatGPTViewer.showRequestOptions(self.original_highlighted_text, nearby, included, function(enabled)
-        if enabled == included then return end
-        local new_config = {}
-        for key, value in pairs(self.configuration) do
-          if type(key) ~= "string" or not key:match("^_rerun_") then new_config[key] = value end
-        end
-        local features = {}
-        for key, value in pairs(rerun_features) do features[key] = value end
-        new_config.features = features
-        local mode = rerun_features._original_context_mode
-        features.dictionary_context_mode = enabled and (mode ~= "none" and mode or "sentence") or "none"
-        features.dictionary_context = enabled and nearby or ""
-        self._pending_request_options = new_config
-      end, nil, rerun_features.book_metadata, function()
-        if not self._pending_request_options then return end
-        local new_config = self._pending_request_options
-        self._pending_request_options = nil
-        local Dialogs = require("koassistant_dialogs")
-        Dialogs.executeDirectAction(
-          self.configuration._rerun_ui, self.configuration._rerun_action,
-          self.original_highlighted_text, new_config, self.configuration._rerun_plugin, self
-        )
-      end, self)
-    end,
+    callback = function() self:showDefinitionRequestOptions() end,
   })
 
   -- Action switcher (re-run with another dictionary action)
@@ -2000,31 +1996,9 @@ function ChatGPTViewer:init()
     callback = function(anchor, parent)
       if not has_rerun or #other_actions == 0 then return end
 
-      -- Helper to switch to a different action
-      local function switchToAction(action)
-        -- Build new config copy
-        local new_config = {}
-        for k, v in pairs(self.configuration) do
-          if type(k) ~= "string" or not k:match("^_rerun_") then
-            new_config[k] = v
-          end
-        end
-        new_config.features = {}
-        for k, v in pairs(self.configuration.features) do
-          new_config.features[k] = v
-        end
-        -- Close viewer and execute new action
-        UIManager:close(self)
-        local Dialogs = require("koassistant_dialogs")
-        Dialogs.executeDirectAction(
-          self.configuration._rerun_ui, action,
-          self.original_highlighted_text, new_config, self.configuration._rerun_plugin
-        )
-      end
-
       -- If only one other action, switch directly
       if #other_actions == 1 then
-        switchToAction(other_actions[1])
+        self:rerunAction(other_actions[1])
         return
       end
 
@@ -2034,7 +2008,7 @@ function ChatGPTViewer:init()
         table.insert(action_buttons, {
           text = action.text,
           callback = function()
-            switchToAction(action)
+            self:rerunAction(action)
           end,
         })
       end
@@ -2185,7 +2159,6 @@ function ChatGPTViewer:init()
   })
 
   -- Translate Row 2: Language button (re-run with different translation language)
-  local translate_rerun_features = self.configuration and self.configuration.features
   local translate_has_rerun = self.configuration and self.configuration._rerun_action
   table.insert(translate_button_row2, {
     text = _("Language"),
@@ -2203,32 +2176,17 @@ function ChatGPTViewer:init()
         return
       end
       local lang_buttons = {}
+      local current = self.configuration.features.translation_language
       for _i, lang in ipairs(languages) do
+        local selected = lang == current
         table.insert(lang_buttons, {
-          text = Languages.getDisplay(lang),
+          text = (selected and "✓  " or "") .. Languages.getDisplay(lang),
           callback = function()
-            -- Build new config copy with changed language
-            -- Exclude _rerun_* keys (complex objects that can't be deep-copied)
-            local new_config = {}
-            for k, v in pairs(self.configuration) do
-              if type(k) ~= "string" or not k:match("^_rerun_") then
-                new_config[k] = v
-              end
-            end
-            new_config.features = {}
-            for k, v in pairs(self.configuration.features) do
-              new_config.features[k] = v
-            end
-            new_config.features.translation_language = lang  -- Keep English ID for RTL detection
-            -- Override the "use primary" toggle so the explicit selection takes effect (runtime only)
-            new_config.features.translation_use_primary = false
-            -- Close viewer and re-execute
-            UIManager:close(self)
-            local Dialogs = require("koassistant_dialogs")
-            Dialogs.executeDirectAction(
-              self.configuration._rerun_ui, self.configuration._rerun_action,
-              self.original_highlighted_text, new_config, self.configuration._rerun_plugin
-            )
+            if selected then return end
+            self:rerunAction(nil, function(request)
+              request.translation_language = lang
+              request.translation_use_primary = false
+            end)
           end,
         })
       end
@@ -3025,14 +2983,18 @@ function ChatGPTViewer.closeComposerOverlay(composer)
   if overlay then UIManager:close(overlay) end
 end
 
+local function setOverlayReopen(viewer, reopen)
+  viewer._assistant_reopen = function(new_owner)
+    local low, high = viewer.scroll_text_w.text_widget:getVisibleHeightRatios()
+    local reopened = reopen(new_owner)
+    if low > 0 then reopened.scroll_text_w:scrollToRatio(high == 1 and 1 or (low + high) / 2) end
+  end
+end
+
 local function setComposerOverlay(viewer, composer, keyboard_visible, reopen)
   if not composer then return end
   composer._assistant_overlay = viewer
-  viewer._assistant_reopen = function(new_composer)
-    local low, high = viewer.scroll_text_w.text_widget:getVisibleHeightRatios()
-    local reopened = reopen(new_composer)
-    if low > 0 then reopened.scroll_text_w:scrollToRatio(high == 1 and 1 or (low + high) / 2) end
-  end
+  setOverlayReopen(viewer, reopen)
   viewer._assistant_keyboard_visible = keyboard_visible
   viewer.onCloseWidget = function(dialog)
     TextViewer.onCloseWidget(dialog)
@@ -3043,11 +3005,13 @@ local function setComposerOverlay(viewer, composer, keyboard_visible, reopen)
   end
 end
 
-function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, composer, book, regenerate, owner)
+function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
+  local composer = options.composer
   local keyboard_visible = composer and composer:isKeyboardVisible()
   if keyboard_visible then composer:onCloseKeyboard() end
   local rows = {}
   local sections = {}
+  local book = options.book
   if book and book.title then
     sections[#sections + 1] = _("Book") .. "\n" .. book.title
     if book.author and book.author ~= "" then sections[#sections + 1] = book.author end
@@ -3056,6 +3020,8 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, co
     sections[#sections + 1] = _("Selected passage") .. "\n" .. selection
   end
   local has_nearby = nearby and nearby ~= ""
+  local apply = has_nearby and options.apply
+  local regenerate = has_nearby and options.regenerate
   if has_nearby then
     sections[#sections + 1] = _("Nearby text") .. "\n" .. nearby
   end
@@ -3063,7 +3029,7 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, co
   local function nearbyLabel()
     return included and _("Nearby text: included") or _("Nearby text: excluded")
   end
-  if apply and has_nearby then
+  if apply then
     rows[#rows + 1] = {{
       text = nearbyLabel(),
       id = "nearby_text",
@@ -3078,6 +3044,7 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, co
   end
   rows[#rows + 1] = {{
     text = apply and _("Cancel") or _("Close"),
+    id = "close",
     height = ActionGrid.buttonHeight(),
     callback = function() viewer:onClose() end,
   }}
@@ -3092,9 +3059,10 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, co
       end,
     }
   end
-  if regenerate and has_nearby then
+  if regenerate then
     rows[#rows + 1] = {{
       text = _("Regenerate"),
+      id = "regenerate",
       height = ActionGrid.buttonHeight(),
       callback = function()
         apply(included, composer)
@@ -3105,88 +3073,162 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, co
   end
   viewer = TextViewer:new{
     title = _("Request options"),
+    show_menu = false,
     text = table.concat(sections, "\n\n"),
     width = UIConstants.CHAT_WIDTH(),
     height = UIConstants.CHAT_HEIGHT(),
     buttons_table = rows,
   }
-  setComposerOverlay(viewer, composer, keyboard_visible, function(new_composer)
-    return ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, new_composer, book, regenerate)
-  end)
-  if owner then
-    owner:showOwnedMenu(viewer)
+  if options.owner then
+    setOverlayReopen(viewer, function(new_owner) return options.reopen(new_owner, included) end)
+    options.owner:showOwnedMenu(viewer)
   else
+    setComposerOverlay(viewer, composer, keyboard_visible, function(new_composer)
+      return ChatGPTViewer.showRequestOptions(selection, nearby, included, {
+        apply = options.apply, composer = new_composer, book = book,
+      })
+    end)
     UIManager:show(viewer)
   end
   return viewer
 end
 
-function ChatGPTViewer.showPartialResponse(partial, retry, composer, edit)
+function ChatGPTViewer:showDefinitionRequestOptions(draft)
+  local config = self.configuration
+  local features = config.features
+  local nearby = features._original_context
+  local included = draft
+  if included == nil then included = self._pending_request_nearby end
+  if included == nil then included = features.dictionary_context and features.dictionary_context ~= "" end
+  return ChatGPTViewer.showRequestOptions(self.original_highlighted_text, nearby, included, {
+    book = features.book_metadata,
+    owner = self,
+    reopen = ChatGPTViewer.showDefinitionRequestOptions,
+    apply = function(enabled) self._pending_request_nearby = enabled end,
+    regenerate = function() self:rerunAction() end,
+  })
+end
+
+function ChatGPTViewer.showPartialResponse(partial, options)
+  local composer = options.composer
   local keyboard_visible = composer and composer:isKeyboardVisible()
   if keyboard_visible then composer:onCloseKeyboard() end
   local viewer
-  local buttons = {
-    {
+  local buttons = {}
+  if options.edit or composer then
+    buttons[#buttons + 1] = {
       text = _("Edit question"),
-      height = ActionGrid.buttonHeight(),
+      id = "edit_question",
       callback = function()
         viewer:onClose()
-        if edit then edit() end
-      end,
-    },
-    {
-      text = _("Copy partial"),
-      height = ActionGrid.buttonHeight(),
-      callback = function() Device.input.setClipboardText(partial) end,
-    },
-  }
-  if retry then
-    buttons[3] = {
-      text = _("Retry"),
-      height = ActionGrid.buttonHeight(),
-      callback = function()
-        viewer:onClose()
-        retry()
+        if options.edit then options.edit() end
       end,
     }
   end
+  buttons[#buttons + 1] = {
+    text = _("Copy partial"),
+    id = "copy_partial",
+    callback = function() Device.input.setClipboardText(partial) end,
+  }
+  if options.retry then
+    buttons[#buttons + 1] = {
+      text = _("Retry"),
+      id = "retry",
+      callback = function()
+        viewer:onClose()
+        options.retry()
+      end,
+    }
+  end
+  local reason = not options.stopped and options.err
+  local width = UIConstants.CHAT_WIDTH()
   viewer = TextViewer:new{
-    title = _("Stopped · partial answer"),
-    text = partial,
-    width = UIConstants.CHAT_WIDTH(),
+    title = options.stopped and _("Stopped · partial answer") or _("Failed · partial answer"),
+    show_menu = false,
+    text = reason and reason .. "\n\n" .. partial or partial,
+    width = width,
     height = UIConstants.CHAT_HEIGHT(),
-    buttons_table = { buttons },
+    buttons_table = ActionGrid.layout(buttons, width - 2 * Size.margin.default),
   }
   setComposerOverlay(viewer, composer, keyboard_visible, function(new_composer)
-    return ChatGPTViewer.showPartialResponse(partial, retry, new_composer, edit)
+    return ChatGPTViewer.showPartialResponse(partial, {
+      composer = new_composer, edit = options.edit, retry = options.retry,
+      err = options.err, stopped = options.stopped,
+    })
   end)
   UIManager:show(viewer)
+  if options.scroll_ratio then viewer.scroll_text_w:scrollToRatio(options.scroll_ratio) end
+  if not composer and not options.owner then
+    local height = viewer.height
+    local function reflow()
+      if not UIManager:isWidgetShown(viewer) then return end
+      if viewer.width == UIConstants.CHAT_WIDTH() and height == UIConstants.CHAT_HEIGHT() then return end
+      local low, high = viewer.scroll_text_w.text_widget:getVisibleHeightRatios()
+      options.scroll_ratio = low > 0 and (high == 1 and 1 or (low + high) / 2) or nil
+      viewer:onClose()
+      ChatGPTViewer.showPartialResponse(partial, options)
+    end
+    local function scheduleReflow()
+      UIManager:unschedule(reflow)
+      UIManager:nextTick(reflow)
+    end
+    viewer.onSetRotationMode = scheduleReflow
+    viewer.onScreenResize = scheduleReflow
+  end
   return viewer
 end
 
-function ChatGPTViewer:showReplyFailure(err, partial)
-  if self._reply_failure_dialog then UIManager:close(self._reply_failure_dialog) end
-  local function retry() self.onAskQuestion(self, self.reply_draft) end
+function ChatGPTViewer:showRequestFailure(failure)
+  if self._recreating and _G.ActiveChatViewer == self then
+    self._request_failure = failure
+    return
+  end
+  if not UIManager:isWidgetShown(self) then return end
+  if self._request_failure_dialog then UIManager:close(self._request_failure_dialog) end
+  local function retry()
+    if failure.retry then
+      failure.retry(self)
+    else
+      self.onAskQuestion(self, self.reply_draft)
+    end
+  end
   local dialog
-  if partial then
-    dialog = ChatGPTViewer.showPartialResponse(partial, retry, nil, function() self:askAnotherQuestion() end)
+  local edit = not failure.retry and function() self:askAnotherQuestion() end or nil
+  if failure.partial then
+    dialog = ChatGPTViewer.showPartialResponse(failure.partial, {
+      retry = retry, edit = edit, owner = self, stopped = failure.stopped, err = failure.err,
+      scroll_ratio = failure.scroll_ratio,
+    })
+  elseif failure.retry then
+    local ConfirmBox = require("ui/widget/confirmbox")
+    dialog = ConfirmBox:new{
+      text = failure.stopped and _("Regeneration stopped.") or _("Could not regenerate the answer.") .. "\n" .. failure.err,
+      ok_text = _("Retry"),
+      cancel_text = _("Keep answer"),
+      ok_callback = retry,
+    }
+    UIManager:show(dialog)
   else
-    dialog = showChoiceDialog(_("Failed to get response") .. "\n" .. (err or _("Unknown error")), {
-      { text = _("Edit question…"), callback = function() self:askAnotherQuestion() end },
+    dialog = showChoiceDialog(_("Failed to get response") .. "\n" .. (failure.err or _("Unknown error")), {
+      { text = _("Edit question…"), callback = edit },
       { text = _("Retry"), callback = retry },
     }, self.width - 2 * Size.margin.default)
   end
 
-  self._reply_failure_dialog = dialog
-  self._visible_reply_failure = { err = err, partial = partial }
+  self._request_failure_dialog = dialog
+  self._visible_request_failure = failure
   local onCloseWidget = dialog.onCloseWidget
   dialog.onCloseWidget = function(closed)
-    if self._reply_failure_dialog == closed then
-      self._reply_failure_dialog = nil
-      self._visible_reply_failure = nil
+    if self._request_failure_dialog == closed then
+      self._request_failure_dialog = nil
+      self._visible_request_failure = nil
     end
     onCloseWidget(closed)
   end
+end
+
+function ChatGPTViewer:showReplyFailure(err, partial, stopped)
+  self:showRequestFailure{ err = err, partial = partial, stopped = stopped }
 end
 
 function ChatGPTViewer:showAttachedPassage(composer, can_apply)
@@ -3195,9 +3237,12 @@ function ChatGPTViewer:showAttachedPassage(composer, can_apply)
   if can_apply then
     apply = function(enabled, dialog) dialog._assistant_reply_owner.include_reply_nearby = enabled end
   end
-  ChatGPTViewer.showRequestOptions(self.original_highlighted_text, features._compose_nearby_text
-    or features._original_context, self.include_reply_nearby, apply, composer, features.book_metadata,
-    nil, not composer and self or nil)
+  return ChatGPTViewer.showRequestOptions(self.original_highlighted_text, features._compose_nearby_text
+    or features._original_context, self.include_reply_nearby, {
+      apply = apply, composer = composer, book = features.book_metadata,
+      owner = not composer and self or nil,
+      reopen = function(owner) return owner:showAttachedPassage() end,
+    })
 end
 
 function ChatGPTViewer:askAnotherQuestion()
@@ -3278,8 +3323,8 @@ function ChatGPTViewer:onCloseWidget()
   if self._reply_dialog then
     UIManager:close(self._reply_dialog)
   end
-  if self._reply_failure_dialog then
-    UIManager:close(self._reply_failure_dialog)
+  if self._request_failure_dialog then
+    UIManager:close(self._request_failure_dialog)
   end
   ActionMenu.close(self)
   UIManager:setDirty(nil, function()
@@ -3600,7 +3645,7 @@ function ChatGPTViewer:expandToDictionaryView()
     original_highlighted_text = self.original_highlighted_text,
     _ui = self._ui,
     _plugin = self._plugin,
-    _vocab_word_added = self._vocab_word_added,
+    _vocabulary_entry = self._vocabulary_entry,
     configuration = config_for_dict_view,
     onAskQuestion = self.onAskQuestion,
     save_callback = self.save_callback,
@@ -4179,10 +4224,15 @@ function ChatGPTViewer:showSaveDestinations()
   end
   local path = self.configuration and self.configuration.document_path
   if path and path ~= "__GENERAL_CHATS__" and path ~= "__MULTI_BOOK_CHATS__" then
-    buttons[#buttons + 1] = { text = _("Notebook"), callback = function() self:showNotebookPopup() end }
+    buttons[#buttons + 1] = {
+      text = _("Notebook"),
+      id = "save_to_notebook",
+      opens_submenu = true,
+      callback = function(anchor, parent) self:showNotebookPopup(anchor, parent) end,
+    }
   end
   if self.save_callback then
-    buttons[#buttons + 1] = { text = _("Chat History"), id = "save_chat", callback = self.save_callback }
+    buttons[#buttons + 1] = { text = _("Chat History"), id = "save_chat", callback = function() self.save_callback(self) end }
   end
   if #buttons == 0 then
     UIManager:show(Notification:new{ text = _("No save destinations available"), timeout = 2 })
@@ -4280,28 +4330,21 @@ function ChatGPTViewer:saveToNote(anchor, parent)
       UIManager:close(self)
     end
 
-    -- Restore selected_text to ReaderHighlight so saveHighlight() can create the highlight
-    local previous_selection = reader_ui.highlight.selected_text
-    reader_ui.highlight.selected_text = self.selection_data
-
-    -- For dictionary: bypass addNote() which forces sentence extension
-    -- Call saveHighlight(false) directly to preserve word-only highlight
-    if not extend_to_sentence then
-      local ok, index = pcall(reader_ui.highlight.saveHighlight, reader_ui.highlight, false)
-      if ok and index then
-        reader_ui.highlight:clear()
-        reader_ui.highlight:editNote(index, true, note_text)
-      else
-        reader_ui.highlight.selected_text = previous_selection
-        if not ok then logger.warn("KOAssistant: failed to create note highlight", index) end
-        UIManager:show(Notification:new{
-          text = _("Failed to create highlight"),
-          timeout = 2,
-        })
-      end
+    local highlight = reader_ui.highlight
+    local ok, index
+    if highlight.saveBookNote then
+      ok, index = pcall(highlight.saveBookNote, highlight, self.selection_data, extend_to_sentence)
     else
-      -- Standard flow for translate/highlight views (extends to sentence)
-      reader_ui.highlight:addNote(note_text)
+      local previous = highlight.selected_text
+      highlight.selected_text = self.selection_data
+      ok, index = pcall(highlight.saveHighlight, highlight, extend_to_sentence)
+      highlight.selected_text = previous
+    end
+    if ok and index then
+      highlight:editNote(index, true, note_text)
+    else
+      if not ok then logger.warn("KOAssistant: failed to create book note", index) end
+      UIManager:show(Notification:new{ text = _("Could not create the book note"), timeout = 2 })
     end
   end
 
@@ -4313,11 +4356,9 @@ function ChatGPTViewer:saveToNote(anchor, parent)
   end
 end
 
-function ChatGPTViewer:showNotebookPopup()
+function ChatGPTViewer:showNotebookPopup(anchor, parent)
   local Notebook = require("koassistant_notebook")
   local document_path = self.configuration and self.configuration.document_path
-
-  -- Centralized path check
   if not Notebook.getPath(document_path) then
     UIManager:show(InfoMessage:new{
       text = Notebook.getPathError(document_path),
@@ -4326,43 +4367,24 @@ function ChatGPTViewer:showNotebookPopup()
     return
   end
 
-  local notebook_exists = Notebook.exists(document_path)
-  local self_ref = self
-  local buttons = {}
-
-  -- Add Chat to Notebook — always available (auto-creates if needed)
-  table.insert(buttons, {{
+  local buttons = {{
+    id = "append_chat",
     text = _("Add Chat to Notebook"),
-    callback = function()
-      UIManager:close(self_ref._notebook_dialog)
-      self_ref:saveToNotebook()
-    end,
-  }})
-
-  if notebook_exists then
-    table.insert(buttons, {{
+    callback = function() self:saveToNotebook() end,
+  }}
+  if self._plugin and Notebook.exists(document_path) then
+    buttons[#buttons + 1] = {
+      id = "view_notebook",
       text = _("View Notebook"),
-      callback = function()
-        UIManager:close(self_ref._notebook_dialog)
-        if self_ref._plugin then
-          self_ref._plugin:openNotebookForFile(document_path)
-        end
-      end,
-    }, {
+      callback = function() self._plugin:openNotebookForFile(document_path, false, self) end,
+    }
+    buttons[#buttons + 1] = {
+      id = "edit_notebook",
       text = _("Edit Notebook"),
-      callback = function()
-        UIManager:close(self_ref._notebook_dialog)
-        if self_ref._plugin then
-          self_ref._plugin:openNotebookForFile(document_path, true)
-        end
-      end,
-    }})
+      callback = function() self._plugin:openNotebookForFile(document_path, true, self) end,
+    }
   end
-
-  self._notebook_dialog = ButtonDialog:new{
-    buttons = buttons,
-  }
-  UIManager:show(self._notebook_dialog)
+  self:showShortMenu(anchor, _("Notebook"), buttons, false, parent)
 end
 
 function ChatGPTViewer:saveToNotebook()
@@ -4528,7 +4550,7 @@ function ChatGPTViewer:showExportDialog(anchor, parent)
   -- For unsaved chats, timestamp will be nil (uses current time)
 
   local Export = require("koassistant_export")
-  local viewer_self = self
+  local highlighted_text = self.original_highlighted_text
   local export_book_metadata = features.book_metadata
   local export_books_info = features.is_multi_book_context and features.books_info or nil
 
@@ -4541,9 +4563,10 @@ function ChatGPTViewer:showExportDialog(anchor, parent)
     chat_type = "general"
   end
 
-  -- Helper to perform save to file
+  local ChatActions = require("koassistant_ui.chat_actions")
+  local export_spec = { style = style, book_title = book_title, chat_title = chat_title, timestamp = history.created_at }
   local function doSave(selected_content, target_dir, skip_book_title)
-    local data = Export.fromHistory(history, viewer_self.original_highlighted_text, export_book_metadata, export_books_info)
+    local data = Export.fromHistory(history, highlighted_text, export_book_metadata, export_books_info)
     local text = Export.format(data, selected_content, style)
 
     if not text or text == "" then
@@ -4554,22 +4577,7 @@ function ChatGPTViewer:showExportDialog(anchor, parent)
       return
     end
 
-    local extension = (style == "markdown") and "md" or "txt"
-    local filename = Export.getFilename(book_title, chat_title, history.created_at, extension, skip_book_title)
-    local filepath = target_dir .. "/" .. filename
-
-    local success, err = Export.saveToFile(text, filepath)
-    if success then
-      UIManager:show(InfoMessage:new{
-        text = T(_("Saved to:\n%1"), filepath),
-        timeout = 4,
-      })
-    else
-      UIManager:show(InfoMessage:new{
-        text = T(_("Failed to save: %1"), err or "Unknown error"),
-        timeout = 3,
-      })
-    end
+    ChatActions.saveExport(text, target_dir, export_spec, skip_book_title)
   end
 
   -- Save to file directly (no copy-or-save choice — Copy button handles clipboard)
@@ -4577,20 +4585,9 @@ function ChatGPTViewer:showExportDialog(anchor, parent)
     local dir_option = features.export_save_directory or "book_folder"
 
     if dir_option == "ask" then
-      -- Show PathChooser
-      local PathChooser = require("ui/widget/pathchooser")
-      local DataStorage = require("datastorage")
-      -- Use KOReader's fallback chain: home_dir setting → Device.home_dir → DataStorage
-      local start_path = G_reader_settings:readSetting("home_dir") or Device.home_dir or DataStorage:getDataDir()
-      local path_chooser = PathChooser:new{
-        title = _("Select Export Directory"),
-        path = start_path,
-        select_directory = true,
-        onConfirm = function(path)
-          doSave(selected_content, path, false)  -- User-chosen path, don't skip book title
-        end,
-      }
-      UIManager:show(path_chooser)
+      ChatActions.chooseExportFolder(self, function(path)
+        doSave(selected_content, path, false)
+      end)
     else
       -- Use configured directory
       local target_dir, dir_err, skip_book_title = Export.getDirectory(features, document_path, chat_type)
@@ -4616,14 +4613,14 @@ end
 --- Export cached content to file (simple_view only)
 -- Uses PathChooser to select directory, then saves with metadata header
 function ChatGPTViewer:exportCacheContent()
-  if not self.cache_metadata then
+  local metadata = self.cache_metadata
+  if not metadata then
     UIManager:show(InfoMessage:new{
       text = _("No export metadata available."),
     })
     return
   end
 
-  local PathChooser = require("ui/widget/pathchooser")
   local Export = require("koassistant_export")
   local DataStorage = require("datastorage")
 
@@ -4640,28 +4637,23 @@ function ChatGPTViewer:exportCacheContent()
     default_path = DataStorage:getDataDir()
   end
 
-  local path_chooser = PathChooser:new{
+  local content = self._cache_content or self.text
+  ActionMenu.showPathChooser(self, {
     title = _("Select export folder"),
     path = default_path,
     show_hidden = false,
-    select_directory = true,
-    select_file = false,
     onConfirm = function(selected_path)
       -- Generate filename
       local filename = Export.getCacheFilename(
-        self.cache_metadata.book_title,
-        self.cache_metadata.cache_type,
-        self.cache_metadata.timestamp
+        metadata.book_title,
+        metadata.cache_type,
+        metadata.timestamp
       )
       local filepath = selected_path .. "/" .. filename
 
       -- Format content with metadata
       -- Use _cache_content (original text without info header) to avoid duplicating metadata
-      local formatted = Export.formatCacheContent(
-        self._cache_content or self.text,
-        self.cache_metadata,
-        "markdown"
-      )
+      local formatted = Export.formatCacheContent(content, metadata, "markdown")
 
       -- Save to file
       local success, err = Export.saveToFile(formatted, filepath)
@@ -4676,8 +4668,7 @@ function ChatGPTViewer:exportCacheContent()
         })
       end
     end,
-  }
-  UIManager:show(path_chooser)
+  })
 end
 
 function ChatGPTViewer:toggleTranslateQuoteVisibility()
@@ -4835,8 +4826,10 @@ function ChatGPTViewer:showPinStarDialog(anchor, parent)
       or ("\u{2606} " .. _("Star Conversation"))
 
   self:showActionsMenu(anchor, {
-    {{ id = "pin", text = pin_text, callback = self.pin_callback, enabled = self.pin_callback ~= nil }},
-    {{ id = "star", text = star_text, callback = self.star_callback, enabled = self.star_callback ~= nil }},
+    {{ id = "pin", text = pin_text, callback = function() self.pin_callback(self) end,
+        enabled = self.pin_callback ~= nil }},
+    {{ id = "star", text = star_text, callback = function() self.star_callback(self) end,
+        enabled = self.star_callback ~= nil }},
   }, Screen:scaleBySize(256), nil, false, parent)
 end
 
@@ -4994,6 +4987,11 @@ function ChatGPTViewer:captureState()
   local overlay = reply and reply._assistant_overlay
   local keyboard_visible = reply and reply:isKeyboardVisible()
   if overlay then keyboard_visible = overlay._assistant_keyboard_visible end
+  local failure = self._visible_request_failure
+  if failure and failure.partial then
+    local low, high = self._request_failure_dialog.scroll_text_w.text_widget:getVisibleHeightRatios()
+    failure.scroll_ratio = low > 0 and (high == 1 and 1 or (low + high) / 2) or nil
+  end
 
   return {
     title = self.title,
@@ -5004,7 +5002,7 @@ function ChatGPTViewer:captureState()
     configuration = self.configuration,
     compact_view = self.compact_view,
     dictionary_view = self.dictionary_view,
-    _vocab_word_added = self._vocab_word_added,
+    _vocabulary_entry = self._vocabulary_entry,
     original_history = self.original_history,
     original_highlighted_text = self.original_highlighted_text,
     assistant_turn_count = self._message_history and self._message_history:getAssistantTurnCount(),
@@ -5014,7 +5012,9 @@ function ChatGPTViewer:captureState()
     reply_open = reply ~= nil,
     reply_keyboard = keyboard_visible,
     reply_overlay = overlay,
-    reply_failure = self._visible_reply_failure,
+    reopen_owned_window = ActionMenu.captureReopen(self._actions_menu),
+    request_failure = failure,
+    pending_request_nearby = self._pending_request_nearby,
     include_reply_nearby = self.include_reply_nearby,
     _display_override = self._display_override,
     session_web_search_override = self.session_web_search_override,
@@ -5059,6 +5059,7 @@ function ChatGPTViewer:showViewerSettings(anchor, parent)
   local actions = {
     {
       text = _("Font Size") .. ": " .. self.markdown_font_size,
+      id = "font_size",
       callback = function()
         self:showFontSizeSpinner()
       end,
@@ -5115,7 +5116,7 @@ function ChatGPTViewer:showViewerSettings(anchor, parent)
 end
 
 -- Show font size spinner
-function ChatGPTViewer:showFontSizeSpinner()
+function ChatGPTViewer:showFontSizeSpinner(draft)
   local spin_widget = SpinWidget:new{
     title_text = _("Font Size"),
     value = self.markdown_font_size,
@@ -5144,7 +5145,11 @@ function ChatGPTViewer:showFontSizeSpinner()
       })
     end,
   }
-  UIManager:show(spin_widget)
+  if draft and draft ~= self.markdown_font_size then spin_widget:update(draft) end
+  spin_widget._assistant_reopen = function(owner)
+    owner:showFontSizeSpinner(spin_widget.value_widget:getValue())
+  end
+  self:showOwnedMenu(spin_widget)
 end
 
 -- Reset viewer settings to defaults

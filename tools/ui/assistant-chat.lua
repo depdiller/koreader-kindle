@@ -5,6 +5,30 @@ local Geom = require("ui/geometry")
 local UIManager = require("ui/uimanager")
 local time = require("ui/time")
 
+local function tap(x, y)
+    UIManager:sendEvent(Event:new("Gesture", {
+        ges = "tap", pos = Geom:new{ x = x, y = y }, time = time.now(),
+    }))
+    UIManager:forceRePaint()
+end
+
+local function tapButton(button)
+    local box = button.dimen
+    tap(box.x + math.floor(box.w / 2), box.y + 2)
+end
+
+local function replaceQuery(query)
+    local scope = require("koassistant_dialogs").launchArtifactChat
+    for index = 1, debug.getinfo(scope, "u").nups do
+        local name, original = debug.getupvalue(scope, index)
+        if name == "queryChatGPT" then
+            debug.setupvalue(scope, index, query)
+            return function() debug.setupvalue(scope, index, original) end
+        end
+    end
+    error("Could not install the local KOAssistant request fixture")
+end
+
 local function checkDelayedSelection(reader)
     local ReaderUI = require("apps/reader/readerui")
     local NetworkMgr = require("ui/network/manager")
@@ -253,7 +277,8 @@ local function checkLiveReplyRotation(reader, output, finish)
                                 local chat = assert(_G.ActiveChatViewer)
                                 local failure = UIManager:getTopmostVisibleWidget()
                                 assert(not UIManager:isWidgetShown(previous_failure)
-                                    and failure.text == "Part of a reply.", "Partial answer did not follow its rotated Chat")
+                                    and failure.text == "Test failure before rotation\n\nPart of a reply.",
+                                    "Partial answer did not follow its rotated Chat")
                                 UIManager:close(chat)
                                 assert(not UIManager:isWidgetShown(failure), "Rotated Chat left its partial answer open")
                                 UIManager:broadcastEvent(Event:new("SetRotationMode", original_rotation))
@@ -267,25 +292,1306 @@ local function checkLiveReplyRotation(reader, output, finish)
     end)
 end
 
-return function(reader, _, output, finish)
+local function checkDefinitionVocabulary(reader, point, output)
+    local Dialogs = require("koassistant_dialogs")
+    local notes = assert(package.loaded.vocab_notes)
+    local action = assert(require("prompts.actions").special.quick_define)
+    local screen = Device.screen
+    local response = "A Quick Define response from the local fixture."
+    UIManager:sendEvent(Event:new("Gesture", { ges = "hold", pos = point, time = time.now() }))
+    local selection = assert(reader.highlight.selected_text)
+    local word, position = selection.text, selection.pos0
+    assert(word == "Reader" and reader.document:isXPointerInDocument(position))
+    UIManager:sendEvent(Event:new("Gesture", { ges = "hold_release", pos = point, time = time.now() }))
+    reader.highlight:onClose()
+    assert(notes.hasWord(word) == false, "The test word already exists in Vocabulary")
+
+    local pending
+    local restore_query = replaceQuery(function(_, _, callback) pending = callback end)
+    local doc_props = reader.doc_props
+    local function openDefinition()
+        Dialogs.executeDirectAction(reader, action, word, { features = {
+            selection_data = selection, auto_save_all_chats = false,
+        } }, reader.koassistant)
+        local complete = assert(pending, "Quick Define did not reach the local request fixture")
+        pending = nil
+        -- Source metadata can change while a response is in flight.
+        reader.doc_props = { title = "Renamed after the request", display_title = "Renamed after the request" }
+        complete(true, response)
+        reader.doc_props = doc_props
+        UIManager:forceRePaint()
+        local viewer = assert(_G.ActiveChatViewer)
+        local button = assert(viewer.button_table:getButtonById("vocab_add"))
+        assert(viewer.text:find(response, 1, true))
+        return viewer, button
+    end
+    local function tapLabel(viewer, text)
+        for _, row in ipairs(viewer.button_table.layout) do
+            for _, button in ipairs(row) do
+                if button.text == text then
+                    tapButton(button)
+                    return
+                end
+            end
+        end
+        error("Missing card action " .. text)
+    end
+    local ok, err = xpcall(function()
+        local first, add = openDefinition()
+        assert(add.enabled and add.icon == "hl.vocab")
+        screen:shot(output .. "/ai-vocab-add.png")
+        tapButton(add)
+        local card = assert(notes.getCard(word), "Quick Define Add did not persist the word")
+        assert(add.enabled and add.icon == "check", "Saved Quick Define word still does not offer View card")
+        local source = assert(notes.decodeSource(card), "Quick Define Add lost the source")
+        assert(source[1] == reader.document.file and source[3] == position and source[4] == word
+            and notes.resolveSource(card, reader) == position and card.book_title == notes.getBookTitle(reader),
+            "Quick Define Add did not retain the original edition and selection")
+        local notification = UIManager:getTopmostVisibleWidget()
+        if notification ~= first then UIManager:close(notification) end
+        UIManager:close(first)
+
+        local reopened, view = openDefinition()
+        assert(view.enabled and view.icon == "check", "Quick Define did not reload the saved card state")
+        screen:shot(output .. "/ai-vocab-saved.png")
+        tapButton(view)
+        local details = UIManager:getTopmostVisibleWidget()
+        assert(details.title == "Word details" and details.text:find(word, 1, true),
+            "View card did not open the saved word")
+        screen:shot(output .. "/ai-vocab-card.png")
+        tapLabel(details, "Source details")
+        local source_view = UIManager:getTopmostVisibleWidget()
+        assert(source_view.title == "Source details" and not source_view.text:find("Renamed after the request", 1, true))
+        tapLabel(source_view, "Back")
+        assert(UIManager:getTopmostVisibleWidget() == details)
+        tapLabel(details, "Back")
+        local words = UIManager:getTopmostVisibleWidget()
+        assert(words.title_bar and words._opened_from_dictionary == reopened)
+        words:onClose()
+        UIManager:forceRePaint()
+        assert(UIManager:getTopmostVisibleWidget() == reopened and _G.ActiveChatViewer == reopened
+            and reopened.text:find(response, 1, true), "Closing Vocabulary did not return to the original answer")
+        tapButton(view)
+        local reopened_details = UIManager:getTopmostVisibleWidget()
+        assert(reopened_details.title == "Word details")
+        local reopened_words = assert(reopened_details._kindle_dialog_owner)
+        UIManager:close(reopened)
+        assert(not UIManager:isWidgetShown(reopened_details) and not UIManager:isWidgetShown(reopened_words),
+            "Closing an answer left its Vocabulary windows open")
+
+        assert(reader:handleEvent(Event:new("ShowVocabBuilder")))
+        local existing_words = UIManager:getTopmostVisibleWidget()
+        local another_answer, saved = openDefinition()
+        tapButton(saved)
+        local other_details = UIManager:getTopmostVisibleWidget()
+        assert(other_details.title == "Word details")
+        UIManager:close(another_answer)
+        assert(not UIManager:isWidgetShown(other_details) and UIManager:getTopmostVisibleWidget() == existing_words,
+            "Closing an answer did not restore the already open Vocabulary")
+        existing_words:onClose()
+    end, debug.traceback)
+    restore_query()
+    reader.doc_props = doc_props
+    assert(ok, err)
+end
+
+local function checkReplacementRequests(reader, output)
+    local Dialogs = require("koassistant_dialogs")
+    local Actions = require("prompts.actions")
+    local quick, deep, translate = Actions.special.quick_define, Actions.special.deep, Actions.special.translate
+    local wiki = Actions.highlight.wiki
+    local plugin = reader.koassistant
+    local service = plugin.action_service
+    local original_actions = rawget(service, "getDictionaryPopupActionObjects")
+    local original_languages = rawget(plugin, "getCombinedLanguages")
+    local quote, nearby = "Unique reading term", "Distinct sentence surrounding the term."
+    local request, complete
+    local restore = replaceQuery(function(messages, config, callback)
+        assert(not complete, "Multiple replacement requests are in progress")
+        request = { prompt = messages[#messages].content, features = config.features }
+        complete = callback
+        return { _streaming = true }
+    end)
+    local function respond(...)
+        local callback = assert(complete, "The replacement did not start a provider request")
+        complete = nil
+        callback(...)
+        UIManager:forceRePaint()
+    end
+    local function current(text)
+        local viewer = assert(_G.ActiveChatViewer)
+        assert(viewer.text:find(text, 1, true) and UIManager:isWidgetShown(viewer))
+        return viewer
+    end
+    local function showMore(viewer)
+        tapButton(assert(viewer.button_table:getButtonById("dictionary_actions")))
+        return assert(viewer._actions_menu)
+    end
+    local function assertPending(owner, opts)
+        assert(complete and _G.ActiveChatViewer == owner and UIManager:isWidgetShown(owner),
+            opts.label .. " closed the current answer before completion")
+        assert(request.prompt:find(quote, 1, true), "Replacement lost the selected passage")
+        if opts.nearby ~= nil then
+            assert(request.features.dictionary_context_mode == (opts.nearby and "paragraph" or "none")
+                and (request.prompt:find(nearby, 1, true) ~= nil) == opts.nearby,
+                "Replacement ignored the applied Nearby choice")
+        end
+        if opts.language then
+            assert(request.features.translation_language == opts.language
+                and request.prompt:find(opts.language, 1, true), "Replacement requested the wrong translation language")
+        end
+    end
+    local function tapLabel(menu, text)
+        for _, row in ipairs(menu.buttontable.buttons_layout) do
+            for _, button in ipairs(row) do
+                if button.text == text then
+                    tapButton(button)
+                    return
+                end
+            end
+        end
+        error("Missing replacement option: " .. text)
+    end
+    local ok, err = xpcall(function()
+        service.getDictionaryPopupActionObjects = function() return { quick, deep, wiki } end
+        plugin.getCombinedLanguages = function() return { "English", "Russian" } end
+        local config = { features = {
+            dictionary_context = nearby, dictionary_context_mode = "paragraph", auto_save_all_chats = false,
+        } }
+        Dialogs.executeDirectAction(reader, quick, quote, config, plugin)
+        respond(true, "Previous definition")
+        local original = current("Previous definition")
+        local options_button = showMore(original):getButtonById("toggle_context")
+        tapButton(options_button)
+        local options = assert(original._actions_menu)
+        tapButton(options.button_table:getButtonById("nearby_text"))
+        tapButton(options.button_table:getButtonById("apply"))
+        tapButton(showMore(original):getButtonById("switch_action"))
+        local switch = { label = "Switch Action", nearby = false }
+        assertPending(original, switch)
+        assert(request.features.dictionary_view and not request.features.compact_view,
+            "Switch Action leaked the previous compact view into Deep Analysis")
+        respond(false, nil, "Simulated connection error", nil, nil, "Incomplete analysis", false)
+        local failed = UIManager:getTopmostVisibleWidget()
+        assert(failed.text == "Simulated connection error\n\nIncomplete analysis" and current("Previous definition") == original)
+        Device.screen:shot(output .. "/ai-switch-action-failed.png")
+        tapButton(failed.button_table:getButtonById("retry"))
+        assertPending(original, switch)
+        service.getDictionaryPopupActionObjects = function()
+            return { quick, deep, Actions.special.dictionary, wiki }
+        end
+        respond(true, "Completed linguistic analysis")
+        local updated = current("Completed linguistic analysis")
+        assert(updated.dictionary_view and not updated.compact_view and not UIManager:isWidgetShown(original))
+        Device.screen:shot(output .. "/ai-switch-action-success.png")
+        tapButton(showMore(updated):getButtonById("switch_action"))
+        local chooser = assert(updated._actions_menu)
+        assert(chooser.title == "Dictionary Action")
+        tapLabel(chooser, "Quick Define")
+        assertPending(updated, switch)
+        UIManager:close(updated)
+        respond(true, "Result after the answer was closed")
+        assert(not _G.ActiveChatViewer and UIManager:getTopmostVisibleWidget() == reader,
+            "A late result reopened the answer after closing")
+
+        Dialogs.executeDirectAction(reader, translate, quote, { features = {
+            translation_language = "English", translation_use_primary = false, auto_save_all_chats = false,
+        } }, plugin)
+        respond(true, "Previous translation")
+        local previous_translation = current("Previous translation")
+        local language_button = previous_translation.button_table:getButtonById("change_language")
+        tapButton(language_button)
+        tapLabel(assert(previous_translation._actions_menu), "✓  English")
+        assert(not complete and UIManager:getTopmostVisibleWidget() == previous_translation,
+            "Selecting the current translation language sent another request")
+        tapButton(language_button)
+        tapLabel(assert(previous_translation._actions_menu), "Russian")
+        local language = { label = "Translate Language", language = "Russian" }
+        assertPending(previous_translation, language)
+        respond(false, nil, "Cancelled", nil, nil, "Incomplete translation", true)
+        local stopped = UIManager:getTopmostVisibleWidget()
+        assert(stopped.title == "Stopped · partial answer" and stopped.text == "Incomplete translation"
+            and current("Previous translation") == previous_translation
+            and previous_translation.configuration.features.translation_language == "English")
+        Device.screen:shot(output .. "/ai-translate-language-stopped.png")
+        tapButton(stopped.button_table:getButtonById("retry"))
+        assertPending(previous_translation, language)
+        respond(false, nil, "Cancelled before output", nil, nil, nil, true)
+        local empty_stop = UIManager:getTopmostVisibleWidget()
+        assert(empty_stop.text == "Regeneration stopped." and current("Previous translation") == previous_translation)
+        empty_stop.ok_callback()
+        UIManager:close(empty_stop)
+        assertPending(previous_translation, language)
+        respond(false, nil, "Unavailable target")
+        local unavailable = UIManager:getTopmostVisibleWidget()
+        assert(unavailable.cancel_text == "Keep answer" and current("Previous translation") == previous_translation)
+        unavailable.ok_callback()
+        UIManager:close(unavailable)
+        assertPending(previous_translation, language)
+        respond(true, "Completed translation")
+        local translated = current("Completed translation")
+        assert(translated.translate_view and translated.configuration.features.translation_language == "Russian"
+            and not UIManager:isWidgetShown(previous_translation))
+        UIManager:close(translated)
+
+        -- Built-in AI Wiki stays out of the compact chooser but uses the same direct-action entry point.
+        assert(wiki.exclude_from_compact)
+        Dialogs.executeDirectAction(reader, quick, quote, config, plugin)
+        respond(true, "Answer beneath AI Wiki request")
+        local prior = current("Answer beneath AI Wiki request")
+        Dialogs.executeDirectAction(reader, wiki, quote, config, plugin, prior)
+        assertPending(prior, { label = "AI Wiki" })
+        respond(false, nil, "Wiki interrupted", nil, nil, "Partial encyclopedia entry", true)
+        stopped = UIManager:getTopmostVisibleWidget()
+        assert(stopped.title == "Stopped · partial answer" and stopped.text == "Partial encyclopedia entry"
+            and current("Answer beneath AI Wiki request") == prior)
+        tapButton(stopped.button_table:getButtonById("retry"))
+        assertPending(prior, { label = "AI Wiki" })
+        respond(true, "Completed encyclopedia entry")
+        local article = UIManager:getTopmostVisibleWidget()
+        assert(article.simple_view and article.text:find("Completed encyclopedia entry", 1, true)
+            and not UIManager:isWidgetShown(prior))
+        UIManager:close(article)
+        Dialogs.executeDirectAction(reader, quick, quote, config, plugin)
+        respond(true, "Answer beneath cached AI Wiki")
+        prior = current("Answer beneath cached AI Wiki")
+        Dialogs.executeDirectAction(reader, wiki, quote, config, plugin, prior)
+        article = UIManager:getTopmostVisibleWidget()
+        assert(not complete and article.simple_view and article.text:find("Completed encyclopedia entry", 1, true)
+            and not UIManager:isWidgetShown(prior), "Cached AI Wiki did not replace the answer directly")
+        UIManager:close(article)
+    end, debug.traceback)
+    restore()
+    service.getDictionaryPopupActionObjects = original_actions
+    plugin.getCombinedLanguages = original_languages
+    assert(ok, err)
+end
+
+local function checkDefinitionRequestOptions(reader, output, finish)
+    local Dialogs = require("koassistant_dialogs")
+    local action = assert(require("prompts.actions").special.quick_define)
+    local screen = Device.screen
+    local rotation = screen:getRotationMode()
+    local other_rotation = (rotation + 1) % 4
+    local nearby = "Unique adjacent paragraph for definition."
+    local quote = "Definition headword"
+    local initial_answer = "Initial definition with the original context."
+    local restored_answer = "Regenerated definition from the restored option."
+    local calls, complete = {}, nil
+    local restore_query
+
+    local function done(ok, problem)
+        if restore_query then restore_query() end
+        finish(ok, problem)
+    end
+    local function run(step)
+        local ok, err = xpcall(step, debug.traceback)
+        if not ok then done(false, err) end
+    end
+    local function getOptions(owner)
+        tapButton(assert(owner.button_table:getButtonById("dictionary_actions")))
+        tapButton(assert(owner._actions_menu:getButtonById("toggle_context")))
+        local options = assert(owner._actions_menu)
+        assert(options.title == "Request options" and UIManager:getTopmostVisibleWidget() == options)
+        assert(not options.show_menu and not options.titlebar.left_button,
+            "Request options exposed the generic viewer menu")
+        return options
+    end
+    local function response(...)
+        local callback = assert(complete, "Regenerate did not submit a request")
+        complete = nil
+        callback(...)
+        UIManager:forceRePaint()
+    end
+    local function assertRequest(index, expected_nearby, expected_mode)
+        assert(#calls == index, "Unexpected number of requests after changing definition options")
+        local request = calls[index]
+        assert(request.text:find(quote, 1, true), "Regenerate lost the original selection")
+        assert((request.text:find(nearby, 1, true) ~= nil) == expected_nearby,
+            "Regenerate sent the wrong nearby text")
+        assert(request.mode == expected_mode, "Regenerate sent the wrong context mode")
+    end
+    local function changeRotation(mode, step)
+        UIManager:broadcastEvent(Event:new("SetRotationMode", mode))
+        UIManager:scheduleIn(0.3, function()
+            run(function()
+                UIManager:forceRePaint()
+                step(assert(_G.ActiveChatViewer))
+            end)
+        end)
+    end
+
+    run(function()
+        restore_query = replaceQuery(function(messages, config, callback)
+            assert(not complete, "Multiple definition requests are in progress")
+            calls[#calls + 1] = { text = messages[#messages].content, mode = config.features.dictionary_context_mode }
+            complete = callback
+            return { _streaming = true }
+        end)
+        Dialogs.executeDirectAction(reader, action, quote, { features = {
+            dictionary_context = nearby, dictionary_context_mode = "paragraph", auto_save_all_chats = false,
+        } }, reader.koassistant)
+        assertRequest(1, true, "paragraph")
+        response(true, initial_answer)
+        local original = assert(_G.ActiveChatViewer)
+        local options = getOptions(original)
+        assert(options.button_table:getButtonById("nearby_text").text == "Nearby text: included")
+        tapButton(options.button_table:getButtonById("nearby_text"))
+        tapButton(options.button_table:getButtonById("apply"))
+        assert(#calls == 1 and UIManager:getTopmostVisibleWidget() == original,
+            "Apply sent a request or replaced the current answer")
+        changeRotation(other_rotation, function(rotated)
+            assert(rotated ~= original and rotated.text:find(initial_answer, 1, true))
+            local rotated_options = getOptions(rotated)
+            assert(rotated_options.button_table:getButtonById("nearby_text").text == "Nearby text: excluded",
+                "Rotation discarded the applied definition setting")
+            tapButton(rotated_options.button_table:getButtonById("nearby_text"))
+            changeRotation(rotation, function(restored)
+                local reopened = assert(restored._actions_menu)
+                assert(reopened ~= rotated_options and not UIManager:isWidgetShown(rotated_options)
+                    and reopened.button_table:getButtonById("nearby_text").text == "Nearby text: included",
+                    "Rotation discarded the unconfirmed definition setting")
+                screen:shot(output .. "/ai-definition-request-options-rotated.png")
+                tapButton(reopened.button_table:getButtonById("close"))
+                local after_cancel = getOptions(restored)
+                assert(after_cancel.button_table:getButtonById("nearby_text").text == "Nearby text: excluded",
+                    "Cancel replaced the last applied definition setting")
+                tapButton(after_cancel.button_table:getButtonById("regenerate"))
+                assertRequest(2, false, "none")
+                assert(UIManager:isWidgetShown(restored), "Regenerate hid the current answer before completion")
+                response(false, nil, "Simulated connection error", nil, nil, "Unfinished definition", false)
+                local failure = UIManager:getTopmostVisibleWidget()
+                assert(failure.text == "Simulated connection error\n\nUnfinished definition"
+                    and _G.ActiveChatViewer == restored, "A failed regeneration lost the original or partial answer")
+                UIManager:close(failure)
+
+                local available = getOptions(restored)
+                assert(available.button_table:getButtonById("nearby_text").text == "Nearby text: excluded")
+                tapButton(available.button_table:getButtonById("nearby_text"))
+                tapButton(available.button_table:getButtonById("regenerate"))
+                assertRequest(3, true, "paragraph")
+                response(true, restored_answer)
+                local replacement = assert(_G.ActiveChatViewer)
+                assert(replacement ~= restored and replacement.text:find(restored_answer, 1, true)
+                    and not UIManager:isWidgetShown(restored), "Successful regeneration did not replace the old answer")
+                local unchanged = getOptions(replacement)
+                tapButton(unchanged.button_table:getButtonById("regenerate"))
+                assertRequest(4, true, "paragraph")
+                response(true, restored_answer)
+
+                Dialogs.executeDirectAction(reader, action, quote, { features = {
+                    dictionary_context = "", dictionary_context_mode = "none", auto_save_all_chats = false,
+                } }, reader.koassistant)
+                assertRequest(5, false, "none")
+                response(true, initial_answer)
+                local without_nearby = assert(_G.ActiveChatViewer)
+                local read_only = getOptions(without_nearby)
+                assert(read_only.text:find(quote, 1, true) and not read_only.button_table:getButtonById("nearby_text")
+                    and not read_only.button_table:getButtonById("apply")
+                    and not read_only.button_table:getButtonById("regenerate"),
+                    "Request options offered to change unavailable nearby text")
+                UIManager:close(without_nearby)
+                assert(not UIManager:isWidgetShown(read_only), "Closed Quick Define left request options open")
+                done(true)
+            end)
+        end)
+    end)
+end
+
+local function checkFontSizeOwnership(reader, output, finish)
+    local Dialogs = require("koassistant_dialogs")
+    local SpinWidget = require("ui/widget/spinwidget")
+    local screen = Device.screen
+    local original_rotation = screen:getRotationMode()
+    local restore_query
+    local function run(step)
+        local ok, err = xpcall(step, debug.traceback)
+        if not ok then
+            if restore_query then restore_query() end
+            finish(false, err)
+        end
+    end
+    local function openFontSize(viewer)
+        if viewer._language_control then
+            tapButton(assert(viewer.button_table:getButtonById("chat_actions")))
+            tapButton(assert(viewer._actions_menu:getButtonById("view_settings")))
+        else
+            tapButton(viewer._titlebar.left_button)
+        end
+        local settings = assert(viewer._actions_menu)
+        tapButton(assert(settings:getButtonById("font_size")))
+        local spin = assert(viewer._actions_menu)
+        assert(getmetatable(spin) == SpinWidget and not UIManager:isWidgetShown(settings)
+            and UIManager:getTopmostVisibleWidget() == spin, "Font Size is not owned by its answer")
+        return spin
+    end
+    local function checkViewer()
+        UIManager:forceRePaint()
+        local owner = assert(_G.ActiveChatViewer)
+        assert(owner.title == "Chat")
+        local saves = 0
+        owner.settings_callback = function(path, value)
+            assert(path == "features.markdown_font_size" and value == 21)
+            saves = saves + 1
+        end
+        local spin = openFontSize(owner)
+        spin:onSpinButtonPressed{ 1, false }
+        assert(spin.value_widget:getValue() == 21 and owner.markdown_font_size == 20 and saves == 0)
+        UIManager:broadcastEvent(Event:new("SetRotationMode", (original_rotation + 1) % 4))
+        UIManager:scheduleIn(0.3, function()
+            run(function()
+                UIManager:forceRePaint()
+                local current = assert(_G.ActiveChatViewer)
+                local resized = assert(current._actions_menu)
+                assert(current ~= owner and resized ~= spin and not UIManager:isWidgetShown(spin)
+                    and resized.screen_width == screen:getWidth() and resized.screen_height == screen:getHeight()
+                    and resized.value_widget:getValue() == 21 and current.markdown_font_size == 20,
+                    "Font Size did not preserve the unconfirmed value on its recreated owner")
+                screen:shot(output .. "/chat-font-size-rotated.png")
+                local content = current.scroll_text_w
+                local set = resized.layout[#resized.layout][2]
+                assert(set.text == resized.ok_text and set.enabled)
+                tapButton(set)
+                assert(current.markdown_font_size == 21 and current.scroll_text_w ~= content
+                    and owner.markdown_font_size == 20 and saves == 1 and not UIManager:isWidgetShown(resized),
+                    "Set did not update only the visible answer")
+                local top = UIManager:getTopmostVisibleWidget()
+                if top ~= current then UIManager:close(top) end
+                local cancelling = openFontSize(current)
+                cancelling:onSpinButtonPressed{ 1, false }
+                UIManager:forceRePaint()
+                local cancel = cancelling.layout[#cancelling.layout][1]
+                tapButton(cancel)
+                assert(saves == 1 and current.markdown_font_size == 21 and not UIManager:isWidgetShown(cancelling),
+                    "Closing Font Size applied an unconfirmed value")
+                local closing = openFontSize(current)
+                UIManager:close(current)
+                assert(not UIManager:isWidgetShown(closing) and not current._actions_menu,
+                    "Font Size outlived its answer")
+                UIManager:broadcastEvent(Event:new("SetRotationMode", original_rotation))
+                restore_query = replaceQuery(function(_, _, callback)
+                    callback(true, "Artifact answer for the titlebar settings.")
+                end)
+                Dialogs.launchArtifactChat("Question", "Fixture artifact", "Fixture", reader,
+                    { features = { auto_save_all_chats = false } }, reader.koassistant)
+                restore_query()
+                restore_query = nil
+                UIManager:forceRePaint()
+                local artifact = assert(_G.ActiveChatViewer)
+                assert(not artifact._language_control)
+                local artifact_spin = openFontSize(artifact)
+                UIManager:close(artifact)
+                assert(not UIManager:isWidgetShown(artifact_spin), "Artifact left its size picker open")
+                finish(true)
+            end)
+        end)
+    end
+    run(function()
+        restore_query = replaceQuery(function(_, _, callback)
+            callback(true, ("A **readable** answer for the font editor.\n\n"):rep(15))
+        end)
+        local composer = Dialogs.showChatGPTDialog(reader, "Selected sentence", { features = {
+            _focused_composer = true, auto_save_all_chats = false, markdown_font_size = 20, render_markdown = true,
+        } }, nil, reader.koassistant)
+        composer:setInputText("Question", true)
+        composer.button_table:getButtonById("send").callback()
+        UIManager:scheduleIn(0.3, function()
+            restore_query()
+            restore_query = nil
+            run(checkViewer)
+        end)
+    end)
+end
+
+local function checkSaveDestinations(reader, output, finish)
+    local Dialogs = require("koassistant_dialogs")
+    local History = require("koassistant_chat_history_manager")
+    local InputDialog = require("ui/widget/inputdialog")
+    local Notebook = require("koassistant_notebook")
+    local MultiConfirmBox = require("ui/widget/multiconfirmbox")
+    local ReaderUI = require("apps/reader/readerui")
+    local screen = Device.screen
+    local rotation = screen:getRotationMode()
+    local document_path = reader.document.file
+    local history = History:new()
+    local initial_chats = #history:getChatsUnified(reader, document_path)
+    local answer = "Local answer for the Save destinations fixture."
+    local quote = "Original passage for the Save destinations fixture."
+    local restore_query
+    local storage_version = G_reader_settings:readSetting("chat_storage_version")
+    local function restoreStorage()
+        G_reader_settings:saveSetting("chat_storage_version", storage_version)
+    end
+
+    local function run(step)
+        local ok, err = xpcall(step, debug.traceback)
+        if not ok then
+            if restore_query then restore_query() end
+            restoreStorage()
+            finish(false, err)
+        end
+    end
+
+    local function openAnswer(auto_save, next_step)
+        assert(not restore_query)
+        restore_query = replaceQuery(function(_, _, callback) callback(true, answer) end)
+        local composer = Dialogs.showChatGPTDialog(reader, quote, { features = {
+            _focused_composer = true,
+            auto_save_all_chats = auto_save,
+            storage_key = auto_save and "__SKIP__" or nil,
+        } }, nil, reader.koassistant)
+        composer:setInputText("Where did this passage come from?", true)
+        composer.button_table:getButtonById("send").callback()
+        UIManager:scheduleIn(0.3, function()
+            run(function()
+                restore_query()
+                restore_query = nil
+                UIManager:forceRePaint()
+                local viewer = assert(_G.ActiveChatViewer)
+                assert(viewer.original_history and not viewer.original_history.chat_id,
+                    "The answer was auto-saved before the Save fixture")
+                next_step(viewer)
+            end)
+        end)
+    end
+
+    local function openSave(viewer)
+        tapButton(assert(viewer.button_table:getButtonById("save_destinations")))
+        local destinations = assert(viewer._actions_menu)
+        return destinations
+    end
+
+    local function getTitleEditor()
+        for widget in UIManager:topdown_widgets_iter() do
+            if getmetatable(widget) == InputDialog and widget.title == "Save Chat" then return widget end
+        end
+        error("Chat History did not open the title editor for an unsaved answer")
+    end
+
+    local function openHistory(viewer)
+        tapButton(assert(openSave(viewer):getButtonById("save_chat")))
+        return getTitleEditor()
+    end
+
+    local function openNotebook(viewer, command)
+        tapButton(assert(openSave(viewer):getButtonById("save_to_notebook")))
+        tapButton(assert(viewer._actions_menu:getButtonById(command)))
+        return UIManager:getTopmostVisibleWidget()
+    end
+
+    local function rotate(mode, next_step)
+        UIManager:broadcastEvent(Event:new("SetRotationMode", mode))
+        UIManager:scheduleIn(0.3, function()
+            run(function()
+                UIManager:forceRePaint()
+                next_step(assert(_G.ActiveChatViewer))
+            end)
+        end)
+    end
+
+    local function saveTitle(dialog)
+        for _, row in ipairs(dialog.button_table.buttons_layout) do
+            for _, button in ipairs(row) do
+                if button.text == "Save" then
+                    tapButton(button)
+                    return
+                end
+            end
+        end
+        error("Chat title editor has no Save button")
+    end
+
+    run(function()
+        openAnswer(false, function(viewer)
+            local editor = openHistory(viewer)
+            editor:setInputText("Title before rotation", true)
+            editor:onShowKeyboard()
+            editor._input_widget:moveCursorToCharPos(7)
+            UIManager:forceRePaint()
+            local keyboard = editor:isKeyboardVisible()
+            rotate((rotation + 1) % 4, function(rotated)
+                local recreated = getTitleEditor()
+                assert(rotated ~= viewer and recreated ~= editor and recreated.title == "Save Chat"
+                    and recreated:getInputText() == "Title before rotation"
+                    and not UIManager:isWidgetShown(editor), "Rotation lost the chat title draft")
+                local cursor_retained = recreated._input_widget.charpos == 7
+                local keyboard_retained = recreated:isKeyboardVisible() == keyboard
+                recreated:setInputText("Title edited after rotation", true)
+                screen:shot(output .. "/chat-save-title-rotated.png")
+                saveTitle(recreated)
+                local chats = history:getChatsUnified(reader, document_path)
+                assert(#chats == initial_chats + 1
+                    and chats[1].title == "Title edited after rotation"
+                    and chats[1].messages[#chats[1].messages].content == answer
+                    and not UIManager:isWidgetShown(recreated),
+                    "Save after rotation used the stale chat title editor")
+                assert(cursor_retained and keyboard_retained, "Rotation reset the title cursor or keyboard")
+                local notification = UIManager:getTopmostVisibleWidget()
+                if notification ~= rotated then UIManager:close(notification) end
+                tapButton(assert(openSave(rotated):getButtonById("save_chat")))
+                local updated = assert(history:getChatById(document_path, chats[1].id))
+                assert(updated.title == "Title edited after rotation"
+                    and #history:getChatsUnified(reader, document_path) == initial_chats + 1,
+                    "Saving an existing answer replaced its title or created a duplicate")
+                UIManager:close(rotated)
+
+                openAnswer(true, function(unsaved)
+                    local cancelling = openHistory(unsaved)
+                    cancelling:setInputText("Discard after rotation", true)
+                    rotate(rotation, function(current)
+                        local cancel_dialog = getTitleEditor()
+                        assert(cancel_dialog ~= cancelling and cancel_dialog:getInputText() == "Discard after rotation")
+                        tapButton(assert(cancel_dialog.button_table:getButtonById("close")))
+                        assert(UIManager:getTopmostVisibleWidget() == current
+                            and not UIManager:isWidgetShown(cancel_dialog)
+                            and #history:getChatsUnified(reader, document_path) == initial_chats + 1,
+                            "Close after rotation saved the title draft or left its editor open")
+
+                        local other_book = {
+                            document = { file = "/offline/other.epub", info = { has_pages = true, number_of_pages = 100 } },
+                            view = { state = { page = 91 } },
+                            toc = { getTocTitleByPage = function() return "Other book chapter" end },
+                        }
+                        local active_reader = ReaderUI.instance
+                        ReaderUI.instance = other_book
+                        local ok, result = pcall(openNotebook, current, "append_chat")
+                        ReaderUI.instance = active_reader
+                        assert(ok, result)
+                        if result ~= current then UIManager:close(result) end
+                        local document = assert(Notebook.read(document_path))
+                        assert(document:find(answer, 1, true) and document:find(quote, 1, true)
+                            and not document:find("Page 91", 1, true)
+                            and not document:find("Other book chapter", 1, true),
+                            "Notebook used page or chapter from another book")
+
+                        local existing_editor = openHistory(current)
+                        existing_editor:setInputText("Explicitly saved answer", true)
+                        saveTitle(existing_editor)
+                        local saved_id = assert(current.original_history.chat_id,
+                            "Manual Save did not save an answer that skipped auto-save")
+                        local explicitly_saved = assert(history:getChatById(document_path, saved_id))
+                        assert(explicitly_saved.title == "Explicitly saved answer")
+                        local saved_notification = UIManager:getTopmostVisibleWidget()
+                        if saved_notification ~= current then UIManager:close(saved_notification) end
+
+                        local notebook = openNotebook(current, "view_notebook")
+                        assert(notebook.text and notebook.text:find(answer, 1, true),
+                            "View Notebook did not show the persisted answer")
+                        rotate((rotation + 1) % 4, function(with_notebook)
+                            local open_notebook = assert(with_notebook._actions_menu)
+                            assert(open_notebook ~= notebook and not UIManager:isWidgetShown(notebook)
+                                and open_notebook.text:find(answer, 1, true),
+                                "Rotation lost the open Notebook")
+                            screen:shot(output .. "/chat-save-notebook.png")
+                            UIManager:close(open_notebook)
+                            assert(UIManager:getTopmostVisibleWidget() == with_notebook,
+                                "Closing Notebook did not return to its answer")
+                            local editing = openNotebook(with_notebook, "edit_notebook")
+                            local draft = editing:getInputText() .. "\nUnconfirmed Notebook edit"
+                            editing:setInputText(draft, true)
+                            editing._input_widget:moveCursorToCharPos(8)
+                            tapButton(assert(editing.button_table:getButtonById("close")))
+                            local initial_confirmation = UIManager:getTopmostVisibleWidget()
+                            assert(getmetatable(initial_confirmation) == MultiConfirmBox,
+                                "Closing the dirty Notebook editor did not ask about unsaved edits")
+                            rotate(rotation, function(with_editor)
+                                local editor = assert(with_editor._actions_menu)
+                                assert(editor ~= editing and not UIManager:isWidgetShown(editing)
+                                    and getmetatable(editor) == InputDialog
+                                    and editor:getInputText() == draft and editor._input_widget.charpos == 8
+                                    and editor.button_table:getButtonById("save").enabled,
+                                    "Rotation lost the unsaved Notebook edit, cursor, or Save state")
+                                local confirmation = UIManager:getTopmostVisibleWidget()
+                                assert(getmetatable(confirmation) == MultiConfirmBox
+                                    and confirmation ~= initial_confirmation and not UIManager:isWidgetShown(initial_confirmation),
+                                    "Rotation lost the unsaved changes confirmation")
+                                screen:shot(output .. "/chat-save-notebook-editor-rotated.png")
+                                UIManager:close(with_editor)
+                                assert(not UIManager:isWidgetShown(editor) and not UIManager:isWidgetShown(confirmation)
+                                    and not Notebook.read(document_path):find("Unconfirmed Notebook edit", 1, true),
+                                    "Closing Chat left the Notebook editor open or saved its draft")
+
+                                openAnswer(false, function(closing)
+                                    local title_editor = openHistory(closing)
+                                    UIManager:close(closing)
+                                    assert(not UIManager:isWidgetShown(title_editor),
+                                        "Closing Chat left its title editor open")
+                                    G_reader_settings:saveSetting("chat_storage_version", 2)
+                                    openAnswer(false, function(v2_answer)
+                                        local v2_editor = openHistory(v2_answer)
+                                        v2_editor:setInputText("DocSettings chat title", true)
+                                        saveTitle(v2_editor)
+                                        local id = assert(v2_answer.original_history.chat_id)
+                                        local saved = assert(history:getChatByIdFromDocSettings(document_path, id))
+                                        assert(saved.title == "DocSettings chat title"
+                                            and saved.messages[#saved.messages].content == answer,
+                                            "Chat History could not save to DocSettings")
+                                        local v2_notification = UIManager:getTopmostVisibleWidget()
+                                        if v2_notification ~= v2_answer then UIManager:close(v2_notification) end
+                                        UIManager:close(v2_answer)
+                                        restoreStorage()
+                                        finish(true)
+                                    end)
+                                end)
+                            end)
+                        end)
+                    end)
+                end)
+            end)
+        end)
+    end)
+end
+
+local function checkMoreWorkflows(reader, output, finish)
+    local Dialogs = require("koassistant_dialogs")
+    local History = require("koassistant_chat_history_manager")
+    local HistoryDialog = require("koassistant_chat_history_dialog")
+    local InputDialog = require("ui/widget/inputdialog")
+    local PathChooser = require("ui/widget/pathchooser")
+    local Pins = require("koassistant_pinned_manager")
+    local screen = Device.screen
+    local rotation = screen:getRotationMode()
+    local document = reader.document.file
+    local answer = "Fixture answer for Chat actions."
+    local history = History:new()
+    local storage_version = G_reader_settings:readSetting("chat_storage_version")
+    local initial_widgets = {}
+    local failures = {}
+    local index = 0
+    local restore_query
+    local nextCase
+    for widget in UIManager:topdown_widgets_iter() do initial_widgets[widget] = true end
+
+    local function step(callback)
+        local ok, err = xpcall(callback, debug.traceback)
+        if not ok then
+            failures[#failures + 1] = err
+            nextCase()
+        end
+    end
+
+    local function buttonByText(dialog, label)
+        local buttons = dialog.button_table or dialog.buttontable
+        for _, row in ipairs(buttons.buttons_layout) do
+            for _, button in ipairs(row) do
+                if button.text == label then return button end
+            end
+        end
+        error("Missing button: " .. label)
+    end
+
+    local function findWindow(matches)
+        for widget in UIManager:topdown_widgets_iter() do
+            if matches(widget) then return widget end
+        end
+    end
+
+    local function titleEditor(title)
+        return assert(findWindow(function(widget)
+            return getmetatable(widget) == InputDialog and widget.title == title
+        end), "Missing editor: " .. title)
+    end
+
+    local function tapMore(viewer, button_id)
+        tapButton(assert(viewer.button_table:getButtonById("chat_actions")))
+        tapButton(assert(viewer._actions_menu:getButtonById(button_id)))
+    end
+
+    local function pinStar(viewer, id)
+        tapMore(viewer, "pin_star")
+        local button = assert(viewer._actions_menu:getButtonById(id))
+        tapButton(button)
+        return button.text
+    end
+
+    local function removeNotice(viewer)
+        local top = UIManager:getTopmostVisibleWidget()
+        if top ~= viewer and top.timeout then UIManager:close(top) end
+    end
+
+    local function save(viewer, title)
+        tapButton(assert(viewer.button_table:getButtonById("save_destinations")))
+        tapButton(assert(viewer._actions_menu:getButtonById("save_chat")))
+        local editor = titleEditor("Save Chat")
+        editor:setInputText(title, true)
+        tapButton(buttonByText(editor, "Save"))
+        removeNotice(viewer)
+        return assert(viewer.original_history.chat_id)
+    end
+
+    local function rotate(callback, currentViewer)
+        local target = (screen:getRotationMode() + 1) % 4
+        UIManager:broadcastEvent(Event:new("SetRotationMode", target))
+        UIManager:scheduleIn(0.3, function()
+            step(function()
+                UIManager:forceRePaint()
+                callback(assert(currentViewer and currentViewer() or _G.ActiveChatViewer))
+            end)
+        end)
+    end
+
+    local function openExport(owner, destination)
+        tapMore(owner, "export_chat")
+        tapButton(buttonByText(assert(owner._actions_menu), "Reply only"))
+        local chooser = UIManager:getTopmostVisibleWidget()
+        assert(getmetatable(chooser) == PathChooser, "Export did not open a folder chooser")
+        chooser:changeToPath(destination)
+        return chooser
+    end
+
+    local cases = {
+        function(viewer)
+            G_reader_settings:saveSetting("chat_storage_version", 2)
+            local before = #history:getChatsUnified(reader, document)
+            pinStar(viewer, "star")
+            local cancelling = titleEditor("Save Chat")
+            removeNotice(cancelling)
+            tapButton(cancelling.button_table:getButtonById("close"))
+            assert(not viewer.original_history.chat_id and #history:getChatsUnified(reader, document) == before,
+                "Cancel Star saved an unconfirmed chat")
+            pinStar(viewer, "star")
+            local editor = titleEditor("Save Chat")
+            editor:setInputText("Star after rotation", true)
+            rotate(function(rotated)
+                tapButton(buttonByText(titleEditor("Save Chat"), "Save"))
+                local id = assert(rotated.original_history.chat_id)
+                assert(history:getChatById(document, id).starred,
+                    "Saving from Star did not star the new conversation")
+                reader:saveSettings()
+                assert(history:getChatById(document, id).starred, "Reader settings flush lost the Star")
+                removeNotice(rotated)
+                assert(pinStar(rotated, "star"):find("Unstar Conversation", 1, true))
+                reader:saveSettings()
+                assert(not history:getChatById(document, id).starred, "Unstar did not survive the Reader settings flush")
+                removeNotice(rotated)
+                local doc_settings = reader.doc_settings
+                local restore_flush = rawget(doc_settings, "flush")
+                doc_settings.flush = function() return nil end
+                local ok, err = pcall(pinStar, rotated, "star")
+                doc_settings.flush = restore_flush
+                assert(ok, err)
+                reader:saveSettings()
+                assert(not history:getChatById(document, id).starred,
+                    "A failed Star write updated the live settings and persisted on the next flush")
+                nextCase()
+            end)
+        end,
+        function(viewer)
+            G_reader_settings:saveSetting("chat_storage_version", 2)
+            tapMore(viewer, "tag_chat")
+            local saving = titleEditor("Save Chat")
+            saving:setInputText("Chat to tag", true)
+            tapButton(buttonByText(saving, "Save"))
+            local id = assert(viewer.original_history.chat_id)
+            removeNotice(viewer)
+            local tags = UIManager:getTopmostVisibleWidget()
+            tapButton(buttonByText(tags, "+ Add new tag"))
+            local editor = titleEditor("New Tag")
+            editor:setInputText("Draft tag", true)
+            rotate(function(rotated)
+                local recreated = titleEditor("New Tag")
+                assert(recreated ~= editor and recreated:getInputText() == "Draft tag", "Rotation lost the tag draft")
+                recreated:setInputText("#Edited tag", true)
+                tapButton(buttonByText(recreated, "Add"))
+                local chat = assert(history:getChatById(document, id))
+                assert(chat.tags[1] == "Edited tag" and not UIManager:isWidgetShown(recreated),
+                    "Adding a tag after rotation used the stale editor")
+                reader:saveSettings()
+                assert(history:getChatById(document, id).tags[1] == "Edited tag",
+                    "Reader settings flush lost the new Tag")
+                removeNotice(rotated)
+                local refreshed = UIManager:getTopmostVisibleWidget()
+                tapButton(buttonByText(refreshed, "#Edited tag ✕"))
+                UIManager:close(rotated)
+                UIManager:scheduleIn(0.35, function()
+                    step(function()
+                        reader:saveSettings()
+                        assert(#history:getChatById(document, id).tags == 0
+                            and not findWindow(function(widget) return widget.title == "Manage Tags" end),
+                            "Removing a tag reopened the menu after Chat closed")
+                        nextCase()
+                    end)
+                end)
+            end)
+        end,
+        function(viewer)
+            pinStar(viewer, "pin")
+            local editor = titleEditor("Pin as Artifact")
+            editor:setInputText("Draft pin", true)
+            rotate(function(rotated)
+                local recreated = titleEditor("Pin as Artifact")
+                assert(recreated ~= editor and recreated:getInputText() == "Draft pin",
+                    "Pin editor was not restored with its draft on rotation")
+                recreated:setInputText("Renamed pin", true)
+                tapButton(buttonByText(recreated, "Pin"))
+                local entries = Pins.getPinnedForDocument(document)
+                assert(#entries == 1 and entries[1].name == "Renamed pin" and entries[1].result == answer,
+                    "Pin did not save the edited title and current answer")
+                removeNotice(rotated)
+                assert(pinStar(rotated, "pin") == "Unpin Artifact" and #Pins.getPinnedForDocument(document) == 0)
+                removeNotice(rotated)
+                pinStar(rotated, "pin")
+                local closing = titleEditor("Pin as Artifact")
+                UIManager:close(rotated)
+                assert(not UIManager:isWidgetShown(closing), "Pin editor outlived its Chat")
+                nextCase()
+            end)
+        end,
+        function(viewer)
+            local lfs = require("libs/libkoreader-lfs")
+            local destination = output .. "/chat-export"
+            assert(lfs.mkdir(destination))
+            local function chooseFolder(owner)
+                local chooser = openExport(owner, destination)
+                chooser:onMenuHold({ path = chooser.path .. "/." })
+                UIManager:forceRePaint()
+                return chooser, assert(chooser.button_dialog)
+            end
+            local chooser, confirmation = chooseFolder(viewer)
+            rotate(function(rotated)
+                local reopened = assert(rotated._actions_menu, "Rotation did not reopen the Export chooser")
+                assert(reopened ~= chooser and reopened.path == destination and not UIManager:isWidgetShown(chooser)
+                    and not UIManager:isWidgetShown(confirmation) and UIManager:isWidgetShown(reopened.button_dialog),
+                    "Export lost the destination or pending confirmation during rotation")
+                screen:shot(output .. "/chat-export-rotated.png")
+                tapButton(buttonByText(reopened.button_dialog, "Choose"))
+                local saved = 0
+                for file in lfs.dir(destination) do
+                    if file ~= "." and file ~= ".." then
+                        local contents = assert(require("util").readFromFile(destination .. "/" .. file))
+                        assert(contents:find(answer, 1, true) and not contents:find("Original passage", 1, true),
+                            "Export did not honor Reply only")
+                        saved = saved + 1
+                    end
+                end
+                assert(saved == 1, "Export wrote the wrong number of files")
+                removeNotice(rotated)
+                local closing, closing_confirmation = chooseFolder(rotated)
+                UIManager:close(rotated)
+                assert(not UIManager:isWidgetShown(closing) and not UIManager:isWidgetShown(closing_confirmation),
+                    "Export chooser or its folder confirmation outlived Chat")
+                nextCase()
+            end)
+        end,
+        function(viewer)
+            local lfs = require("libs/libkoreader-lfs")
+            local destination = output .. "/chat-export-folders"
+            assert(lfs.mkdir(destination))
+            local function openFolderAction(chooser, label)
+                chooser:onLeftButtonHold()
+                UIManager:forceRePaint()
+                tapButton(buttonByText(UIManager:getTopmostVisibleWidget(), label))
+            end
+            local chooser = openExport(viewer, destination)
+            openFolderAction(chooser, "Folder shortcuts")
+            local shortcuts = UIManager:getTopmostVisibleWidget()
+            assert(shortcuts.title == "Folder shortcuts")
+            rotate(function(rotated)
+                local reopened = assert(rotated._actions_menu)
+                local reopened_shortcuts = UIManager:getTopmostVisibleWidget()
+                assert(reopened.path == destination and reopened_shortcuts ~= shortcuts
+                    and reopened_shortcuts.title == "Folder shortcuts" and not UIManager:isWidgetShown(shortcuts),
+                    "Rotation did not recreate Folder shortcuts with its Export chooser")
+                UIManager:close(reopened_shortcuts)
+                openFolderAction(reopened, "New folder")
+                local editor = titleEditor("New folder")
+                editor:setInputText("Fixture folder", true)
+                editor._input_widget:moveCursorToCharPos(8)
+                editor._added_widgets[1][1]:toggleCheck()
+                rotate(function(with_folder)
+                    local current = titleEditor("New folder")
+                    assert(current ~= editor and current:getInputText() == "Fixture folder"
+                        and current._input_widget.charpos == 8 and current._added_widgets[1][1].checked
+                        and not UIManager:isWidgetShown(editor),
+                        "Rotation lost the new folder name, cursor, or enter-folder choice")
+                    screen:shot(output .. "/chat-export-folder-rotated.png")
+                    tapButton(buttonByText(current, "Create"))
+                    local target = destination .. "/Fixture folder"
+                    local current_chooser = assert(with_folder._actions_menu)
+                    assert(lfs.attributes(target, "mode") == "directory" and current_chooser.path == target,
+                        "Creating a folder did not update the current Export chooser")
+                    openFolderAction(current_chooser, "New folder")
+                    local closing = titleEditor("New folder")
+                    closing:setInputText("Unconfirmed folder", true)
+                    UIManager:close(with_folder)
+                    assert(not UIManager:isWidgetShown(closing) and not UIManager:isWidgetShown(current_chooser)
+                        and not lfs.attributes(target .. "/Unconfirmed folder", "mode"),
+                        "Closing Chat left a native folder editor open or wrote its draft")
+                    nextCase()
+                end)
+            end)
+        end,
+        function(viewer)
+            local id = save(viewer, "Chat to reopen")
+            UIManager:close(viewer)
+            local chat = assert(history:getChatById(document, id))
+            HistoryDialog:continueChat(reader, document, chat, history, { features = {} })
+            local saved_viewer = assert(HistoryDialog.current_chat_viewer)
+            UIManager:forceRePaint()
+            tapMore(saved_viewer, "tag_chat")
+            tapButton(buttonByText(UIManager:getTopmostVisibleWidget(), "+ Add new tag"))
+            local editor = titleEditor("New Tag")
+            editor:setInputText("Saved legacy tag", true)
+            rotate(function(rotated)
+                local recreated = titleEditor("New Tag")
+                assert(rotated ~= saved_viewer and recreated ~= editor
+                    and recreated:getInputText() == "Saved legacy tag",
+                    "History Chat did not restore its tag editor with the draft")
+                tapButton(buttonByText(recreated, "Add"))
+                assert(history:getChatById(document, id).tags[1] == "Saved legacy tag",
+                    "Tag did not persist for the legacy History Chat")
+                removeNotice(rotated)
+                tapButton(buttonByText(UIManager:getTopmostVisibleWidget(), "Done"))
+                assert(UIManager:getTopmostVisibleWidget() == rotated, "Closing Tags did not return to History Chat")
+                nextCase()
+            end, function() return HistoryDialog.current_chat_viewer end)
+        end,
+    }
+
+    nextCase = function()
+        if restore_query then
+            restore_query()
+            restore_query = nil
+        end
+        local closing = {}
+        for widget in UIManager:topdown_widgets_iter() do
+            if not initial_widgets[widget] then closing[#closing + 1] = widget end
+        end
+        for _, widget in ipairs(closing) do
+            if UIManager:isWidgetShown(widget) then UIManager:close(widget) end
+        end
+        if screen:getRotationMode() ~= rotation then
+            UIManager:broadcastEvent(Event:new("SetRotationMode", rotation))
+        end
+        G_reader_settings:saveSetting("chat_storage_version", storage_version)
+        index = index + 1
+        local current = cases[index]
+        if not current then
+            finish(#failures == 0, table.concat(failures, "\n"))
+            return
+        end
+        UIManager:scheduleIn(0.4, function()
+            step(function()
+                restore_query = replaceQuery(function(_, _, callback) callback(true, answer) end)
+                local composer = Dialogs.showChatGPTDialog(reader, "Original passage", { features = {
+                    _focused_composer = true, auto_save_all_chats = false,
+                    export_content = "ask", export_save_directory = "ask",
+                } }, nil, reader.koassistant)
+                composer:setInputText("Question about the passage", true)
+                composer.button_table:getButtonById("send").callback()
+                UIManager:scheduleIn(0.3, function()
+                    step(function()
+                        restore_query()
+                        restore_query = nil
+                        UIManager:forceRePaint()
+                        current(assert(_G.ActiveChatViewer))
+                    end)
+                end)
+            end)
+        end)
+    end
+    nextCase()
+end
+
+local function invokeText(dialog, label)
+    for _, row in ipairs(dialog.buttons) do
+        for _, button in ipairs(row) do
+            if button.text == label then return button.callback() end
+        end
+    end
+    error("Missing button: " .. label)
+end
+
+local function checkMultiBookSave(reader, output, finish)
+    local Dialogs = require("koassistant_dialogs")
+    local History = require("koassistant_chat_history_manager")
+    local Browser = require("koassistant_chat_history_dialog")
+    local history = History:new()
+    local key = "__MULTI_BOOK_CHATS__"
+    local answer = "Both books describe the same harbour from different perspectives."
+    local books = {
+        { title = "The First Harbour", authors = "First Author" },
+        { title = "The Second Harbour", authors = "Second Author" },
+    }
+    local question = "How do the two descriptions differ?"
+    local storage_version = G_reader_settings:readSetting("chat_storage_version")
+    local restore_query
+    local function done(ok, err)
+        G_reader_settings:saveSetting("chat_storage_version", storage_version)
+        Browser:closeAllDialogs()
+        finish(ok, err)
+    end
+    local function stage(callback)
+        local ok, err = xpcall(callback, debug.traceback)
+        if not ok then
+            if restore_query then restore_query() end
+            done(false, err)
+        end
+    end
+
+    stage(function()
+        G_reader_settings:saveSetting("chat_storage_version", 2)
+        local general_count = #history:getGeneralChats()
+        restore_query = replaceQuery(function(_, _, done) done(true, answer) end)
+        local composer = Dialogs.showChatGPTDialog(nil, "Two books selected for comparison.", { features = {
+            _focused_composer = true, is_multi_book_context = true, books_info = books, auto_save_all_chats = true,
+        } }, nil, reader.koassistant)
+        composer:setInputText(question, true)
+        composer.button_table:getButtonById("send").callback()
+        UIManager:scheduleIn(0.8, function()
+            stage(function()
+                restore_query()
+                restore_query = nil
+                local viewer = assert(_G.ActiveChatViewer)
+                local id = assert(viewer.original_history.chat_id, "Compare books never reached auto-save")
+                local auto_saved = assert(history:getChatById(key, id), "Compare books saved to the wrong origin")
+                assert(#auto_saved.metadata.books_info == 2, "Auto-save did not record both books")
+                UIManager:forceRePaint()
+                assert(viewer.button_table:getButtonById("save_destinations")).callback()
+                assert(viewer._actions_menu:getButtonById("save_chat")).callback()
+                local general_same = #history:getGeneralChats() == general_count
+                local saved = assert(history:getChatById(key, id))
+                assert(#saved.metadata.books_info == 2, "Manual Save removed the book list")
+                local title = ("界"):rep(15)
+                assert(history:renameChat(key, id, title))
+                UIManager:close(viewer)
+                local notice = UIManager:getTopmostVisibleWidget()
+                if notice.timeout then UIManager:close(notice) end
+                local config = { features = {
+                    history_copy_content = "full", export_style = "markdown", export_save_directory = "ask",
+                } }
+                Browser:showChatHistoryBrowser(reader, key, history, config)
+                local menu = assert(Browser.current_menu)
+                local entry
+                for _, item in ipairs(menu.item_table) do
+                    if item.text:find(title, 1, true) then entry = item break end
+                end
+                menu:onMenuSelect(assert(entry, "Compare books missing from History"))
+                invokeText(assert(Browser.current_options_dialog), "Export")
+                UIManager:forceRePaint()
+                Device.screen:shot(output .. "/chat-multi-book-history-export.png")
+                invokeText(assert(Browser.current_options_dialog), "Copy to Clipboard")
+                local contents = Device.input.getClipboardText()
+                assert(contents:find("**Books:**", 1, true) and contents:find('1. "The First Harbour" by First Author', 1, true)
+                    and contents:find('2. "The Second Harbour" by Second Author', 1, true)
+                    and contents:find(answer, 1, true), "Full History export removed the comparison metadata or answer")
+                assert(general_same, "Manual Save changed the General chat history")
+
+                local PathChooser = require("ui/widget/pathchooser")
+                local lfs = require("libs/libkoreader-lfs")
+                local destination = output .. "/history-export"
+                assert(lfs.mkdir(destination))
+                local filename_stem = ("界"):rep(8) .. "_" .. os.date("%Y%m%d_%H%M%S", saved.timestamp)
+                local previous_path = destination .. "/" .. filename_stem .. ".md"
+                local previous = assert(io.open(previous_path, "wb"))
+                assert(previous:write("An existing export"))
+                assert(previous:close())
+                UIManager:close(UIManager:getTopmostVisibleWidget())
+                menu:onMenuSelect(entry)
+                invokeText(assert(Browser.current_options_dialog), "Export")
+                invokeText(assert(Browser.current_options_dialog), "Save to File")
+                local chooser = UIManager:getTopmostVisibleWidget()
+                assert(getmetatable(chooser) == PathChooser)
+                chooser:changeToPath(destination)
+                for _, item in ipairs(chooser.item_table) do
+                    assert(item.path ~= previous_path, "A folder-only picker listed an unavailable file")
+                end
+                chooser:onMenuHold({ path = destination })
+                local confirmation = assert(chooser.button_dialog)
+                local rotation = Device.screen:getRotationMode()
+                UIManager:broadcastEvent(Event:new("SetRotationMode", (rotation + 1) % 4))
+                UIManager:scheduleIn(0.35, function()
+                    stage(function()
+                        UIManager:forceRePaint()
+                        local reopened
+                        for widget in UIManager:topdown_widgets_iter() do
+                            if getmetatable(widget) == PathChooser then reopened = widget break end
+                        end
+                        assert(reopened and reopened ~= chooser and reopened.path == destination,
+                            "History Export did not reflow the folder picker with its current directory")
+                        assert(not UIManager:isWidgetShown(confirmation) and reopened.button_dialog
+                            and UIManager:isWidgetShown(reopened.button_dialog),
+                            "History Export lost the current folder confirmation after rotation")
+                        Device.screen:shot(output .. "/chat-history-export-rotated.png")
+                        invokeText(reopened.button_dialog, "Choose")
+                        assert(not UIManager:isWidgetShown(reopened) and UIManager:isWidgetShown(menu))
+                        local function readFile(path)
+                            local file = assert(io.open(path, "rb"))
+                            local text = assert(file:read("*a"))
+                            file:close()
+                            return text
+                        end
+                        assert(readFile(previous_path) == "An existing export", "Export overwrote the earlier file")
+                        local new_path = destination .. "/" .. filename_stem .. "_2.md"
+                        assert(readFile(new_path) == contents, "History file and clipboard exports differ")
+                        local notice = UIManager:getTopmostVisibleWidget()
+                        if notice.timeout then UIManager:close(notice) end
+                        config.features.history_copy_content = "ask"
+                        menu:onMenuSelect(entry)
+                        invokeText(assert(Browser.current_options_dialog), "Export")
+                        local content = assert(Browser.current_options_dialog)
+                        UIManager:broadcastEvent(Event:new("SetRotationMode", rotation))
+                        UIManager:scheduleIn(0.35, function()
+                            stage(function()
+                                UIManager:forceRePaint()
+                                assert(not UIManager:isWidgetShown(content))
+                                invokeText(assert(Browser.current_options_dialog), "Full (metadata + chat)")
+                                local action = assert(Browser.current_options_dialog)
+                                UIManager:broadcastEvent(Event:new("SetRotationMode", (rotation + 1) % 4))
+                                UIManager:scheduleIn(0.35, function()
+                                    stage(function()
+                                        UIManager:forceRePaint()
+                                        assert(not UIManager:isWidgetShown(action))
+                                        invokeText(assert(Browser.current_options_dialog), "Save to File")
+                                        local orphan = UIManager:getTopmostVisibleWidget()
+                                        assert(getmetatable(orphan) == PathChooser)
+                                        Browser:closeAllDialogs()
+                                        assert(not UIManager:isWidgetShown(orphan),
+                                            "Closing History left its Export picker visible")
+                                        UIManager:broadcastEvent(Event:new("SetRotationMode", rotation))
+                                        done(true)
+                                    end)
+                                end)
+                            end)
+                        end)
+                    end)
+                end)
+            end)
+        end)
+    end)
+end
+
+return function(reader, point, output, finish)
     local ok, err = xpcall(function()
         checkDelayedSelection(reader)
+        checkDefinitionVocabulary(reader, point, output)
+        checkReplacementRequests(reader, output)
         local Viewer = require("koassistant_chatgptviewer")
         local language = os.getenv("KINDLE_ASSISTANT_CHAT_LANGUAGE")
         local translate = require("koassistant_gettext")
         for _, spec in ipairs{
             { "Failed to get response", false },
-            { "Stopped · partial answer", "Part of the answer." },
+            { "Stopped · partial answer", "Part of the answer.", true },
+            { "Failed · partial answer", "Part of the answer." },
         } do
             local chat = Viewer:new{
                 title = "Chat", text = "Previous response.", onAskQuestion = function() end,
             }
             UIManager:show(chat)
-            chat:showReplyFailure("Test provider failed", spec[2])
+            chat:showReplyFailure("Test provider failed", spec[2], spec[3])
             local failure = UIManager:getTopmostVisibleWidget()
             assert(failure.title:find(spec[1], 1, true))
+            if spec[2] then
+                local expected = spec[3] and spec[2] or "Test provider failed\n\n" .. spec[2]
+                assert(failure.text == expected, "Partial answer did not preserve the request status")
+                assert(not failure.show_menu and not failure.titlebar.left_button,
+                    "Partial answer exposed the generic viewer menu")
+                failure.button_table:getButtonById("copy_partial").callback()
+                assert(Device.input.getClipboardText() == spec[2], "Copy partial included the request failure")
+            end
             UIManager:forceRePaint()
-            Device.screen:shot(output .. (spec[2] and "/chat-reply-partial.png" or "/chat-reply-error.png"))
+            local screenshot = spec[3] and "partial-stopped" or spec[2] and "partial-failed" or "error"
+            Device.screen:shot(output .. "/chat-reply-" .. screenshot .. ".png")
             UIManager:close(chat)
             assert(not UIManager:isWidgetShown(failure), "Closed Chat left " .. spec[1] .. " open")
         end
@@ -303,16 +1609,6 @@ return function(reader, _, output, finish)
             save_callback = function() saved = true end,
             pin_callback = function() pinned = true end,
         }
-        local function tap(x, y)
-            UIManager:sendEvent(Event:new("Gesture", {
-                ges = "tap", pos = Geom:new{ x = x, y = y }, time = time.now(),
-            }))
-            UIManager:forceRePaint()
-        end
-        local function tapButton(button)
-            local box = button.dimen
-            tap(box.x + math.floor(box.w / 2), box.y + 2)
-        end
         local function swipeUp(box)
             UIManager:sendEvent(Event:new("Gesture", {
                 ges = "swipe", direction = "north", distance = math.floor(box.h * 0.8),
@@ -436,6 +1732,15 @@ return function(reader, _, output, finish)
         checkMenu("save-menu", destinations, save)
         assert(destinations.title == "Save reply")
         assert(toolbar:getButtonById("copy_chat").icon == "hl.copy")
+        local notebook_button = assert(destinations:getButtonById("save_to_notebook"))
+        tapButton(notebook_button)
+        local notebook_menu = assert(viewer._actions_menu)
+        assert(notebook_menu.title == "Notebook" and notebook_menu:getButtonById("append_chat"))
+        checkAttached("notebook-menu", notebook_menu, notebook_button, destinations)
+        screen:shot(output .. "/chat-notebook-menu.png")
+        tap(screen:getWidth() - 1, 0)
+        assert(UIManager:isWidgetShown(destinations) and not UIManager:isWidgetShown(notebook_menu)
+            and viewer._actions_menu == destinations, "Outside tap must close only Notebook")
         tapButton(destinations:getButtonById("save_chat"))
         assert(saved and toolbar:getButtonById("save_destinations").text == "Save…")
         assert(toolbar:getButtonById("chat_actions").text == "More…")
@@ -449,6 +1754,46 @@ return function(reader, _, output, finish)
         local raw_answer = ("Visible **formatting** and [source] metadata.\n\n"):rep(60)
             .. "\n```lua\n  a[1] = b ** c\n```\n\nLast authored line."
         history:addAssistantMessage(raw_answer)
+        local highlight = reader.highlight
+        highlight:onHold(nil, { pos = point })
+        local word_selection = assert(highlight.selected_text)
+        highlight:clear()
+        local definition = Viewer:new{
+            title = "Quick Define", text = "A book definition.", original_history = history,
+            selection_data = word_selection,
+            configuration = {
+                document_path = reader.document.file,
+                _rerun_action = { id = "quick_define" },
+                features = { minimal_buttons = true },
+            },
+        }
+        local annotations = reader.annotation.annotations
+        local annotation_count = #annotations
+        UIManager:show(definition)
+        UIManager:forceRePaint()
+        tapButton(assert(definition.button_table:getButtonById("save_destinations")))
+        tapButton(assert(definition._actions_menu:getButtonById("book_note")))
+        local note_editor
+        for widget in UIManager:topdown_widgets_iter() do
+            if widget._input_widget then
+                note_editor = widget
+                break
+            end
+        end
+        assert(note_editor and #annotations == annotation_count + 1,
+            "Quick Define did not open a book note editor for the selected word")
+        local note
+        for _, item in ipairs(annotations) do
+            if item.pos0 == word_selection.pos0 and item.pos1 == word_selection.pos1 then note = item end
+        end
+        assert(note and note.drawer == "none", "Quick Define created a highlight or extended the word")
+        local cancel = assert(note_editor.button_table:getButtonById("close"))
+        tapButton(cancel)
+        assert(#annotations == annotation_count and UIManager:isWidgetShown(definition),
+            "Cancel must remove only the new note and return to Quick Define")
+        UIManager:close(definition)
+        UIManager:forceRePaint()
+
         viewer.original_history = history
         viewer.configuration.features.copy_content = "ask"
         tapButton(toolbar:getButtonById("copy_chat"))
@@ -624,6 +1969,20 @@ return function(reader, _, output, finish)
         UIManager:close(viewer)
         assert(not UIManager:isWidgetShown(more) and not UIManager:isWidgetShown(nested)
             and not viewer._actions_menu, "Closing Chat left an owned submenu")
+
+        local notebook_owner = Viewer:new{
+            title = "Chat", text = "Chat attached to a book.",
+            configuration = { document_path = reader.document.file, features = {} },
+        }
+        UIManager:show(notebook_owner)
+        UIManager:forceRePaint()
+        tapButton(assert(notebook_owner.button_table:getButtonById("save_destinations")))
+        local notebook_parent = assert(notebook_owner._actions_menu)
+        tapButton(assert(notebook_parent:getButtonById("save_to_notebook")))
+        local nested_notebook = assert(notebook_owner._actions_menu)
+        UIManager:close(notebook_owner)
+        assert(not UIManager:isWidgetShown(notebook_parent) and not UIManager:isWidgetShown(nested_notebook)
+            and not notebook_owner._actions_menu, "Closing Chat left Notebook open")
 
         local autosaved = Viewer:new{
             title = "Chat", text = "Saved reply.",
@@ -921,7 +2280,40 @@ return function(reader, _, output, finish)
     if ok then
         checkLiveComposerRotation(reader, output, function(success, failure)
             if success then
-                checkLiveReplyRotation(reader, output, finish)
+                checkLiveReplyRotation(reader, output, function(reply_success, reply_failure)
+                    if not reply_success then
+                        finish(false, reply_failure)
+                        return
+                    end
+                    checkDefinitionRequestOptions(reader, output, function(options_success, options_failure)
+                        if options_success then
+                            checkFontSizeOwnership(reader, output, function(font_success, font_failure)
+                                if font_success then
+                                    checkSaveDestinations(reader, output, function(save_success, save_failure)
+                                        if save_success then
+                                            checkMoreWorkflows(reader, output, function(more_success, more_failure)
+                                                if not more_success then return finish(false, more_failure) end
+                                                checkMultiBookSave(reader, output, function(history_success, history_failure)
+                                                    if not history_success then return finish(false, history_failure) end
+                                                    local scenario = assert(os.getenv("KINDLE_ASSISTANT_CHAT_SCENARIO"))
+                                                    local scenarios_dir = assert(scenario:match("^(.*/)"))
+                                                    local bulk = dofile(scenarios_dir .. "assistant-history-bulk.lua")
+                                                    bulk(reader, output, finish)
+                                                end)
+                                            end)
+                                        else
+                                            finish(false, save_failure)
+                                        end
+                                    end)
+                                else
+                                    finish(false, font_failure)
+                                end
+                            end)
+                        else
+                            finish(false, options_failure)
+                        end
+                    end)
+                end)
             else
                 finish(false, failure)
             end

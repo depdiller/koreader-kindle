@@ -13,6 +13,7 @@ local Screen = Device.screen
 local _ = require("gettext")
 
 local Layout = require("kindle_action_layout")
+local Windows = require("kindle_dialog_ownership")
 
 userpatch.registerPatchPluginFunc("koassistant", function()
     local ok, ChatGPTViewer = pcall(require, "koassistant_chatgptviewer")
@@ -50,14 +51,8 @@ userpatch.registerPatchPluginFunc("koassistant", function()
         if menu then
             -- An old selection must not clear a newly drawn selection.
             menu.keep_selection = true
-            UIManager:close(menu)
+            Windows.close(menu)
         end
-    end
-
-    local close_viewer = ChatGPTViewer.onCloseWidget
-    function ChatGPTViewer:onCloseWidget()
-        ChatGPTViewer.closeTextSelectionPopup(self)
-        return close_viewer(self)
     end
 
     function ChatGPTViewer:showTextSelectionPopup(text, hold_pos)
@@ -104,18 +99,15 @@ userpatch.registerPatchPluginFunc("koassistant", function()
 
         local highlight = getBookHighlight(opts)
         local actions = {}
-        if highlight and highlight.saveHighlightFormatted then
+        if highlight and highlight.saveBookNote then
             actions[#actions + 1] = {
                 id = "book_note",
                 text = _("Add to book note…"),
                 callback = function()
                     closeMenu()
                     local highlight = getBookHighlight(opts)
-                    if not highlight or not highlight.saveHighlightFormatted then return end
-                    local previous = highlight.selected_text
-                    highlight.selected_text = opts.selection
-                    local ok, index = pcall(highlight.saveHighlightFormatted, highlight, true, "none", nil)
-                    highlight.selected_text = previous
+                    if not highlight or not highlight.saveBookNote then return end
+                    local ok, index = pcall(highlight.saveBookNote, highlight, opts.selection, true)
                     if ok and index then
                         highlight:editNote(index, true, text)
                     else
@@ -213,15 +205,15 @@ userpatch.registerPatchPluginFunc("koassistant", function()
             buttons = buttons,
             dismissable = true,
             onCloseWidget = function(closing)
-                if owner and owner._text_selection_popup == closing then owner._text_selection_popup = nil end
-                if clear_highlight and not closing.keep_selection then clear_highlight() end
+                if clear_highlight and not closing.keep_selection and not Windows.isClosing(owner) then
+                    clear_highlight()
+                end
                 if opts.on_close then opts.on_close() end
                 return ButtonDialog.onCloseWidget(closing)
             end,
         }
-        if trigger then Layout.attach(dialog, trigger, { selection = selection }) end
-        if owner then owner._text_selection_popup = dialog end
-        UIManager:show(dialog)
+        if trigger then Layout.attach(dialog, trigger, { selection = selection, protected = opts.protected }) end
+        Windows.show(owner, dialog, "_text_selection_popup")
         return dialog
     end
 

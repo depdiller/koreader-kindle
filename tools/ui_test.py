@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 import build
 import dependencies
@@ -37,6 +38,69 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=build.ROOT)
 
 
+def write_selection_pdf(path):
+    pages = ("Anchorage begins the range.", "", "Midway continues the range.", "Harbour ends the range.")
+    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(len(pages)))
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        f"<< /Type /Pages /Count {len(pages)} /Kids [{kids}] >>".encode(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    for i, line in enumerate(pages):
+        content = b""
+        if line:
+            content = f"BT /F1 23 Tf 60 656 Td ({line}) Tj 0 -32 Td (A second line of print.) Tj ET\n".encode()
+        objects.extend([
+            (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 540 720] "
+             f"/Resources << /Font << /F1 3 0 R >> >> /Contents {5 + 2 * i} 0 R >>").encode(),
+            f"<< /Length {len(content)} >>\nstream\n".encode() + content + b"endstream",
+        ])
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, obj in enumerate(objects, 1):
+        offsets.append(len(pdf))
+        pdf += f"{i} 0 obj\n".encode() + obj + b"\nendobj\n"
+    xref = len(pdf)
+    pdf += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    for offset in offsets:
+        pdf += f"{offset:010d} 00000 n \n".encode()
+    pdf += f"trailer << /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    path.write_bytes(pdf)
+
+
+def write_selection_epub(path):
+    chapters = {
+        "start": '<p>Anchorage starts the selection.</p>'
+                 '<p><a href="end.xhtml#landing">Gateway</a> links to the ending.</p>'
+                 + "<p>The lighthouse marks a familiar part of the coast.</p>" * 25,
+        "end": '<p id="landing">Harbour finishes the selection.</p>'
+               '<p dir="rtl" lang="ar">مرفأ دفتر القراءة</p>'
+               + "<p>The other side of the bay is visible here.</p>" * 25,
+    }
+    manifest = "".join(f'<item id="{name}" href="{name}.xhtml" media-type="application/xhtml+xml"/>'
+                       for name in chapters)
+    spine = "".join(f'<itemref idref="{name}"/>' for name in chapters)
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("mimetype", "application/epub+zip")
+        archive.writestr("META-INF/container.xml", """
+            <container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">
+              <rootfiles><rootfile full-path="package.opf" media-type="application/oebps-package+xml"/></rootfiles>
+            </container>""")
+        archive.writestr("package.opf", f"""
+            <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+              <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                <dc:title>Selection journeys</dc:title>
+                <dc:language>en</dc:language>
+                <dc:identifier id="id">kindlehf-selection-fixture</dc:identifier>
+              </metadata>
+              <manifest>{manifest}</manifest>
+              <spine>{spine}</spine>
+            </package>""")
+        for name, content in chapters.items():
+            archive.writestr(f"{name}.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml">'
+                             f"<head><title>{name}</title></head><body>{content}</body></html>")
+
+
 def exercise(args, output, core, source, digest):
     width, height, dpi = PROFILES[args.profile]
     legacy_russian_ui = args.legacy_russian_ui or args.assistant_chat == "ru"
@@ -57,7 +121,11 @@ def exercise(args, output, core, source, digest):
         "assistant_chat": args.assistant_chat,
         "notes": args.notes,
         "library": args.library,
+        "library_layout": args.library_layout if args.library else None,
         "translation": args.translation,
+        "pdf_selection": args.pdf_selection,
+        "epub_selection": args.epub_selection,
+        "xray": args.xray,
         "legacy_russian_ui": legacy_russian_ui,
     }
     (output / "profile.json").write_text(json.dumps(metadata, indent=2) + "\n")
@@ -144,7 +212,10 @@ def exercise(args, output, core, source, digest):
         migrated_core = "last_migration_date = 20210831, " if args.legacy_russian_ui else ""
         disabled_plugins = "plugins_disabled = { qrclipboard = true }, " if args.menu == "four-actions" else ""
         if args.library:
-            disabled_plugins = "plugins_disabled = { qrclipboard = true, projecttitle = true }, "
+            disabled = {"simpleui": "projecttitle = true, ", "switch": "projecttitle = true, ",
+                        "projecttitle": "coverbrowser = true, ",
+                        "standard": "projecttitle = true, simpleui = true, ", "fallback": ""}[args.library_layout]
+            disabled_plugins = f"plugins_disabled = {{ qrclipboard = true, {disabled}}}, "
         (home / "settings.reader.lua").write_text(
             f'return {{ language = "{language}", color_rendering = false, '
             'highlight_action_on_single_word = true, default_highlight_action = "ask", '
@@ -209,11 +280,28 @@ def exercise(args, output, core, source, digest):
             env["KINDLE_NOTES_SCENARIO"] = str(ASSETS / "notes.lua")
         if args.translation:
             env["KINDLE_TRANSLATION_SCENARIO"] = str(ASSETS / "translation.lua")
+        if args.epub_selection:
+            epub = workspace / "selection.epub"
+            write_selection_epub(epub)
+            env["KINDLE_SELECTION_EPUB"] = str(epub)
+            env["KINDLE_EPUB_SELECTION_SCENARIO"] = str(ASSETS / "epub-selection.lua")
+        if args.pdf_selection:
+            pdf = workspace / "selection.pdf"
+            write_selection_pdf(pdf)
+            env["KINDLE_SELECTION_PDF"] = str(pdf)
+            env["KINDLE_PDF_SELECTION_SCENARIO"] = str(ASSETS / "pdf-selection.lua")
+        if args.xray:
+            env["KINDLE_XRAY_SCENARIO"] = str(ASSETS / "xray.lua")
         if args.library:
             pdf = workspace / ("Title of an original illustrated edition " * 3 + "of the harbour charts.pdf")
             shutil.copyfile(ASSETS / "locked.pdf", pdf)
             env["KINDLE_LOCKED_PDF"] = str(pdf)
             env["KINDLE_LIBRARY_SCENARIO"] = str(ASSETS / "library.lua")
+            env["KINDLE_LIBRARY_LAYOUT"] = args.library_layout
+            if args.library_layout in ("projecttitle", "switch"):
+                # KO_HOME isolates the profile on desktop. On Kindle the bundled font tree
+                # is also where Project: Title installs its fonts.
+                (application / "fonts/source").symlink_to(home / "fonts/source", target_is_directory=True)
         env.update(
             HOME=str(workspace), KO_HOME=str(home), LC_ALL="C.UTF-8", TZ="UTC",
             SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
@@ -221,10 +309,28 @@ def exercise(args, output, core, source, digest):
             EMULATE_READER_DPI=str(dpi), EMULATE_BW_SCREEN="1", EMULATE_BB_TYPE="BB8",
             KINDLE_TEST_OUTPUT=str(output), KINDLE_TEST_CYCLES=str(args.cycles), KINDLE_TEST_MENU=args.menu,
         )
-        subprocess.run(
-            ["./reader.lua", str(fixture)], cwd=application, env=env, stdout=log,
-            stderr=subprocess.STDOUT, check=True, timeout=args.timeout,
-        )
+        command = ["./reader.lua", str(fixture)]
+        def launch():
+            return subprocess.run(command, cwd=application, env=env, stdout=log,
+                                  stderr=subprocess.STDOUT, timeout=args.timeout)
+
+        if args.library and args.library_layout == "switch":
+            for stage in ("choose-projecttitle", "choose-simpleui", "verify-simpleui"):
+                env["KINDLE_LIBRARY_SWITCH_STAGE"] = stage
+                result = launch()
+                # Project: Title may request a separate first-run migration restart.
+                if (stage == "choose-simpleui" and result.returncode == 85
+                        and not (output / (stage + ".png")).is_file()):
+                    result = launch()
+                if stage != "verify-simpleui" and (
+                        result.returncode != 85 or not (output / (stage + ".png")).is_file()):
+                    raise ValueError(f"{stage} did not complete through the library restart control")
+        else:
+            result = launch()
+            if result.returncode == 85 and args.library and args.library_layout == "projecttitle":
+                # Project: Title requests one restart after migrating a fresh profile.
+                result = launch()
+        result.check_returncode()
 
     if "KINDLE_UI_TEST_OK" not in (output / "run.log").read_text(errors="replace").splitlines():
         raise ValueError("KOReader exited before finishing the highlight scenario")
@@ -252,7 +358,12 @@ def main():
     scenario.add_argument("--notes", action="store_true", help="exercise book notes and the virtual keyboard")
     scenario.add_argument("--library", action="store_true", help="exercise Simple UI and a locked PDF")
     scenario.add_argument("--translation", action="store_true", help="exercise the Translator with fixed local text")
+    scenario.add_argument("--epub-selection", action="store_true", help="exercise EPUB saved selections and links")
+    scenario.add_argument("--pdf-selection", action="store_true", help="exercise multipage PDF selection")
+    scenario.add_argument("--xray", action="store_true", help="exercise the X-Ray Details selection menu")
     scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")
+    parser.add_argument("--library-layout", choices=("simpleui", "projecttitle", "standard", "fallback", "switch"),
+                        default="simpleui", help="choose the initial layout or startup conflict for --library")
     parser.add_argument("--legacy-russian-ui", action="store_true",
                         help="seed a Russian interface in both legacy settings files")
     parser.add_argument("--timeout", type=int, default=180, help="scenario timeout in seconds")

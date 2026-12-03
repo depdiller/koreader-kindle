@@ -3792,26 +3792,15 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
             -- Store selection_data for "Save to Note" feature (word position only)
             dict_config.features.selection_data = selection_data
 
-            -- Skip auto-save for dictionary if setting is enabled (default: true)
+            -- Keep the dictionary's request policies independent of the selected action's view.
             if features.dictionary_disable_auto_save ~= false then
               dict_config.features.storage_key = "__SKIP__"
             end
-
-            -- Apply view mode from action definition (respects user overrides)
-            if action.compact_view then
-              dict_config.features.compact_view = true
-              dict_config.features.hide_highlighted_text = true
-              dict_config.features.minimal_buttons = action.minimal_buttons ~= false
-              dict_config.features.large_stream_dialog = false  -- Small streaming dialog
-            elseif action.dictionary_view then
-              dict_config.features.dictionary_view = true
-              dict_config.features.hide_highlighted_text = true
-              dict_config.features.minimal_buttons = action.minimal_buttons ~= false
-            end
-
-            -- Check dictionary streaming setting
             if features.dictionary_enable_streaming == false then
               dict_config.features.enable_streaming = false
+            end
+            if action.compact_view or action.dictionary_view then
+              dict_config.features.minimal_buttons = action.minimal_buttons ~= false
             end
 
             -- Execute the action
@@ -9469,26 +9458,15 @@ function AskGPT:syncDictionaryBypass()
           -- Store selection_data for "Save to Note" feature (word position only)
           dict_config.features.selection_data = selection_data
 
-          -- Skip auto-save for dictionary if setting is enabled (default: true)
+          -- Keep the dictionary's request policies independent of the selected action's view.
           if features.dictionary_disable_auto_save ~= false then
             dict_config.features.storage_key = "__SKIP__"
           end
-
-          -- Apply view mode from action definition (respects user overrides)
-          if bypass_action.compact_view then
-            dict_config.features.compact_view = true
-            dict_config.features.hide_highlighted_text = true
-            dict_config.features.minimal_buttons = bypass_action.minimal_buttons ~= false
-            dict_config.features.large_stream_dialog = false
-          elseif bypass_action.dictionary_view then
-            dict_config.features.dictionary_view = true
-            dict_config.features.hide_highlighted_text = true
-            dict_config.features.minimal_buttons = bypass_action.minimal_buttons ~= false
-          end
-
-          -- Check dictionary streaming setting
           if features.dictionary_enable_streaming == false then
             dict_config.features.enable_streaming = false
+          end
+          if bypass_action.compact_view or bypass_action.dictionary_view then
+            dict_config.features.minimal_buttons = bypass_action.minimal_buttons ~= false
           end
 
           -- Execute the action
@@ -9937,13 +9915,10 @@ end
 -- Clear all chat history
 function AskGPT:clearAllChatHistory()
   local ChatHistoryManager = require("koassistant_chat_history_manager")
+  local ChatHistoryDialog = require("koassistant_chat_history_dialog")
   local chat_manager = ChatHistoryManager:new()
-  local total_deleted, docs_deleted = chat_manager:deleteAllChats()
-
-  UIManager:show(Notification:new{
-    text = T(_("Deleted %1 chat(s) from %2 book(s)"), total_deleted, docs_deleted),
-    timeout = 2,
-  })
+  local deleted, locations, failures = chat_manager:deleteAllChats()
+  ChatHistoryDialog.showBulkDeleteResult(deleted, failures > 0)
 end
 
 -- Reset custom actions only (user-created actions)
@@ -12215,10 +12190,19 @@ function AskGPT:showChatHistoryForFile(file_path)
   ChatHistoryDialog:showChatHistoryBrowser(self.ui, file_path, chat_history_manager, self.CONFIG)
 end
 
+local function showNotebookWindow(owner, window)
+  if owner then
+    owner:showOwnedMenu(window)
+  else
+    UIManager:show(window)
+  end
+end
+
 --- Open notebook for viewing or editing
 --- @param file_path string The document file path
 --- @param edit_mode boolean|nil If true, open in TextEditor (edit mode); otherwise open in reader (view mode)
-function AskGPT:openNotebookForFile(file_path, edit_mode)
+--- @param owner table|nil ChatGPTViewer that opened the notebook
+function AskGPT:openNotebookForFile(file_path, edit_mode, owner)
   local Notebook = require("koassistant_notebook")
   local notebook_path = Notebook.getPath(file_path)
 
@@ -12233,7 +12217,7 @@ function AskGPT:openNotebookForFile(file_path, edit_mode)
   if not Notebook.exists(file_path) then
     -- Offer to create empty notebook
     local ConfirmBox = require("ui/widget/confirmbox")
-    UIManager:show(ConfirmBox:new{
+    showNotebookWindow(owner, ConfirmBox:new{
       text = _("No notebook exists for this document. Create one?"),
       ok_callback = function()
         -- Create empty notebook with header
@@ -12243,7 +12227,7 @@ function AskGPT:openNotebookForFile(file_path, edit_mode)
           -- Re-resolve path (vault mode may have generated collision-safe name)
           local created_path = Notebook.getPath(file_path)
           -- Open in edit mode for new notebooks
-          self:openNotebookEditor(created_path, file_path)
+          self:openNotebookEditor(created_path, file_path, owner)
         else
           UIManager:show(InfoMessage:new{
             text = T(_("Failed to create notebook: %1"), err or "unknown"),
@@ -12256,16 +12240,17 @@ function AskGPT:openNotebookForFile(file_path, edit_mode)
   end
 
   if edit_mode then
-    self:openNotebookEditor(notebook_path, file_path)
+    self:openNotebookEditor(notebook_path, file_path, owner)
   else
-    self:openNotebookViewer(notebook_path, file_path)
+    self:openNotebookViewer(notebook_path, file_path, owner)
   end
 end
 
 --- Open notebook in viewer (mode determined by settings)
 --- @param notebook_path string Full path to the notebook file
 --- @param document_path string The original document file path (for callbacks)
-function AskGPT:openNotebookViewer(notebook_path, document_path)
+--- @param owner table|nil ChatGPTViewer that opened the notebook
+function AskGPT:openNotebookViewer(notebook_path, document_path, owner)
   local features = self.settings:readSetting("features") or {}
   local viewer_mode = features.notebook_viewer or "chatviewer"
 
@@ -12273,17 +12258,17 @@ function AskGPT:openNotebookViewer(notebook_path, document_path)
     local ReaderUI = require("apps/reader/readerui")
     ReaderUI:showReader(notebook_path)
   else
-    self:openNotebookInChatViewer(notebook_path, document_path)
+    self:openNotebookInChatViewer(notebook_path, document_path, owner)
   end
 end
 
 --- Open notebook in ChatGPTViewer simple_view mode
 --- @param notebook_path string Full path to the notebook file
 --- @param document_path string The original document file path (for edit callback)
-function AskGPT:openNotebookInChatViewer(notebook_path, document_path)
+--- @param owner table|nil ChatGPTViewer that opened the notebook
+function AskGPT:openNotebookInChatViewer(notebook_path, document_path, owner, state)
   local ChatGPTViewer = require("koassistant_chatgptviewer")
   local Notebook = require("koassistant_notebook")
-  local PathChooser = require("ui/widget/pathchooser")
 
   local content = Notebook.read(document_path)
   if not content or content == "" then
@@ -12304,7 +12289,7 @@ function AskGPT:openNotebookInChatViewer(notebook_path, document_path)
   local self_ref = self
 
   local on_edit = function()
-    self_ref:openNotebookEditor(notebook_path, document_path)
+    self_ref:openNotebookEditor(notebook_path, document_path, owner)
   end
 
   local on_open_reader = function()
@@ -12312,6 +12297,7 @@ function AskGPT:openNotebookInChatViewer(notebook_path, document_path)
     ReaderUI:showReader(notebook_path)
   end
 
+  local viewer
   local on_export = function()
     -- Default export path from settings
     local default_path
@@ -12324,12 +12310,10 @@ function AskGPT:openNotebookInChatViewer(notebook_path, document_path)
       default_path = DataStorage:getDataDir()
     end
 
-    local path_chooser = PathChooser:new{
+    ActionMenu.showPathChooser(viewer, {
       title = _("Select export folder"),
       path = default_path,
       show_hidden = false,
-      select_directory = true,
-      select_file = false,
       onConfirm = function(selected_path)
         local filename = notebook_path:match("([^/]+)$") or "notebook.md"
         local filepath = selected_path .. "/" .. filename
@@ -12356,14 +12340,14 @@ function AskGPT:openNotebookInChatViewer(notebook_path, document_path)
           })
         end
       end,
-    }
-    UIManager:show(path_chooser)
+    })
   end
 
-  local viewer = ChatGPTViewer:new{
+  viewer = ChatGPTViewer:new{
     title = title,
     text = content,
     simple_view = true,
+    render_markdown = state and state.render_markdown,
     configuration = viewer_config,
     on_edit = on_edit,
     on_open_reader = on_open_reader,
@@ -12372,13 +12356,24 @@ function AskGPT:openNotebookInChatViewer(notebook_path, document_path)
     _ui = self_ref.ui,
   }
 
-  UIManager:show(viewer)
+  if owner then
+    function viewer:_assistant_capture_reopen()
+      local notebook_state = self:captureState()
+      local view_state = { scroll_ratio = notebook_state.scroll_ratio, render_markdown = self.render_markdown }
+      return function(new_owner)
+        self_ref:openNotebookInChatViewer(notebook_path, document_path, new_owner, view_state)
+      end
+    end
+  end
+  showNotebookWindow(owner, viewer)
+  if state and state.scroll_ratio > 0 then viewer:restoreScrollPosition(state.scroll_ratio) end
 end
 
 --- Open notebook in TextEditor (edit mode)
 --- @param notebook_path string Full path to the notebook file
 --- @param document_path string The original document file path (for index updates)
-function AskGPT:openNotebookEditor(notebook_path, document_path)
+--- @param owner table|nil ChatGPTViewer that opened the notebook
+function AskGPT:openNotebookEditor(notebook_path, document_path, owner, draft)
   local InputDialog = require("ui/widget/inputdialog")
   local self_ref = self
 
@@ -12387,13 +12382,20 @@ function AskGPT:openNotebookEditor(notebook_path, document_path)
 
   local editor = InputDialog:new{
     title = filename,
-    input = content,
+    input = draft and draft.text or content,
     fullscreen = true,
     condensed = true,
     allow_newline = true,
     cursor_at_end = false,
     add_nav_bar = true,
-    keyboard_visible = false,
+    keyboard_visible = draft and draft.keyboard or false,
+    _charpos = draft and draft.cursor,
+    _top_line_num = draft and draft.top_line,
+    _text_modified = draft and draft.edited or false,
+    _addSaveCloseButtons = owner and function(dialog)
+      InputDialog._addSaveCloseButtons(dialog)
+      ActionMenu.trackInputConfirmation(dialog)
+    end,
     scroll_by_pan = true,
 
     save_callback = function(edited_content, _closing)
@@ -12411,7 +12413,14 @@ function AskGPT:openNotebookEditor(notebook_path, document_path)
     end,
   }
 
-  UIManager:show(editor)
+  if owner then
+    ActionMenu.keepInputState(editor, function(new_owner, state)
+      self_ref:openNotebookEditor(notebook_path, document_path, new_owner, state)
+    end)
+  end
+  showNotebookWindow(owner, editor)
+  if draft and draft.keyboard then editor:onShowKeyboard() end
+  if draft and draft.confirming_close then editor:onCloseDialog() end
 end
 
 return AskGPT

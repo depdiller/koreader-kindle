@@ -14,37 +14,9 @@ local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local _ = require("gettext")
 
-local Windows = {}
-
-function Windows.track(owner, child)
-    if not owner then return end
-    local children = owner._vocabulary_windows
-    if not children then
-        children = {}
-        owner._vocabulary_windows = children
-        local close_owner = owner.onCloseWidget
-        function owner:onCloseWidget()
-            for index = #children, 1, -1 do UIManager:close(children[index]) end
-            if close_owner then return close_owner(self) end
-        end
-    end
-    table.insert(children, child)
-    local close_child = child.onCloseWidget
-    function child:onCloseWidget()
-        for index, window in ipairs(children) do
-            if window == self then
-                table.remove(children, index)
-                break
-            end
-        end
-        if close_child then return close_child(self) end
-    end
-end
-
-function Windows.show(owner, child)
-    Windows.track(owner, child)
-    UIManager:show(child)
-end
+local Layout = require("kindle_action_layout")
+local Ownership = require("kindle_dialog_ownership")
+local Windows = { track = Ownership.track, show = Ownership.show }
 
 function Windows.attachTextMenu(viewer)
     function viewer:onShowMenu()
@@ -63,21 +35,18 @@ function Windows.attachTextMenu(viewer)
                 Windows.track(self, editor)
             end
         end
-        local layout = package.loaded.kindle_action_layout
-        if layout then
-            local height = layout.target() - 2 * Size.padding.buttontable
-            for _, row in ipairs(menu.buttons) do
-                for _, action in ipairs(row) do
-                    action.font_size = 18
-                    action.font_bold = false
-                    action.height = height
-                end
+        local height = Layout.buttonHeight()
+        for _, row in ipairs(menu.buttons) do
+            for _, action in ipairs(row) do
+                action.font_size = 18
+                action.font_bold = false
+                action.height = height
             end
         end
         menu.layout = nil -- Rebuild focus from the updated button table.
         menu:reinit()
-        if layout and self.titlebar.left_button then
-            layout.attach(menu, self.titlebar.left_button.dimen, {
+        if self.titlebar.left_button then
+            Layout.attach(menu, self.titlebar.left_button.dimen, {
                 prefer_down = true, parents = { self.titlebar.dimen },
             })
         end
@@ -91,8 +60,7 @@ local function button(text, callback)
         callback = callback,
         font_size = 18,
         font_bold = false,
-        height = math.ceil(9.6 * (Device:getDeviceScreenDPI() or Device.screen:getDPI()) / 25.4)
-            - 2 * Size.padding.buttontable,
+        height = Layout.buttonHeight(),
     }
 end
 

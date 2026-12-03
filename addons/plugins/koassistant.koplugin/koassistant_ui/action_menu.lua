@@ -4,11 +4,15 @@ local ActionMenu = {}
 
 function ActionMenu.close(owner)
     local submenu = owner._assistant_submenu
-    if submenu then UIManager:close(submenu) end
+    local ownership = package.loaded.kindle_dialog_ownership
+    if ownership then
+        ownership.close(submenu)
+    elseif submenu then
+        UIManager:close(submenu)
+    end
 end
 
 function ActionMenu.show(owner, menu, trigger, options)
-    ActionMenu.close(owner)
     local layout = package.loaded.kindle_action_layout
     if trigger and layout and layout.attach then
         layout.attach(menu, trigger, options)
@@ -17,6 +21,12 @@ function ActionMenu.show(owner, menu, trigger, options)
         menu.movable.ges_events = {}
         menu.movable.key_events = {}
     end
+    local ownership = package.loaded.kindle_dialog_ownership
+    if ownership then
+        ownership.show(owner, menu, "_assistant_submenu")
+        return
+    end
+    ActionMenu.close(owner)
     owner._assistant_submenu = menu
     local on_close = menu.onCloseWidget
     menu.onCloseWidget = function(closing)
@@ -25,6 +35,199 @@ function ActionMenu.show(owner, menu, trigger, options)
         if on_close then on_close(closing) end
     end
     UIManager:show(menu)
+end
+
+function ActionMenu.captureReopen(menu)
+    if not menu then return end
+    if menu._assistant_capture_reopen then return menu:_assistant_capture_reopen() end
+    return menu._assistant_reopen
+end
+
+function ActionMenu.trackInputConfirmation(dialog)
+    local ownership = package.loaded.kindle_dialog_ownership
+    if not ownership then return end
+    local row = dialog.buttons[1]
+    local button = row[#row]
+    if button.id ~= "close" then return end
+    local close = button.callback
+    button.callback = function()
+        local previous = UIManager:getTopmostVisibleWidget()
+        close()
+        local confirmation = UIManager:getTopmostVisibleWidget()
+        if confirmation ~= previous and getmetatable(confirmation) == require("ui/widget/multiconfirmbox") then
+            ownership.track(dialog, confirmation, "_assistant_leave_confirmation")
+        end
+    end
+end
+
+function ActionMenu.keepInputState(menu, reopen, capture)
+    function menu:_assistant_capture_reopen()
+        local input = self._input_widget
+        input:resyncPos()
+        local draft = {
+            text = self:getInputText(),
+            cursor = input.charpos,
+            top_line = input.top_line_num,
+            keyboard = self:isKeyboardVisible(),
+            edited = self:isTextEdited() or self._text_modified,
+            confirming_close = self._assistant_leave_confirmation ~= nil,
+        }
+        if capture then capture(draft) end
+        return function(owner) reopen(owner, draft) end
+    end
+end
+
+function ActionMenu.showTextPrompt(owner, spec, draft, parent)
+    local InputDialog = require("ui/widget/inputdialog")
+    draft = draft or { text = spec.text or "", keyboard = true }
+    local dialog
+    dialog = InputDialog:new{
+        title = spec.title,
+        input = draft.text,
+        input_hint = spec.hint,
+        keyboard_visible = draft.keyboard,
+        _charpos = draft.cursor,
+        buttons = { {
+            {
+                text = spec.cancel_text,
+                id = "close",
+                callback = function() UIManager:close(dialog) end,
+            },
+            {
+                text = spec.confirm_text,
+                id = "ok",
+                is_enter_default = spec.confirm_on_enter,
+                callback = function()
+                    local text = dialog:getInputText()
+                    if spec.validate and not spec.validate(text) then return end
+                    UIManager:close(dialog)
+                    spec.confirm(owner, text)
+                end,
+            },
+        } },
+    }
+    ActionMenu.keepInputState(dialog, spec.reopen or function(new_owner, state)
+        ActionMenu.showTextPrompt(new_owner, spec, state)
+    end)
+    if owner then
+        owner:showOwnedMenu(dialog, nil, nil, parent)
+    elseif parent then
+        ActionMenu.show(parent, dialog)
+    else
+        UIManager:show(dialog)
+    end
+    if draft.keyboard then dialog:onShowKeyboard() end
+    return dialog
+end
+
+-- Native PathChooser child windows participate in the same ownership as Chat menus.
+local function trackPathWindow(chooser, window)
+    local ownership = package.loaded.kindle_dialog_ownership
+    if ownership then ownership.track(chooser, window, "_assistant_path_window") end
+end
+
+local function showFolderShortcuts(chooser)
+    local FileManagerShortcuts = require("apps/filemanager/filemanagershortcuts")
+    local shortcuts = FileManagerShortcuts:new()
+    shortcuts:onShowFolderShortcutsDialog(function(path) chooser:changeToPath(path) end)
+    local menu = shortcuts.shortcuts_menu
+    -- The Chat owner will recreate the picker and its current child together.
+    menu._recreate_func = nil
+    menu._assistant_reopen = showFolderShortcuts
+    trackPathWindow(chooser, menu)
+end
+
+local function showNewFolder(chooser, draft)
+    local FileManager = require("apps/filemanager/filemanager")
+    local InputDialog = require("ui/widget/inputdialog")
+    local top = UIManager:getTopmostVisibleWidget()
+    -- Use the native editor with the current chooser as receiver for path changes.
+    FileManager.createFolder({ file_chooser = chooser })
+    local dialog
+    for widget in UIManager:topdown_widgets_iter() do
+        if widget == top then break end
+        if getmetatable(widget) == InputDialog then
+            dialog = widget
+            break
+        end
+    end
+    if not dialog then return end
+    local enter_folder = dialog._added_widgets[1][1]
+    if draft then
+        dialog:setInputText(draft.text, draft.edited)
+        if draft.cursor then dialog._input_widget:moveCursorToCharPos(draft.cursor) end
+        if draft.enter_folder ~= enter_folder.checked then enter_folder:toggleCheck() end
+        if not draft.keyboard then dialog:onCloseKeyboard() end
+    end
+    ActionMenu.keepInputState(dialog, showNewFolder, function(state)
+        state.enter_folder = enter_folder.checked
+    end)
+    trackPathWindow(chooser, dialog)
+end
+
+local function showFolderActions(chooser)
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local _ = require("gettext")
+    local menu
+    local function open(callback)
+        UIManager:close(menu)
+        callback(chooser)
+    end
+    menu = ButtonDialog:new{
+        buttons = {
+            { { text = _("Folder shortcuts"), callback = function() open(showFolderShortcuts) end } },
+            { { text = _("New folder"), callback = function() open(showNewFolder) end } },
+        },
+    }
+    menu._assistant_reopen = showFolderActions
+    trackPathWindow(chooser, menu)
+    UIManager:show(menu)
+end
+
+function ActionMenu.showPathChooser(owner, options)
+    local PathChooser = require("ui/widget/pathchooser")
+    local chooser = PathChooser:new{
+        title = options.title,
+        path = options.path,
+        show_hidden = options.show_hidden,
+        select_directory = true,
+        select_file = false,
+        show_files = false,
+        onConfirm = options.onConfirm,
+        showPlusMenu = showFolderActions,
+        onMenuHold = function(self, item)
+            local previous = self.button_dialog
+            local handled = PathChooser.onMenuHold(self, item)
+            local confirmation = self.button_dialog
+            if confirmation and confirmation ~= previous then
+                local path = item.path
+                confirmation._assistant_reopen = function(new_chooser)
+                    new_chooser:onMenuHold({ path = path })
+                end
+                trackPathWindow(self, confirmation)
+            end
+            return handled
+        end,
+    }
+    function chooser:_assistant_capture_reopen()
+        local state = {
+            title = options.title,
+            path = self.path,
+            show_hidden = options.show_hidden,
+            onConfirm = options.onConfirm,
+        }
+        local reopen_child = ActionMenu.captureReopen(self._assistant_path_window)
+        return function(new_owner)
+            local new_chooser = ActionMenu.showPathChooser(new_owner, state)
+            if reopen_child then reopen_child(new_chooser) end
+        end
+    end
+    if owner.showOwnedMenu then
+        owner:showOwnedMenu(chooser)
+    else
+        ActionMenu.show(owner, chooser)
+    end
+    return chooser
 end
 
 return ActionMenu

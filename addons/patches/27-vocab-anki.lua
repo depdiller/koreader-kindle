@@ -217,6 +217,12 @@ local function contextText(item)
     return (source or (item.highlight and item.highlight ~= "")) and quote or nil
 end
 
+local function refreshLookup(lookup)
+    if lookup and lookup.refreshVocabularyAction and UIManager:isWidgetShown(lookup) then
+        lookup:refreshVocabularyAction()
+    end
+end
+
 local function reviewInterval(DB, item, remembered)
     local trial = { review_count = item.review_count, streak_count = item.streak_count }
     DB:gotOrForgot(trial, remembered)
@@ -423,7 +429,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             return buttons:getSize().h
         end
 
-        function vbw:_showText(title, text, buttons)
+        function vbw:_showText(title, text, buttons, owner)
             local viewer
             viewer = TextViewer:new{
                 title = title, text = text, justified = false,
@@ -436,11 +442,11 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 }}},
             }
             Windows.attachTextMenu(viewer)
-            Windows.show(self, viewer)
+            Windows.show(owner or self, viewer)
             return viewer
         end
 
-        function vbw:_showSource(item)
+        function vbw:_showSource(item, owner, lookup)
             local notes = package.loaded.vocab_notes
             local source = notes.decodeSource(item)
             local reader = self.ui
@@ -466,18 +472,16 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                         end
                         -- Close the overlays belonging to this flow and retain the previous book position.
                         if reader.link then reader.link:addCurrentLocationToStack() end
-                        UIManager:close(viewer)
-                        if self._card_viewer then UIManager:close(self._card_viewer) end
-                        local parent = self._opened_from_dictionary
+                        local parent = lookup and UIManager:isWidgetShown(lookup) and lookup or self._opened_from_dictionary
+                        self:onClose()
                         if parent and UIManager:isWidgetShown(parent) then
                             if parent.onHoldClose then parent:onHoldClose() else UIManager:close(parent) end
                         end
-                        self:onClose()
                         reader.bookmark:gotoBookmark(valid_position)
                     end,
                 })
             end
-            viewer = self:_showText(_("Source details"), table.concat(parts, "\n\n"), { commands })
+            viewer = self:_showText(_("Source details"), table.concat(parts, "\n\n"), { commands }, owner)
         end
 
         function vbw:_showOriginal(item)
@@ -485,13 +489,13 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             if text then self:_showText(_("Original sentence"), text) end
         end
 
-        function vbw:_editDefinition(item, on_saved)
+        function vbw:_editDefinition(item, on_saved, owner)
             local dialog
             dialog = InputDialog:new{
                 title = _("Definition"), input = item.note or "", allow_newline = true,
                 use_available_height = true, add_scroll_buttons = true,
                 buttons = {{
-                    { text = _("Cancel"), height = touchTarget(), callback = function() UIManager:close(dialog) end },
+                    { id = "close", text = _("Cancel"), height = touchTarget(), callback = function() UIManager:close(dialog) end },
                     { text = _("Save definition"), height = touchTarget(), is_enter_default = true,
                         callback = function()
                             local text = dialog:getInputText()
@@ -507,7 +511,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     },
                 }},
             }
-            Windows.show(self, dialog)
+            Windows.show(owner or self, dialog)
             dialog:onShowKeyboard()
         end
 
@@ -673,14 +677,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             self.review_stats.total = self.review_stats.total + 1
             if is_got then self.review_stats.correct = self.review_stats.correct + 1 end
             self:advanceReview()
-        end
-
-        function vbw:reviewGotIt()
-            self:_reviewAnswer(true, self.review_item)
-        end
-
-        function vbw:reviewForgot()
-            self:_reviewAnswer(false, self.review_item)
         end
 
         function vbw:advanceReview()
@@ -866,8 +862,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 buttons = {{
                     { id = "clear_search", text = _("Clear search"), font_bold = false,
                         height = touchTarget(), callback = function()
-                            UIManager:close(dialog)
-                            self:_setWordsSearch(nil)
+                            self:_setWordsSearch(nil, dialog)
                         end },
                     { id = "edit_search", text = _("Edit search"), font_bold = true,
                         height = touchTarget(), callback = changeSearch },
@@ -884,14 +879,20 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             Windows.show(self, dialog)
         end
 
-        function vbw:_setWordsSearch(query)
+        function vbw:_setWordsSearch(query, dialog)
             if query == "" then query = nil end
-            if query == self._search_query then return end
-            local items = getWords(query)
-            if not items then
-                UIManager:show(Notification:new{ text = _("Couldn’t load your cards") })
-                return
+            local items
+            if query ~= self._search_query then
+                local err
+                items, err = getWords(query)
+                if not items then
+                    logger.warn("Vocab Words: unable to search", err)
+                    UIManager:show(Notification:new{ text = _("Couldn’t load your cards") })
+                    return
+                end
             end
+            if dialog then UIManager:close(dialog) end
+            if not items then return end
             if query and #items == 0 then
                 self:_showNoMatchingWords(query)
                 return
@@ -908,11 +909,9 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             dialog = InputDialog:new{
                 title = _("Search words"), input = draft or self._search_query or "",
                 buttons = {{
-                    { text = _("Cancel"), callback = function() UIManager:close(dialog) end },
+                    { id = "close", text = _("Cancel"), callback = function() UIManager:close(dialog) end },
                     { text = _("Search"), is_enter_default = true, callback = function()
-                        local query = dialog:getInputText()
-                        UIManager:close(dialog)
-                        self:_setWordsSearch(query)
+                        self:_setWordsSearch(dialog:getInputText(), dialog)
                     end },
                 }},
             }
@@ -1189,32 +1188,39 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             })
         end
 
-        function vbw:_showSingleCard(item)
+        function vbw:_showSingleCard(item, lookup)
+            if self._card_viewer then UIManager:close(self._card_viewer) end
             local viewer
             local function button(text, callback, primary)
                 return { text = text, height = touchTarget(), callback = callback, font_bold = primary == true }
             end
             local actions = {{
-                button(_("Source details"), function() self:_showSource(item) end),
+                button(_("Source details"), function() self:_showSource(item, viewer, lookup) end),
                 button(item.note and item.note ~= "" and _("Edit definition") or _("Add definition"), function()
                     self:_editDefinition(item, function()
                         local updated = package.loaded.vocab_notes.getCard(item.word)
                         if updated then
-                            UIManager:close(viewer)
                             if self._view_mode == "list" then self:reloadItems() end
-                            self:_showSingleCard(updated)
+                            self:_showSingleCard(updated, lookup)
                         end
-                    end)
+                    end, viewer)
                 end, true),
             },{
                 button(_("Delete"), function()
-                    Windows.show(self, ConfirmBox:new{
+                    Windows.show(viewer, ConfirmBox:new{
                         text = _("Delete this Vocabulary card?"), ok_text = _("Delete"),
+                        keep_dialog_open = true,
                         ok_callback = function()
                             if not deleteWords({ item.word }) then return end
                             UIManager:close(viewer)
                             self._list_selected[item.word] = nil
-                            self:reloadItems()
+                            if self._view_mode == "list" then
+                                self:reloadItems()
+                            elseif self.review_item and self.review_item.word == item.word then
+                                self.review_item = nil
+                                self:_renderCurrentCard()
+                            end
+                            refreshLookup(lookup or self._opened_from_dictionary)
                         end,
                     })
                 end),
@@ -1225,7 +1231,9 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 local due = item.due_time <= os.time() and _("Due now") or T(_("Due in %1"), formatTimeUntil(item.due_time))
                 table.insert(parts, due)
             end
-            viewer = self:_showText(_("Word details"), table.concat(parts, "\n\n"), actions)
+            local owner = lookup and lookup ~= self._opened_from_dictionary
+                and UIManager:isWidgetShown(lookup) and lookup or self
+            viewer = self:_showText(_("Word details"), table.concat(parts, "\n\n"), actions, owner)
             self._card_viewer = viewer
         end
 
@@ -1292,9 +1300,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             end
             if direction == "south" then
                 self:_backToWords()
-            elseif self.review_queue and self.review_revealed then
-                if direction == "west" then self:reviewGotIt() end
-                if direction == "east" then self:reviewForgot() end
             end
             return true
         end
@@ -1320,10 +1325,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     pcall(UIManager.close, UIManager, self)
                 end
             end
-            local parent = self._opened_from_dictionary
-            if parent and UIManager:isWidgetShown(parent) and parent.refreshVocabularyAction then
-                parent:refreshVocabularyAction()
-            end
+            refreshLookup(self._opened_from_dictionary)
             UIManager:setDirty("all", function()
                 return "ui", Geom:new{ w = Screen:getWidth(), h = Screen:getHeight(), x = 0, y = 0 }
             end)
@@ -1463,7 +1465,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             inner_frame,
         }
 
-        vbw.covers_fullscreen = true
+        vbw.covers_fullscreen = false -- The margins show the underlying window.
 
     end
 

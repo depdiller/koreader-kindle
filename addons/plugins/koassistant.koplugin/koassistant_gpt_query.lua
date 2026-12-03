@@ -321,7 +321,7 @@ end
 --- @param settings LuaSettings: Optional settings object for GUI API keys
 --- @return string|table|nil response, string|nil error
 --- When streaming is enabled and on_complete is provided, returns STREAMING_IN_PROGRESS marker
---- and calls on_complete(success, content, error) when stream finishes
+--- and calls on_complete(success, content, error, reasoning, web_search_used, partial, stopped) when stream finishes
 local function queryChatGPT(message_history, temp_config, on_complete, settings)
     -- Merge config with defaults
     local config = ConfigHelper:mergeWithDefaults(temp_config or CONFIGURATION)
@@ -465,14 +465,11 @@ local function queryChatGPT(message_history, temp_config, on_complete, settings)
             provider,
             config.model,
             stream_settings,
-            function(stream_success, content, err, reasoning_content, stream_web_search_used, partial)
-                if stream_handler.user_interrupted then
-                    if on_complete then on_complete(false, nil, err, nil, nil, partial) end
-                    return
-                end
-
+            function(stream_success, content, err, reasoning_content, stream_web_search_used, partial, stopped)
                 if not stream_success then
-                    if on_complete then on_complete(false, nil, err or "Unknown streaming error") end
+                    if on_complete then
+                        on_complete(false, nil, err or "Unknown streaming error", nil, nil, partial, stopped)
+                    end
                     return
                 end
 

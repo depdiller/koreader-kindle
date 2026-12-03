@@ -41,65 +41,38 @@ local function validateChatData(chat)
     return true
 end
 
--- Safely write chats to metadata.lua with validation and verification
--- @param document_path: Full path to document
--- @param chats: Table of chats keyed by chat_id
--- @param ui_instance: Optional ReaderUI object - if provided and document matches,
---                     uses its doc_settings to prevent race conditions with KOReader's flush
--- @return true on success, false + error message on failure
-local function safeWriteToMetadata(document_path, chats, ui_instance)
-    local DocSettings = require("docsettings")
+local function copyFields(source)
+    local result = {}
+    for key, value in pairs(source) do result[key] = value end
+    return result
+end
 
-    -- Validate each chat
+local function getDocumentSettings(document_path, ui)
+    if ui and ui.document and ui.document.file == document_path and ui.doc_settings then
+        return ui.doc_settings
+    end
+    local ReaderUI = package.loaded["apps/reader/readerui"]
+    local reader = ReaderUI and ReaderUI.instance
+    if reader and reader.document and reader.document.file == document_path and reader.doc_settings then
+        -- A second DocSettings instance would be overwritten by the next Reader flush.
+        return reader.doc_settings
+    end
+    return require("docsettings"):open(document_path)
+end
+
+local function safeWriteToMetadata(doc_settings, chats)
     for chat_id, chat in pairs(chats) do
         local valid, err = validateChatData(chat)
-        if not valid then
-            return false, "Invalid chat " .. chat_id .. ": " .. err
-        end
+        if not valid then return false, "Invalid chat " .. chat_id .. ": " .. err end
     end
 
-    -- Determine which DocSettings instance to use
-    -- If we have a UI instance with the same document open, use its doc_settings
-    -- to avoid race conditions with KOReader's own flush operations
-    local doc_settings
-    local using_ui_settings = false
-    if ui_instance and ui_instance.document and ui_instance.document.file == document_path and ui_instance.doc_settings then
-        doc_settings = ui_instance.doc_settings
-        using_ui_settings = true
-        logger.dbg("safeWriteToMetadata: Using UI's doc_settings for " .. document_path)
-    else
-        doc_settings = DocSettings:open(document_path)
-    end
+    local settings = copyFields(doc_settings.data)
+    settings.koassistant_chats = chats
+    local ok, location = pcall(doc_settings.flush, doc_settings, settings)
+    if not ok then return false, "Write failed: " .. tostring(location) end
+    if not location then return false, "Write failed: no writable metadata directory" end
 
-    -- Attempt atomic write with error handling
-    local ok, err = pcall(function()
-        doc_settings:saveSetting("koassistant_chats", chats)
-        doc_settings:flush()
-    end)
-
-    if not ok then
-        return false, "Write failed: " .. (err or "unknown error")
-    end
-
-    -- Verify the write succeeded by reading back
-    -- Note: If using UI's settings, the data is already in memory so this is fast
-    local verify_ok, verify_err = pcall(function()
-        local verify_settings
-        if using_ui_settings then
-            verify_settings = doc_settings  -- Same instance, data is in memory
-        else
-            verify_settings = DocSettings:open(document_path)
-        end
-        local read_back = verify_settings:readSetting("koassistant_chats")
-        if not read_back then
-            error("Verification failed: data not found after write")
-        end
-    end)
-
-    if not verify_ok then
-        return false, "Verification failed: " .. (verify_err or "unknown error")
-    end
-
+    doc_settings:saveSetting("koassistant_chats", chats)
     return true
 end
 
@@ -128,12 +101,12 @@ local function safeWriteToLuaSettings(file_path, chats)
         return false, "Write failed: " .. (err or "unknown error")
     end
 
-    -- Verify the write succeeded by reading back
+    -- LuaSettings.flush does not report write errors, and open can fall back to a backup.
     local verify_ok, verify_err = pcall(function()
-        local verify_settings = LuaSettings:open(file_path)
-        local read_back = verify_settings:readSetting("chats")
-        if not read_back then
-            error("Verification failed: data not found after write")
+        local written = dofile(file_path)
+        local saved = written and written.chats
+        if type(saved) ~= "table" or (next(chats) == nil and next(saved) ~= nil) then
+            error("Verification failed: saved chats differ from the requested state")
         end
     end)
 
@@ -380,7 +353,12 @@ function ChatHistoryManager:saveChat(document_path, chat_title, message_history,
     if lfs.attributes(chat_path, "mode") then
         logger.info("Updating existing chat: " .. chat_id)
         existing_chat = self:loadChat(chat_path)
-        
+        if existing_chat then
+            chat_data.title = existing_chat.title or chat_data.title
+            chat_data.tags = existing_chat.tags or chat_data.tags
+            chat_data.starred = existing_chat.starred
+        end
+
         -- Remove any old backup file that might exist
         local backup_path = chat_path .. ".old"
         if lfs.attributes(backup_path, "mode") then
@@ -542,144 +520,96 @@ function ChatHistoryManager:deleteChat(document_path, chat_id)
     end
 end
 
--- Delete all chats for a specific document
-function ChatHistoryManager:deleteAllChatsForDocument(document_path)
-    if not document_path then return 0 end
+local function deleteLegacyChatDirectory(directory)
+    if lfs.attributes(directory, "mode") ~= "directory" then return 0, false end
 
-    if self:useDocSettingsStorage() then
-        -- v2: DocSettings-based storage
-        if document_path == "__GENERAL_CHATS__" then
-            local chats = self:getGeneralChats()
-            local count = #chats
-            if count > 0 then
-                local settings = LuaSettings:open(self.GENERAL_CHAT_FILE)
-                settings:saveSetting("chats", {})
-                settings:flush()
-            end
-            logger.info("Deleted " .. count .. " general chats")
-            return count
-        elseif document_path == "__MULTI_BOOK_CHATS__" then
-            local chats = self:getMultiBookChats()
-            local count = #chats
-            if count > 0 then
-                local settings = LuaSettings:open(self.MULTI_BOOK_CHAT_FILE)
-                settings:saveSetting("chats", {})
-                settings:flush()
-            end
-            logger.info("Deleted " .. count .. " multi-book chats")
-            return count
-        else
-            -- Book chats: clear from metadata.lua
-            if not lfs.attributes(document_path, "mode") then return 0 end
-            local DocSettings = require("docsettings")
-            local doc_settings = DocSettings:open(document_path)
-            local chats = doc_settings:readSetting("koassistant_chats", {})
-            local count = 0
-            for _ in pairs(chats) do count = count + 1 end
-            if count > 0 then
-                doc_settings:saveSetting("koassistant_chats", {})
-                doc_settings:flush()
-                -- Update chat index
-                self:updateChatIndex(document_path, "delete", nil, {})
-            end
-            logger.info("Deleted " .. count .. " chats for document: " .. document_path)
-            return count
-        end
-    else
-        -- v1: Legacy hash-based storage
-        local doc_dir = self:getDocumentChatDir(document_path)
-        if not doc_dir or not lfs.attributes(doc_dir, "mode") then
-            return 0
-        end
-
-        local deleted_count = 0
-
-        for filename in lfs.dir(doc_dir) do
-            if filename ~= "." and filename ~= ".." then
-                local file_path = doc_dir .. "/" .. filename
-                local attr = lfs.attributes(file_path, "mode")
-                if attr == "file" then
-                    os.remove(file_path)
-                    deleted_count = deleted_count + 1
-                    logger.info("Deleted chat file: " .. filename)
-                end
+    local chats = {}
+    local failed_backups = {}
+    for filename in lfs.dir(directory) do
+        local path = directory .. "/" .. filename
+        if lfs.attributes(path, "mode") == "file" then
+            local primary = filename:match("^(.*)%.old$")
+            if primary then
+                -- LoadChat may fall back to this file when the primary is removed.
+                if not os.remove(path) then failed_backups[primary] = true end
+            else
+                chats[#chats + 1] = filename
             end
         end
-
-        local ok, err = os.remove(doc_dir)
-        if ok then
-            logger.info("Removed empty document directory: " .. doc_dir)
-        else
-            logger.warn("Could not remove document directory: " .. (err or "unknown error"))
-        end
-
-        logger.info("Deleted " .. deleted_count .. " chats for document: " .. document_path)
-        return deleted_count
     end
+
+    local deleted = 0
+    local failed = next(failed_backups) ~= nil
+    for _, filename in ipairs(chats) do
+        if not failed_backups[filename] and os.remove(directory .. "/" .. filename) then
+            deleted = deleted + 1
+        else
+            failed = true
+        end
+    end
+    if not failed then os.remove(directory) end
+    return deleted, failed
 end
 
--- Delete all chats across all documents
+-- Returns the number of deleted chats and whether any deletion failed.
+function ChatHistoryManager:deleteAllChatsForDocument(document_path)
+    if not document_path then return 0, false end
+    if not self:useDocSettingsStorage() then
+        local hash = self:getDocumentHash(document_path)
+        if not hash then return 0, false end
+        return deleteLegacyChatDirectory(self.CHAT_DIR .. "/" .. hash)
+    end
+
+    local storage_file = document_path == "__GENERAL_CHATS__" and self.GENERAL_CHAT_FILE
+        or document_path == "__MULTI_BOOK_CHATS__" and self.MULTI_BOOK_CHAT_FILE
+    local count, ok, err
+    if storage_file then
+        local settings = LuaSettings:open(storage_file)
+        count = util.tableSize(settings:readSetting("chats") or {})
+        if count == 0 then return 0, false end
+        ok, err = safeWriteToLuaSettings(storage_file, {})
+    else
+        if not lfs.attributes(document_path, "mode") then return 0, true end
+        local settings = getDocumentSettings(document_path)
+        count = util.tableSize(settings:readSetting("koassistant_chats") or {})
+        ok = true
+        if count > 0 then ok, err = safeWriteToMetadata(settings, {}) end
+        if ok then self:updateChatIndex(document_path, "delete", nil, {}) end
+    end
+    if not ok then
+        logger.warn("Could not delete chats for " .. document_path .. ": " .. tostring(err))
+        return 0, true
+    end
+    logger.info("Deleted " .. count .. " chats for " .. document_path)
+    return count, false
+end
+
+-- Returns deleted chats, locations with deletions, and locations with failures.
 function ChatHistoryManager:deleteAllChats()
     local total_deleted = 0
-    local docs_deleted = 0
+    local locations_deleted = 0
+    local locations_failed = 0
+    local function collect(count, failed)
+        total_deleted = total_deleted + count
+        if count > 0 then locations_deleted = locations_deleted + 1 end
+        if failed then locations_failed = locations_failed + 1 end
+    end
 
     if self:useDocSettingsStorage() then
-        -- v2: Delete general chats
-        local general_count = self:deleteAllChatsForDocument("__GENERAL_CHATS__")
-        if general_count > 0 then
-            total_deleted = total_deleted + general_count
-            docs_deleted = docs_deleted + 1
-        end
-
-        -- Delete multi-book chats
-        local multi_count = self:deleteAllChatsForDocument("__MULTI_BOOK_CHATS__")
-        if multi_count > 0 then
-            total_deleted = total_deleted + multi_count
-            docs_deleted = docs_deleted + 1
-        end
-
-        -- Delete book chats via chat index
-        local index = self:getChatIndex()
-        for doc_path, _info in pairs(index) do
-            local count = self:deleteAllChatsForDocument(doc_path)
-            if count > 0 then
-                total_deleted = total_deleted + count
-                docs_deleted = docs_deleted + 1
-            end
-        end
-
-        -- Clear the chat index
-        G_reader_settings:saveSetting("koassistant_chat_index", {})
-        G_reader_settings:flush()
-    else
-        -- v1: Legacy hash-based storage
-        if lfs.attributes(self.CHAT_DIR, "mode") then
-            for doc_hash in lfs.dir(self.CHAT_DIR) do
-                if doc_hash ~= "." and doc_hash ~= ".." then
-                    local doc_dir = self.CHAT_DIR .. "/" .. doc_hash
-                    local attr = lfs.attributes(doc_dir, "mode")
-
-                    if attr == "directory" then
-                        for filename in lfs.dir(doc_dir) do
-                            if filename ~= "." and filename ~= ".." then
-                                local file_path = doc_dir .. "/" .. filename
-                                if lfs.attributes(file_path, "mode") == "file" then
-                                    os.remove(file_path)
-                                    total_deleted = total_deleted + 1
-                                end
-                            end
-                        end
-
-                        os.remove(doc_dir)
-                        docs_deleted = docs_deleted + 1
-                    end
-                end
+        local targets = { "__GENERAL_CHATS__", "__MULTI_BOOK_CHATS__" }
+        for path in pairs(self:getChatIndex()) do targets[#targets + 1] = path end
+        -- Each location removes its own index entry only after a successful write.
+        for _, path in ipairs(targets) do collect(self:deleteAllChatsForDocument(path)) end
+    elseif lfs.attributes(self.CHAT_DIR, "mode") == "directory" then
+        for hash in lfs.dir(self.CHAT_DIR) do
+            if hash ~= "." and hash ~= ".." then
+                collect(deleteLegacyChatDirectory(self.CHAT_DIR .. "/" .. hash))
             end
         end
     end
 
-    logger.info("Deleted " .. total_deleted .. " chats from " .. docs_deleted .. " documents")
-    return total_deleted, docs_deleted
+    logger.info("Deleted " .. total_deleted .. " chats from " .. locations_deleted .. " locations")
+    return total_deleted, locations_deleted, locations_failed
 end
 
 -- Rename a chat
@@ -1838,25 +1768,11 @@ function ChatHistoryManager:saveChatToDocSettings(ui, chat_data)
         return false
     end
 
-    -- Read existing chats - try to use UI's doc_settings if available to stay in sync
-    local DocSettings = require("docsettings")
-    local chats
-
-    if ui and ui.document and ui.document.file == chat_data.document_path and ui.doc_settings then
-        -- Use UI's doc_settings to read current state (may have unsaved changes)
-        chats = ui.doc_settings:readSetting("koassistant_chats", {})
-    else
-        -- Fallback to fresh instance from disk
-        local doc_settings = DocSettings:open(chat_data.document_path)
-        chats = doc_settings:readSetting("koassistant_chats", {})
-    end
-
-    -- Add or update this chat (keyed by ID)
+    local doc_settings = getDocumentSettings(chat_data.document_path, ui)
+    local chats = copyFields(doc_settings:readSetting("koassistant_chats", {}))
     chats[chat_data.id] = chat_data
 
-    -- Safe write to metadata.lua with validation
-    -- Pass ui to use its doc_settings if document is open (prevents race with KOReader flush)
-    local ok, err = safeWriteToMetadata(chat_data.document_path, chats, ui)
+    local ok, err = safeWriteToMetadata(doc_settings, chats)
     if not ok then
         logger.warn("saveChatToDocSettings: " .. (err or "Write failed"))
         return false
@@ -1959,11 +1875,7 @@ function ChatHistoryManager:deleteChatFromDocSettings(ui, chat_id, document_path
         return false
     end
 
-    -- Extract document path from ui or use provided document_path
-    local actual_doc_path = document_path
-    if ui and ui.document and ui.document.file then
-        actual_doc_path = ui.document.file
-    end
+    local actual_doc_path = document_path or (ui and ui.document and ui.document.file)
 
     if not actual_doc_path then
         logger.warn("deleteChatFromDocSettings: Missing document_path")
@@ -1976,15 +1888,8 @@ function ChatHistoryManager:deleteChatFromDocSettings(ui, chat_id, document_path
         return false
     end
 
-    -- Read chats from UI's doc_settings if available, otherwise from disk
-    local DocSettings = require("docsettings")
-    local chats
-    if ui and ui.document and ui.document.file == actual_doc_path and ui.doc_settings then
-        chats = ui.doc_settings:readSetting("koassistant_chats", {})
-    else
-        local doc_settings = DocSettings:open(actual_doc_path)
-        chats = doc_settings:readSetting("koassistant_chats", {})
-    end
+    local doc_settings = getDocumentSettings(actual_doc_path, ui)
+    local chats = copyFields(doc_settings:readSetting("koassistant_chats", {}))
 
     -- Check if chat exists
     if not chats[chat_id] then
@@ -1997,9 +1902,7 @@ function ChatHistoryManager:deleteChatFromDocSettings(ui, chat_id, document_path
     -- Delete the chat
     chats[chat_id] = nil
 
-    -- Safe write back to metadata.lua
-    -- Pass ui to use its doc_settings if document is open (prevents race with KOReader flush)
-    local ok, err = safeWriteToMetadata(actual_doc_path, chats, ui)
+    local ok, err = safeWriteToMetadata(doc_settings, chats)
     if not ok then
         logger.warn("deleteChatFromDocSettings: " .. (err or "Write failed"))
         return false
@@ -2026,11 +1929,7 @@ function ChatHistoryManager:updateChatInDocSettings(ui, chat_id, updates, docume
         return false
     end
 
-    -- Extract document path from ui or use provided document_path
-    local actual_doc_path = document_path
-    if ui and ui.document and ui.document.file then
-        actual_doc_path = ui.document.file
-    end
+    local actual_doc_path = document_path or (ui and ui.document and ui.document.file)
 
     if not actual_doc_path then
         logger.warn("updateChatInDocSettings: Missing document_path")
@@ -2043,15 +1942,8 @@ function ChatHistoryManager:updateChatInDocSettings(ui, chat_id, updates, docume
         return false
     end
 
-    -- Read chats from UI's doc_settings if available, otherwise from disk
-    local DocSettings = require("docsettings")
-    local chats
-    if ui and ui.document and ui.document.file == actual_doc_path and ui.doc_settings then
-        chats = ui.doc_settings:readSetting("koassistant_chats", {})
-    else
-        local doc_settings = DocSettings:open(actual_doc_path)
-        chats = doc_settings:readSetting("koassistant_chats", {})
-    end
+    local doc_settings = getDocumentSettings(actual_doc_path, ui)
+    local chats = copyFields(doc_settings:readSetting("koassistant_chats", {}))
 
     -- Check if chat exists
     if not chats[chat_id] then
@@ -2059,14 +1951,13 @@ function ChatHistoryManager:updateChatInDocSettings(ui, chat_id, updates, docume
         return false
     end
 
-    -- Apply updates
+    local chat = copyFields(chats[chat_id])
     for key, value in pairs(updates) do
-        chats[chat_id][key] = value
+        chat[key] = value
     end
+    chats[chat_id] = chat
 
-    -- Safe write back to metadata.lua
-    -- Pass ui to use its doc_settings if document is open (prevents race with KOReader flush)
-    local ok, err = safeWriteToMetadata(actual_doc_path, chats, ui)
+    local ok, err = safeWriteToMetadata(doc_settings, chats)
     if not ok then
         logger.warn("updateChatInDocSettings: " .. (err or "Write failed"))
         return false
