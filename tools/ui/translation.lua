@@ -121,9 +121,8 @@ return function(reader, point, output, finish)
         Device.input.setClipboardText = function(text) copied = text end
         interrupted = true
         UIManager:close(open("Reader"))
-        assert(highlight.highlight_dialog and UIManager:isWidgetShown(highlight.highlight_dialog),
-            "Interrupted translation did not restore book menu")
-        highlight.highlight_dialog:onClose()
+        assert(not highlight.highlight_dialog and not highlight.selected_text and not highlight.hold_pos,
+            "Interrupted translation retained the book selection")
         interrupted, standalone = false, true
 
         local viewer = open(original)

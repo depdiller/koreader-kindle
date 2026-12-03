@@ -858,7 +858,17 @@ local function step()
         or os.getenv("KINDLE_NOTES_SCENARIO") or os.getenv("KINDLE_LIBRARY_SCENARIO")
         or os.getenv("KINDLE_TRANSLATION_SCENARIO") or os.getenv("KINDLE_XRAY_SCENARIO")
         or os.getenv("KINDLE_PDF_SELECTION_SCENARIO") or os.getenv("KINDLE_EPUB_SELECTION_SCENARIO")
-    if ok and scenario then
+    local selection_results = os.getenv("KINDLE_SELECTION_RESULTS_SCENARIO")
+    if ok and selection_results then
+        local verify = dofile(selection_results)
+        verify(reader, point, output, function(passed, error)
+            if passed and scenario then
+                dofile(scenario)(reader, point, output, finish)
+            else
+                finish(passed, error)
+            end
+        end, repaint)
+    elseif ok and scenario then
         local start = dofile(scenario)
         start(reader, point, output, finish)
     elseif ok and menu == "defaults" then

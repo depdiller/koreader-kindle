@@ -47,6 +47,14 @@ local function sourceSelection(context, reader)
     end
 end
 
+local function resultSelection(context, reader)
+    local selection = context.selection
+    if selection and selection.pos0 and selection.pos1
+            and (sourceSelection(context, reader) or (reader and context.detached_selection)) then
+        return selection
+    end
+end
+
 local function sourceAnnotation(context, reader)
     local index = context.annotation_index
     if reader and index and context.annotation
@@ -91,10 +99,10 @@ function TranslationView:addBookNote(text)
         reader.highlight:editNote(index, false, text)
         return
     end
-    local highlight = not context.annotation_index and sourceSelection(context, reader)
-    if highlight then
-        index = highlight:saveBookNote(context.selection, true)
-        if index then highlight:editNote(index, true, text) end
+    local selection = not context.annotation_index and resultSelection(context, reader)
+    if selection then
+        index = reader.highlight:saveBookNote(selection, true)
+        if index then reader.highlight:editNote(index, true, text) end
     end
 end
 
@@ -128,9 +136,8 @@ function TranslationView:makeDockRows()
     local context = self.context
     local note
     local reader = readSource(context)
-    local highlight = sourceSelection(context, reader)
     if sourceAnnotation(context, reader)
-            or (not context.annotation_index and highlight) then
+            or (not context.annotation_index and resultSelection(context, reader)) then
         note = Layout.selectionIcon({
             id = "book_note",
             text = _("Add to book note…"),
@@ -152,7 +159,7 @@ function TranslationView:makeDockRows()
                 id = "save_definition", text = _("Save as definition"),
                 callback = function()
                     local live_reader = readSource(context)
-                    local source = sourceSelection(context, live_reader) and context.selection
+                    local source = resultSelection(context, live_reader)
                         or (sourceAnnotation(context, live_reader) and context.annotation)
                     saveVocabularySelection(context.word, selected, live_reader, source, {
                         owner = self,
@@ -397,7 +404,6 @@ local function captureSource(text, from_highlight, index)
     local reader = require("apps/reader/readerui").instance
     local highlight = from_highlight and reader and reader.highlight
     local selection = highlight and highlight.selected_text
-    if selection and not (selection.pos0 and selection.pos1) then selection = nil end
     local context = {
         original = text,
         word = sourceWord(text),
@@ -419,10 +425,13 @@ local function hideSourceMenu(context)
     end
 end
 
-local function restoreSource(context)
+local function finishWithoutResult(context, retry)
     local highlight = sourceSelection(context, readSource(context))
-    if highlight and context.restore_menu and not highlight.highlight_dialog then
-        highlight:onShowHighlightMenu(context.annotation_index)
+    if not highlight then return end
+    if retry and context.restore_menu then
+        if not highlight.highlight_dialog then highlight:onShowHighlightMenu(context.annotation_index) end
+    else
+        highlight:onClose()
     end
 end
 
@@ -504,7 +513,7 @@ local function showDetailed(translator, context, source_lang, target_lang)
     local translated, details, display_text
     if completed then translated, details, display_text = formatTranslation(result) end
     if not translated then
-        restoreSource(context)
+        finishWithoutResult(context, completed)
         UIManager:show(InfoMessage:new{ text = completed and _("Translation failed.") or _("Translation interrupted.") })
         return
     end
@@ -532,10 +541,22 @@ function Translator:showTranslation(text, detailed_view, source_lang, target_lan
         return original_show(self, text, detailed_view, source_lang, target_lang, from_highlight, index)
     end
     local context = captureSource(text, from_highlight, index)
+    local started = false
     local function run()
+        started = true
+        if context.selection and not readSource(context) then return end
         Trapper:wrap(function() showDetailed(self, context, source_lang, target_lang) end)
     end
-    if not require("ui/network/manager"):willRerunWhenOnline(run) then run() end
+    if not require("ui/network/manager"):willRerunWhenOnline(run) then
+        run()
+    elseif not started then
+        -- The Wi-Fi prompt can be cancelled without ever calling run.
+        local highlight = sourceSelection(context, readSource(context))
+        if highlight then
+            context.detached_selection = true
+            highlight:onClose()
+        end
+    end
 end
 
 local original_detailed = Translator._showTranslation
