@@ -419,19 +419,8 @@ end
 local function hideSourceMenu(context)
     local highlight = sourceSelection(context, readSource(context))
     if highlight and highlight.highlight_dialog then
-        context.restore_menu = true
         highlight:onClose(true)
         highlight.clear_id = nil
-    end
-end
-
-local function finishWithoutResult(context, retry)
-    local highlight = sourceSelection(context, readSource(context))
-    if not highlight then return end
-    if retry and context.restore_menu then
-        if not highlight.highlight_dialog then highlight:onShowHighlightMenu(context.annotation_index) end
-    else
-        highlight:onClose()
     end
 end
 
@@ -513,7 +502,8 @@ local function showDetailed(translator, context, source_lang, target_lang)
     local translated, details, display_text
     if completed then translated, details, display_text = formatTranslation(result) end
     if not translated then
-        finishWithoutResult(context, completed)
+        local highlight = sourceSelection(context, readSource(context))
+        if highlight then highlight:onClose() end
         UIManager:show(InfoMessage:new{ text = completed and _("Translation failed.") or _("Translation interrupted.") })
         return
     end

@@ -6,15 +6,29 @@ local Trapper = require("ui/trapper")
 local UIManager = require("ui/uimanager")
 local time = require("ui/time")
 
+local function replaceQuery(query)
+    local scope = require("koassistant_dialogs").launchArtifactChat
+    for index = 1, debug.getinfo(scope, "u").nups do
+        local name, original = debug.getupvalue(scope, index)
+        if name == "queryChatGPT" then
+            debug.setupvalue(scope, index, query)
+            return function() debug.setupvalue(scope, index, original) end
+        end
+    end
+    error("Could not install the local KOAssistant request fixture")
+end
+
 return function(reader, point, output, finish, repaint)
     local screen = Device.screen
     local highlight, dictionary, assistant = reader.highlight, reader.dictionary, reader.koassistant
     local original_lookup, original_stardict = dictionary.startSdcv, dictionary.stardictLookup
     local original_translate = Trapper.dismissableRunInSubprocess
     local original_defer, original_online = NetworkMgr.willRerunWhenOnline, NetworkMgr.runWhenOnline
-    local original_quick_action = assistant.executeQuickAction
+    local original_bypass = rawget(assistant, "executeHighlightBypassAction")
+    local original_features = assistant.settings:readSetting("features")
+    local restore_query
     local default_action = G_reader_settings:readSetting("default_highlight_action")
-    local mode, deferred
+    local mode, deferred, complete, composer_for_failure
 
     local function top()
         return UIManager:getTopmostVisibleWidget()
@@ -80,8 +94,9 @@ return function(reader, point, output, finish, repaint)
         screen:shot(output .. "/result-" .. label .. ".png")
     end
 
-    local function closeMessage()
-        local message = assert(top() ~= reader and top(), "Missing translation status")
+    local function closeMessage(text)
+        local message = top()
+        assert(message ~= reader and message.text and message.text:find(text, 1, true), "Missing status: " .. text)
         UIManager:close(message)
     end
 
@@ -139,17 +154,19 @@ return function(reader, point, output, finish, repaint)
 
         mode = "failed"
         pressIcon("hl.translate")
-        closeMessage()
-        assert(top() == highlight.highlight_dialog and highlight.selected_text, "Translate retry lost its source")
-        highlight:onClose()
-        assertCleared("Dismissed Translate retry")
+        closeResult("translate-failed", function() closeMessage("Translation failed.") end)
+        gesture("tap", point)
+        assertCleared("Tap after failed Translate")
 
         mode = "interrupted"
         pressIcon("hl.translate")
-        closeResult("translate-cancel", closeMessage)
+        closeResult("translate-cancel", function() closeMessage("Translation interrupted.") end)
         G_reader_settings:saveSetting("default_highlight_action", "translate")
         assert(not selectWord(), "Hold Translate opened a selection menu")
-        closeResult("translate-hold-cancel", closeMessage)
+        closeResult("translate-hold-cancel", function() closeMessage("Translation interrupted.") end)
+        mode = "failed"
+        assert(not selectWord(), "Hold Translate opened a selection menu")
+        closeResult("translate-hold-failed", function() closeMessage("Translation failed.") end)
         gesture("tap", point)
         assertCleared("Tap after interrupted Hold Translate")
         G_reader_settings:saveSetting("default_highlight_action", default_action)
@@ -172,32 +189,80 @@ return function(reader, point, output, finish, repaint)
         local composer = assert(assistant.current_input_dialog, "Missing Ask AI composer")
         closeResult("ai-ask", function() composer:onCloseDialog() end)
 
-        local executed
-        assistant.executeQuickAction = function(_, action, text, _, selection_data)
-            assert(text == "Reader" and selection_data.text == text and not highlight.selected_text,
-                "Quick action did not take ownership of the selection")
-            executed = action.id
-            UIManager:show(require("koassistant_chatgptviewer"):new{
-                title = "Fixture", text = "AI fixture response.",
-                configuration = { features = { render_markdown = false } },
-                _ui = reader,
-            })
-        end
+        restore_query = replaceQuery(function(_, config, callback)
+            local source = config.features.selection_data
+            assert(source and source.text == "Reader" and not highlight.selected_text,
+                "The AI request did not take ownership of the selection")
+            assert(not complete, "Concurrent AI fixture requests")
+            complete = callback
+            return { _streaming = true }
+        end)
         for _, action in ipairs({ { "AI Definition", "quick_define" }, { "Explain", "explain" } }) do
             pressAI(action[1])
-            assert(executed == action[2], "Wrong AI action: " .. tostring(executed))
+            assert(complete, "Missing request from " .. action[1])(true, "AI fixture response.")
+            complete = nil
             result = top()
-            assert(result.title == "Fixture", "Missing AI action result")
+            assert(result.text and result.text:find("AI fixture response.", 1, true), "Missing AI action result")
             closeResult("ai-" .. action[2], function() UIManager:close(result) end)
+
+            pressAI(action[1])
+            assert(complete, "Missing request from " .. action[1])(false, nil, "Fixture provider error")
+            complete = nil
+            closeResult("ai-" .. action[2] .. "-failed", function() closeMessage("Fixture provider error") end)
             gesture("tap", point)
-            assertCleared("Tap after " .. action[1])
+            assertCleared("Tap after failed " .. action[1])
         end
+
+        local bypass_features = {}
+        for key, value in pairs(original_features or {}) do bypass_features[key] = value end
+        bypass_features.highlight_bypass_enabled = true
+        bypass_features.highlight_bypass_action = "explain"
+        assistant.settings:saveSetting("features", bypass_features)
+        assistant:syncHighlightBypass()
+        local dispatch_error = "Fixture AI dispatch error"
+        assistant.executeHighlightBypassAction = function(_, action, text)
+            assert(action.id == "explain" and text == "Reader", "Wrong bypass source")
+            error(dispatch_error, 0)
+        end
+        local dispatched, failure = pcall(selectWord)
+        assert(not dispatched and failure == dispatch_error, "Missing AI dispatch failure")
+        closeResult("ai-bypass-failed", function() end)
+        gesture("tap", point)
+        assertCleared("Tap after failed AI bypass")
+        assistant.settings:saveSetting("features", original_features)
+        assistant:syncHighlightBypass()
+
+        pressAI("Ask AI… →")
+        composer_for_failure = assert(assistant.current_input_dialog, "Missing Ask AI composer")
+        composer_for_failure:setInputText("What does this mean?", true)
+        composer_for_failure.button_table:getButtonById("send").callback()
     end, debug.traceback)
 
-    G_reader_settings:saveSetting("default_highlight_action", default_action)
-    dictionary.startSdcv, dictionary.stardictLookup = original_lookup, original_stardict
-    Trapper.dismissableRunInSubprocess = original_translate
-    NetworkMgr.willRerunWhenOnline, NetworkMgr.runWhenOnline = original_defer, original_online
-    assistant.executeQuickAction = original_quick_action
-    finish(ok, err)
+    local function done(passed, failure)
+        G_reader_settings:saveSetting("default_highlight_action", default_action)
+        dictionary.startSdcv, dictionary.stardictLookup = original_lookup, original_stardict
+        Trapper.dismissableRunInSubprocess = original_translate
+        NetworkMgr.willRerunWhenOnline, NetworkMgr.runWhenOnline = original_defer, original_online
+        if restore_query then restore_query() end
+        assistant.executeHighlightBypassAction = original_bypass
+        assistant.settings:saveSetting("features", original_features)
+        assistant:syncHighlightBypass()
+        finish(passed, failure)
+    end
+    if not ok then
+        done(ok, err)
+        return
+    end
+    -- The composer dispatches Send on the UI loop.
+    UIManager:scheduleIn(0.2, function()
+        done(xpcall(function()
+            assert(complete, "Ask AI did not send the request")(false, nil, "Fixture chat provider error")
+            closeResult("ai-ask-failed", function()
+                closeMessage("Fixture chat provider error")
+                composer_for_failure:onCloseDialog()
+            end)
+            gesture("tap", point)
+            assertCleared("Tap after failed Ask AI")
+        end, debug.traceback))
+    end)
 end

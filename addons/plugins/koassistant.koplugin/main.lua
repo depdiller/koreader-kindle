@@ -9532,10 +9532,10 @@ function AskGPT:syncHighlightBypass()
           end
         end
         logger.info("KOAssistant: Highlight bypass active, executing action: " .. action_id)
-        -- Execute our action
-        self_ref:executeHighlightBypassAction(action, hl_self.selected_text.text, hl_self)
-        -- Clear selection without showing menu
-        hl_self:clear()
+        local selected_text = hl_self.selected_text.text
+        -- Release the book selection before the action can fail or open a window.
+        hl_self:onClose()
+        self_ref:executeHighlightBypassAction(action, selected_text, hl_self)
         return true
       else
         logger.warn("KOAssistant: Highlight bypass - action not found or no text selected")
