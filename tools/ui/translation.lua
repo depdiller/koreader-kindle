@@ -1,6 +1,7 @@
 local Device = require("device")
 local Event = require("ui/event")
 local Geom = require("ui/geometry")
+local Size = require("ui/size")
 local Translator = require("ui/translator")
 local time = require("ui/time")
 local Trapper = require("ui/trapper")
@@ -260,6 +261,11 @@ return function(reader, point, output, finish)
         local card = UIManager:getTopmostVisibleWidget()
         assert(card ~= viewer and card._kindle_dialog_owner == viewer)
         stage("translation-card")
+        local outer, inner = viewer.frame.dimen, card.frame.dimen
+        local inset = Size.padding.large
+        assert(inner.x >= outer.x + inset and inner.x + inner.w <= outer.x + outer.w - inset
+            and inner.y >= outer.y + inset and inner.y + inner.h <= outer.y + outer.h - inset,
+            "The card and translation frames touch")
         local close = card.titlebar.right_button.dimen
         UIManager:sendEvent(Event:new("Gesture", { ges = "tap", time = time.now(), pos = Geom:new{
             x = close.x + math.floor(close.w / 2), y = close.y + math.floor(close.h / 2),

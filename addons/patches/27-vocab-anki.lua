@@ -20,6 +20,7 @@ local InputContainer = require("ui/widget/container/inputcontainer")
 local LineWidget = require("ui/widget/linewidget")
 local OverlapGroup = require("ui/widget/overlapgroup")
 local BottomContainer = require("ui/widget/container/bottomcontainer")
+local RightContainer = require("ui/widget/container/rightcontainer")
 local TitleBar = require("ui/widget/titlebar")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
@@ -323,11 +324,7 @@ function CardView:init(reinit)
             width = self.width - 2 * inset, auto_para_direction = true,
         },
     }
-    local divide = LineWidget:new{
-        dimen = Geom:new{ w = self.width, h = Size.line.medium },
-        background = Blitbuffer.COLOR_LIGHT_GRAY,
-    }
-    local available_h = Screen:getHeight() - Screen:scaleBySize(30) - schedule:getSize().h - divide:getSize().h
+    local available_h = self.max_frame_height - 2 * Size.border.window - schedule:getSize().h
     self.height = self:fitHeight(available_h, inset)
     local previous_frame = reinit and self.frame.dimen
     if reinit then self.frame:free() end
@@ -342,9 +339,21 @@ function CardView:init(reinit)
     end
     local group = self.frame[1]
     table.insert(group, 2, schedule)
-    table.insert(group, #group, divide)
     group:resetLayout()
     self.schedule_widget = schedule[1]
+    if self.owner_frame then
+        local size = self.frame:getSize()
+        local owner = self.owner_frame
+        local offset = function(origin, length, frame_length, screen_length)
+            local centered = origin + math.floor((length - frame_length) / 2)
+            return math.max(0, math.min(centered, screen_length - frame_length))
+                - math.floor((screen_length - frame_length) / 2)
+        end
+        self.movable:setMovedOffset(Geom:new{
+            x = offset(owner.x, owner.w, size.w, Screen:getWidth()),
+            y = offset(owner.y, owner.h, size.h, Screen:getHeight()),
+        })
+    end
     if previous_frame then UIManager:setDirty("all", "partial", previous_frame) end
 end
 
@@ -397,6 +406,18 @@ local function openCard(word, owner, reader, words)
     local title = word:gsub("[\r\n]+", " ")
     local text = item.note and item.note ~= "" and item.note or _("No definition saved")
     local width = Screen:getWidth() - Screen:scaleBySize(30)
+    local max_frame_height = Screen:getHeight() - Screen:scaleBySize(30)
+    local owner_frame = owner and (owner.dict_frame and owner.dict_frame.dimen
+        or owner.getContentSize and owner:getContentSize())
+    if owner_frame and owner_frame.w > 0 and owner_frame.h > 0 then
+        local inset = Size.padding.large + Size.border.window
+        width = math.min(width, owner_frame.w - 2 * inset)
+        if owner_frame.h >= 5 * touchTarget() then
+            max_frame_height = math.min(max_frame_height, owner_frame.h - 2 * inset)
+        end
+    else
+        owner_frame = nil
+    end
     -- Use TitleBar's own truncation check so long headwords stay fully readable.
     local probe = TitleBar:new{
         title = title, width = width, align = "left", with_bottom_line = true,
@@ -432,6 +453,7 @@ local function openCard(word, owner, reader, words)
     viewer = CardView:new{
         title = title, text = text, text_type = "lookup", schedule = schedule,
         width = width, title_height = title_height, buttons_table = rows,
+        max_frame_height = max_frame_height, owner_frame = owner_frame,
     }
     Windows.attachTextMenu(viewer, { text = _("Delete"), align = "left", callback = confirmDelete })
     Windows.show(owner, viewer, "_vocab_card")
@@ -625,18 +647,23 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             end
         end
 
-        function vbw:_appendButtons(specs, font_size)
+        function vbw:_appendButtons(specs, font_size, outlined)
             local buttons = HorizontalGroup:new{}
             local layout_row = {}
-            local width = math.floor(self.item_width / #specs)
-            for _, spec in ipairs(specs) do
+            local gap = outlined and Size.padding.default or 0
+            local width = math.floor((self.item_width - gap * (#specs - 1)) / #specs)
+            for index, spec in ipairs(specs) do
+                local border = outlined and (spec[3] and Size.border.thick or Size.border.default) or 0
                 local button = Button:new{
-                    text = spec[1], callback = spec[2], width = width, height = touchTarget(),
+                    text = spec[1], callback = spec[2], width = width, height = touchTarget() - 2 * border,
                     hold_callback = spec.hold_callback,
-                    padding_v = 0, padding_h = Size.padding.small, margin = 0, bordersize = 0,
+                    padding_v = 0, padding_h = Size.padding.small, margin = 0, bordersize = border,
                     text_font_bold = spec[3] == true,
                     text_font_size = font_size,
                 }
+                if index > 1 and gap > 0 then
+                    table.insert(buttons, HorizontalSpan:new{ width = gap })
+                end
                 table.insert(buttons, button)
                 table.insert(layout_row, button)
             end
@@ -648,24 +675,13 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             return buttons:getSize().h
         end
 
-        function vbw:_appendDockDivider()
-            local height = Size.line.medium
-            table.insert(self.main_content, CenterContainer:new{
-                dimen = Geom:new{ w = self._float_w, h = height },
-                LineWidget:new{
-                    dimen = Geom:new{ w = self.item_width, h = height },
-                    background = Blitbuffer.COLOR_LIGHT_GRAY,
-                },
-            })
-        end
-
         function vbw:_showState(title, text, buttons)
             self.main_content:clear()
             if self._main_group then self._main_group:resetLayout() end
             self.layout = {}
             self:_showOverlayFooter(false)
             self.title_bar:setTitle(title, true)
-            local usable_h = self._float_h - self.title_bar:getHeight() - touchTarget() - Size.line.medium
+            local usable_h = self._float_h - self.title_bar:getHeight() - touchTarget() - 2 * Size.padding.default
             local body = text and text ~= "" and ScrollTextWidget:new{
                 text = text, face = empty_sub_face, auto_para_direction = true, dialog = self,
                 width = self.item_width, height = usable_h,
@@ -674,8 +690,9 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 dimen = Geom:new{ w = self._float_w, h = usable_h },
                 body,
             })
-            self:_appendDockDivider()
-            self:_appendButtons(buttons)
+            table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
+            self:_appendButtons(buttons, nil, true)
+            table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
             UIManager:setDirty(self, function() return "ui", self.dimen end)
         end
 
@@ -763,7 +780,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 }
             end
 
-            local body_h = self._float_h - self.title_bar:getHeight() - 2 * touchTarget() - Size.line.medium
+            local body_h = self._float_h - self.title_bar:getHeight() - 2 * (touchTarget() + Size.padding.default)
             local stack = VerticalGroup:new{ align = "left" }
             local render_width = self.item_width
             table.insert(stack, VerticalSpan:new{ width = Size.padding.default })
@@ -816,9 +833,10 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             table.insert(self.main_content, CenterContainer:new{
                 dimen = Geom:new{ w = self._float_w, h = body_h }, stack,
             })
-            self:_appendDockDivider()
-            self:_appendButtons(source_actions, 18)
-            self:_appendButtons(actions)
+            self:_appendButtons(source_actions, 18, true)
+            table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
+            self:_appendButtons(actions, nil, true)
+            table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
             UIManager:setDirty(self, function() return "ui", self.dimen end)
         end
 
@@ -1131,20 +1149,22 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 end
             end
 
-            -- Filler to push action bar + nav to the bottom
-            local n_rows = idx_end - idx_start + 1
-            local rows_h = n_rows * self._list_row_height + math.max(0, n_rows - 1) * self._list_sep_height
-            local total_content_h = self._float_h - self.title_bar:getHeight() - touchTarget() - 2
-            local filler_h = math.max(0, total_content_h - rows_h - self._action_bar_h)
-            if filler_h > 0 then
-                table.insert(self.main_content, VerticalSpan:new{ width = filler_h })
-            end
-
-            -- Action bar
             local selected_count = 0
             for _ in pairs(self._list_selected) do selected_count = selected_count + 1 end
 
             local border_w = Size.line.medium
+            local footer_h = self._action_btn_h + Size.padding.default
+            if selected_count > 0 then footer_h = footer_h + 2 * border_w end
+            if self._list_pages > 1 then footer_h = footer_h + Size.padding.default + self._nav_row_h end
+
+            local n_rows = idx_end - idx_start + 1
+            local rows_h = n_rows * self._list_row_height + math.max(0, n_rows - 1) * self._list_sep_height
+            local total_content_h = self._float_h - self.title_bar:getHeight() - touchTarget() - 2
+            local filler_h = math.max(0, total_content_h - rows_h - footer_h)
+            if filler_h > 0 then
+                table.insert(self.main_content, VerticalSpan:new{ width = filler_h })
+            end
+
             local vsep_color = Blitbuffer.COLOR_DARK_GRAY
             if selected_count > 0 then
                 local n_btns = 2
@@ -1185,28 +1205,23 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 })
                 table.insert(self.layout, { delete_btn, desel_btn })
             else
-                local sel_btn = Button:new{
+                local review_border = Size.border.thick
+                local review_btn = Button:new{
                     text = T(_("Start review · %1 due"), counts.due),
                     text_font_bold = true,
-                    height = self._action_btn_h, padding_v = 0,
-                    width = content_w - 2 * border_w,
-                    bordersize = 0, radius = 0, margin = 0,
+                    height = self._action_btn_h - 2 * review_border,
+                    padding_v = 0, padding_h = Size.padding.large,
+                    max_width = content_w, bordersize = review_border,
                     callback = function() self:_startReview() end,
                 }
-                local action_frame = FrameContainer:new{
-                    width = content_w,
-                    padding = 0, margin = 0,
-                    bordersize = border_w, radius = 0,
-                    CenterContainer:new{
-                        dimen = Geom:new{ w = content_w - 2 * border_w, h = sel_btn:getSize().h },
-                        sel_btn,
-                    },
-                }
                 table.insert(self.main_content, CenterContainer:new{
-                    dimen = Geom:new{ w = center_w, h = action_frame:getSize().h },
-                    action_frame,
+                    dimen = Geom:new{ w = center_w, h = self._action_btn_h },
+                    RightContainer:new{
+                        dimen = Geom:new{ w = content_w, h = self._action_btn_h },
+                        review_btn,
+                    },
                 })
-                table.insert(self.layout, { sel_btn })
+                table.insert(self.layout, { review_btn })
             end
 
             -- Hide overlay footer entirely (line + buttons) so it doesn't overlap inline nav
@@ -1215,13 +1230,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             self.pages = self._list_pages
             self.show_page = self._list_page
 
-            local nav_content
-            if self._list_pages == 1 then
-                nav_content = TextWidget:new{
-                    text = T(_.ngettext("%1 word", "%1 words", #self._list_items), #self._list_items),
-                    face = Font:getFace("pgfont"),
-                }
-            else
+            if self._list_pages > 1 then
                 local nav_btn_w, nav_btn_h = self._nav_button_w, self._nav_row_h
                 local nav_page_btn = Button:new{
                     text = T(_("Page %1 of %2"), self._list_page, self._list_pages),
@@ -1284,16 +1293,12 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     enabled = self._list_page < self._list_pages,
                     callback = function() self:goToPage(self._list_pages) end,
                 }
-                nav_content = HorizontalGroup:new{ nav_first, nav_prev, nav_page_btn, nav_next, nav_last }
+                table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
+                table.insert(self.main_content, CenterContainer:new{
+                    dimen = Geom:new{ w = center_w, h = self._nav_row_h },
+                    HorizontalGroup:new{ nav_first, nav_prev, nav_page_btn, nav_next, nav_last },
+                })
             end
-            local nav_row = CenterContainer:new{
-                dimen = Geom:new{ w = center_w, h = self._nav_row_h },
-                nav_content,
-            }
-            -- Spacing between action bar and page nav
-            table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
-            table.insert(self.main_content, nav_row)
-            -- Bottom padding from frame border
             table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
 
             -- Update title

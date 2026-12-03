@@ -712,8 +712,8 @@ local function checkVocabularyMenu(reader, output)
         UIManager:forceRePaint()
         return widget.main_content[#widget.main_content - 1][1]
     end
-    local initial_footer = listFooter()
-    assert(initial_footer.text == "1 word", "Singular count rendered as plural")
+    assert(widget.title_bar.title_widget.text == "Words (1)", "The title should show the list count")
+    UIManager:forceRePaint()
     Device.screen:shot(output .. "/vocabulary-list.png")
     local hamburger = widget.title_bar.left_button
     local trigger = hamburger.dimen
@@ -755,11 +755,25 @@ local function checkVocabularyMenu(reader, output)
     assert(not UIManager:isWidgetShown(menu) and not widget._actions_menu and cloud.title == "Cloud sync settings",
         "Cloud sync settings did not replace the Vocabulary menu")
     cloud:onClose()
-    widgetAction(widget, "Start review · 1 due").callback()
+    UIManager:forceRePaint()
+    local start = widgetAction(widget, "Start review · 1 due")
+    assert(start.dimen.w < widget.item_width and start.dimen.h >= minimum
+        and start.frame.bordersize > 0 and not start.did_truncation_tweaks
+        and widget.main_content[#widget.main_content - 1][1][1] == start,
+        "Single-page Words should end with a compact review button")
+    start.callback()
     assert(widget._view_mode == "card" and widget.review_queue, "Vocabulary did not enter Review")
     UIManager:forceRePaint()
     Device.screen:shot(output .. "/vocabulary-review-front.png")
     widgetAction(widget, "Source details")
+    local source_left, source_right = unpack(widget.layout[1])
+    local answer = widgetAction(widget, "Show answer")
+    assert(source_left.dimen.x + source_left.dimen.w < source_right.dimen.x
+        and source_left.frame.bordersize > 0 and source_right.frame.bordersize > 0
+        and answer.frame.bordersize > source_left.frame.bordersize
+        and answer.dimen.y > source_left.dimen.y + source_left.dimen.h
+        and answer.dimen.h >= minimum and source_left.dimen.h >= minimum,
+        "Review needs separate, touch-sized source and answer buttons")
     for _, button in ipairs(widget.layout[1]) do
         assert(button.text ~= "Back to Words", "Active Review duplicates the Back control")
     end
@@ -1431,6 +1445,12 @@ return function(reader, point, output, finish)
             button.callback()
             local card = UIManager:getTopmostVisibleWidget()
             assert(card.title == "Reader" and card.text:find("Replacement", 1, true))
+            UIManager:forceRePaint()
+            local outer, inner = popup.dict_frame.dimen, card.frame.dimen
+            assert(inner.x >= outer.x + Size.padding.large
+                and inner.x + inner.w <= outer.x + outer.w - Size.padding.large,
+                "The dictionary and card frames share a side")
+            Device.screen:shot(output .. "/vocabulary-dictionary-card.png")
             viewerAction(card, "Source details").callback()
             local source = UIManager:getTopmostVisibleWidget()
             assert(source.title == "Source details" and source.text:find("Test author", 1, true))
