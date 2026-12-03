@@ -1,8 +1,11 @@
+local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
 local Translator = require("ui/translator")
 local TextViewer = require("ui/widget/textviewer")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextWidget = require("ui/widget/textwidget")
+local ScrollTextWidget = require("ui/widget/scrolltextwidget")
+local Button = require("ui/widget/button")
 local ButtonTable = require("ui/widget/buttontable")
 local ButtonDialog = require("ui/widget/buttondialog")
 local FrameContainer = require("ui/widget/container/framecontainer")
@@ -125,11 +128,18 @@ function TranslationView:showActions(actions, anchor)
             end,
         }})
     end
+    local gap = Size.margin.default
     menu = ButtonDialog:new{
-        width = math.min(self.width, Screen:scaleBySize(340)),
+        width = math.min(self.width - 2 * gap, Screen:scaleBySize(340)),
         shrink_unneeded_width = true,
         buttons = rows,
-        anchor = anchor,
+        anchor = function()
+            local frame = self.frame.dimen
+            local width = menu:getContentSize().w
+            local left = BD.mirroredUILayout() and anchor.x or anchor.x + anchor.w - width
+            left = math.max(frame.x + gap, math.min(left, frame.x + frame.w - width - gap))
+            return { x = left, y = anchor.y - gap, w = width, h = anchor.h + 2 * gap }
+        end,
     }
     self:showChild(menu)
 end
@@ -190,14 +200,13 @@ function TranslationView:makeDockRow()
                 copy(context.translation)
             end)
             extras[#extras + 1] = { text = _("Copy original"), callback = function() copy(context.original) end }
-            extras[#extras + 1] = { text = _("Copy translation"), callback = function() copy(context.translation) end }
             extras[#extras + 1] = {
                 text = _("Copy original and translation"),
                 callback = function() copy(context.original .. "\n\n" .. context.translation) end,
             }
             if context.details ~= "" then
                 extras[#extras + 1] = {
-                    text = _("Copy all details"),
+                    text = _("Copy all with details"),
                     callback = function() copy(context.original .. "\n\n" .. self.text) end,
                 }
             end
@@ -225,6 +234,23 @@ function TranslationView:makeDockRow()
         table.insert(extras, 1, table.remove(actions, #actions - 1))
     end
     Layout.fit(actions, width)
+    if #actions > 1 and actions[#actions] == more then
+        local label = TextWidget:new{
+            text = more.text,
+            face = Font:getFace(Button.text_font_face, more.font_size),
+        }
+        local compact_width = math.max(Layout.target(), label:getWidth() + 2 * Size.padding.large)
+        label:free()
+        local extra = more.width - compact_width
+        if extra > 0 then
+            more.width = compact_width
+            local main = #actions - 1
+            for i = 1, main do
+                actions[i].width = actions[i].width + math.floor(i * extra / main)
+                    - math.floor((i - 1) * extra / main)
+            end
+        end
+    end
     local height = Layout.target() - 2 * Size.padding.buttontable
     for _, action in ipairs(actions) do action.height = height end
     return actions
@@ -264,6 +290,29 @@ function TranslationView:onTapClose(arg, gesture)
         return true
     end
     return TextViewer.onTapClose(self, arg, gesture)
+end
+
+function TranslationView:fitHeight(text, maximum)
+    if #text > 2048 then return maximum end
+    local text_types = G_reader_settings:readSetting("textviewer_text_types")
+    local settings = text_types and text_types[self.text_type] or self.text_types[self.text_type]
+    local font_size = self.text_font_size or settings.font_size
+    local monospace = self.monospace_font
+    if monospace == nil then monospace = settings.monospace_font end
+    local face = Font:getFace(monospace and "smallinfont" or "x_smallinfofont", font_size)
+    local padding = 2 * (self.text_padding + self.text_margin)
+    local measure = TextBoxWidget:new{
+        text = text,
+        face = face,
+        width = self.width - padding - ScrollTextWidget.scroll_bar_width - ScrollTextWidget.text_scroll_span,
+        auto_para_direction = self.auto_para_direction,
+        para_direction_rtl = self.para_direction_rtl,
+        for_measurement_only = true,
+    }
+    local text_height = math.max(3, measure:getAllLineCount() + 1) * measure:getLineHeight()
+    measure:free()
+    -- Leave room for a multiline language title and one row of commands.
+    return math.min(maximum, text_height + padding + 3 * Layout.target())
 end
 
 function TranslationView:init(reinit)
@@ -311,11 +360,10 @@ function TranslationView:init(reinit)
     }
     self.original_preview = original
     if reinit and self.frame then self.frame:free() end
-    -- Reserve the preview and dock independently of the scrolling translation.
-    self.height = full_height - original:getSize().h
     self.buttons_table = { self:makeDockRow() }
     local text = self.text
     self.text = self.display_text or text
+    self.height = self:fitHeight(self.text, full_height - original:getSize().h)
     TextViewer.init(self, reinit)
     self.text = text
     self.height = full_height
@@ -395,7 +443,10 @@ local function formatTranslation(result)
         end
     end
     if #translated == 0 then return end
-    if #romanized > 0 then details[#details + 1] = table.concat(romanized, " ") end
+    if #romanized > 0 then
+        addHeading(_("Romanization"))
+        details[#details + 1] = table.concat(romanized, " ")
+    end
     if type(result[6]) == "table" and #result[6] > 0 then
         addHeading(_("Alternate translations:"))
         for _, entry in ipairs(result[6]) do
@@ -423,6 +474,7 @@ local function formatTranslation(result)
         end
     end
     local translation = table.concat(translated, " ")
+    if not translation:find("%S") then return end
     local plain_details = table.concat(details, "\n")
     local display_text
     local plaintext = translation .. plain_details

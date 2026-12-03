@@ -1,6 +1,9 @@
 local Device = require("device")
 local DocumentRegistry = require("document/documentregistry")
+local Event = require("ui/event")
+local Geom = require("ui/geometry")
 local FileManager = require("apps/filemanager/filemanager")
+local FileChooser = require("ui/widget/filechooser")
 local ReaderUI = require("apps/reader/readerui")
 local UIManager = require("ui/uimanager")
 local util = require("util")
@@ -13,16 +16,39 @@ return function(reader, _, output, finish)
         UIManager:forceRePaint()
         screen:shot(output .. "/" .. name .. ".png")
     end
+    local target = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
+    local function checkPasswordActions(dialog)
+        local keyboard = dialog._input_widget:getKeyboardDimen()
+        local keyboard_top = screen:getHeight() - keyboard.h
+        for _, row in ipairs(dialog.button_table.buttons_layout) do
+            for _, button in ipairs(row) do
+                local area = button.dimen
+                assert(area.y >= 0 and area.y + area.h <= keyboard_top,
+                    "Password action crosses the keyboard: " .. button.text .. " " .. tostring(area))
+                assert(area.w >= target and area.h >= target and not button.did_truncation_tweaks,
+                    "Password action lacks a full touch target: " .. button.text .. " " .. tostring(area))
+            end
+        end
+    end
+    local function tap(button)
+        local area = button.dimen
+        UIManager:sendEvent(Event:new("Gesture", { ges = "tap",
+            pos = Geom:new{ x = area.x + math.floor(area.w / 2), y = area.y + area.h - 2 } }))
+    end
     local function checkSimpleUI()
         local fm = assert(FileManager.instance)
         assert(fm._simpleui_plugin and fm._navbar_container and fm._navbar_topbar,
             "The library does not use Simple UI")
         return fm
     end
+    local keyboard_shortcuts = FileChooser.is_enable_shortcut
+    -- SDL advertises a physical keyboard; the touch profiles do not have one.
+    FileChooser.is_enable_shortcut = false
     local ok, err = xpcall(function()
         reader:onClose()
         FileManager:showFiles(directory, filename)
         local fm = checkSimpleUI()
+        assert(not fm.file_chooser.is_enable_shortcut)
         fm.menu:setUpdateItemTable()
         local sorter = require("ui/menusorter")
         local tabs = fm.menu.tab_item_table
@@ -80,31 +106,35 @@ return function(reader, _, output, finish)
             assert(coroutine.resume(co))
             assert(coroutine.status(co) == "suspended")
             local dialog = assert(ReaderUI.password_dialog)
-            assert(dialog.title == "Unlock PDF" and dialog.description:match("%.pdf$"))
+            assert(dialog.title == "Unlock PDF" and dialog.description:match("…%.pdf$"))
             assert(#dialog.description < #basename and dialog:isKeyboardVisible())
             return dialog, co
         end
         local dialog, co = open()
         shot("pdf-password")
-        dialog.buttons[2][1].callback()
+        checkPasswordActions(dialog)
+        tap(assert(dialog.button_table:getButtonById("pdf_filename")))
         local name_view = UIManager:getTopmostVisibleWidget()
         assert(name_view.text == basename and not dialog:isKeyboardVisible())
         shot("pdf-full-name")
         UIManager:close(name_view)
         assert(dialog:isKeyboardVisible(), "File details hid the password keyboard")
         dialog:setInputText("wrong")
-        dialog.buttons[1][2].callback()
+        UIManager:forceRePaint()
+        tap(assert(dialog.button_table:getButtonById("unlock_pdf")))
         assert(ReaderUI.password_dialog == dialog and dialog:getInputText() == "" and dialog:isKeyboardVisible())
         assert(dialog.title:find("Incorrect password", 1, true))
         shot("pdf-error")
-        dialog.buttons[1][1].callback()
+        checkPasswordActions(dialog)
+        tap(assert(dialog.button_table:getButtonById("close")))
         assert(coroutine.status(co) == "dead" and not ReaderUI._coroutine)
         assert(not DocumentRegistry:getReferenceCount(filename))
         checkSimpleUI()
         shot("simple-ui-return")
 
         local previous, previous_coroutine = open()
-        previous.buttons[2][1].callback()
+        UIManager:forceRePaint()
+        tap(assert(previous.button_table:getButtonById("pdf_filename")))
         local previous_name = UIManager:getTopmostVisibleWidget()
         dialog, co = open()
         assert(coroutine.status(previous_coroutine) == "dead" and not UIManager:isWidgetShown(previous)
@@ -125,10 +155,12 @@ return function(reader, _, output, finish)
         assert(not ReaderUI.instance and UIManager:isWidgetShown(dialog),
             "A direct desktop or Android open must wait for the password")
         dialog:setInputText("valid")
-        dialog.buttons[1][2].callback()
+        UIManager:forceRePaint()
+        tap(assert(dialog.button_table:getButtonById("unlock_pdf")))
         assert(ReaderUI.instance.document.file == filename and not ReaderUI._coroutine)
         shot("pdf-unlocked")
         assert(library_uses_live_chooser, "Simple UI displays the old chooser after reinit")
     end, debug.traceback)
+    FileChooser.is_enable_shortcut = keyboard_shortcuts
     finish(ok, err)
 end

@@ -43,9 +43,14 @@ return function(reader, point, output, finish)
         local panel = (window.dialog_frame or window.frame).dimen
         assert(panel.y >= 0 and panel.y + panel.h <= max_y, "Dialog overlaps its keyboard: " .. tostring(panel))
         local text = assert(window._input_widget or window.scroll_text_w)
-        local visible_lines = text.text_widget and text.text_widget.lines_per_page
-            or text.text_widget and text.text_widget.text_widget and text.text_widget.text_widget.lines_per_page
-            or 0
+        local text_widget = text.text_widget
+        if keyboard then text_widget = text_widget.text_widget end
+        local visible_lines = text_widget.lines_per_page
+        if keyboard then
+            assert(visible_lines >= 2, "The note editor has room for only one line")
+        elseif name == "bookmark-details-first" then
+            assert(visible_lines >= 3, "Bookmark actions leave fewer than three lines of the note")
+        end
         local layout = window.button_table.buttons_layout
         local offset = #layout - #(window.buttons_table or window.buttons)
         for ri = offset + 1, #layout do
@@ -131,7 +136,7 @@ return function(reader, point, output, finish)
             tap(dialog.button_table.buttons_layout[1][2], 2)
             assert(dialog:getInputText() == selected, "Paste did not keep the selected text")
             dialog:setInputText(body)
-            tap(dialog.button_table.buttons_layout[2][1])
+            tap(assert(dialog.button_table:getButtonById("book_passage")))
             local passage = UIManager:getTopmostVisibleWidget()
             assert(passage.text == selected and not dialog:isKeyboardVisible())
             UIManager:close(passage)
@@ -195,22 +200,25 @@ return function(reader, point, output, finish)
             "Book note More opened away from its button")
         assert(actions.dimen.x < actions_button.dimen.x + actions_button.dimen.w
             and actions.dimen.x + actions.dimen.w > actions_button.dimen.x)
+        local frame = nav.frame.dimen
+        assert(actions.dimen.x > frame.x and actions.dimen.x + actions.dimen.w < frame.x + frame.w,
+            "Book note More extends past the note window")
+        stage("note-actions")
         actions:onClose()
         assert(UIManager:getTopmostVisibleWidget() == nav and not nav._note_actions)
-        local source = viewer_button(nav, 3, 1)
-        assert(source.text == "Read full passage")
+        local source = assert(nav.button_table:getButtonById("full_book_passage"))
         tap(source)
         local full = UIManager:getTopmostVisibleWidget()
         assert(full.text == original and UIManager:isWidgetShown(nav))
         full:onClose()
         assert(UIManager:getTopmostVisibleWidget() == nav)
         phase = "note-next-tap"
-        tap(viewer_button(nav, 1, 2))
+        tap(assert(nav.button_table:getButtonById("next_note")))
         local next_nav = UIManager:getTopmostVisibleWidget()
         assert(next_nav.text == annotations[2].note and not UIManager:isWidgetShown(nav), "Next did not replace viewer")
         inspect(next_nav, "note-viewer-next")
         phase = "note-previous-tap"
-        tap(viewer_button(next_nav, 1, 1), 2)
+        tap(assert(next_nav.button_table:getButtonById("previous_note")), 2)
         assert(UIManager:getTopmostVisibleWidget().text == annotations[1].note, "Previous did not return to first note")
         local returned = UIManager:getTopmostVisibleWidget()
         UIManager:forceRePaint()
@@ -225,6 +233,11 @@ return function(reader, point, output, finish)
         local details = UIManager:getTopmostVisibleWidget()
         assert(TextViewer.new == text_new, "Transient Details constructor escaped")
         inspect(details, "bookmark-details-first")
+        tap(assert(details.button_table:getButtonById("full_book_passage")))
+        local details_passage = UIManager:getTopmostVisibleWidget()
+        assert(details_passage.text == original and UIManager:isWidgetShown(details))
+        details_passage:onClose()
+        UIManager:forceRePaint()
         tap(viewer_button(details, 1, 3))
         local next_details = UIManager:getTopmostVisibleWidget()
         assert(next_details ~= details and next_details.buttons_table[1][2].enabled

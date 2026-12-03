@@ -14,7 +14,9 @@ local _ = require("gettext")
 
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
+local Blitbuffer = require("ffi/blitbuffer")
 local Font = require("ui/font")
+local Layout = require("kindle_action_layout")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
@@ -66,8 +68,10 @@ end
 function BookNoteViewer:init(reinit)
     local vertical = VerticalGroup:new{ align = "left" }
     local padding = Size.padding.large
-    local width = (self.width or Screen:getWidth() - Screen:scaleBySize(30)) - 2 * padding
-    local face = Font:getFace("x_smallinfofont")
+    self.width = self.width or Screen:getWidth() - Screen:scaleBySize(30)
+    local width = self.width - 2 * padding
+    local face = Font:getFace("x_smallinfofont", 17)
+    local secondary = Blitbuffer.COLOR_GRAY_3
     local page = TextWidget:new{ text = self.page_label, face = face, max_width = math.floor(width / 3) }
     local gap = Size.padding.large
     local book = TextWidget:new{
@@ -83,18 +87,16 @@ function BookNoteViewer:init(reinit)
             text = passage,
             width = width,
             height = 2 * math.floor(1.3 * face.size + 0.5),
+            height_adjust = true,
+            height_overflow_show_ellipsis = true,
+            fgcolor = secondary,
             line_height = 0.3,
             face = face,
             auto_para_direction = true,
         }
         local lines = preview:getAllLineCount()
         needs_full_passage = lines > 2
-        if lines == 1 then
-            preview:free()
-            preview.height = nil
-            preview:init()
-        end
-        vertical[2] = TextWidget:new{ text = _("Book passage"), face = face, bold = true }
+        vertical[2] = TextWidget:new{ text = _("Book passage"), face = face, fgcolor = secondary }
         vertical[3] = preview
     end
     local header = FrameContainer:new{ bordersize = 0, padding = padding, vertical }
@@ -105,11 +107,21 @@ function BookNoteViewer:init(reinit)
     if needs_full_passage then
         self.buttons_table = {}
         for i, row in ipairs(rows) do self.buttons_table[i] = row end
-        self.buttons_table[#rows + 1] = { {
-            text = _("Read full passage"),
+        local source = {
+            text = _("Read full passage…"),
+            id = "full_book_passage",
             height = noteButtonHeight(),
+            font_bold = false,
             callback = function() showBookPassage(passage, self) end,
-        } }
+        }
+        if self.passage_replaces_close then
+            -- Bookmark Details already has a Close button in the title bar.
+            local actions = { rows[#rows][1], source }
+            Layout.fit(actions, self.width - 2 * self.button_padding)
+            self.buttons_table[#rows] = actions
+        else
+            self.buttons_table[#rows + 1] = { source }
+        end
     end
     self.height = full_height - header:getSize().h
     TextViewer.init(self, reinit)
@@ -209,6 +221,8 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             buttons[#buttons + 1] = { {
                 text = text,
                 height = button_height,
+                font_bold = false,
+                align = "left",
                 callback = function()
                     UIManager:close(dialog)
                     callback()
@@ -216,9 +230,9 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             } }
         end
         if item.drawer == "none" then
-            add(_("Remove note"), function() remove(false) end)
+            add(_("Remove note…"), function() remove(false) end)
         else
-            add(_("Highlight menu"), function()
+            add(_("Highlight menu…"), function()
                 local current = currentIndex()
                 if not current then return end
                 UIManager:close(textviewer)
@@ -227,11 +241,19 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             add(_("Remove note text…"), function() remove(true) end)
             add(_("Remove annotation…"), function() remove(false) end)
         end
+        local gap = Size.margin.default
         dialog = ButtonDialog:new{
-            width = math.min(textviewer.width, Screen:scaleBySize(340)),
+            width = math.min(textviewer.width - 2 * gap, Screen:scaleBySize(340)),
             shrink_unneeded_width = true,
             buttons = buttons,
-            anchor = trigger.dimen,
+            anchor = function()
+                local box = trigger.dimen
+                local frame = textviewer.frame.dimen
+                local width = dialog:getContentSize().w
+                local left = box.x + math.floor((box.w - width) / 2)
+                left = math.max(frame.x + gap, math.min(left, frame.x + frame.w - width - gap))
+                return { x = left, y = box.y, w = width, h = box.h }
+            end,
         }
         function dialog:onCloseWidget()
             textviewer._note_actions = nil
@@ -256,23 +278,34 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             self:editNote(current)
         end
     end
-    local buttons = {}
+    local width = math.floor(math.min(self.screen_w, self.screen_h) * 0.9)
+    local dock_width = width - 2 * TextViewer.button_padding
+    local actions = {
+        { text = _("Edit note"), height = button_height, font_bold = true, callback = edit },
+        { text = _("More…"), id = "book_note_actions", height = button_height, font_bold = false, callback = showMore },
+    }
+    local rows = { actions }
     if total > 1 then
         local function go(step)
             UIManager:close(textviewer)
             self:_showNavigableNote(noted, (nav_idx - 1 + step) % total + 1)
         end
-        buttons[#buttons + 1] = {
-            { text = BD.mirroredUILayout() and "▷" or "◁", height = button_height,
-                callback = function() go(-1) end },
-            { text = BD.mirroredUILayout() and "◁" or "▷", height = button_height,
-                callback = function() go(1) end },
-        }
+        local arrow_width = Layout.target()
+        local previous = { text = BD.mirroredUILayout() and "▷" or "◁", id = "previous_note",
+            height = button_height, callback = function() go(-1) end }
+        local next_note = { text = BD.mirroredUILayout() and "◁" or "▷", id = "next_note",
+            height = button_height, callback = function() go(1) end }
+        if Layout.fit(actions, dock_width - 2 * (arrow_width + Size.line.medium)) then
+            previous.width, next_note.width = arrow_width, arrow_width
+            table.insert(actions, 1, previous)
+            actions[#actions + 1] = next_note
+        else
+            Layout.fit(actions, dock_width)
+            table.insert(rows, 1, { previous, next_note })
+        end
+    else
+        Layout.fit(actions, dock_width)
     end
-    buttons[#buttons + 1] = {
-        { text = _("Edit note"), height = button_height, font_bold = true, callback = edit },
-        { text = _("More…"), id = "book_note_actions", height = button_height, callback = showMore },
-    }
     textviewer = BookNoteViewer:new{
         title = total == 1 and _("Book note") or T(_("Book note · %1 of %2"), nav_idx, total),
         show_menu = false,
@@ -282,10 +315,10 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
         book_passage = item.text,
         alignment = "left",
         auto_para_direction = true,
-        width = math.floor(math.min(self.screen_w, self.screen_h) * 0.9),
+        width = width,
         height = math.min(self.screen_h - Size.padding.default * 2, button_height * 8 + Screen:scaleBySize(100)),
         anchor = function() return self:_getDialogAnchor(textviewer, currentIndex()) end,
-        buttons_table = buttons,
+        buttons_table = rows,
     }
     UIManager:show(textviewer)
 end

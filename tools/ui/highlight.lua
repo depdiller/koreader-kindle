@@ -91,6 +91,16 @@ local function checkNextTo(box, trigger, label)
     assert((dx == 0 and dy <= gap) or (dy == 0 and dx <= gap), label .. " did not open next to its trigger")
 end
 
+local function coveredSelection(box, lines)
+    local area = 0
+    for _, line in ipairs(lines) do
+        local w = math.min(line.x + line.w, box.x + box.w) - math.max(line.x, box.x)
+        local h = math.min(line.y + line.h, box.y + box.h) - math.max(line.y, box.y)
+        area = area + math.max(0, w) * math.max(0, h)
+    end
+    return area
+end
+
 local function checkClear()
     local highlight = reader.highlight
     assert(not highlight.highlight_dialog and not highlight.selected_text and not highlight.hold_pos,
@@ -115,12 +125,14 @@ local function checkActionHit(spec, button)
     local callback = spec.callback
     local called = 0
     spec.callback = function() called = called + 1 end
-    tapButton(button.dimen)
+    local box = button.dimen
+    tap(box.x + 2, box.y + 2)
+    tap(box.x + box.w - 3, box.y + box.h - 3)
     spec.callback = callback
-    assert(called == 1, "Tap near top of action did not hit: " .. (spec.icon or spec.text))
+    assert(called == 2, "Tap near a corner of the action did not hit: " .. (spec.icon or spec.text))
 end
 
-local function measureSelection(selection, dialog, filename)
+local function measureSelection(selection, dialog, filename, trigger)
     local box = dialog:getContentSize()
     local bounds = Geom.boundingBox(selection.sboxes)
     checkBounds(box, "Highlight menu")
@@ -131,6 +143,9 @@ local function measureSelection(selection, dialog, filename)
         local r = entry[2]
         report:write(string.format("%s\t%d\t%d\t%d\t%d\n", entry[1], r.x, r.y, r.w, r.h))
     end
+    if trigger then
+        report:write(string.format("trigger\t%d\t%d\t%d\t%d\n", trigger.x, trigger.y, trigger.w, trigger.h))
+    end
     report:close()
     return box, bounds
 end
@@ -138,9 +153,9 @@ end
 local function checkAnchorEdges(highlight, dialog)
     local w, h = screen:getWidth(), screen:getHeight()
     local saved = highlight.selected_text
-    local function place(rects)
+    local function place(rects, trigger)
         highlight.selected_text = { sboxes = rects }
-        local anchor = highlight:_getHighlightAnchor(dialog)
+        local anchor = highlight:_getHighlightAnchor(dialog, nil, trigger)
         local box = dialog:getContentSize():copy()
         box.x, box.y = anchor.x, anchor.y
         checkBounds(box, "Edge selection menu")
@@ -161,6 +176,11 @@ local function checkAnchorEdges(highlight, dialog)
     local bottom = Geom:new{ x = 0, y = h - 15, w = w, h = 15 }
     local edge = place({ top, bottom })
     assert(edge.y + edge.h == h - Size.padding.small, "Fallback covered more selected text than necessary")
+
+    local trigger = Geom:new{ x = math.floor(w * 0.5), y = math.floor(h * 0.4), w = 20, h = 20 }
+    local submenu = place({ top, bottom }, trigger)
+    checkNextTo(submenu, trigger, "Submenu between far-apart selected rows")
+    assert(coveredSelection(submenu, { top, bottom }) == 0, "Submenu covered a selected row despite free space")
     highlight.selected_text = saved
 end
 
@@ -180,7 +200,25 @@ local function checkLongSelection()
     local dialog = assert(highlight.highlight_dialog)
     repaint("long-selection")
     local box, bounds = measureSelection(selection, dialog, "highlight-long")
-    UIManager:close(dialog)
+
+    local trigger = assert(dialog.buttontable:getButtonById("highlight_ai")).dimen
+    repaint("long-ai", function() tapButton(trigger) end)
+    local submenu = assert(highlight.highlight_dialog)
+    assert(submenu ~= dialog and highlight.selected_text == selection)
+    local menu_box = measureSelection(selection, submenu, "highlight-long-ai", trigger)
+    local edge = menu_box:copy()
+    local margin = Size.padding.small
+    edge.x = trigger.x + trigger.w / 2 > screen:getWidth() / 2 and screen:getWidth() - edge.w - margin or margin
+    local shared = math.min(edge.x + edge.w, trigger.x + trigger.w) - math.max(edge.x, trigger.x)
+    if shared >= math.ceil(math.min(edge.w, trigger.w) / 2) then
+        assert(coveredSelection(menu_box, selection.sboxes) <= coveredSelection(edge, selection.sboxes),
+            "AI submenu unnecessarily covers more of the long selection")
+    end
+    local back = submenu.buttontable.buttons_layout[#submenu.buttons][1]
+    repaint("long-ai-back", function() tapButton(back.dimen) end)
+    local returned = assert(highlight.highlight_dialog)
+    assert(returned ~= submenu and highlight.selected_text == selection, "Back discarded the long selection")
+    UIManager:close(returned)
     checkClear()
     repaint("long-close")
     return box, bounds
@@ -260,6 +298,7 @@ local function run_cycle()
             local extras = assert(highlight.highlight_dialog)
             assert(extras ~= submenu and highlight.selected_text == selection)
             checkNextTo(extras:getContentSize(), more_box, "More AI submenu")
+            checkActionHit(extras.buttons[1][1], extras.buttontable.buttons_layout[1][1])
             local back = extras.buttontable.buttons_layout[#extras.buttons][1]
             repaint("more-ai-back", function() tapButton(back.dimen) end)
             submenu = assert(highlight.highlight_dialog)
@@ -277,6 +316,7 @@ local function run_cycle()
             local tools = assert(highlight.highlight_dialog)
             assert(tools ~= returned and highlight.selected_text == selection)
             checkNextTo(tools:getContentSize(), more_box, "More submenu")
+            checkActionHit(tools.buttons[1][1], tools.buttontable.buttons_layout[1][1])
             repaint("more-dismiss", function() tap(point.x, point.y) end)
             returned = assert(highlight.highlight_dialog)
             assert(returned ~= tools and highlight.selected_text == selection,

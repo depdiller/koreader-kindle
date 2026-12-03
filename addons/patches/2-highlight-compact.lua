@@ -1,4 +1,5 @@
 local ReaderHighlight = require("apps/reader/modules/readerhighlight")
+local Bidi = require("ui/bidi")
 local _ = require("gettext")
 local C_ = _.pgettext
 local UIManager = require("ui/uimanager")
@@ -256,7 +257,8 @@ function ReaderHighlight:onShowHighlightMenu(index)
     local frame = 2 * (Size.border.window + Size.padding.button)
     local max_inner = math.floor(Screen:getWidth() * 0.94) - frame
     local primary, tools, ai, extra_ai, controls = {}, {}, {}, {}, {}
-    local ai_labels = { definition = _("AI Definition"), explain = _("Explain"), ask = _("→ Ask AI…") }
+    local forward = Bidi.mirroredUILayout() and "← " or "→ "
+    local ai_labels = { definition = _("AI Definition"), explain = _("Explain"), ask = forward .. _("Ask AI…") }
     for id, factory in ffiUtil.orderedPairs(self._highlight_buttons) do
         if not EXCLUDED_BUTTONS[id] then
             local button = factory(self, index)
@@ -430,11 +432,20 @@ function ReaderHighlight:_getHighlightAnchor(dialog, index, trigger)
     local above, below = top - padding - box.h, bottom + padding
     local y = math.max(y_min, math.min(y_max, math.floor(near.y + (near.h - box.h) / 2)))
 
+    local function overlapAt(cx, cy)
+        local area = 0
+        for _, rect in ipairs(boxes) do
+            local w = math.min(rect.x + rect.w, cx + box.w) - math.max(rect.x, cx)
+            local h = math.min(rect.y + rect.h, cy + box.h) - math.max(rect.y, cy)
+            area = area + math.max(0, w) * math.max(0, h)
+        end
+        return area
+    end
+
     if trigger then
         local function available(cx, cy)
             return cx >= x_min and cx <= x_max and cy >= y_min and cy <= y_max
-                and (cx + box.w <= bounds.x or cx >= bounds.x + bounds.w
-                    or cy + box.h <= top or cy >= bottom)
+                and overlapAt(cx, cy) == 0
         end
         local trigger_above = trigger.y - padding - box.h
         local trigger_below = trigger.y + trigger.h + padding
@@ -454,18 +465,24 @@ function ReaderHighlight:_getHighlightAnchor(dialog, index, trigger)
     if left >= x_min and (right > x_max or x - left <= right - x) then return at(left, y) end
     if right <= x_max then return at(right, y) end
 
-    -- With no free side, keep the menu at the edge that hides fewer selected pixels.
-    local function overlapAt(edge)
-        local area = 0
-        for _, rect in ipairs(boxes) do
-            local w = math.min(rect.x + rect.w, x + box.w) - math.max(rect.x, x)
-            local h = math.min(rect.y + rect.h, edge + box.h) - math.max(rect.y, edge)
-            area = area + math.max(0, w) * math.max(0, h)
-        end
-        return area
+    -- At an edge, minimize obscured text while keeping the submenu aligned with its trigger.
+    local best_x, best_y = x, y_max
+    local best_area = overlapAt(x, y_max)
+    local function consider(cx, cy)
+        local area = overlapAt(cx, cy)
+        if area < best_area then best_x, best_y, best_area = cx, cy, area end
     end
-    local above_area, below_area = overlapAt(y_min), overlapAt(y_max)
-    return at(x, above_area < below_area and y_min or y_max)
+    consider(x, y_min)
+    if trigger then
+        local overlap = math.ceil(math.min(trigger.w, box.w) / 2)
+        local left = math.max(x_min, trigger.x - box.w + overlap)
+        local right = math.min(x_max, trigger.x + trigger.w - overlap)
+        for _, cx in ipairs({ left, right }) do
+            consider(cx, y_min)
+            consider(cx, y_max)
+        end
+    end
+    return at(best_x, best_y)
 end
 
 function ReaderHighlight:saveHighlightFormatted(extend_to_sentence, hlStyle, hlColor)
