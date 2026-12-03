@@ -64,6 +64,15 @@ local function selectDefinition(popup)
     local box = menu.movable.dimen
     assertOnScreen(box)
     local layout = require("kindle_action_layout")
+    for id, icon in pairs({ lookup_selection = "hl.dict", copy_selection = "hl.copy", book_note = "hl.note" }) do
+        local button = menu:getButtonById(id)
+        if id ~= "book_note" and (id ~= "copy_selection" or Device:hasClipboard()) then assert(button) end
+        if button then
+            assert(button.icon == icon and button.hold_callback and not button.text)
+            assert(button.dimen.w >= layout.target() and button.dimen.h >= layout.target())
+        end
+    end
+    assert(menu:getButtonById("save_definition").text_font_bold)
     local selection = layout.textSelection(inner)
     assert(#selection > 0 and layout.overlapArea(box.x, box.y, box, selection) == 0,
         "Definition menu covers the selected words despite available space")

@@ -156,6 +156,7 @@ userpatch.registerPatchPluginFunc("koassistant", function()
         end
         if opts.plugin and opts.ui and opts.configuration then
             actions[#actions + 1] = {
+                id = "translate_selection",
                 text = _("Translate"),
                 callback = function()
                     closeMenu()
@@ -192,7 +193,7 @@ userpatch.registerPatchPluginFunc("koassistant", function()
             return
         end
         local screen_w = Screen:getWidth()
-        local buttons, width = Layout.menu(actions, math.min(Screen:scaleBySize(356), math.floor(screen_w * 0.9)))
+        local buttons, width = Layout.selectionMenu(actions, math.min(Screen:scaleBySize(356), math.floor(screen_w * 0.9)))
 
         local scroll = opts.scroll_text_w or (owner and owner.scroll_text_w)
         local inner = scroll and (scroll.text_widget or scroll.htmlbox_widget)

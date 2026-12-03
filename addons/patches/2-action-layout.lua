@@ -7,6 +7,7 @@ local TextWidget = require("ui/widget/textwidget")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local Bidi = require("ui/bidi")
 local Button = require("ui/widget/button")
+local Notification = require("ui/widget/notification")
 local UIManager = require("ui/uimanager")
 
 local Layout = {}
@@ -112,12 +113,66 @@ function Layout.actionOrMenu(actions, menu)
     return menu
 end
 
+-- Sizes compensate for the different amounts of whitespace in the SVGs.
+local selection_icons = {
+    lookup_selection = { "hl.dict", 36 },
+    translate_selection = { "hl.translate", 34 },
+    save_book_highlight = { "hl.lighten", 40 },
+    book_note = { "hl.note", 40 },
+    search_selection = { "hl.search", 47 },
+    copy_selection = { "hl.copy", 42 },
+}
+
+function Layout.selectionIcon(action, role)
+    local icon = selection_icons[role or action.id]
+    if not icon then return end
+    local label = action.text
+    action.text = nil
+    action.icon = icon[1]
+    action.icon_width = Screen:scaleBySize(icon[2])
+    action.icon_height = action.icon_width
+    action.hold_callback = action.hold_callback or function()
+        UIManager:show(Notification:new{ text = label })
+    end
+    return action
+end
+
+function Layout.iconRowSize(actions, available)
+    local target = Layout.target()
+    local width, height = target, 0
+    for _, action in ipairs(actions) do
+        local w, h = Layout.measure(action, target)
+        width = math.max(width, w)
+        height = math.max(height, h)
+    end
+    local separator = Size.line.medium
+    local capacity = math.max(1, math.floor((available + separator) / (width + separator)))
+    local columns = #actions > capacity and math.ceil(#actions / math.ceil(#actions / capacity)) or #actions
+    return math.max(target, columns * (width + separator) - separator), height, columns
+end
+
+function Layout.iconRows(actions, width, height, columns)
+    local rows = {}
+    local separator = Size.line.medium
+    local available = width - (columns - 1) * separator
+    for i, action in ipairs(actions) do
+        local row_index = math.floor((i - 1) / columns) + 1
+        local column = (i - 1) % columns + 1
+        rows[row_index] = rows[row_index] or {}
+        action.width = math.floor(column * available / columns) - math.floor((column - 1) * available / columns)
+        action.height = height
+        table.insert(rows[row_index], action)
+    end
+    return rows
+end
+
 -- A selection menu uses one or two controls per row and fits its labels.
-function Layout.menu(actions, max_width)
+function Layout.menu(actions, max_width, icons)
     local target = Layout.target()
     local frame = 2 * (Size.border.window + Size.padding.button)
     local available = max_width - frame
-    local rows, inner = {}, target
+    local icon_width, icon_height, columns = Layout.iconRowSize(icons or {}, available)
+    local rows, inner = {}, icon_width
     local i = 1
     while i <= #actions do
         local first, second = actions[i], actions[i + 1]
@@ -144,7 +199,29 @@ function Layout.menu(actions, max_width)
             Layout.wrapLabel(action, 3)
         end
     end
-    return rows, inner + frame
+    local result = icons and Layout.iconRows(icons, inner, icon_height, columns) or {}
+    for _, row in ipairs(rows) do result[#result + 1] = row end
+    return result, inner + frame
+end
+
+function Layout.selectionMenu(actions, width)
+    local by_id = {}
+    for _, action in ipairs(actions) do
+        if selection_icons[action.id] then by_id[action.id] = action end
+    end
+    local icons, labels = {}, {}
+    for _, id in ipairs({ "lookup_selection", "translate_selection", "save_book_highlight",
+        "book_note", "search_selection", "copy_selection" }) do
+        local action = by_id[id]
+        if action then icons[#icons + 1] = Layout.selectionIcon(action) end
+    end
+    for _, action in ipairs(actions) do
+        if not action.icon then
+            if action.id == "save_definition" then action.font_bold = true end
+            labels[#labels + 1] = action
+        end
+    end
+    return Layout.menu(labels, width, icons)
 end
 
 -- Menus use screen-space anchors and hit regions. A changed viewport invalidates both.

@@ -67,9 +67,12 @@ return function(reader, point, output, finish)
             or viewer.button_table:getButtonById("copy_selection")).icon == "hl.copy",
             "The familiar copy icon was lost")
         local more = viewer.button_table:getButtonById("translation_actions")
-        local label = viewer.selected_translation and "More…" or "Copy options…"
-        assert(not more or (more.text == label and not more.did_truncation_tweaks),
-            "Translator options should use the current action label")
+        assert(not more or (not viewer.selected_translation and more.text == "Copy options…" and not more.did_truncation_tweaks),
+            "Translator selection should expose its actions directly")
+        local note = viewer.button_table:getButtonById("book_note")
+        assert(not note or note.icon == "hl.note")
+        local lookup = viewer.button_table:getButtonById("lookup_selection")
+        assert(not lookup or lookup.icon == "hl.dict")
         local source_section = viewer.frame[1][#viewer.frame[1] - 1]
         local divider_height = source_section[1]:getSize().h
         assert(divider_height > 0 and preview.y - divider_height >= body.y + body.h,

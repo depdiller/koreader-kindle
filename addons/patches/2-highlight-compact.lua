@@ -163,14 +163,13 @@ local function getAssistantRole(id)
     if id:match("^90_%d+_koassistant_explain$") then return "explain" end
 end
 
--- Sizes compensate for the different amounts of whitespace in the existing SVGs.
 local ICON_ACTIONS = {
-    { "05_dict", "hl.dict", 36 },
-    { "03_translate", "hl.translate", 34 },
-    { "02_highlight", "hl.lighten", 40 },
-    { "04_note", "hl.note", 40 },
-    { "06_search", "hl.search", 47 },
-    { "80_copy", "hl.copy", 42 },
+    { "05_dict", "lookup_selection" },
+    { "03_translate", "translate_selection" },
+    { "02_highlight", "save_book_highlight" },
+    { "04_note", "book_note" },
+    { "06_search", "search_selection" },
+    { "80_copy", "copy_selection" },
 }
 
 local function newHighlightDialog(rows, width)
@@ -301,14 +300,10 @@ function ReaderHighlight:onShowHighlightMenu(index)
     end
 
     for _, action in ipairs(ICON_ACTIONS) do
-        local id, icon, size = unpack(action)
+        local id, role = unpack(action)
         local button = controls[id]
         if button then
-            button.text = nil
-            button.icon = icon
-            button.icon_width = Screen:scaleBySize(size)
-            button.icon_height = button.icon_width
-            table.insert(primary, button)
+            table.insert(primary, Layout.selectionIcon(button, role))
             controls[id] = nil
         end
     end
@@ -459,31 +454,13 @@ function ReaderHighlight:onShowHighlightMenu(index)
 
     if #primary == 0 and #tools == 0 then return end
     local separator = Size.line.medium
-    local icon_width, icon_height = target, 0
-    for _, action in ipairs(primary) do
-        local width, height = Layout.measure(action, target)
-        icon_width = math.max(icon_width, width)
-        icon_height = math.max(icon_height, height)
-    end
-    local capacity = math.max(1, math.floor((max_inner + separator) / (icon_width + separator)))
-    local columns = math.min(#primary, capacity)
-    if #primary > capacity then columns = math.ceil(#primary / math.ceil(#primary / capacity)) end
-    local inner = math.max(target, columns * (icon_width + separator) - separator)
+    local inner, icon_height, columns = Layout.iconRowSize(primary, max_inner)
     local text_width = 0
     for _, action in ipairs(tools) do
         text_width = text_width + Layout.measure(action, target) + separator
     end
     inner = math.min(max_inner, math.max(inner, text_width - separator))
-    local rows = {}
-    for i, action in ipairs(primary) do
-        local row_index = math.floor((i - 1) / columns) + 1
-        local column = (i - 1) % columns + 1
-        local available = inner - (columns - 1) * separator
-        rows[row_index] = rows[row_index] or {}
-        action.width = math.floor(column * available / columns) - math.floor((column - 1) * available / columns)
-        action.height = icon_height
-        table.insert(rows[row_index], action)
-    end
+    local rows = Layout.iconRows(primary, inner, icon_height, columns)
 
     local row, used = {}, 0
     for _, action in ipairs(tools) do

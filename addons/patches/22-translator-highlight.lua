@@ -61,13 +61,7 @@ local function copy(text)
 end
 
 local function copyButton(id, label, callback)
-    return {
-        id = id,
-        icon = "hl.copy",
-        label = label,
-        hold_callback = function() UIManager:show(InfoMessage:new{ text = label }) end,
-        callback = callback,
-    }
+    return Layout.selectionIcon({ id = id, text = label, callback = callback }, "copy_selection")
 end
 
 local TranslationView = TextViewer:extend{}
@@ -137,11 +131,11 @@ function TranslationView:makeDockRows()
     local highlight = sourceSelection(context, reader)
     if sourceAnnotation(context, reader)
             or (not context.annotation_index and highlight) then
-        note = {
+        note = Layout.selectionIcon({
             id = "book_note",
             text = _("Add to book note…"),
             callback = function() self:addBookNote(self.selected_translation or context.translation) end,
-        }
+        })
     end
 
     local actions, extras = {}, {}
@@ -168,17 +162,17 @@ function TranslationView:makeDockRows()
             }
         end
         if reader and reader.dictionary then
-            extras[#extras + 1] = {
+            table.insert(actions, 1, Layout.selectionIcon({
                 id = "lookup_selection", text = _("Look up"),
                 callback = function()
                     self:clearTranslationSelection()
                     local live_reader = readSource(context)
                     if live_reader then live_reader:handleEvent(Event:new("LookupWord", selected)) end
                 end,
-            }
+            }))
         end
-        if note then extras[#extras + 1] = note end
-        extras[#extras + 1] = {
+        if note then table.insert(actions, reader and reader.dictionary and 2 or 1, note) end
+        actions[#actions + 1] = {
             id = "cancel_selection", text = _("Cancel selection"), callback = function() self:clearTranslationSelection() end,
         }
     else
@@ -202,7 +196,7 @@ function TranslationView:makeDockRows()
     end
 
     local more = {
-        id = "translation_actions", text = self.selected_translation and _("More…") or _("Copy options…"),
+        id = "translation_actions", text = _("Copy options…"),
         callback = function()
             self:showActions(extras, self.button_table:getButtonById("translation_actions").dimen)
         end,
@@ -215,7 +209,7 @@ function TranslationView:makeDockRows()
     local width = self.width - 2 * self.button_padding
     for _, action in ipairs(actions) do
         action.font_size = 18
-        action.font_bold = false
+        action.font_bold = action.id == "save_definition"
     end
     if Layout.fit(actions, width) then return { actions } end
     local second = { table.remove(actions) }

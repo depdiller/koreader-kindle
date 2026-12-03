@@ -289,7 +289,6 @@ function DictQuickLookup:init()
             actions[#actions + 1] = {
                 id = "save_definition",
                 text = _("Save as definition"),
-                font_bold = true,
                 callback = function()
                     saveVocabularySelection(word, text, ui, getBookSelection(), {
                         owner = popup,
@@ -302,7 +301,7 @@ function DictQuickLookup:init()
             }
         end
         local frame = dict_self.dict_frame.dimen
-        local rows, width = Layout.menu(actions, math.min(Screen:scaleBySize(356), frame.w - 2 * Size.margin.small))
+        local rows, width = Layout.selectionMenu(actions, math.min(Screen:scaleBySize(356), frame.w - 2 * Size.margin.small))
 
         popup = ButtonDialog:new{
             width = width,
