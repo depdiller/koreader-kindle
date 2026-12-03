@@ -486,7 +486,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
 
         function vbw:_showOriginal(item)
             local text = contextText(item)
-            if text then self:_showText(_("Original sentence"), text) end
+            if text then self:_showText(_("Source excerpt"), text) end
         end
 
         function vbw:_editDefinition(item, on_saved, owner)
@@ -579,7 +579,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
 
             local top_commands = {}
             if quote then
-                table.insert(top_commands, { _("Read original sentence"), function() self:_showOriginal(item) end })
+                table.insert(top_commands, { _("Read source excerpt"), function() self:_showOriginal(item) end })
             end
             table.insert(top_commands, { _("Source details"), function() self:_showSource(item) end })
 
@@ -609,7 +609,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             else
                 actions = {
                     { T(_("Again · %1"), reviewInterval(DB, item, false)), function() self:_reviewAnswer(false, item) end },
-                    { T(_("Remembered · %1"), reviewInterval(DB, item, true)), function() self:_reviewAnswer(true, item) end, true },
+                    { T(_("Remembered · %1"), reviewInterval(DB, item, true)), function() self:_reviewAnswer(true, item) end },
                 }
             end
 
@@ -1428,6 +1428,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             if layout then
                 layout.attach(dialog, self.title_bar.left_button.dimen, {
                     prefer_down = true, parents = { self.title_bar.dimen },
+                    frames = { self[1][1].dimen },
                 })
             end
             self._actions_menu = dialog

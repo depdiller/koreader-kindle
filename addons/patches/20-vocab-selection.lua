@@ -48,7 +48,7 @@ function Windows.attachTextMenu(viewer)
         if self.titlebar.left_button then
             Layout.attach(menu, self.titlebar.left_button.dimen, {
                 prefer_down = true, parents = { self.titlebar.dimen },
-            })
+            }, self)
         end
         Windows.track(self, menu)
     end

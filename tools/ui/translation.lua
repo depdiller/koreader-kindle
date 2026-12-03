@@ -67,10 +67,12 @@ return function(reader, point, output, finish)
             or viewer.button_table:getButtonById("copy_selection")).icon == "hl.copy",
             "The familiar copy icon was lost")
         local more = viewer.button_table:getButtonById("translation_actions")
-        local copy = viewer.button_table:getButtonById("copy_translation")
-            or viewer.button_table:getButtonById("copy_selection")
-        assert(not more or more.dimen.w < copy.dimen.w * 1.4,
-            "The secondary menu crowds the other actions")
+        assert(not more or (not viewer.selected_translation and more.text == "Copy options…" and not more.did_truncation_tweaks),
+            "Translator selection should expose its actions directly")
+        local note = viewer.button_table:getButtonById("book_note")
+        assert(not note or note.icon == "hl.note")
+        local lookup = viewer.button_table:getButtonById("lookup_selection")
+        assert(not lookup or lookup.icon == "hl.dict")
         local source_section = viewer.frame[1][#viewer.frame[1] - 1]
         local divider_height = source_section[1]:getSize().h
         assert(divider_height > 0 and preview.y - divider_height >= body.y + body.h,
@@ -154,8 +156,10 @@ return function(reader, point, output, finish)
             assert(popup.x < button.x + button.w and popup.x + popup.w > button.x,
                 "Translate More did not align with its button")
             local frame = viewer.frame.dimen
-            assert(popup.x > frame.x and popup.x + popup.w < frame.x + frame.w,
-                "Translate More extends past the result window")
+            local clearance = require("kindle_action_layout").frameClearance()
+            assert(popup.x >= frame.x + clearance and popup.x + popup.w <= frame.x + frame.w - clearance
+                and popup.y >= frame.y + clearance and popup.y + popup.h <= frame.y + frame.h - clearance,
+                "Translate menu crosses the result window border")
             stage("translation-more")
             assert(not findButton(menu.buttontable, "Copy translation"),
                 "More repeats the primary Copy translation command")

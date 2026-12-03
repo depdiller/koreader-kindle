@@ -24,39 +24,6 @@
                     "internal": "status Start KOReader"
                 },
                 {
-                    "name": "Startup options…",
-                    "priority": 4,
-                    "items": [
-                        {
-                            "name": "Start without Kindle framework",
-                            "priority": 4,
-                            "action": "./bin/koreader-ext.sh",
-                            "params": "start_koreader --kual --framework_stop",
-                            "status": false,
-                            "internal": "status Kill the framework and start KOReader"
-                        },
-                        {
-                            "name": "Start without screen delays",
-                            "if": "\"KindleVoyage\" -m!",
-                            "priority": 6,
-                            "action": "./bin/koreader-ext.sh",
-                            "params": "start_koreader --kual --asap",
-                            "status": false,
-                            "internal": "status Start KOReader ASAP"
-                        },
-                        {
-                            "name": "Start without screen delays",
-                            "if": "\"KindleVoyage\" -m",
-                            "priority": 6,
-                            "action": "./bin/koreader-ext.sh",
-                            "params": "start_koreader --kual --asap",
-                            "exitmenu": false,
-                            "status": false,
-                            "internal": "status Start KOReader ASAP"
-                        }
-                    ]
-                },
-                {
                     "name": "Update KOReader…",
                     "priority": 7,
                     "action": "./bin/koreader-ext.sh",

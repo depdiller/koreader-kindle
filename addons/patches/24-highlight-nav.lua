@@ -276,18 +276,14 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
                 end,
             } }
         end
-        if item.drawer == "none" then
-            add("remove_book_note", _("Remove note…"), function() remove(false) end)
-        else
-            add("highlight_menu", _("Highlight menu…"), function()
-                local current = currentIndex()
-                if not current then return end
-                UIManager:close(textviewer)
-                self:showHighlightDialog(current)
-            end)
-            add("remove_note_text", _("Remove note text…"), function() remove(true) end)
-            add("remove_annotation", _("Remove annotation…"), function() remove(false) end)
-        end
+        add("highlight_menu", _("Highlight menu…"), function()
+            local current = currentIndex()
+            if not current then return end
+            UIManager:close(textviewer)
+            self:showHighlightDialog(current)
+        end)
+        add("remove_note_text", _("Remove note text…"), function() remove(true) end)
+        add("remove_annotation", _("Remove annotation…"), function() remove(false) end)
         local gap = Size.margin.default
         dialog = ButtonDialog:new{
             width = math.min(textviewer.width - 2 * gap, Screen:scaleBySize(340)),
@@ -298,7 +294,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
         Layout.attach(dialog, trigger.dimen, {
             parents = { textviewer.button_table.dimen },
             viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
-        })
+        }, textviewer)
         Windows.show(textviewer, dialog, "_note_actions")
     end
     local function edit()
@@ -319,9 +315,14 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
     end
     local width = math.floor(math.min(self.screen_w, self.screen_h) * 0.9)
     local dock_width = width - 2 * TextViewer.button_padding
+    local secondary = item.drawer == "none"
+        and { text = _("Remove note…"), id = "remove_book_note", callback = function() remove(false) end }
+        or { text = _("More…"), id = "book_note_actions", callback = showMore }
+    secondary.height = button_height
+    secondary.font_bold = false
     local actions = {
         { text = _("Edit note"), height = button_height, font_bold = true, callback = edit },
-        { text = _("More…"), id = "book_note_actions", height = button_height, font_bold = false, callback = showMore },
+        secondary,
     }
     local rows = { actions }
     if total > 1 then

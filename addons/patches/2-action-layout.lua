@@ -1,3 +1,4 @@
+local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
 local Screen = Device.screen
 local Size = require("ui/size")
@@ -7,6 +8,7 @@ local TextWidget = require("ui/widget/textwidget")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local Bidi = require("ui/bidi")
 local Button = require("ui/widget/button")
+local Notification = require("ui/widget/notification")
 local UIManager = require("ui/uimanager")
 
 local Layout = {}
@@ -106,25 +108,121 @@ function Layout.buttonHeight()
     return Layout.target() - 2 * Size.padding.buttontable
 end
 
-function Layout.menu(actions, width)
-    local inner = width - 2 * (Size.border.window + Size.padding.button)
-    local rows, row = {}, {}
+-- A group of one action keeps the action's own label, state and callback.
+function Layout.actionOrMenu(actions, menu)
+    if #actions <= 1 then return actions[1] end
+    return menu
+end
+
+-- Sizes compensate for the different amounts of whitespace in the SVGs.
+local selection_icons = {
+    lookup_selection = { "hl.dict", 36 },
+    translate_selection = { "hl.translate", 34 },
+    save_book_highlight = { "hl.lighten", 40 },
+    book_note = { "hl.note", 40 },
+    search_selection = { "hl.search", 47 },
+    copy_selection = { "hl.copy", 42 },
+}
+
+function Layout.selectionIcon(action, role)
+    local icon = selection_icons[role or action.id]
+    if not icon then return end
+    local label = action.text
+    action.text = nil
+    action.icon = icon[1]
+    action.icon_width = Screen:scaleBySize(icon[2])
+    action.icon_height = action.icon_width
+    action.hold_callback = action.hold_callback or function()
+        UIManager:show(Notification:new{ text = label })
+    end
+    return action
+end
+
+function Layout.iconRowSize(actions, available)
+    local target = Layout.target()
+    local width, height = target, 0
     for _, action in ipairs(actions) do
-        action.font_size = action.font_size or 18
-        action.font_bold = false
-        table.insert(row, action)
-        if #row > 1 and not Layout.fit(row, inner) then
-            table.remove(row)
-            Layout.fit(row, inner)
-            table.insert(rows, row)
-            row = { action }
+        local w, h = Layout.measure(action, target)
+        width = math.max(width, w)
+        height = math.max(height, h)
+    end
+    local separator = Size.line.medium
+    local capacity = math.max(1, math.floor((available + separator) / (width + separator)))
+    local columns = #actions > capacity and math.ceil(#actions / math.ceil(#actions / capacity)) or #actions
+    return math.max(target, columns * (width + separator) - separator), height, columns
+end
+
+function Layout.iconRows(actions, width, height, columns)
+    local rows = {}
+    local separator = Size.line.medium
+    local available = width - (columns - 1) * separator
+    for i, action in ipairs(actions) do
+        local row_index = math.floor((i - 1) / columns) + 1
+        local column = (i - 1) % columns + 1
+        rows[row_index] = rows[row_index] or {}
+        action.width = math.floor(column * available / columns) - math.floor((column - 1) * available / columns)
+        action.height = height
+        table.insert(rows[row_index], action)
+    end
+    return rows
+end
+
+-- A selection menu uses one or two controls per row and fits its labels.
+function Layout.menu(actions, max_width, icons)
+    local target = Layout.target()
+    local frame = 2 * (Size.border.window + Size.padding.button)
+    local available = max_width - frame
+    local icon_width, icon_height, columns = Layout.iconRowSize(icons or {}, available)
+    local rows, inner = {}, icon_width
+    local i = 1
+    while i <= #actions do
+        local first, second = actions[i], actions[i + 1]
+        first.font_size = first.font_size or 18
+        first.font_bold = first.font_bold == true
+        local width = Layout.measure(first, target)
+        local row = { first }
+        if second then
+            second.font_size = second.font_size or 18
+            second.font_bold = second.font_bold == true
+            local pair_width = width + Size.line.medium + Layout.measure(second, target)
+            if pair_width <= available then
+                row[2], width = second, pair_width
+            end
+        end
+        rows[#rows + 1] = row
+        inner = math.min(available, math.max(inner, width))
+        i = i + #row
+    end
+    for _, row in ipairs(rows) do
+        if not Layout.fit(row, inner) then
+            local action = row[1]
+            action.width = inner
+            Layout.wrapLabel(action, 3)
         end
     end
-    if #row > 0 then
-        Layout.fit(row, inner)
-        table.insert(rows, row)
+    local result = icons and Layout.iconRows(icons, inner, icon_height, columns) or {}
+    for _, row in ipairs(rows) do result[#result + 1] = row end
+    return result, inner + frame
+end
+
+function Layout.selectionMenu(actions, width)
+    local by_id = {}
+    for _, action in ipairs(actions) do
+        if selection_icons[action.id] then by_id[action.id] = action end
     end
-    return rows, width
+    local icons, labels = {}, {}
+    for _, id in ipairs({ "lookup_selection", "translate_selection", "save_book_highlight",
+        "book_note", "search_selection", "copy_selection" }) do
+        local action = by_id[id]
+        if action then icons[#icons + 1] = Layout.selectionIcon(action) end
+    end
+    for _, action in ipairs(actions) do
+        if not action.icon then
+            if action.id == "save_definition" then action.font_bold = true end
+            labels[#labels + 1] = action
+        end
+    end
+    return Layout.menu(labels, width, icons)
 end
 
 -- Menus use screen-space anchors and hit regions. A changed viewport invalidates both.
@@ -149,7 +247,27 @@ function Layout.dismissOnViewportChange(dialog)
     watch("onScreenResize")
 end
 
-function Layout.attachAt(dialog, position)
+local function useOpaqueBackdrop(dialog)
+    -- A viewport with no clear placement can show the menu on its own surface.
+    local paint, show, close = dialog.paintTo, dialog.onShow, dialog.onCloseWidget
+    dialog.covers_fullscreen = true
+    function dialog:paintTo(bb, x, y)
+        bb:fill(Blitbuffer.COLOR_WHITE)
+        paint(self, bb, x, y)
+    end
+    function dialog:onShow()
+        if show then show(self) end
+        UIManager:setDirty(self, "ui")
+    end
+    function dialog:onCloseWidget()
+        if close then close(self) end
+        UIManager:setDirty(nil, "ui")
+    end
+    if UIManager:isWidgetShown(dialog) then UIManager:setDirty(dialog, "ui") end
+end
+
+function Layout.attachAt(dialog, position, use_backdrop)
+    if use_backdrop then useOpaqueBackdrop(dialog) end
     -- Matching the popup width keeps this screen position in both layout directions.
     dialog.movable.anchor = function() return position, true end
     -- Keep it attached to the trigger while allowing its own buttons to receive taps.
@@ -202,12 +320,32 @@ function Layout.selectionAnchor(box, boxes, position)
     return at(x, y_max)
 end
 
+function Layout.frameClearance()
+    return Size.border.window + math.max(Size.padding.button, Screen:scaleBySize(3))
+end
+
+local function frameBands(frames)
+    local bands = {}
+    local gap = Layout.frameClearance()
+    for _, frame in ipairs(frames) do
+        local x, y = frame.x - gap, frame.y - gap
+        local w, h = frame.w + 2 * gap, frame.h + 2 * gap
+        local thickness = 2 * gap
+        bands[#bands + 1] = { x = x, y = y, w = w, h = thickness }
+        bands[#bands + 1] = { x = x, y = y + h - thickness, w = w, h = thickness }
+        bands[#bands + 1] = { x = x, y = y, w = thickness, h = h }
+        bands[#bands + 1] = { x = x + w - thickness, y = y, w = thickness, h = h }
+    end
+    return bands
+end
+
 function Layout.anchor(box, trigger, options)
     options = options or {}
     local viewport = options.viewport or { x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
     local gap = Size.padding.small
     local parents, selection = options.parents or {}, options.selection or {}
     local protected = options.protected or {}
+    local borders = frameBands(options.frames or {})
     local parent = parents[#parents] or trigger
     local xmin, ymin = viewport.x + gap, viewport.y + gap
     local xmax = math.max(xmin, viewport.x + viewport.w - box.w - gap)
@@ -253,25 +391,32 @@ function Layout.anchor(box, trigger, options)
     for _, rect in ipairs(parents) do addEdges(rect, gap) end
     for _, rect in ipairs(selection) do addEdges(rect, 0) end
     for _, rect in ipairs(protected) do addEdges(rect, gap) end
+    for _, rect in ipairs(borders) do addEdges(rect, 0) end
 
     local trigger_gap = gap + Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)
-    local best, obscured, blocked, covered, detached, distance, side, alignment
+    if #borders > 0 then trigger_gap = trigger_gap + Layout.frameClearance() end
+    local best, frame_overlap, obscured, blocked, covered, detached, preference, distance, side, alignment
     local trigger_rects = { trigger }
-    local function improves(p, b, d, c, g, lateral, align)
+    local function improves(f, p, b, d, c, preferred, g, lateral, align)
         if not best then return true end
+        if f ~= frame_overlap then return f < frame_overlap end
         if p ~= obscured then return p < obscured end
         if b ~= blocked then return b < blocked end
+        if options.keep_selection_visible and c ~= covered then return c < covered end
         if d ~= detached then return d < detached end
         if c ~= covered then return c < covered end
+        if preferred ~= preference then return preferred < preference end
         if g ~= distance then return g < distance end
         if lateral ~= side then return lateral < side end
         return align < alignment
     end
     local function consider(x, y)
+        local f = Layout.overlapArea(x, y, box, borders)
+        if frame_overlap and f > frame_overlap then return end
         local p = Layout.overlapArea(x, y, box, protected)
-        if obscured and p > obscured then return end
+        if f == frame_overlap and p > obscured then return end
         local b = Layout.overlapArea(x, y, box, parents) + Layout.overlapArea(x, y, box, trigger_rects)
-        if p == obscured and b > blocked then return end
+        if f == frame_overlap and p == obscured and b > blocked then return end
         local c = Layout.overlapArea(x, y, box, selection)
         local dx = math.max(trigger.x - x - box.w, x - trigger.x - trigger.w, 0)
         local dy = math.max(trigger.y - y - box.h, y - trigger.y - trigger.h, 0)
@@ -281,9 +426,14 @@ function Layout.anchor(box, trigger, options)
         local d = g <= trigger_gap and (dx == 0 and dy > 0 and align <= box.w / 2
             or dy == 0 and dx > 0 and align <= box.h / 2) and 0 or 1
         local lateral = dy == 0 and 1 or 0
-        if improves(p, b, d, c, g, lateral, align) then
-            best, obscured, blocked, covered, detached, distance, side, alignment =
-                { x = x, y = y, w = box.w, h = 0 }, p, b, c, d, g, lateral, align
+        local preferred = 0
+        if d == 0 and options.prefer_down ~= nil then
+            local below = y >= trigger.y + trigger.h
+            preferred = dy > 0 and below == options.prefer_down and 0 or 1
+        end
+        if improves(f, p, b, d, c, preferred, g, lateral, align) then
+            best, frame_overlap, obscured, blocked, covered, detached, preference, distance, side, alignment =
+                { x = x, y = y, w = box.w, h = 0 }, f, p, b, c, d, preferred, g, lateral, align
         end
     end
     local x, y = clamp(xc, xmin, xmax), clamp(yc, ymin, ymax)
@@ -296,15 +446,15 @@ function Layout.anchor(box, trigger, options)
     for _, cx in ipairs(xs) do
         for _, cy in ipairs(ys) do consider(cx, cy) end
     end
-    if detached ~= 0 or covered > 0 or obscured > 0 then
-        -- In tight spaces, allow the gap between frames to shrink to a pixel.
+    if detached ~= 0 or covered > 0 or obscured > 0 or frame_overlap > 0 then
+        -- Try tighter positions around the controls while preserving frame clearance.
         for _, rect in ipairs(parents) do addEdges(rect, 1) end
         for _, rect in ipairs(protected) do addEdges(rect, 0) end
         for _, cx in ipairs(xs) do
             for _, cy in ipairs(ys) do consider(cx, cy) end
         end
     end
-    return best, blocked, detached == 0, covered
+    return best, blocked + frame_overlap, detached == 0, covered, frame_overlap > 0
 end
 
 function Layout.textSelection(widget)
@@ -317,9 +467,20 @@ function Layout.textSelection(widget)
     return rects
 end
 
-function Layout.attach(dialog, trigger, options)
-    local position, blocked = Layout.anchor(dialog.movable[1]:getSize(), trigger, options)
-    Layout.attachAt(dialog, position)
+function Layout.attach(dialog, trigger, options, owner)
+    local frame = owner and (owner.frame or owner.dict_frame or owner.dialog_frame
+        or (owner.movable and owner.movable[1]))
+    if frame and frame.dimen then
+        local placement = {}
+        for key, value in pairs(options or {}) do placement[key] = value end
+        placement.frames = { frame.dimen }
+        for _, ancestor in ipairs(options and options.frames or {}) do
+            placement.frames[#placement.frames + 1] = ancestor
+        end
+        options = placement
+    end
+    local position, blocked, _, _, use_backdrop = Layout.anchor(dialog.movable[1]:getSize(), trigger, options)
+    Layout.attachAt(dialog, position, use_backdrop)
     return position, blocked
 end
 

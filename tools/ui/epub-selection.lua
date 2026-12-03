@@ -42,11 +42,6 @@ local function tapButton(dialog, id)
     gesture("tap", center(assert(dialog:getButtonById(id), "Missing control " .. id).dimen))
 end
 
-local function tools(root)
-    tapButton(root, "highlight_more")
-    return UIManager:getTopmostVisibleWidget()
-end
-
 local function lookupButton(dialog, value)
     for row, specs in ipairs(dialog.buttons) do
         for i, spec in ipairs(specs) do
@@ -74,7 +69,7 @@ return function(current_reader, _, output, finish)
         assert(highlight.selected_link and highlight.selected_link.xpointer, "EPUB internal link was missed")
         local target = highlight.selected_link.xpointer
         local old_page = reader.rolling.current_page
-        assert(lookupButton(tools(root), "Follow Link"), "Fresh selection lost its link action")
+        assert(lookupButton(root, "Follow Link"), "Fresh selection lost its link action")
         UIManager:close(root)
         UIManager:forceRePaint()
 
@@ -85,15 +80,14 @@ return function(current_reader, _, output, finish)
             "Saved EPUB highlight did not open its editor")
         gesture("tap", center(saved_menu.buttontable.buttons_layout[1][6].dimen))
         root = assert(highlight.highlight_dialog)
-        local commands = tools(root)
-        assert(not lookupButton(commands, "Follow Link"), "Saved text retained another selection's link")
-        assert(commands:getButtonById("extend_book_selection").enabled)
+        assert(not lookupButton(root, "Follow Link"), "Saved text retained another selection's link")
+        assert(root:getButtonById("extend_book_selection").enabled)
         Device.screen:shot(output .. "/epub-saved-selection.png")
         UIManager:close(root)
         UIManager:forceRePaint()
 
         root = select(reader, "Gateway", link)
-        local follow = assert(lookupButton(tools(root), "Follow Link"))
+        local follow = assert(lookupButton(root, "Follow Link"))
         gesture("tap", center(follow.dimen))
         assert(reader.rolling.current_page ~= old_page and reader.rolling.xpointer == target,
             "Following the EPUB link did not navigate to its target")

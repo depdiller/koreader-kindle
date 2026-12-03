@@ -7,6 +7,13 @@ local TextWidget = require("ui/widget/textwidget")
 local Screen = Device.screen
 local ActionGrid = {}
 
+function ActionGrid.actionOrMenu(actions, menu)
+    local layout = package.loaded.kindle_action_layout
+    if layout then return layout.actionOrMenu(actions, menu) end
+    if #actions <= 1 then return actions[1] end
+    return menu
+end
+
 function ActionGrid.target(touch_mm)
     local layout = package.loaded.kindle_action_layout
     if layout and (not touch_mm or layout.buttonHeight) then return layout.target(touch_mm) end

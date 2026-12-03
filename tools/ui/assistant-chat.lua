@@ -500,12 +500,9 @@ local function checkReplacementRequests(reader, output)
         respond(true, "Previous translation")
         local previous_translation = current("Previous translation")
         local language_button = previous_translation.button_table:getButtonById("change_language")
+        assert(language_button.text == "Translate to Russian")
         tapButton(language_button)
-        tapLabel(assert(previous_translation._actions_menu), "✓  English")
-        assert(not complete and UIManager:getTopmostVisibleWidget() == previous_translation,
-            "Selecting the current translation language sent another request")
-        tapButton(language_button)
-        tapLabel(assert(previous_translation._actions_menu), "Russian")
+        assert(not previous_translation._actions_menu, "One alternative language opened a picker")
         local language = { label = "Translate Language", language = "Russian" }
         assertPending(previous_translation, language)
         respond(false, nil, "Cancelled", nil, nil, "Incomplete translation", true)
@@ -874,8 +871,13 @@ local function checkSaveDestinations(reader, output, finish)
     end
 
     local function openNotebook(viewer, command)
-        tapButton(assert(openSave(viewer):getButtonById("save_to_notebook")))
-        tapButton(assert(viewer._actions_menu:getButtonById(command)))
+        local button = assert(openSave(viewer):getButtonById("save_to_notebook"))
+        tapButton(button)
+        if command == "append_chat" and button.text == "Add to Notebook" then
+            assert(not viewer._actions_menu, "Adding the first notebook entry opened a menu")
+        else
+            tapButton(assert(viewer._actions_menu:getButtonById(command)))
+        end
         return UIManager:getTopmostVisibleWidget()
     end
 
@@ -1111,7 +1113,7 @@ local function checkMoreWorkflows(reader, output, finish)
 
     local function save(viewer, title)
         tapButton(assert(viewer.button_table:getButtonById("save_destinations")))
-        tapButton(assert(viewer._actions_menu:getButtonById("save_chat")))
+        if viewer._actions_menu then tapButton(assert(viewer._actions_menu:getButtonById("save_chat"))) end
         local editor = titleEditor("Save Chat")
         editor:setInputText(title, true)
         tapButton(buttonByText(editor, "Save"))
@@ -1447,8 +1449,10 @@ local function checkMultiBookSave(reader, output, finish)
                 local auto_saved = assert(history:getChatById(key, id), "Compare books saved to the wrong origin")
                 assert(#auto_saved.metadata.books_info == 2, "Auto-save did not record both books")
                 UIManager:forceRePaint()
-                assert(viewer.button_table:getButtonById("save_destinations")).callback()
-                assert(viewer._actions_menu:getButtonById("save_chat")).callback()
+                local history_action = assert(viewer.button_table:getButtonById("save_destinations"))
+                assert(history_action.text == "Chat History")
+                history_action.callback()
+                assert(not viewer._actions_menu, "Chat History opened a one-item Save menu")
                 local general_same = #history:getGeneralChats() == general_count
                 local saved = assert(history:getChatById(key, id))
                 assert(#saved.metadata.books_info == 2, "Manual Save removed the book list")
@@ -1598,7 +1602,10 @@ return function(reader, point, output, finish)
         local screen = Device.screen
         local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
         local submitted, saved, pinned
+        local notebook_store = require("koassistant_notebook")
+        if not notebook_store.exists(reader.document.file) then assert(notebook_store.create(reader.document.file)) end
         local viewer = Viewer:new{
+            _plugin = reader.koassistant,
             title = "Chat", text = ("A reply that can be read on a Kindle.\n\n"):rep(100),
             original_highlighted_text = "A book quote.", selection_data = {},
             configuration = {
@@ -1642,13 +1649,26 @@ return function(reader, point, output, finish)
             geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", id, box.x, box.y, box.w, box.h))
         end
 
-        local function checkAttached(id, menu, trigger, parent)
+        local function checkFrameGap(id, box, frame)
+            local gap = require("kindle_action_layout").frameClearance()
+            local outside = math.max(frame.x - box.x - box.w, box.x - frame.x - frame.w,
+                frame.y - box.y - box.h, box.y - frame.y - frame.h) >= gap
+            local inside = box.x >= frame.x + gap and box.x + box.w <= frame.x + frame.w - gap
+                and box.y >= frame.y + gap and box.y + box.h <= frame.y + frame.h - gap
+            assert(inside or outside, ("%s crosses a window border: %s vs %s"):format(id, box, frame))
+        end
+
+        local function checkAttached(id, menu, trigger, parent, frame)
             local box = menu:getContentSize()
             local anchor = trigger.dimen
             assert(box.x >= 0 and box.y >= 0 and box.x + box.w <= screen:getWidth()
                 and box.y + box.h <= screen:getHeight(), "Offscreen menu: " .. id)
-            assert(box:notIntersectWith(anchor), id .. " covers its trigger")
-            if parent then assert(UIManager:isWidgetShown(parent), id .. " replaced its parent") end
+            assert(box:notIntersectWith(anchor), ("%s covers its trigger: %s vs %s"):format(id, box, anchor))
+            if frame then checkFrameGap(id, box, frame) end
+            if parent then
+                assert(UIManager:isWidgetShown(parent), id .. " replaced its parent")
+                if parent.getContentSize then checkFrameGap(id, box, parent:getContentSize()) end
+            end
             geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", id, box.x, box.y, box.w, box.h))
         end
 
@@ -1695,11 +1715,11 @@ return function(reader, point, output, finish)
         tapButton(mid_globe)
         local mid_picker = assert(mid_viewer._actions_menu)
         local mid_more = assert(mid_picker:getButtonById("more_languages"))
-        checkAttached("language-menu-mid-picker", mid_picker, mid_globe)
+        checkAttached("language-menu-mid-picker", mid_picker, mid_globe, nil, mid_viewer.frame.dimen)
         tapButton(mid_more)
         local mid_choices = assert(mid_viewer._actions_menu)
         screen:shot(output .. "/chat-language-mid.png")
-        checkAttached("language-menu-mid", mid_choices, mid_more, mid_picker)
+        checkAttached("language-menu-mid", mid_choices, mid_more, mid_picker, mid_viewer.frame.dimen)
         assert(mid_choices:getContentSize():notIntersectWith(mid_picker:getContentSize()),
             "More languages covers the first language menu")
         assert(not mid_choices.cropping_widget and not mid_choices:getButtonById("language_auto"))
@@ -1736,7 +1756,7 @@ return function(reader, point, output, finish)
         tapButton(notebook_button)
         local notebook_menu = assert(viewer._actions_menu)
         assert(notebook_menu.title == "Notebook" and notebook_menu:getButtonById("append_chat"))
-        checkAttached("notebook-menu", notebook_menu, notebook_button, destinations)
+        checkAttached("notebook-menu", notebook_menu, notebook_button, destinations, viewer.frame.dimen)
         screen:shot(output .. "/chat-notebook-menu.png")
         tap(screen:getWidth() - 1, 0)
         assert(UIManager:isWidgetShown(destinations) and not UIManager:isWidgetShown(notebook_menu)
@@ -1867,7 +1887,7 @@ return function(reader, point, output, finish)
         assert(pin_box.x + pin_box.w <= parent_box.x or pin_box.y + pin_box.h <= parent_box.y
             or parent_box.x + parent_box.w <= pin_box.x or parent_box.y + parent_box.h <= pin_box.y,
             "The short Pin menu hides the More panel")
-        checkAttached("pin-menu", pin_menu, pin_star, more)
+        checkAttached("pin-menu", pin_menu, pin_star, more, viewer.frame.dimen)
         tap(viewer.frame.dimen.x + 1, viewer.frame.dimen.y + 1)
         assert(viewer._actions_menu == more and UIManager:isWidgetShown(more)
             and not UIManager:isWidgetShown(pin_menu), "An outside tap did not dismiss exactly one menu")
@@ -1886,7 +1906,7 @@ return function(reader, point, output, finish)
         tapButton(export)
         local export_menu = assert(viewer._actions_menu)
         assert(export_menu.title == "Export Content")
-        checkAttached("export-menu", export_menu, export, more)
+        checkAttached("export-menu", export_menu, export, more, viewer.frame.dimen)
         screen:shot(output .. "/chat-export-menu.png")
         tap(viewer.frame.dimen.x + 1, viewer.frame.dimen.y + 1)
         assert(viewer._actions_menu == more and not UIManager:isWidgetShown(export_menu))
@@ -1895,7 +1915,7 @@ return function(reader, point, output, finish)
         tapButton(view_settings)
         local settings_menu = assert(viewer._actions_menu)
         assert(settings_menu.title == "View settings")
-        checkAttached("view-settings-menu", settings_menu, view_settings, more)
+        checkAttached("view-settings-menu", settings_menu, view_settings, more, viewer.frame.dimen)
         screen:shot(output .. "/chat-view-settings-menu.png")
         UIManager:close(settings_menu)
         assert(viewer._actions_menu == more)
@@ -1972,16 +1992,18 @@ return function(reader, point, output, finish)
 
         local notebook_owner = Viewer:new{
             title = "Chat", text = "Chat attached to a book.",
+            _plugin = reader.koassistant,
             configuration = { document_path = reader.document.file, features = {} },
         }
         UIManager:show(notebook_owner)
         UIManager:forceRePaint()
-        tapButton(assert(notebook_owner.button_table:getButtonById("save_destinations")))
-        local notebook_parent = assert(notebook_owner._actions_menu)
-        tapButton(assert(notebook_parent:getButtonById("save_to_notebook")))
+        local notebook_button = assert(notebook_owner.button_table:getButtonById("save_destinations"))
+        assert(notebook_button.text == "Notebook…")
+        tapButton(notebook_button)
         local nested_notebook = assert(notebook_owner._actions_menu)
+        assert(nested_notebook.title == "Notebook" and nested_notebook:getButtonById("view_notebook"))
         UIManager:close(notebook_owner)
-        assert(not UIManager:isWidgetShown(notebook_parent) and not UIManager:isWidgetShown(nested_notebook)
+        assert(not UIManager:isWidgetShown(nested_notebook)
             and not notebook_owner._actions_menu, "Closing Chat left Notebook open")
 
         local autosaved = Viewer:new{
@@ -1991,7 +2013,7 @@ return function(reader, point, output, finish)
         UIManager:show(autosaved)
         UIManager:forceRePaint()
         local save_button = autosaved.button_table:getButtonById("save_destinations")
-        assert(save_button.text == "Save…")
+        assert(save_button.text == "Save" and not save_button.enabled)
         check("autosaved", save_button)
         UIManager:close(autosaved)
         local assistant = reader.koassistant

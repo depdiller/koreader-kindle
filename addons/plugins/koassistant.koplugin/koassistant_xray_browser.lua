@@ -1522,12 +1522,12 @@ function XrayBrowser:showItemDetail(item, category_key, title, source, nav_conte
     local button_height = ActionGrid.buttonHeight()
     local buttons_rows = {}
 
-    -- "Chapter Appearances" + "Add Search Term" row (searchable categories)
+    -- Book locations and search terms for searchable categories.
     if not DISTRIBUTION_EXCLUDED[category_key] then
         local search_row = {}
         local dist_item_name = XrayParser.getItemName(item, category_key)
         table.insert(search_row, {
-            text = _("Chapter Appearances"),
+            text = _("Appearances"),
             callback = function()
                 if self_ref.ui and self_ref.ui.document then
                     -- Don't close viewer here; it stays visible as a loading screen
@@ -1624,6 +1624,7 @@ function XrayBrowser:showItemDetail(item, category_key, title, source, nav_conte
                     id = "connection_" .. conn_idx,
                     text = entry.button_text,
                     height = button_height,
+                    font_bold = false,
                     callback = function()
                         viewer:onClose()
                         self_ref:showItemDetail(entry.item, entry.category_key, entry.name, current_source, {
@@ -1664,6 +1665,7 @@ function XrayBrowser:showItemDetail(item, category_key, title, source, nav_conte
     for _, buttons in ipairs(buttons_rows) do
         for _, button in ipairs(buttons) do
             button.height = button_height
+            button.font_bold = button.font_bold == true
         end
     end
 
@@ -3165,7 +3167,7 @@ function XrayBrowser:_buildDistributionView(item, category_key, item_title, data
             separator = true,
             callback = function()
                 UIManager:show(Notification:new{
-                    text = _("Scanning all chapters…"),
+                    text = _("Scanning document…"),
                 })
                 UIManager:scheduleIn(0.2, function()
                     for j = 1, #chapters do
@@ -3432,8 +3434,8 @@ function XrayBrowser:_buildDistributionView(item, category_key, item_title, data
         data._focus_idx = chapter_to_item[data._focus_idx]
     end
 
-    local title = T(_("%1 — %2 chapters"), item_title,
-        data.has_unread and data.scanned_count or #chapters)
+    local title = T(data.has_toc and _("%1 — %2 chapters") or _("%1 — %2 page ranges"),
+        item_title, data.has_unread and data.scanned_count or #chapters)
 
     if is_refresh then
         -- Update menu in-place, preserving scroll position
@@ -3480,7 +3482,7 @@ function XrayBrowser:_buildDistributionView(item, category_key, item_title, data
 end
 
 --- Show distribution of a single item's mentions across all chapters
---- Entry point: "Chapter Appearances" button in item detail view
+--- Entry point: "Appearances" button in item detail view
 --- @param item table The X-Ray item
 --- @param category_key string Category key
 --- @param item_title string Display name for the item
@@ -3509,9 +3511,9 @@ function XrayBrowser:showItemDistribution(item, category_key, item_title, detail
     local self_ref = self
     UIManager:scheduleIn(0.2, function()
         -- Get all chapters (pass coverage_page for spoiler gating)
-        local chapters, _toc_info = getAllChapterBoundaries(self_ref.ui, nil, self_ref.coverage_page, self_ref.scope)
+        local chapters, toc_info = getAllChapterBoundaries(self_ref.ui, nil, self_ref.coverage_page, self_ref.scope)
         if not chapters then
-            chapters, _toc_info = getAllPageRangeChapters(self_ref.ui, self_ref.coverage_page)
+            chapters, toc_info = getAllPageRangeChapters(self_ref.ui, self_ref.coverage_page)
         end
         if not chapters or #chapters == 0 then
             UIManager:show(InfoMessage:new{
@@ -3557,6 +3559,7 @@ function XrayBrowser:showItemDistribution(item, category_key, item_title, detail
 
         local data = {
             chapters = chapters,
+            has_toc = toc_info and toc_info.has_toc,
             chapter_counts = chapter_counts,
             max_count = max_count,
             total_mentions = total_mentions,
