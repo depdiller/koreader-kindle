@@ -25,10 +25,15 @@ local REMOVE_BUTTON_IDS = {
     close = true,
 }
 
+local function menuViewport(frame)
+    local inset = Layout.frameClearance() - Size.padding.small
+    return { x = frame.x + inset, y = 0, w = frame.w - 2 * inset, h = Screen:getHeight() }
+end
+
 local function showAssistantActions(dict, actions)
     if dict._assistant_actions_menu then return end
     local trigger = dict.button_table:getButtonById("koa_dictionary_more")
-    local gap = Size.margin.default
+    local frame = dict.dict_frame.dimen
     local menu
     local buttons = {}
     for _, action in ipairs(actions) do
@@ -41,7 +46,7 @@ local function showAssistantActions(dict, actions)
             end,
         }
     end
-    local max_width = math.min(Screen:scaleBySize(356), dict.dict_frame.dimen.w - 2 * gap)
+    local max_width = math.min(Screen:scaleBySize(356), frame.w - 2 * Layout.frameClearance())
     local rows, width = require("koassistant_ui.action_grid").layout(buttons, max_width)
     menu = ButtonDialog:new{
         width = width,
@@ -51,11 +56,10 @@ local function showAssistantActions(dict, actions)
             return ButtonDialog.onCloseWidget(closing)
         end,
     }
-    local frame = dict.dict_frame.dimen
     Layout.attach(menu, trigger.dimen, {
         prefer_down = true,
         parents = { dict.button_table.dimen },
-        viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
+        viewport = menuViewport(frame),
     }, dict)
     dict.menu_opened[menu] = true
     Windows.show(dict, menu, "_assistant_actions_menu")
@@ -301,7 +305,7 @@ function DictQuickLookup:init()
             }
         end
         local frame = dict_self.dict_frame.dimen
-        local rows, width = Layout.selectionMenu(actions, math.min(Screen:scaleBySize(356), frame.w - 2 * Size.margin.small))
+        local rows, width = Layout.selectionMenu(actions, math.min(Screen:scaleBySize(356), frame.w - 2 * Layout.frameClearance()))
 
         popup = ButtonDialog:new{
             width = width,
@@ -318,7 +322,7 @@ function DictQuickLookup:init()
             selection = Layout.textSelection(text_w),
             keep_selection_visible = true,
             protected = { dict_self.dict_title.dimen, dict_self.lookup_word_text.dimen, dict_self.button_table.dimen },
-            viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
+            viewport = menuViewport(frame),
         }, dict_self)
         Windows.show(dict_self, popup, "_definition_popup")
     end

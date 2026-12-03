@@ -286,10 +286,14 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     local action_box = actions.movable.dimen
     local dx = math.max(switch.x - action_box.x - action_box.w, action_box.x - switch.x - switch.w)
     local dy = math.max(switch.y - action_box.y - action_box.h, action_box.y - switch.y - switch.h)
-    local gap = Size.padding.small + Size.border.window + Size.padding.button
-    assert(math.max(dx, dy) <= gap and math.min(dx, dy) < 0
-        and action_box:notIntersectWith(action_parent:getContentSize()),
+    local frame_gap = require("kindle_action_layout").frameClearance()
+    local gap = Size.padding.small + Size.border.window + Size.padding.button + frame_gap
+    assert(math.max(dx, dy) <= gap and math.min(dx, dy) < 0,
         ("Switch Action opened away from its trigger (%d, %d)"):format(dx, dy))
+    local parent_box = action_parent:getContentSize()
+    local separation = math.max(parent_box.x - action_box.x - action_box.w, action_box.x - parent_box.x - parent_box.w,
+        parent_box.y - action_box.y - action_box.h, action_box.y - parent_box.y - parent_box.h)
+    assert(separation >= frame_gap, "Switch Action merges with the parent menu's border")
     tapBox(switch)
     assert(not UIManager:isWidgetShown(actions) and UIManager:getTopmostVisibleWidget() == action_parent
         and UIManager:isWidgetShown(selected_viewer), "Closing Switch Action did not keep its parent panel")
@@ -1013,7 +1017,7 @@ local function checkActionsMenu(popup, trigger, expected_ids, placement)
     expected_x = math.max(box.x + frame_gap, math.min(expected_x, box.x + box.w - frame_gap - area.w))
     assert(area.x == expected_x, "AI actions must center on the actual trigger where space permits")
     local distance = placement == "below" and area.y - trigger.y - trigger.h or trigger.y - area.y - area.h
-    local max_gap = gap + Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)
+    local max_gap = gap + frame_gap + Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)
     assert(distance >= 0 and distance <= max_gap,
         ("AI actions did not open %s the trigger within %d px (gap %d px)"):format(placement, max_gap, distance))
     assert(#menu.buttons == math.ceil(#expected_ids / 2), "AI actions did not pack into rows")

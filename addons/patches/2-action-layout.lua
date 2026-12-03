@@ -395,9 +395,9 @@ function Layout.anchor(box, trigger, options)
 
     local trigger_gap = gap + Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)
     if #borders > 0 then trigger_gap = trigger_gap + Layout.frameClearance() end
-    local best, frame_overlap, obscured, blocked, covered, detached, distance, side, alignment
+    local best, frame_overlap, obscured, blocked, covered, detached, preference, distance, side, alignment
     local trigger_rects = { trigger }
-    local function improves(f, p, b, d, c, g, lateral, align)
+    local function improves(f, p, b, d, c, preferred, g, lateral, align)
         if not best then return true end
         if f ~= frame_overlap then return f < frame_overlap end
         if p ~= obscured then return p < obscured end
@@ -405,6 +405,7 @@ function Layout.anchor(box, trigger, options)
         if options.keep_selection_visible and c ~= covered then return c < covered end
         if d ~= detached then return d < detached end
         if c ~= covered then return c < covered end
+        if preferred ~= preference then return preferred < preference end
         if g ~= distance then return g < distance end
         if lateral ~= side then return lateral < side end
         return align < alignment
@@ -425,9 +426,14 @@ function Layout.anchor(box, trigger, options)
         local d = g <= trigger_gap and (dx == 0 and dy > 0 and align <= box.w / 2
             or dy == 0 and dx > 0 and align <= box.h / 2) and 0 or 1
         local lateral = dy == 0 and 1 or 0
-        if improves(f, p, b, d, c, g, lateral, align) then
-            best, frame_overlap, obscured, blocked, covered, detached, distance, side, alignment =
-                { x = x, y = y, w = box.w, h = 0 }, f, p, b, c, d, g, lateral, align
+        local preferred = 0
+        if d == 0 and options.prefer_down ~= nil then
+            local below = y >= trigger.y + trigger.h
+            preferred = dy > 0 and below == options.prefer_down and 0 or 1
+        end
+        if improves(f, p, b, d, c, preferred, g, lateral, align) then
+            best, frame_overlap, obscured, blocked, covered, detached, preference, distance, side, alignment =
+                { x = x, y = y, w = box.w, h = 0 }, f, p, b, c, d, preferred, g, lateral, align
         end
     end
     local x, y = clamp(xc, xmin, xmax), clamp(yc, ymin, ymax)
