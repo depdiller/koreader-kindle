@@ -423,7 +423,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             return buttons:getSize().h
         end
 
-        function vbw:_showText(title, text, buttons)
+        function vbw:_showText(title, text, buttons, owner)
             local viewer
             viewer = TextViewer:new{
                 title = title, text = text, justified = false,
@@ -436,11 +436,11 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 }}},
             }
             Windows.attachTextMenu(viewer)
-            Windows.show(self, viewer)
+            Windows.show(owner or self, viewer)
             return viewer
         end
 
-        function vbw:_showSource(item)
+        function vbw:_showSource(item, owner)
             local notes = package.loaded.vocab_notes
             local source = notes.decodeSource(item)
             local reader = self.ui
@@ -466,18 +466,16 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                         end
                         -- Close the overlays belonging to this flow and retain the previous book position.
                         if reader.link then reader.link:addCurrentLocationToStack() end
-                        UIManager:close(viewer)
-                        if self._card_viewer then UIManager:close(self._card_viewer) end
                         local parent = self._opened_from_dictionary
+                        self:onClose()
                         if parent and UIManager:isWidgetShown(parent) then
                             if parent.onHoldClose then parent:onHoldClose() else UIManager:close(parent) end
                         end
-                        self:onClose()
                         reader.bookmark:gotoBookmark(valid_position)
                     end,
                 })
             end
-            viewer = self:_showText(_("Source details"), table.concat(parts, "\n\n"), { commands })
+            viewer = self:_showText(_("Source details"), table.concat(parts, "\n\n"), { commands }, owner)
         end
 
         function vbw:_showOriginal(item)
@@ -485,13 +483,13 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             if text then self:_showText(_("Original sentence"), text) end
         end
 
-        function vbw:_editDefinition(item, on_saved)
+        function vbw:_editDefinition(item, on_saved, owner)
             local dialog
             dialog = InputDialog:new{
                 title = _("Definition"), input = item.note or "", allow_newline = true,
                 use_available_height = true, add_scroll_buttons = true,
                 buttons = {{
-                    { text = _("Cancel"), height = touchTarget(), callback = function() UIManager:close(dialog) end },
+                    { id = "close", text = _("Cancel"), height = touchTarget(), callback = function() UIManager:close(dialog) end },
                     { text = _("Save definition"), height = touchTarget(), is_enter_default = true,
                         callback = function()
                             local text = dialog:getInputText()
@@ -507,7 +505,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     },
                 }},
             }
-            Windows.show(self, dialog)
+            Windows.show(owner or self, dialog)
             dialog:onShowKeyboard()
         end
 
@@ -1190,26 +1188,27 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         end
 
         function vbw:_showSingleCard(item)
+            if self._card_viewer then UIManager:close(self._card_viewer) end
             local viewer
             local function button(text, callback, primary)
                 return { text = text, height = touchTarget(), callback = callback, font_bold = primary == true }
             end
             local actions = {{
-                button(_("Source details"), function() self:_showSource(item) end),
+                button(_("Source details"), function() self:_showSource(item, viewer) end),
                 button(item.note and item.note ~= "" and _("Edit definition") or _("Add definition"), function()
                     self:_editDefinition(item, function()
                         local updated = package.loaded.vocab_notes.getCard(item.word)
                         if updated then
-                            UIManager:close(viewer)
                             if self._view_mode == "list" then self:reloadItems() end
                             self:_showSingleCard(updated)
                         end
-                    end)
+                    end, viewer)
                 end, true),
             },{
                 button(_("Delete"), function()
-                    Windows.show(self, ConfirmBox:new{
+                    Windows.show(viewer, ConfirmBox:new{
                         text = _("Delete this Vocabulary card?"), ok_text = _("Delete"),
+                        keep_dialog_open = true,
                         ok_callback = function()
                             if not deleteWords({ item.word }) then return end
                             UIManager:close(viewer)

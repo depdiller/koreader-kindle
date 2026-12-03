@@ -177,6 +177,14 @@ function ReaderHighlight:writePdfAnnotation(action, item, content)
     end
 end
 
+function ReaderHighlight:removeBookNoteText(item)
+    self:writePdfAnnotation("content", item, nil)
+    item.note = nil
+    self.ui:handleEvent(Event:new("AnnotationsModified",
+        { item, nb_highlights_added = 1, nb_notes_added = -1 }))
+    if self.view.highlight.note_mark then UIManager:setDirty(self.dialog, "ui") end
+end
+
 local orig_showChooseHighlightDialog = ReaderHighlight.showChooseHighlightDialog
 
 function ReaderHighlight:showChooseHighlightDialog(highlights)
@@ -228,11 +236,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
                 if not current then return end
                 UIManager:close(textviewer)
                 if not only_text then return self:deleteHighlight(current) end
-                item.note = nil
-                self.ui:handleEvent(Event:new("AnnotationsModified",
-                    { item, nb_highlights_added = 1, nb_notes_added = -1 }))
-                self:writePdfAnnotation("content", item, nil)
-                if self.view.highlight.note_mark then UIManager:setDirty(self.dialog, "ui") end
+                self:removeBookNoteText(item)
             end,
         })
     end

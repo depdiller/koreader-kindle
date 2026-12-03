@@ -487,8 +487,17 @@ function ReaderHighlight:onShowHighlightMenu(index)
     showHighlightDialog(self, index, rows, inner + frame)
 end
 
+function ReaderHighlight:saveBookNote(selection, extend_to_sentence)
+    local previous = self.selected_text
+    self.selected_text = selection or previous
+    local ok, index = pcall(self.saveHighlightFormatted, self, extend_to_sentence, "none")
+    self.selected_text = previous
+    if not ok then error(index, 0) end
+    return index
+end
+
 function ReaderHighlight:addNote(text)
-    local index = self:saveHighlightFormatted(true, "none", nil)
+    local index = self:saveBookNote(nil, true)
     if not index then return end
     if text then
         self:clear()

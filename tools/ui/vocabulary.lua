@@ -1026,7 +1026,37 @@ return function(reader, point, output, finish)
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-source.png")
             viewerAction(source, "Back").callback()
-            viewerAction(card, "Back").callback()
+            assert(UIManager:getTopmostVisibleWidget() == card, "Closing Source details did not return to its card")
+            viewerAction(card, "Source details").callback()
+            source = UIManager:getTopmostVisibleWidget()
+            assert(reader:handleEvent(Event:new("ShowVocabBuilder", "Reader", popup)))
+            local reopened_card = UIManager:getTopmostVisibleWidget()
+            assert(reopened_card ~= card and reopened_card.title == "Word details"
+                and not UIManager:isWidgetShown(card) and not UIManager:isWidgetShown(source),
+                "Opening the card again left the previous card or its source on screen")
+
+            viewerAction(reopened_card, "Edit definition").callback()
+            local editor
+            for widget in UIManager:topdown_widgets_iter() do
+                if widget.title == "Definition" and widget.getInputText then
+                    editor = widget
+                    break
+                end
+            end
+            assert(editor and editor:isKeyboardVisible() and editor:getInputText() == "Replacement")
+            editor:setInputText("Unsaved definition")
+            UIManager:close(reopened_card)
+            assert(not UIManager:isWidgetShown(editor) and not editor:isKeyboardVisible()
+                and vocabularyRow("Reader")[3] == "Replacement", "Closing a card left its editor, keyboard, or draft")
+
+            assert(reader:handleEvent(Event:new("ShowVocabBuilder", "Reader", popup)))
+            reopened_card = UIManager:getTopmostVisibleWidget()
+            viewerAction(reopened_card, "Delete").callback()
+            local confirmation = UIManager:getTopmostVisibleWidget()
+            assert(confirmation.text == "Delete this Vocabulary card?")
+            UIManager:close(reopened_card)
+            assert(not UIManager:isWidgetShown(confirmation) and vocabularyRow("Reader"),
+                "Closing a card left its confirmation or deleted the card")
             local words = UIManager:getTopmostVisibleWidget()
             assert(words._view_mode == "list" and words._list_items[1].word == "Reader")
             widgetAction(words, "Search words")
@@ -1226,8 +1256,9 @@ return function(reader, point, output, finish)
         viewerAction(card, "Delete").callback()
         local confirmation = UIManager:getTopmostVisibleWidget()
         assert(confirmation.text == "Delete this Vocabulary card?")
-        UIManager:close(confirmation)
         confirmation.ok_callback()
+        assert(not UIManager:isWidgetShown(confirmation) and not UIManager:isWidgetShown(card),
+            "Deleting the card left its confirmation open")
         UIManager:getTopmostVisibleWidget():onClose()
         assert(not vocabularyRow("Reader") and button.text == "Add to Vocabulary" and not popup._vocabulary_saved,
             "Dictionary retained the View card action after deleting that card")

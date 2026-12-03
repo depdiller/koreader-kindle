@@ -104,18 +104,15 @@ userpatch.registerPatchPluginFunc("koassistant", function()
 
         local highlight = getBookHighlight(opts)
         local actions = {}
-        if highlight and highlight.saveHighlightFormatted then
+        if highlight and highlight.saveBookNote then
             actions[#actions + 1] = {
                 id = "book_note",
                 text = _("Add to book note…"),
                 callback = function()
                     closeMenu()
                     local highlight = getBookHighlight(opts)
-                    if not highlight or not highlight.saveHighlightFormatted then return end
-                    local previous = highlight.selected_text
-                    highlight.selected_text = opts.selection
-                    local ok, index = pcall(highlight.saveHighlightFormatted, highlight, true, "none", nil)
-                    highlight.selected_text = previous
+                    if not highlight or not highlight.saveBookNote then return end
+                    local ok, index = pcall(highlight.saveBookNote, highlight, opts.selection, true)
                     if ok and index then
                         highlight:editNote(index, true, text)
                     else

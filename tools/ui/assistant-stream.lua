@@ -47,6 +47,12 @@ return function(reader, _, output, finish)
     assert(not UIManager:isWidgetShown(menu) and UIManager:getTopmostVisibleWidget() == reader,
         "Closing the answer retained a selection menu")
     local body = 'data: {"choices":[{"delta":{"content":"fixture"}}]}'
+    local ndjson_body = '{"message":{"content":"fixture"}}'
+    local reasoning_only = 'data: {"choices":[{"delta":{"reasoning_content":"working"}}]}'
+    local sse_error = 'data: {"error":{"message":"provider failed"}}'
+    local ndjson_error = '{"error":"provider failed"}'
+    local connection_error = 'Connection error: disconnected'
+    local transport_status = 'X-NON-200-STATUS:' .. connection_error
     local long_text = ("A streamed line of the fixture.\n"):rep(55) .. "Last streamed line."
     local long_response = "data: " .. require("json").encode({
         choices = { { delta = { content = long_text } } },
@@ -54,9 +60,12 @@ return function(reader, _, output, finish)
     local cases = {
         { response = body .. '\n\ndata: [DONE]\n\n', content = "fixture" },
         { response = body, content = "fixture" },
-        { response = '{"message":{"content":"fixture"}}', content = "fixture" },
-        { response = body .. '\n\n{"error":"provider failed"}', error = "provider failed" },
-        { response = body .. '\n\ndata: {"error":{"message":"provider failed"}}\n\n', error = "provider failed" },
+        { response = ndjson_body, content = "fixture" },
+        { response = ndjson_body .. '\n' .. ndjson_error, error = "provider failed", partial = "fixture" },
+        { response = body .. '\n\n' .. sse_error .. '\n\n', error = "provider failed", partial = "fixture" },
+        { response = body .. '\r\n\r\n' .. transport_status, error = connection_error, partial = "fixture" },
+        { response = transport_status, error = connection_error },
+        { response = reasoning_only .. '\n\n' .. sse_error, error = "provider failed" },
         { response = body, cancel = "waiting", error = "Request cancelled by user." },
         { response = body .. "\n\n", cancel = "content", partial = "fixture", error = "Request cancelled by user." },
         { response = long_response, cancel = "content", manual_scroll = true, partial = long_text, error = "Request cancelled by user." },
@@ -95,13 +104,14 @@ return function(reader, _, output, finish)
             display_interval_ms = 500,
             stream_auto_scroll = not case.manual_scroll,
             large_stream_dialog = not case.manual_scroll,
-        }, function(ok, text, err, _, _, partial)
+        }, function(ok, text, err, _, _, partial, stopped)
             local success, problem = xpcall(function()
                 assert(not completed, "Stream callback ran twice")
                 completed = true
                 assert(ok == (case.content ~= nil) and text == case.content and err == case.error,
                     ("Stream case %d got %s, %q, %q"):format(index, tostring(ok), text or "", err or ""))
-                assert(partial == case.partial, "Wrong partial response state")
+                assert(partial == case.partial and (stopped == true) == (case.cancel ~= nil),
+                    "Wrong partial response state")
                 assert(not _G.KOAssistantStreaming, "Stream still marked active")
                 assert(UIManager:getTopmostVisibleWidget() == reader, "Stream dialog still open")
                 for _, queued in ipairs(UIManager._task_queue) do

@@ -1450,11 +1450,12 @@ function ChatGPTViewer:init()
     }, {
       text = _("Notebook"),
       id = "save_to_notebook",
+      opens_submenu = true,
       enabled = not self._language_control and self.configuration and self.configuration.document_path
                 and self.configuration.document_path ~= "__GENERAL_CHATS__"
                 and self.configuration.document_path ~= "__MULTI_BOOK_CHATS__",
-      callback = function()
-        self:showNotebookPopup()
+      callback = function(anchor, parent)
+        self:showNotebookPopup(anchor, parent)
       end,
       hold_callback = function()
         UIManager:show(Notification:new{
@@ -3121,72 +3122,125 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, co
   return viewer
 end
 
-function ChatGPTViewer.showPartialResponse(partial, retry, composer, edit)
+function ChatGPTViewer.showPartialResponse(partial, options)
+  local composer = options.composer
   local keyboard_visible = composer and composer:isKeyboardVisible()
   if keyboard_visible then composer:onCloseKeyboard() end
   local viewer
-  local buttons = {
-    {
+  local buttons = {}
+  if options.edit or composer then
+    buttons[#buttons + 1] = {
       text = _("Edit question"),
-      height = ActionGrid.buttonHeight(),
+      id = "edit_question",
       callback = function()
         viewer:onClose()
-        if edit then edit() end
-      end,
-    },
-    {
-      text = _("Copy partial"),
-      height = ActionGrid.buttonHeight(),
-      callback = function() Device.input.setClipboardText(partial) end,
-    },
-  }
-  if retry then
-    buttons[3] = {
-      text = _("Retry"),
-      height = ActionGrid.buttonHeight(),
-      callback = function()
-        viewer:onClose()
-        retry()
+        if options.edit then options.edit() end
       end,
     }
   end
+  buttons[#buttons + 1] = {
+    text = _("Copy partial"),
+    id = "copy_partial",
+    callback = function() Device.input.setClipboardText(partial) end,
+  }
+  if options.retry then
+    buttons[#buttons + 1] = {
+      text = _("Retry"),
+      id = "retry",
+      callback = function()
+        viewer:onClose()
+        options.retry()
+      end,
+    }
+  end
+  local reason = not options.stopped and options.err
+  local width = UIConstants.CHAT_WIDTH()
   viewer = TextViewer:new{
-    title = _("Stopped · partial answer"),
-    text = partial,
-    width = UIConstants.CHAT_WIDTH(),
+    title = options.stopped and _("Stopped · partial answer") or _("Failed · partial answer"),
+    text = reason and reason .. "\n\n" .. partial or partial,
+    width = width,
     height = UIConstants.CHAT_HEIGHT(),
-    buttons_table = { buttons },
+    buttons_table = ActionGrid.layout(buttons, width - 2 * Size.margin.default),
   }
   setComposerOverlay(viewer, composer, keyboard_visible, function(new_composer)
-    return ChatGPTViewer.showPartialResponse(partial, retry, new_composer, edit)
+    return ChatGPTViewer.showPartialResponse(partial, {
+      composer = new_composer, edit = options.edit, retry = options.retry,
+      err = options.err, stopped = options.stopped,
+    })
   end)
   UIManager:show(viewer)
+  if options.scroll_ratio then viewer.scroll_text_w:scrollToRatio(options.scroll_ratio) end
+  if not composer and not options.owner then
+    local height = viewer.height
+    local function reflow()
+      if not UIManager:isWidgetShown(viewer) then return end
+      if viewer.width == UIConstants.CHAT_WIDTH() and height == UIConstants.CHAT_HEIGHT() then return end
+      local low, high = viewer.scroll_text_w.text_widget:getVisibleHeightRatios()
+      options.scroll_ratio = low > 0 and (high == 1 and 1 or (low + high) / 2) or nil
+      viewer:onClose()
+      ChatGPTViewer.showPartialResponse(partial, options)
+    end
+    local function scheduleReflow()
+      UIManager:unschedule(reflow)
+      UIManager:nextTick(reflow)
+    end
+    viewer.onSetRotationMode = scheduleReflow
+    viewer.onScreenResize = scheduleReflow
+  end
   return viewer
 end
 
-function ChatGPTViewer:showReplyFailure(err, partial)
-  if self._reply_failure_dialog then UIManager:close(self._reply_failure_dialog) end
-  local function retry() self.onAskQuestion(self, self.reply_draft) end
+function ChatGPTViewer:showRequestFailure(failure)
+  if self._recreating and _G.ActiveChatViewer == self then
+    self._request_failure = failure
+    return
+  end
+  if not UIManager:isWidgetShown(self) then return end
+  if self._request_failure_dialog then UIManager:close(self._request_failure_dialog) end
+  local function retry()
+    if failure.retry then
+      failure.retry(self)
+    else
+      self.onAskQuestion(self, self.reply_draft)
+    end
+  end
   local dialog
-  if partial then
-    dialog = ChatGPTViewer.showPartialResponse(partial, retry, nil, function() self:askAnotherQuestion() end)
+  local edit = not failure.retry and function() self:askAnotherQuestion() end or nil
+  if failure.partial then
+    dialog = ChatGPTViewer.showPartialResponse(failure.partial, {
+      retry = retry, edit = edit, owner = self, stopped = failure.stopped, err = failure.err,
+      scroll_ratio = failure.scroll_ratio,
+    })
+  elseif failure.retry then
+    local ConfirmBox = require("ui/widget/confirmbox")
+    dialog = ConfirmBox:new{
+      text = _("Could not regenerate the answer.") .. "\n" .. failure.err,
+      ok_text = _("Retry"),
+      cancel_text = _("Keep answer"),
+      ok_callback = retry,
+    }
+    UIManager:show(dialog)
   else
-    dialog = showChoiceDialog(_("Failed to get response") .. "\n" .. (err or _("Unknown error")), {
-      { text = _("Edit question…"), callback = function() self:askAnotherQuestion() end },
+    dialog = showChoiceDialog(_("Failed to get response") .. "\n" .. (failure.err or _("Unknown error")), {
+      { text = _("Edit question…"), callback = edit },
       { text = _("Retry"), callback = retry },
     }, self.width - 2 * Size.margin.default)
   end
 
-  self._reply_failure_dialog = dialog
-  self._visible_reply_failure = { err = err, partial = partial }
+  self._request_failure_dialog = dialog
+  self._visible_request_failure = failure
   local onCloseWidget = dialog.onCloseWidget
   dialog.onCloseWidget = function(closed)
-    if self._reply_failure_dialog == closed then
-      self._reply_failure_dialog = nil
-      self._visible_reply_failure = nil
+    if self._request_failure_dialog == closed then
+      self._request_failure_dialog = nil
+      self._visible_request_failure = nil
     end
     onCloseWidget(closed)
   end
+end
+
+function ChatGPTViewer:showReplyFailure(err, partial, stopped)
+  self:showRequestFailure{ err = err, partial = partial, stopped = stopped }
 end
 
 function ChatGPTViewer:showAttachedPassage(composer, can_apply)
@@ -3278,8 +3332,8 @@ function ChatGPTViewer:onCloseWidget()
   if self._reply_dialog then
     UIManager:close(self._reply_dialog)
   end
-  if self._reply_failure_dialog then
-    UIManager:close(self._reply_failure_dialog)
+  if self._request_failure_dialog then
+    UIManager:close(self._request_failure_dialog)
   end
   ActionMenu.close(self)
   UIManager:setDirty(nil, function()
@@ -4179,7 +4233,12 @@ function ChatGPTViewer:showSaveDestinations()
   end
   local path = self.configuration and self.configuration.document_path
   if path and path ~= "__GENERAL_CHATS__" and path ~= "__MULTI_BOOK_CHATS__" then
-    buttons[#buttons + 1] = { text = _("Notebook"), callback = function() self:showNotebookPopup() end }
+    buttons[#buttons + 1] = {
+      text = _("Notebook"),
+      id = "save_to_notebook",
+      opens_submenu = true,
+      callback = function(anchor, parent) self:showNotebookPopup(anchor, parent) end,
+    }
   end
   if self.save_callback then
     buttons[#buttons + 1] = { text = _("Chat History"), id = "save_chat", callback = self.save_callback }
@@ -4280,28 +4339,21 @@ function ChatGPTViewer:saveToNote(anchor, parent)
       UIManager:close(self)
     end
 
-    -- Restore selected_text to ReaderHighlight so saveHighlight() can create the highlight
-    local previous_selection = reader_ui.highlight.selected_text
-    reader_ui.highlight.selected_text = self.selection_data
-
-    -- For dictionary: bypass addNote() which forces sentence extension
-    -- Call saveHighlight(false) directly to preserve word-only highlight
-    if not extend_to_sentence then
-      local ok, index = pcall(reader_ui.highlight.saveHighlight, reader_ui.highlight, false)
-      if ok and index then
-        reader_ui.highlight:clear()
-        reader_ui.highlight:editNote(index, true, note_text)
-      else
-        reader_ui.highlight.selected_text = previous_selection
-        if not ok then logger.warn("KOAssistant: failed to create note highlight", index) end
-        UIManager:show(Notification:new{
-          text = _("Failed to create highlight"),
-          timeout = 2,
-        })
-      end
+    local highlight = reader_ui.highlight
+    local ok, index
+    if highlight.saveBookNote then
+      ok, index = pcall(highlight.saveBookNote, highlight, self.selection_data, extend_to_sentence)
     else
-      -- Standard flow for translate/highlight views (extends to sentence)
-      reader_ui.highlight:addNote(note_text)
+      local previous = highlight.selected_text
+      highlight.selected_text = self.selection_data
+      ok, index = pcall(highlight.saveHighlight, highlight, extend_to_sentence)
+      highlight.selected_text = previous
+    end
+    if ok and index then
+      highlight:editNote(index, true, note_text)
+    else
+      if not ok then logger.warn("KOAssistant: failed to create book note", index) end
+      UIManager:show(Notification:new{ text = _("Could not create the book note"), timeout = 2 })
     end
   end
 
@@ -4313,11 +4365,9 @@ function ChatGPTViewer:saveToNote(anchor, parent)
   end
 end
 
-function ChatGPTViewer:showNotebookPopup()
+function ChatGPTViewer:showNotebookPopup(anchor, parent)
   local Notebook = require("koassistant_notebook")
   local document_path = self.configuration and self.configuration.document_path
-
-  -- Centralized path check
   if not Notebook.getPath(document_path) then
     UIManager:show(InfoMessage:new{
       text = Notebook.getPathError(document_path),
@@ -4326,43 +4376,24 @@ function ChatGPTViewer:showNotebookPopup()
     return
   end
 
-  local notebook_exists = Notebook.exists(document_path)
-  local self_ref = self
-  local buttons = {}
-
-  -- Add Chat to Notebook — always available (auto-creates if needed)
-  table.insert(buttons, {{
+  local buttons = {{
+    id = "append_chat",
     text = _("Add Chat to Notebook"),
-    callback = function()
-      UIManager:close(self_ref._notebook_dialog)
-      self_ref:saveToNotebook()
-    end,
-  }})
-
-  if notebook_exists then
-    table.insert(buttons, {{
+    callback = function() self:saveToNotebook() end,
+  }}
+  if self._plugin and Notebook.exists(document_path) then
+    buttons[#buttons + 1] = {
+      id = "view_notebook",
       text = _("View Notebook"),
-      callback = function()
-        UIManager:close(self_ref._notebook_dialog)
-        if self_ref._plugin then
-          self_ref._plugin:openNotebookForFile(document_path)
-        end
-      end,
-    }, {
+      callback = function() self._plugin:openNotebookForFile(document_path) end,
+    }
+    buttons[#buttons + 1] = {
+      id = "edit_notebook",
       text = _("Edit Notebook"),
-      callback = function()
-        UIManager:close(self_ref._notebook_dialog)
-        if self_ref._plugin then
-          self_ref._plugin:openNotebookForFile(document_path, true)
-        end
-      end,
-    }})
+      callback = function() self._plugin:openNotebookForFile(document_path, true) end,
+    }
   end
-
-  self._notebook_dialog = ButtonDialog:new{
-    buttons = buttons,
-  }
-  UIManager:show(self._notebook_dialog)
+  self:showShortMenu(anchor, _("Notebook"), buttons, false, parent)
 end
 
 function ChatGPTViewer:saveToNotebook()
@@ -4994,6 +5025,11 @@ function ChatGPTViewer:captureState()
   local overlay = reply and reply._assistant_overlay
   local keyboard_visible = reply and reply:isKeyboardVisible()
   if overlay then keyboard_visible = overlay._assistant_keyboard_visible end
+  local failure = self._visible_request_failure
+  if failure and failure.partial then
+    local low, high = self._request_failure_dialog.scroll_text_w.text_widget:getVisibleHeightRatios()
+    failure.scroll_ratio = low > 0 and (high == 1 and 1 or (low + high) / 2) or nil
+  end
 
   return {
     title = self.title,
@@ -5014,7 +5050,7 @@ function ChatGPTViewer:captureState()
     reply_open = reply ~= nil,
     reply_keyboard = keyboard_visible,
     reply_overlay = overlay,
-    reply_failure = self._visible_reply_failure,
+    request_failure = failure,
     include_reply_nearby = self.include_reply_nearby,
     _display_override = self._display_override,
     session_web_search_override = self.session_web_search_override,

@@ -271,6 +271,25 @@ return function(reader, point, output, finish)
         next_details:onClose()
         assert(UIManager:getTopmostVisibleWidget() == reader)
 
+        highlight:deleteHighlight(2)
+        highlight:deleteHighlight(1)
+        highlight:onHold(nil, { pos = point })
+        local ordinary = annotations[assert(highlight:saveHighlightFormatted(false))]
+        highlight:clear()
+        ordinary.note = "Text stored on an ordinary highlight."
+        local persisted_note = ordinary.note
+        local original_writer = highlight.writePdfAnnotation
+        highlight.writePdfAnnotation = function(self, action, item, contents)
+            assert(action == "content" and item == ordinary and contents == nil,
+                "Deleting note text attempted to remove or overwrite the highlight")
+            persisted_note = contents
+        end
+        local removed, remove_error = pcall(bookmark.deleteItemNote, bookmark, ordinary)
+        highlight.writePdfAnnotation = original_writer
+        assert(removed, remove_error)
+        assert(ordinary.note == nil and persisted_note == nil and ordinary.drawer ~= "none",
+            "Bookmarks removed the note text in KOReader without clearing embedded annotation contents")
+
         local unrelated = InputDialog:new{new_test_dialog = true}
         assert(InputDialog.new == input_new and TextViewer.new == text_new and screen.getHeight == get_height)
         assert(not unrelated.screen_margin and unrelated.width < screen:getWidth() * 0.9,

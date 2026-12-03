@@ -106,13 +106,9 @@ function TranslationView:addBookNote(text)
         return
     end
     local highlight = not context.annotation_index and sourceSelection(context, reader)
-    if highlight and highlight.saveHighlightFormatted then
-        index = highlight:saveHighlightFormatted(true, "none", nil)
-        if index then
-            -- Creating the note can extend the active highlight to its sentence.
-            context.selection = highlight.selected_text
-            highlight:editNote(index, true, text)
-        end
+    if highlight then
+        index = highlight:saveBookNote(context.selection, true)
+        if index then highlight:editNote(index, true, text) end
     end
 end
 
@@ -150,7 +146,7 @@ function TranslationView:makeDockRow()
     local reader = readSource(context)
     local highlight = sourceSelection(context, reader)
     if sourceAnnotation(context, reader)
-            or (not context.annotation_index and highlight and highlight.saveHighlightFormatted) then
+            or (not context.annotation_index and highlight) then
         note = {
             id = "book_note",
             text = _("Add to book note…"),
@@ -377,6 +373,12 @@ function TranslationView:init(reinit)
     local contents = self.frame[1]
     table.insert(contents, #contents, source_section)
     self.frame[1]:resetLayout()
+
+    local scroll_callback = self.scroll_text_w.scroll_callback
+    self.scroll_text_w.scroll_callback = function(low, high)
+        scroll_callback(low, high)
+        self:clearTranslationSelection()
+    end
 
     local hold_start = self.ges_events and self.ges_events.HoldStartText
     if hold_start then

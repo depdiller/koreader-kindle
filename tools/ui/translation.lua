@@ -180,6 +180,25 @@ return function(reader, point, output, finish)
         selectWord(viewer)
         stage("translation-selection")
         assert(not viewer.button_table:getButtonById("save_definition"), "Long source was offered as a headword")
+        local function scrollSelection(gesture, direction)
+            local scroll = viewer.scroll_text_w
+            local inner = scroll.text_widget
+            local first_visible = inner:getVisibleHeightRatios()
+            local point = Geom:new{
+                x = inner.dimen.x + math.floor(inner.dimen.w * 0.75),
+                y = inner.dimen.y + math.floor(inner.line_height_px / 2),
+            }
+            UIManager:sendEvent(Event:new("Gesture", { ges = gesture, direction = direction, pos = point }))
+            assert(inner:getVisibleHeightRatios() > first_visible, "Translation did not scroll after " .. gesture)
+            assert(not viewer.selected_translation and not inner.highlight_rects
+                and viewer.button_table:getButtonById("copy_translation")
+                and not viewer.button_table:getButtonById("copy_selection"),
+                "Translation kept actions for hidden selected text after " .. gesture)
+            scroll:scrollToTop()
+            selectWord(viewer)
+        end
+        scrollSelection("tap")
+        scrollSelection("swipe", "north")
         checkCopy(assert(viewer.button_table:getButtonById("copy_selection")), "Fixture")
         assert(not viewer.selected_translation and viewer.button_table:getButtonById("copy_translation"))
         viewer:onClose()

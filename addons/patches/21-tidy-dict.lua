@@ -250,7 +250,7 @@ function DictQuickLookup:init()
 
         local ui = dict_self.ui
 
-        local can_add_note = book_highlight and book_highlight.saveHighlightFormatted
+        local can_add_note = book_highlight and book_highlight.saveBookNote
         local popup
         local actions = {}
         if can_add_note and getBookSelection() then

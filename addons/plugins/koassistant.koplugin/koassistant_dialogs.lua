@@ -1432,8 +1432,8 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             state.text = history:createResultText(highlightedText, state.configuration)
             state.reply_draft = previous_viewer.reply_draft
         end
-        local failure = previous_viewer._reply_failure or state.reply_failure
-        previous_viewer._reply_failure = nil
+        local failure = previous_viewer._request_failure or state.request_failure
+        previous_viewer._request_failure = nil
 
         -- Create new viewer with captured state but new dimensions
         local new_viewer = ChatGPTViewer:new {
@@ -1492,7 +1492,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             new_viewer:restoreScrollPosition(state.scroll_ratio)
         end
         if failure then
-            new_viewer:showReplyFailure(failure.err, failure.partial)
+            new_viewer:showRequestFailure(failure)
         elseif state.reply_open then
             new_viewer._restore_reply_keyboard = state.reply_keyboard
             new_viewer:askAnotherQuestion()
@@ -1767,7 +1767,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                 role = MessageHistory.ROLES.USER,
                 content = sent_question,
             }
-            queryChatGPT(messages, request_config, function(success, answer, err, reasoning, web_search_used, partial)
+            queryChatGPT(messages, request_config, function(success, answer, err, reasoning, web_search_used, partial, stopped)
                 history._pending_reply = nil
                 viewer._reply_pending = nil
                 local active = _G.ActiveChatViewer
@@ -1947,11 +1947,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                 else
                     closeLoadingDialog()
                     viewer.reply_draft = viewer.reply_draft or question
-                    if viewer._recreating and _G.ActiveChatViewer == viewer then
-                        viewer._reply_failure = { err = err, partial = partial }
-                    elseif UIManager:isWidgetShown(viewer) then
-                        viewer:showReplyFailure(err, partial)
-                    end
+                    viewer:showReplyFailure(err, partial, stopped)
                 end
             end, plugin and plugin.settings)
 
@@ -3072,7 +3068,7 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
     local original_action_id = prompt and prompt.id
 
     -- Get response from AI with callback for async streaming
-    local function handleResponse(success, answer, err, reasoning, web_search_used)
+    local function handleResponse(success, answer, err, reasoning, web_search_used, partial, stopped)
         if success and answer and answer ~= "" then
             -- For X-Ray: parse structured JSON response and prepare display/cache versions
             -- display_answer = rendered markdown for chat history (human-readable)
@@ -3307,7 +3303,7 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
                 err = _("No response received from AI")
             end
             if on_complete then
-                on_complete(nil, err or "Unknown error")
+                on_complete(nil, err or "Unknown error", partial, stopped)
             end
         end
     end
@@ -3732,7 +3728,7 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
 
         local function runAction()
             UIManager:scheduleIn(0.1, function()
-                local function onPromptComplete(history, temp_config_or_error)
+                local function onPromptComplete(history, temp_config_or_error, partial, stopped)
                     if history then
                         local temp_config = temp_config_or_error
                         local function addMessage(message, is_context, on_complete)
@@ -3789,10 +3785,14 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                     else
                         closeLoadingDialog()
                         local error_msg = temp_config_or_error or "Unknown error"
-                        UIManager:show(InfoMessage:new{
-                            text = _("Error: ") .. action_id .. " - " .. error_msg,
-                            timeout = 2
-                        })
+                        if partial then
+                            ChatGPTViewer.showPartialResponse(partial, { retry = runAction, err = error_msg, stopped = stopped })
+                        else
+                            UIManager:show(InfoMessage:new{
+                                text = _("Error: ") .. action_id .. " - " .. error_msg,
+                                timeout = 2
+                            })
+                        end
                     end
                 end
 
@@ -4222,7 +4222,7 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                     buildUnifiedRequestConfig(configuration, domain_context, nil, plugin)
 
                     -- Callback to handle response (for both streaming and non-streaming)
-                    local function onResponseReady(success, answer, err, reasoning, web_search_used, partial)
+                    local function onResponseReady(success, answer, err, reasoning, web_search_used, partial, stopped)
                         compose_state.pending = false
                         local active_composer = compose_state.dialog
                         if focused and not UIManager:isWidgetShown(active_composer) then return end
@@ -4251,11 +4251,14 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                             if focused then
                                 if keyboard_visible then active_composer:onShowKeyboard() end
                                 if partial then
-                                    ChatGPTViewer.showPartialResponse(partial, function()
-                                        local current = compose_state.dialog
-                                        local button = current and current.button_table:getButtonById("send")
-                                        if button then button.callback() end
-                                    end, active_composer)
+                                    ChatGPTViewer.showPartialResponse(partial, {
+                                        composer = active_composer, err = err, stopped = stopped,
+                                        retry = function()
+                                            local current = compose_state.dialog
+                                            local button = current and current.button_table:getButtonById("send")
+                                            if button then button.callback() end
+                                        end,
+                                    })
                                     return
                                 end
                             end
@@ -5250,7 +5253,7 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
 
     local prior_history = previous_viewer and previous_viewer._message_history
     if prior_history and prior_history._regenerating then return end
-    local function onComplete(history, temp_config_or_error)
+    local function onComplete(history, temp_config_or_error, partial, stopped)
         if prior_history then prior_history._regenerating = nil end
         local active = _G.ActiveChatViewer
         if previous_viewer and active ~= previous_viewer
@@ -5444,13 +5447,17 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
         else
             local error_msg = temp_config_or_error or _("Unknown error")
             if previous_viewer then
-                local ConfirmBox = require("ui/widget/confirmbox")
-                UIManager:show(ConfirmBox:new{
-                    text = _("Could not regenerate the answer.") .. "\n" .. error_msg,
-                    ok_text = _("Retry"),
-                    cancel_text = _("Keep answer"),
-                    ok_callback = function()
-                        executeDirectAction(ui, action, highlighted_text, configuration, plugin, active)
+                active:showRequestFailure{
+                    err = error_msg, partial = partial, stopped = stopped,
+                    retry = function(current)
+                        executeDirectAction(ui, action, highlighted_text, configuration, plugin, current)
+                    end,
+                }
+            elseif partial then
+                ChatGPTViewer.showPartialResponse(partial, {
+                    err = error_msg, stopped = stopped,
+                    retry = function()
+                        executeDirectAction(ui, action, highlighted_text, configuration, plugin)
                     end,
                 })
             else

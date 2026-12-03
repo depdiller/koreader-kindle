@@ -253,7 +253,8 @@ local function checkLiveReplyRotation(reader, output, finish)
                                 local chat = assert(_G.ActiveChatViewer)
                                 local failure = UIManager:getTopmostVisibleWidget()
                                 assert(not UIManager:isWidgetShown(previous_failure)
-                                    and failure.text == "Part of a reply.", "Partial answer did not follow its rotated Chat")
+                                    and failure.text == "Test failure before rotation\n\nPart of a reply.",
+                                    "Partial answer did not follow its rotated Chat")
                                 UIManager:close(chat)
                                 assert(not UIManager:isWidgetShown(failure), "Rotated Chat left its partial answer open")
                                 UIManager:broadcastEvent(Event:new("SetRotationMode", original_rotation))
@@ -267,7 +268,7 @@ local function checkLiveReplyRotation(reader, output, finish)
     end)
 end
 
-return function(reader, _, output, finish)
+return function(reader, point, output, finish)
     local ok, err = xpcall(function()
         checkDelayedSelection(reader)
         local Viewer = require("koassistant_chatgptviewer")
@@ -275,17 +276,25 @@ return function(reader, _, output, finish)
         local translate = require("koassistant_gettext")
         for _, spec in ipairs{
             { "Failed to get response", false },
-            { "Stopped · partial answer", "Part of the answer." },
+            { "Stopped · partial answer", "Part of the answer.", true },
+            { "Failed · partial answer", "Part of the answer." },
         } do
             local chat = Viewer:new{
                 title = "Chat", text = "Previous response.", onAskQuestion = function() end,
             }
             UIManager:show(chat)
-            chat:showReplyFailure("Test provider failed", spec[2])
+            chat:showReplyFailure("Test provider failed", spec[2], spec[3])
             local failure = UIManager:getTopmostVisibleWidget()
             assert(failure.title:find(spec[1], 1, true))
+            if spec[2] then
+                local expected = spec[3] and spec[2] or "Test provider failed\n\n" .. spec[2]
+                assert(failure.text == expected, "Partial answer did not preserve the request status")
+                failure.button_table:getButtonById("copy_partial").callback()
+                assert(Device.input.getClipboardText() == spec[2], "Copy partial included the request failure")
+            end
             UIManager:forceRePaint()
-            Device.screen:shot(output .. (spec[2] and "/chat-reply-partial.png" or "/chat-reply-error.png"))
+            local screenshot = spec[3] and "partial-stopped" or spec[2] and "partial-failed" or "error"
+            Device.screen:shot(output .. "/chat-reply-" .. screenshot .. ".png")
             UIManager:close(chat)
             assert(not UIManager:isWidgetShown(failure), "Closed Chat left " .. spec[1] .. " open")
         end
@@ -436,6 +445,15 @@ return function(reader, _, output, finish)
         checkMenu("save-menu", destinations, save)
         assert(destinations.title == "Save reply")
         assert(toolbar:getButtonById("copy_chat").icon == "hl.copy")
+        local notebook_button = assert(destinations:getButtonById("save_to_notebook"))
+        tapButton(notebook_button)
+        local notebook_menu = assert(viewer._actions_menu)
+        assert(notebook_menu.title == "Notebook" and notebook_menu:getButtonById("append_chat"))
+        checkAttached("notebook-menu", notebook_menu, notebook_button, destinations)
+        screen:shot(output .. "/chat-notebook-menu.png")
+        tap(screen:getWidth() - 1, 0)
+        assert(UIManager:isWidgetShown(destinations) and not UIManager:isWidgetShown(notebook_menu)
+            and viewer._actions_menu == destinations, "Outside tap must close only Notebook")
         tapButton(destinations:getButtonById("save_chat"))
         assert(saved and toolbar:getButtonById("save_destinations").text == "Save…")
         assert(toolbar:getButtonById("chat_actions").text == "More…")
@@ -449,6 +467,46 @@ return function(reader, _, output, finish)
         local raw_answer = ("Visible **formatting** and [source] metadata.\n\n"):rep(60)
             .. "\n```lua\n  a[1] = b ** c\n```\n\nLast authored line."
         history:addAssistantMessage(raw_answer)
+        local highlight = reader.highlight
+        highlight:onHold(nil, { pos = point })
+        local word_selection = assert(highlight.selected_text)
+        highlight:clear()
+        local definition = Viewer:new{
+            title = "Quick Define", text = "A book definition.", original_history = history,
+            selection_data = word_selection,
+            configuration = {
+                document_path = reader.document.file,
+                _rerun_action = { id = "quick_define" },
+                features = { minimal_buttons = true },
+            },
+        }
+        local annotations = reader.annotation.annotations
+        local annotation_count = #annotations
+        UIManager:show(definition)
+        UIManager:forceRePaint()
+        tapButton(assert(definition.button_table:getButtonById("save_destinations")))
+        tapButton(assert(definition._actions_menu:getButtonById("book_note")))
+        local note_editor
+        for widget in UIManager:topdown_widgets_iter() do
+            if widget._input_widget then
+                note_editor = widget
+                break
+            end
+        end
+        assert(note_editor and #annotations == annotation_count + 1,
+            "Quick Define did not open a book note editor for the selected word")
+        local note
+        for _, item in ipairs(annotations) do
+            if item.pos0 == word_selection.pos0 and item.pos1 == word_selection.pos1 then note = item end
+        end
+        assert(note and note.drawer == "none", "Quick Define created a highlight or extended the word")
+        local cancel = assert(note_editor.button_table:getButtonById("close"))
+        tapButton(cancel)
+        assert(#annotations == annotation_count and UIManager:isWidgetShown(definition),
+            "Cancel must remove only the new note and return to Quick Define")
+        UIManager:close(definition)
+        UIManager:forceRePaint()
+
         viewer.original_history = history
         viewer.configuration.features.copy_content = "ask"
         tapButton(toolbar:getButtonById("copy_chat"))
@@ -624,6 +682,20 @@ return function(reader, _, output, finish)
         UIManager:close(viewer)
         assert(not UIManager:isWidgetShown(more) and not UIManager:isWidgetShown(nested)
             and not viewer._actions_menu, "Closing Chat left an owned submenu")
+
+        local notebook_owner = Viewer:new{
+            title = "Chat", text = "Chat attached to a book.",
+            configuration = { document_path = reader.document.file, features = {} },
+        }
+        UIManager:show(notebook_owner)
+        UIManager:forceRePaint()
+        tapButton(assert(notebook_owner.button_table:getButtonById("save_destinations")))
+        local notebook_parent = assert(notebook_owner._actions_menu)
+        tapButton(assert(notebook_parent:getButtonById("save_to_notebook")))
+        local nested_notebook = assert(notebook_owner._actions_menu)
+        UIManager:close(notebook_owner)
+        assert(not UIManager:isWidgetShown(notebook_parent) and not UIManager:isWidgetShown(nested_notebook)
+            and not notebook_owner._actions_menu, "Closing Chat left Notebook open")
 
         local autosaved = Viewer:new{
             title = "Chat", text = "Saved reply.",

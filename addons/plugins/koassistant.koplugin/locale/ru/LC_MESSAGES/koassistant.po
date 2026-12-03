@@ -2507,6 +2507,42 @@ msgstr "Артефакт"
 msgid "Request cancelled by user."
 msgstr "Запрос отменён пользователем."
 
+#: koassistant_chatgptviewer.lua
+msgid "Stopped · partial answer"
+msgstr "Запрос остановлен · частичный ответ"
+
+#: koassistant_chatgptviewer.lua
+msgid "Failed · partial answer"
+msgstr "Ошибка · частичный ответ"
+
+#: koassistant_chatgptviewer.lua
+msgid "Edit question"
+msgstr "Изменить вопрос"
+
+#: koassistant_chatgptviewer.lua
+msgid "Edit question…"
+msgstr "Изменить вопрос…"
+
+#: koassistant_chatgptviewer.lua
+msgid "Copy partial"
+msgstr "Копировать фрагмент"
+
+#: koassistant_chatgptviewer.lua
+msgid "Retry"
+msgstr "Повторить"
+
+#: koassistant_chatgptviewer.lua
+msgid "Failed to get response"
+msgstr "Не удалось получить ответ"
+
+#: koassistant_chatgptviewer.lua
+msgid "Could not regenerate the answer."
+msgstr "Не удалось повторно получить ответ."
+
+#: koassistant_chatgptviewer.lua
+msgid "Keep answer"
+msgstr "Оставить ответ"
+
 #: koassistant_gpt_query.lua:210 stream_handler.lua:584
 #, fuzzy
 msgid "Failed to start subprocess for request"
