@@ -23,6 +23,7 @@ local REMOVE_BUTTON_IDS = {
 }
 
 local function showAssistantActions(dict, actions)
+    if dict._assistant_actions_menu then return end
     local trigger = dict.button_table:getButtonById("koa_dictionary_more")
     local gap = Size.margin.default
     local menu
@@ -50,10 +51,13 @@ local function showAssistantActions(dict, actions)
             x = math.max(frame.x + gap, math.min(x, frame.x + frame.w - gap - width))
             return { x = x, y = box.y - gap, w = width, h = box.h + 2 * gap }, true
         end,
-        tap_close_callback = function()
-            dict.menu_opened[menu] = nil
+        onCloseWidget = function(closing)
+            dict._assistant_actions_menu = nil
+            dict.menu_opened[closing] = nil
+            return ButtonDialog.onCloseWidget(closing)
         end,
     }
+    dict._assistant_actions_menu = menu
     dict.menu_opened[menu] = true
     UIManager:show(menu)
 end
@@ -148,6 +152,7 @@ end
 
 local orig_onCloseWidget = DictQuickLookup.onCloseWidget
 function DictQuickLookup:onCloseWidget()
+    if self._assistant_actions_menu then UIManager:close(self._assistant_actions_menu) end
     if self._definition_popup then UIManager:close(self._definition_popup) end
     if self._vocabulary_status then self._vocabulary_status:free() end
     return orig_onCloseWidget(self)

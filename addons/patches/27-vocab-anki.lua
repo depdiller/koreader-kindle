@@ -5,6 +5,7 @@ local userpatch = require("userpatch")
 local UIManager = require("ui/uimanager")
 local Device = require("device")
 local Screen = Device.screen
+local BD = require("ui/bidi")
 local Font = require("ui/font")
 local Size = require("ui/size")
 local Geom = require("ui/geometry")
@@ -278,13 +279,19 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             show_parent = vbw,
         }
 
-        local menu_button = vbw.title_bar.left_button
         local target = touchTarget()
-        local extra_height = target - menu_button:getSize().h
-        if extra_height > 0 then
-            menu_button.padding_bottom = menu_button.padding_bottom + extra_height
-            menu_button:update()
+        for _, button in ipairs({ vbw.title_bar.left_button, vbw.title_bar.right_button }) do
+            local extra_height = target - button:getSize().h
+            if extra_height > 0 then
+                button.padding_bottom = button.padding_bottom + extra_height
+                button:update()
+            end
         end
+        if vbw.key_events.Close then
+            vbw.key_events.Back = vbw.key_events.Close
+            vbw.key_events.Close = nil
+        end
+        vbw._text_viewers = {}
 
         -- Rebuild footer (temporarily set dimen to float size for width calculations)
         vbw.page_info = HorizontalGroup:new{}
@@ -420,10 +427,21 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             local viewer
             viewer = TextViewer:new{
                 title = title, text = text, justified = false,
+                onCloseWidget = function(closing)
+                    for index, child in ipairs(self._text_viewers) do
+                        if child == closing then
+                            table.remove(self._text_viewers, index)
+                            break
+                        end
+                    end
+                    if self._card_viewer == closing then self._card_viewer = nil end
+                    return TextViewer.onCloseWidget(closing)
+                end,
                 buttons_table = buttons or {{{
-                    text = _("Back"), height = touchTarget(), callback = function() UIManager:close(viewer) end,
+                    text = _("Back"), height = touchTarget(), font_bold = false, callback = function() UIManager:close(viewer) end,
                 }}},
             }
+            table.insert(self._text_viewers, viewer)
             UIManager:show(viewer)
             return viewer
         end
@@ -442,11 +460,11 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             if quote then table.insert(parts, quote) end
             local viewer
             local commands = {{
-                text = _("Back"), height = touchTarget(), callback = function() UIManager:close(viewer) end,
+                text = _("Back"), height = touchTarget(), font_bold = false, callback = function() UIManager:close(viewer) end,
             }}
             if position and reader.bookmark then
                 table.insert(commands, {
-                    text = _("Go to passage"), height = touchTarget(), callback = function()
+                    text = _("Go to passage"), height = touchTarget(), font_bold = true, callback = function()
                         local valid_position = notes.resolveSource(item, reader)
                         if not valid_position then
                             UIManager:show(Notification:new{ text = _("This passage is no longer available.") })
@@ -516,7 +534,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         end
 
         function vbw:_showReviewStatus(title, text, extra)
-            self.title_bar:setLeftIcon("chevron.left")
+            self.title_bar:setLeftIcon(BD.mirroredUILayout() and "chevron.right" or "chevron.left")
             local commands = {{ _("Back to Words"), function() self:_backToWords() end }}
             if extra then table.insert(commands, extra) end
             self:_showState(title, text, commands)
@@ -552,7 +570,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             if self._main_group then self._main_group:resetLayout() end
             self.layout = {}
             self:_showOverlayFooter(false)
-            self.title_bar:setLeftIcon("chevron.left")
+            self.title_bar:setLeftIcon(BD.mirroredUILayout() and "chevron.right" or "chevron.left")
             self.title_bar:setTitle(T(_("Review · %1 of %2"), self.review_index, #self.review_queue), true)
 
             local quote = contextText(item)
@@ -560,7 +578,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             local revealed = self.review_revealed
             local body = revealed and (has_definition and item.note or _("No definition saved")) or item.word
 
-            local top_commands = {{ _("Back to Words"), function() self:_backToWords() end }}
+            local top_commands = {}
             if quote then
                 table.insert(top_commands, { _("Read original sentence"), function() self:_showOriginal(item) end })
             end
@@ -689,7 +707,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 table.insert(parts, T(_("Reviewed: %1 · Remembered: %2"), self.review_stats.total, self.review_stats.correct))
             end
             if counts.due > 0 then
-                table.insert(parts, T(_("%1 cards due"), counts.due))
+                table.insert(parts, T(_.ngettext("%1 card due", "%1 cards due", counts.due), counts.due))
             elseif counts.next_due then
                 table.insert(parts, T(_("Next review in %1"), formatTimeUntil(counts.next_due)))
             end
@@ -786,20 +804,23 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 return true
             end
 
-            -- Text zone: separate InputContainer for card view
+            -- Both the text and Due label open the card.
             local badge_w = badge:getSize().w + pad * 2
-            local text_zone_w = content_w - cm_zone_w - badge_w
+            local text_zone_w = content_w - cm_zone_w
             local text_container = InputContainer:new{
                 dimen = Geom:new{ w = text_zone_w, h = row_h },
-            }
-            text_container[1] = FrameContainer:new{
-                width = text_zone_w,
-                height = row_h,
-                padding = 0,
-                padding_left = pad,
-                padding_top = math.max(text_y, 0),
-                bordersize = 0,
-                text_group,
+                HorizontalGroup:new{
+                    FrameContainer:new{
+                        width = text_zone_w - badge_w,
+                        height = row_h,
+                        padding = 0,
+                        padding_left = pad,
+                        padding_top = math.max(text_y, 0),
+                        bordersize = 0,
+                        text_group,
+                    },
+                    CenterContainer:new{ dimen = Geom:new{ w = badge_w, h = row_h }, badge },
+                },
             }
             text_container.ges_events = {
                 Tap = { GestureRange:new{ ges = "tap", range = function() return text_container.dimen end } },
@@ -831,11 +852,19 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 HorizontalGroup:new{
                     cm_container,
                     text_container,
-                    CenterContainer:new{ dimen = Geom:new{ w = badge_w, h = row_h }, badge },
                 },
             }
 
             return row_bg
+        end
+
+        function vbw:_setWordsSearch(query)
+            if query == "" then query = nil end
+            if query == self._search_query then return end
+            self._search_query = query
+            self._list_page = 1
+            self._list_selected = {}
+            self:reloadItems()
         end
 
         function vbw:_showWordsSearch()
@@ -847,12 +876,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     { text = _("Search"), is_enter_default = true, callback = function()
                         local query = dialog:getInputText()
                         UIManager:close(dialog)
-                        if query ~= self._search_query then
-                            self._search_query = query
-                            self._list_page = 1
-                            self._list_selected = {}
-                            self:reloadItems()
-                        end
+                        self:_setWordsSearch(query)
                     end },
                 }},
             }
@@ -881,18 +905,22 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     self:_showState(_("No saved words yet"), _("Look up a word while reading and choose Add to Vocabulary."),
                         {{ _("Return"), function() self:onClose() end }})
                 else
-                    local query = self._search_query and self._search_query ~= ""
-                    self:_showState(query and _("No matching words") or _("No words in these books"), nil, {
-                        { _("Search"), function() self:_showWordsSearch() end },
-                        { _("Filter books"), function() self:onShowFilter() end },
-                    })
+                    if self._search_query then
+                        self:_showState(_("No matching words"), nil, {
+                            { _("Search words"), function() self:_showWordsSearch() end },
+                            { _("Clear search"), function() self:_setWordsSearch(nil) end },
+                        })
+                    else
+                        self:_showState(_("No words in these books"), nil, {
+                            { _("Filter books"), function() self:onShowFilter() end },
+                        })
+                    end
                 end
                 return
             end
             self:_setupListLayout()
 
-            local search = self._search_query
-            local search_label = search and search ~= "" and T(_("Search · %1"), search:gsub("[\r\n]+", " ")) or _("Search words")
+            local search_label = self._search_query and _("Search active") or _("Search words")
             self:_appendButtons({
                 { search_label, function() self:_showWordsSearch() end },
                 { _("Filter books"), function() self:onShowFilter() end },
@@ -1008,7 +1036,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             local nav_content
             if self._list_pages == 1 then
                 nav_content = TextWidget:new{
-                    text = T(_("%1 words"), #self._list_items),
+                    text = T(_.ngettext("%1 word", "%1 words", #self._list_items), #self._list_items),
                     face = Font:getFace("pgfont"),
                 }
             else
@@ -1036,7 +1064,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     },
                     call_hold_input_on_tap = true,
                 }
-                local BD = require("ui/bidi")
                 local chevron_left = "chevron.left"
                 local chevron_right = "chevron.right"
                 local chevron_first = "chevron.first"
@@ -1110,7 +1137,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             for word in pairs(self._list_selected) do table.insert(words, word) end
             if #words == 0 then return end
             UIManager:show(ConfirmBox:new{
-                text = T(_("Delete %1 selected words?"), #words),
+                text = T(_.ngettext("Delete %1 selected word?", "Delete %1 selected words?", #words), #words),
                 ok_text = _("Delete"),
                 ok_callback = function()
                     if not deleteWords(words) then return end
@@ -1120,7 +1147,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     local ok2, err2 = pcall(self._populateItems, self)
                     if not ok2 then logger.warn("Vocab anki: delete refresh error:", err2) end
                     UIManager:show(Notification:new{
-                        text = T(_("%1 words deleted."), #words),
+                        text = T(_.ngettext("%1 word deleted.", "%1 words deleted.", #words), #words),
                     })
                 end,
             })
@@ -1128,8 +1155,8 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
 
         function vbw:_showSingleCard(item)
             local viewer
-            local function button(text, callback)
-                return { text = text, height = touchTarget(), callback = callback }
+            local function button(text, callback, primary)
+                return { text = text, height = touchTarget(), callback = callback, font_bold = primary == true }
             end
             local actions = {{
                 button(_("Source details"), function() self:_showSource(item) end),
@@ -1142,7 +1169,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                             self:_showSingleCard(updated)
                         end
                     end)
-                end),
+                end, true),
             },{
                 button(_("Delete"), function()
                     UIManager:show(ConfirmBox:new{
@@ -1158,7 +1185,10 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 button(_("Back"), function() UIManager:close(viewer) end),
             }}
             local parts = { item.word, item.note and item.note ~= "" and item.note or _("No definition saved") }
-            if item.due_time then table.insert(parts, T(_("Due in %1"), formatTimeUntil(item.due_time))) end
+            if item.due_time then
+                local due = item.due_time <= os.time() and _("Due now") or T(_("Due in %1"), formatTimeUntil(item.due_time))
+                table.insert(parts, due)
+            end
             viewer = self:_showText(_("Word details"), table.concat(parts, "\n\n"), actions)
             self._card_viewer = viewer
         end
@@ -1207,7 +1237,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         }
 
         -- Swipe handling (mode-aware)
-        local BD = require("ui/bidi")
         local orig_onSwipe = vbw.onSwipe
         function vbw:onSwipe(arg, ges_ev)
             local direction = BD.flipDirectionIfMirroredUILayout(ges_ev.direction)
@@ -1230,6 +1259,15 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             elseif self.review_queue and self.review_revealed then
                 if direction == "west" then self:reviewGotIt() end
                 if direction == "east" then self:reviewForgot() end
+            end
+            return true
+        end
+
+        function vbw:onBack()
+            if self._view_mode == "list" then
+                self:onClose()
+            else
+                self:_backToWords()
             end
             return true
         end
@@ -1258,6 +1296,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         local orig_onCloseWidget = vbw.onCloseWidget
         function vbw:onCloseWidget()
             if self._actions_menu then UIManager:close(self._actions_menu) end
+            for index = #self._text_viewers, 1, -1 do UIManager:close(self._text_viewers[index]) end
             if orig_onCloseWidget then return orig_onCloseWidget(self) end
         end
 
