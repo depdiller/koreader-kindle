@@ -1,3 +1,4 @@
+local Blitbuffer = require("ffi/blitbuffer")
 local Translator = require("ui/translator")
 local TextViewer = require("ui/widget/textviewer")
 local TextBoxWidget = require("ui/widget/textboxwidget")
@@ -54,6 +55,16 @@ local function copy(text)
     UIManager:show(Notification:new{ text = _("Copied to clipboard.") })
 end
 
+local function copyButton(id, label, callback)
+    return {
+        id = id,
+        icon = "hl.copy",
+        label = label,
+        hold_callback = function() UIManager:show(InfoMessage:new{ text = label }) end,
+        callback = callback,
+    }
+end
+
 local TranslationView = TextViewer:extend{}
 
 function TranslationView:closeChild()
@@ -101,12 +112,13 @@ function TranslationView:addBookNote(text)
     end
 end
 
-function TranslationView:showActions(actions)
+function TranslationView:showActions(actions, anchor)
     local menu
     local rows = {}
     local height = Layout.target() - 2 * Size.padding.buttontable
     for _, action in ipairs(actions) do
-        table.insert(rows, {{ text = action.text, height = height, font_size = 18, font_bold = false,
+        table.insert(rows, {{ text = action.text or action.label, height = height, font_size = 18,
+            font_bold = false, align = "left",
             callback = function()
                 UIManager:close(menu)
                 action.callback()
@@ -114,8 +126,10 @@ function TranslationView:showActions(actions)
         }})
     end
     menu = ButtonDialog:new{
-        width = math.floor(self.width * 0.9),
+        width = math.min(self.width, Screen:scaleBySize(340)),
+        shrink_unneeded_width = true,
         buttons = rows,
+        anchor = anchor,
     }
     self:showChild(menu)
 end
@@ -138,13 +152,10 @@ function TranslationView:makeDockRow()
     if self.selected_translation then
         local selected = self.selected_translation
         if Device:hasClipboard() then
-            actions[#actions + 1] = {
-                id = "copy_selection", text = _("Copy selection"),
-                callback = function()
-                    self:clearTranslationSelection()
-                    copy(selected)
-                end,
-            }
+            actions[#actions + 1] = copyButton("copy_selection", _("Copy selection"), function()
+                self:clearTranslationSelection()
+                copy(selected)
+            end)
         end
         if context.word and saveVocabularySelection then
             actions[#actions + 1] = {
@@ -175,10 +186,9 @@ function TranslationView:makeDockRow()
         }
     else
         if Device:hasClipboard() then
-            actions[#actions + 1] = {
-                id = "copy_translation", text = _("Copy translation"),
-                callback = function() copy(context.translation) end,
-            }
+            actions[#actions + 1] = copyButton("copy_translation", _("Copy translation"), function()
+                copy(context.translation)
+            end)
             extras[#extras + 1] = { text = _("Copy original"), callback = function() copy(context.original) end }
             extras[#extras + 1] = { text = _("Copy translation"), callback = function() copy(context.translation) end }
             extras[#extras + 1] = {
@@ -197,7 +207,9 @@ function TranslationView:makeDockRow()
 
     local more = {
         id = "translation_actions", text = _("More…"),
-        callback = function() self:showActions(extras) end,
+        callback = function()
+            self:showActions(extras, self.button_table:getButtonById("translation_actions").dimen)
+        end,
     }
     if #extras > 0 then actions[#actions + 1] = more end
     if #actions == 0 then
@@ -259,10 +271,12 @@ function TranslationView:init(reinit)
     local full_height = self.height
     local preview_padding = Size.padding.large
     local preview_width = self.width - 2 * preview_padding
-    local face = Font:getFace("x_smallinfofont", 18)
+    local face = Font:getFace("x_smallinfofont", 17)
+    local source_color = Blitbuffer.COLOR_GRAY_3
     local preview = TextBoxWidget:new{
         text = self.context.original,
         face = face,
+        fgcolor = source_color,
         width = preview_width,
         height = math.floor(face.size * 1.3 + 0.5) * 2,
         height_adjust = true,
@@ -273,7 +287,7 @@ function TranslationView:init(reinit)
     local show_button = preview.line_with_ellipsis ~= nil
     local group = VerticalGroup:new{ align = "left" }
     if full_height >= Layout.target() * 5 then
-        group[#group + 1] = TextWidget:new{ text = _("Original text"), bold = true, face = face }
+        group[#group + 1] = TextWidget:new{ text = _("Original text"), fgcolor = source_color, face = face }
         group[#group + 1] = preview
     else
         preview:free()
@@ -290,15 +304,23 @@ function TranslationView:init(reinit)
         }
     end
     local original = FrameContainer:new{
-        bordersize = 0, padding = preview_padding, group,
+        bordersize = 0,
+        padding = preview_padding,
+        padding_bottom = Size.padding.default,
+        group,
     }
+    self.original_preview = original
     if reinit and self.frame then self.frame:free() end
     -- Reserve the preview and dock independently of the scrolling translation.
     self.height = full_height - original:getSize().h
     self.buttons_table = { self:makeDockRow() }
+    local text = self.text
+    self.text = self.display_text or text
     TextViewer.init(self, reinit)
+    self.text = text
     self.height = full_height
-    table.insert(self.frame[1], 2, original)
+    local contents = self.frame[1]
+    table.insert(contents, #contents, original)
     self.frame[1]:resetLayout()
 
     local hold_start = self.ges_events and self.ges_events.HoldStartText
@@ -360,7 +382,12 @@ end
 
 local function formatTranslation(result)
     if type(result) ~= "table" or type(result[1]) ~= "table" then return end
-    local translated, romanized, details = {}, {}, {}
+    local translated, romanized, details, headings = {}, {}, {}, {}
+    local function addHeading(label)
+        if #details > 0 then details[#details + 1] = "" end
+        details[#details + 1] = label
+        headings[#headings + 1] = #details
+    end
     for _, part in ipairs(result[1]) do
         if type(part) == "table" then
             if type(part[1]) == "string" then translated[#translated + 1] = part[1] end
@@ -370,7 +397,7 @@ local function formatTranslation(result)
     if #translated == 0 then return end
     if #romanized > 0 then details[#details + 1] = table.concat(romanized, " ") end
     if type(result[6]) == "table" and #result[6] > 0 then
-        details[#details + 1] = _("Alternate translations:")
+        addHeading(_("Alternate translations:"))
         for _, entry in ipairs(result[6]) do
             if type(entry) == "table" and type(entry[3]) == "table" then
                 if type(entry[1]) == "string" then details[#details + 1] = entry[1] end
@@ -383,7 +410,7 @@ local function formatTranslation(result)
         end
     end
     if type(result[13]) == "table" and #result[13] > 0 then
-        details[#details + 1] = _("Definition:")
+        addHeading(_("Definition:"))
         for _, entry in ipairs(result[13]) do
             if type(entry) == "table" and type(entry[2]) == "table" then
                 if type(entry[1]) == "string" then details[#details + 1] = entry[1] end
@@ -395,7 +422,18 @@ local function formatTranslation(result)
             end
         end
     end
-    return table.concat(translated, " "), table.concat(details, "\n")
+    local translation = table.concat(translated, " ")
+    local plain_details = table.concat(details, "\n")
+    local display_text
+    local plaintext = translation .. plain_details
+    if #headings > 0 and not plaintext:find(TextBoxWidget.PTF_BOLD_START, 1, true)
+            and not plaintext:find(TextBoxWidget.PTF_BOLD_END, 1, true) then
+        for _, index in ipairs(headings) do
+            details[index] = TextBoxWidget.PTF_BOLD_START .. details[index] .. TextBoxWidget.PTF_BOLD_END
+        end
+        display_text = TextBoxWidget.PTF_HEADER .. translation .. "\n\n" .. table.concat(details, "\n")
+    end
+    return translation, plain_details, display_text
 end
 
 local function showDetailed(translator, context, source_lang, target_lang)
@@ -405,8 +443,8 @@ local function showDetailed(translator, context, source_lang, target_lang)
     local completed, result = Trapper:dismissableRunInSubprocess(function()
         return translator:loadPage(context.original, target_lang, source_lang)
     end, _("Querying translation service…"))
-    local translated, details
-    if completed then translated, details = formatTranslation(result) end
+    local translated, details, display_text
+    if completed then translated, details, display_text = formatTranslation(result) end
     if not translated then
         restoreSource(context)
         UIManager:show(InfoMessage:new{ text = completed and _("Translation failed.") or _("Translation interrupted.") })
@@ -422,6 +460,7 @@ local function showDetailed(translator, context, source_lang, target_lang)
         title = T(_("Translation · %1"), direction),
         title_multilines = true,
         text = details == "" and translated or translated .. "\n\n" .. details,
+        display_text = display_text,
         text_type = "lookup",
         height = math.floor(Screen:getHeight() * 0.9),
         context = context,

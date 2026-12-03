@@ -10,6 +10,7 @@ local Device = require("device")
 local Screen = Device.screen
 local Size = require("ui/size")
 local Font = require("ui/font")
+local Geom = require("ui/geometry")
 local TextWidget = require("ui/widget/textwidget")
 local Button = require("ui/widget/button")
 local ffiUtil = require("ffi/util")
@@ -140,27 +141,31 @@ function ReaderHighlight:init()
     end
 end
 
+local function measureAction(action, target)
+    local label_w, label_h = action.icon_width or Button.icon_width, action.icon_height or Button.icon_height
+    if not action.icon and action.text then
+        local label = TextWidget:new{
+            text = action.text,
+            face = Font:getFace(action.font_face or Button.text_font_face, action.font_size),
+            bold = action.font_bold,
+            lang = action.lang,
+        }
+        local size = label:getSize()
+        label_w, label_h = size.w, size.h
+        label:free()
+    end
+    local padding = action.align == "left" and Size.padding.large or Size.padding.button
+    return math.max(target, label_w + 2 * padding),
+        math.max(label_h, target - 2 * Size.padding.buttontable)
+end
+
 -- ButtonTable takes explicit pixel widths and puts padding outside its height override.
 local function fitActionRow(actions, width, target)
     local available = width - Size.line.medium * (#actions - 1)
     local widths, total = {}, 0
     for i, action in ipairs(actions) do
-        local label_w, label_h = action.icon_width or Button.icon_width, action.icon_height or Button.icon_height
-        if not action.icon and action.text then
-            local label = TextWidget:new{
-                text = action.text,
-                face = Font:getFace(action.font_face or Button.text_font_face, action.font_size),
-                bold = action.font_bold,
-                lang = action.lang,
-            }
-            local size = label:getSize()
-            label_w, label_h = size.w, size.h
-            label:free()
-        end
-        local padding = action.align == "left" and Size.padding.large or Size.padding.button
-        widths[i] = math.max(target, label_w + 2 * padding)
+        widths[i], action.height = measureAction(action, target)
         total = total + widths[i]
-        action.height = math.max(label_h, target - 2 * Size.padding.buttontable)
     end
     if total > available then return end
     for i, action in ipairs(actions) do
@@ -211,13 +216,45 @@ local function getAssistantRole(id)
     if id:match("^90_%d+_koassistant_explain$") then return "explain" end
 end
 
+local ICON_ACTIONS = {
+    { "05_dict", "hl.dict" },
+    { "03_translate", "hl.translate" },
+    { "02_highlight", "hl.lighten" },
+    { "04_note", "hl.note" },
+    { "06_search", "hl.search" },
+    { "80_copy", "hl.copy" },
+}
+
+local function showHighlightDialog(highlight, index, rows, width, trigger, on_back)
+    local dialog
+    dialog = ButtonDialog:new{
+        width = width,
+        buttons = rows,
+        onShow = function(shown)
+            UIManager:setDirty(shown, function()
+                return "[ui]", shown:getContentSize()
+            end)
+        end,
+        anchor = function() return highlight:_getHighlightAnchor(dialog, index, trigger) end,
+        onCloseWidget = function(closing) return closeMenuWidget(highlight, closing) end,
+    }
+    if on_back then
+        function dialog:onClose()
+            if highlight.highlight_dialog == self then on_back() end
+            return true
+        end
+    end
+    highlight.highlight_dialog = dialog
+    UIManager:show(dialog)
+end
+
 function ReaderHighlight:onShowHighlightMenu(index)
     if not self.selected_text then return end
     closeMenuForAction(self)
 
-    local width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
-    local inner_width = width - 2 * (Size.border.window + Size.padding.button)
-    local target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
+    local target = action_layout.target()
+    local frame = 2 * (Size.border.window + Size.padding.button)
+    local max_inner = math.floor(Screen:getWidth() * 0.94) - frame
     local primary, tools, ai, extra_ai, controls = {}, {}, {}, {}, {}
     local ai_labels = { definition = _("AI Definition"), explain = _("Explain"), ask = _("→ Ask AI…") }
     for id, factory in ffiUtil.orderedPairs(self._highlight_buttons) do
@@ -233,110 +270,99 @@ function ReaderHighlight:onShowHighlightMenu(index)
                 elseif id:match("^90_%d+_koassistant_") then
                     button.text = button.text and button.text:gsub(" %(KOA%)$", "")
                     table.insert(extra_ai, button)
-                elseif id == "05_dict" or id == "03_translate" or id == "04_note" or id == "80_copy" then
-                    controls[id] = button
                 else
-                    table.insert(tools, button)
+                    controls[id] = button
                 end
             end
         end
     end
-    for _, id in ipairs({ "05_dict", "03_translate", "04_note", "80_copy" }) do
-        if controls[id] then table.insert(primary, controls[id]) end
-    end
 
-    local function openActions(actions)
-        self:onClose(true)
-        local menu
+    local icon_size = Screen:scaleBySize(40)
+    for _, action in ipairs(ICON_ACTIONS) do
+        local id, icon = action[1], action[2]
+        local button = controls[id]
+        if button then
+            button.text = nil
+            button.icon = icon
+            button.icon_width = icon_size
+            button.icon_height = icon_size
+            table.insert(primary, button)
+            controls[id] = nil
+        end
+    end
+    for _, button in ffiUtil.orderedPairs(controls) do table.insert(tools, button) end
+
+    local function openMain() self:onShowHighlightMenu(index) end
+    local function openActions(actions, trigger, on_back)
+        closeMenuForAction(self)
         local rows = {}
-        for _, action in ipairs(actions) do
+        local inner = target
+        for _, spec in ipairs(actions) do
             local item = {}
-            for key, value in pairs(action) do item[key] = value end
+            for key, value in pairs(spec) do item[key] = value end
             item.width = nil
-            fitActionRow({ item }, inner_width, target)
-            item.height = math.max(item.height or 0, target - 2 * Size.padding.buttontable)
+            item.align = "left"
+            inner = math.max(inner, measureAction(item, target))
             table.insert(rows, { item })
         end
-        table.insert(rows, {{ text = _("Back"), height = target - 2 * Size.padding.buttontable,
-            callback = function() self:onShowHighlightMenu(index) end }})
-        menu = ButtonDialog:new{
-            width = width,
-            buttons = rows,
-            onShow = function(shown_dialog)
-                UIManager:setDirty(shown_dialog, function() return "[ui]", shown_dialog:getContentSize() end)
-            end,
-            anchor = function() return self:_getHighlightAnchor(menu, index) end,
-            tap_close_callback = function()
-                if self.highlight_dialog == menu then
-                    self.highlight_dialog = nil
-                    self:onShowHighlightMenu(index)
-                end
-            end,
-            onCloseWidget = function(closing)
-                return closeMenuWidget(self, closing)
-            end,
-        }
-        self.highlight_dialog = menu
-        UIManager:show(menu)
+        table.insert(rows, { { text = _("Back"), font_size = 18, font_bold = false, callback = on_back } })
+        inner = math.min(max_inner, inner)
+        for _, row in ipairs(rows) do fitActionRow(row, inner, target) end
+        showHighlightDialog(self, index, rows, inner + frame, trigger, on_back)
     end
 
-    local ai_row, ai_actions = {}, {}
+    local function triggerBounds(id)
+        return self.highlight_dialog.buttontable:getButtonById(id).dimen
+    end
+    if #tools > 0 then
+        table.insert(primary, {
+            id = "highlight_more", text = _("More…"), font_size = 18, font_bold = false,
+            callback = function() openActions(tools, triggerBounds("highlight_more"), openMain) end,
+        })
+    end
+    local ai_actions = {}
     for _, role in ipairs({ "definition", "explain", "ask" }) do
-        if ai[role] then
-            table.insert(ai_row, ai[role])
-            table.insert(ai_actions, ai[role])
+        if ai[role] then table.insert(ai_actions, ai[role]) end
+    end
+    if #ai_actions > 0 or #extra_ai > 0 then
+        local function openAI()
+            local trigger = triggerBounds("highlight_ai")
+            if #ai_actions == 0 then
+                openActions(extra_ai, trigger, openMain)
+                return
+            end
+            local actions = { unpack(ai_actions) }
+            local function showAI() openActions(actions, trigger, openMain) end
+            if #extra_ai > 0 then
+                table.insert(actions, {
+                    id = "highlight_more_ai", text = _("More AI…"), font_size = 18, font_bold = false,
+                    callback = function() openActions(extra_ai, triggerBounds("highlight_more_ai"), showAI) end,
+                })
+            end
+            showAI()
         end
-    end
-    for _, action in ipairs(extra_ai) do table.insert(ai_actions, action) end
-    if #extra_ai > 0 then
-        table.insert(ai_row, { text = _("More AI…"), callback = function() openActions(extra_ai) end })
-    end
-    if #ai_row > 0 and not fitActionRow(ai_row, inner_width, target) then
-        ai_row = { { text = _("AI actions…"), callback = function() openActions(ai_actions) end } }
-        fitActionRow(ai_row, inner_width, target)
+        table.insert(primary, {
+            id = "highlight_ai", text = _("AI…"), font_size = 18, font_bold = false, callback = openAI,
+        })
     end
 
-    local more = { text = _("More…"), callback = function() openActions(tools) end }
-    if #tools > 0 then table.insert(primary, more) end
-    if not fitActionRow(primary, inner_width, target) then
-        if primary[#primary] == more then table.remove(primary) end
-        for i = #primary, 3, -1 do table.insert(tools, 1, table.remove(primary, i)) end
-        if #tools > 0 then table.insert(primary, more) end
-    end
-    local rows = {}
-    if fitActionRow(primary, inner_width, target) then
-        rows[1] = primary
-    else
-        local book = {}
-        for _, action in ipairs(primary) do
-            if action ~= more then table.insert(book, action) end
+    local rows, row = {}, {}
+    local inner, row_width = 0, 0
+    for _, action in ipairs(primary) do
+        local width = measureAction(action, target)
+        local sep = #row > 0 and Size.line.medium or 0
+        if row_width > 0 and row_width + sep + width > max_inner then
+            table.insert(rows, row)
+            inner = math.max(inner, row_width)
+            row, row_width, sep = {}, 0, 0
         end
-        for _, action in ipairs(tools) do table.insert(book, action) end
-        local row = { { text = _("Book actions…"), callback = function() openActions(book) end } }
-        fitActionRow(row, inner_width, target)
-        rows[1] = row
+        table.insert(row, action)
+        row_width = row_width + sep + width
     end
-    if #ai_row > 0 then rows[#rows + 1] = ai_row end
-
-    local dialog
-    dialog = ButtonDialog:new{
-        width = width,
-        buttons = rows,
-        onShow = function(shown_dialog)
-            UIManager:setDirty(shown_dialog, function()
-                -- Keep ReaderHighlight's no-merge waveform for the Sage.
-                return "[ui]", shown_dialog:getContentSize()
-            end)
-        end,
-        anchor = function()
-            return self:_getHighlightAnchor(dialog, index)
-        end,
-        onCloseWidget = function(closing_dialog)
-            return closeMenuWidget(self, closing_dialog)
-        end,
-    }
-    self.highlight_dialog = dialog
-    UIManager:show(dialog)
+    table.insert(rows, row)
+    inner = math.min(max_inner, math.max(inner, row_width))
+    for _, actions in ipairs(rows) do fitActionRow(actions, inner, target) end
+    showHighlightDialog(self, index, rows, inner + frame)
 end
 
 function ReaderHighlight:addNote(text)
@@ -348,64 +374,98 @@ function ReaderHighlight:addNote(text)
     self:editNote(index, true, text)
 end
 
-local function getVisibleExtendedHighlightBounds(view, document, pages)
-    local top, bottom
-    for _, page in ipairs(view:getCurrentPageList()) do
-        local part = pages[page]
-        if part then
-            local boxes = document:getPageBoxesFromPositions(page, part.pos0, part.pos1)
-            for _, box in ipairs(boxes or {}) do
-                local rect = view:pageToScreenTransform(page, box)
-                if rect then
-                    top = math.min(top or rect.y, rect.y)
-                    bottom = math.max(bottom or rect.y + rect.h, rect.y + rect.h)
-                end
+local function getSelectionBoxes(highlight, index, screen_w, screen_h)
+    local selection = index and highlight.ui.annotation.annotations[index] or highlight.selected_text
+    local boxes = {}
+    if not selection then return boxes end
+    local function collect(rectangles, page)
+        for _, box in ipairs(rectangles or {}) do
+            local rect = box
+            if page then rect = highlight.view:pageToScreenTransform(page, box) end
+            if rect and rect.w > 0 and rect.h > 0 and rect.x < screen_w and rect.y < screen_h
+                    and rect.x + rect.w > 0 and rect.y + rect.h > 0 then
+                table.insert(boxes, rect)
             end
         end
     end
-    return top, bottom
+    if highlight.ui.paging and selection.ext then
+        for _, page in ipairs(highlight.view:getCurrentPageList()) do
+            local part = selection.ext[page]
+            if part then
+                collect(highlight.document:getPageBoxesFromPositions(page, part.pos0, part.pos1), page)
+            end
+        end
+    else
+        local rectangles = index and highlight:getHighlightVisibleBoxes(index) or selection.sboxes or selection.pboxes
+        collect(rectangles, highlight.ui.paging and selection.pos0.page or nil)
+    end
+    return boxes
 end
 
-function ReaderHighlight:_getHighlightAnchor(dialog, index)
+function ReaderHighlight:_getHighlightAnchor(dialog, index, trigger)
+    local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
     local position = G_reader_settings:readSetting("highlight_dialog_position", "gesture")
-    if position == "center" then return end
+    local box = dialog:getContentSize()
     local padding = Size.padding.small
-    local dialog_box = dialog:getContentSize()
-    local anchor_x = math.floor((self.screen_w - dialog_box.w) / 2)
-    if position == "top" then
-        return { x = anchor_x, y = padding, w = dialog_box.w, h = 0 }, true
-    elseif position == "bottom" then
-        return { x = anchor_x, y = self.screen_h - padding, w = dialog_box.w, h = 0 }
+    local x_min, x_max = padding, screen_w - padding - box.w
+    local y_min, y_max = padding, screen_h - padding - box.h
+    local center = math.floor((screen_w - box.w) / 2)
+    local function at(x, y)
+        -- Supplying the menu width keeps MovableContainer's RTL alignment symmetric.
+        return { x = x, y = y, w = box.w, h = 0 }, true
     end
 
-    local annotation = index and self.ui.annotation.annotations[index]
-    local selection = annotation or self.selected_text
-    if not selection then return end
+    if not trigger then
+        if position == "center" then return end
+        if position == "top" then return at(center, y_min) end
+        if position == "bottom" then return at(center, y_max) end
+    end
 
-    local top, bottom
-    if self.ui.paging and selection.ext then
-        -- Each visible fragment has its own PDF page coordinate system.
-        top, bottom = getVisibleExtendedHighlightBounds(self.view, self.document, selection.ext)
-    else
-        local boxes = index and self:getHighlightVisibleBoxes(index) or selection.sboxes or selection.pboxes
-        for _, box in ipairs(boxes or {}) do
-            local rect = box
-            if self.ui.paging then
-                rect = self.view:pageToScreenTransform(selection.pos0.page, box)
-            end
-            if rect then
-                top = math.min(top or rect.y, rect.y)
-                bottom = math.max(bottom or rect.y + rect.h, rect.y + rect.h)
-            end
+    local boxes = getSelectionBoxes(self, index, screen_w, screen_h)
+    if #boxes == 0 and not trigger then return end
+    local bounds = #boxes > 0 and Geom.boundingBox(boxes) or trigger
+    local near = trigger or bounds
+    local x = math.max(x_min, math.min(x_max, math.floor(near.x + (near.w - box.w) / 2)))
+    local top, bottom = bounds.y, bounds.y + bounds.h
+    local above, below = top - padding - box.h, bottom + padding
+    local y = math.max(y_min, math.min(y_max, math.floor(near.y + (near.h - box.h) / 2)))
+
+    if trigger then
+        local function available(cx, cy)
+            return cx >= x_min and cx <= x_max and cy >= y_min and cy <= y_max
+                and (cx + box.w <= bounds.x or cx >= bounds.x + bounds.w
+                    or cy + box.h <= top or cy >= bottom)
         end
+        local trigger_above = trigger.y - padding - box.h
+        local trigger_below = trigger.y + trigger.h + padding
+        if trigger.y + trigger.h <= top and available(x, trigger_above) then return at(x, trigger_above) end
+        if available(x, trigger_below) then return at(x, trigger_below) end
+        if available(x, trigger_above) then return at(x, trigger_above) end
+        local trigger_left = trigger.x - padding - box.w
+        local trigger_right = trigger.x + trigger.w + padding
+        if available(trigger_left, y) then return at(trigger_left, y) end
+        if available(trigger_right, y) then return at(trigger_right, y) end
     end
-    if not top or bottom <= 0 or top >= self.screen_h then return end
+    if below <= y_max then return at(x, below) end
+    if above >= y_min then return at(x, above) end
 
-    top = math.max(padding, math.min(self.screen_h - padding, top - padding))
-    bottom = math.max(top, math.min(self.screen_h - padding, bottom + padding))
-    -- MovableContainer tries the preferred side first, then the opposite side.
-    -- When both sides overlap, it docks on the side with more free space.
-    return { x = anchor_x, y = top, w = dialog_box.w, h = bottom - top }, true
+    -- A tall selection can leave usable room beside the text, especially in landscape.
+    local left, right = bounds.x - padding - box.w, bounds.x + bounds.w + padding
+    if left >= x_min and (right > x_max or x - left <= right - x) then return at(left, y) end
+    if right <= x_max then return at(right, y) end
+
+    -- With no free side, keep the menu at the edge that hides fewer selected pixels.
+    local function overlapAt(edge)
+        local area = 0
+        for _, rect in ipairs(boxes) do
+            local w = math.min(rect.x + rect.w, x + box.w) - math.max(rect.x, x)
+            local h = math.min(rect.y + rect.h, edge + box.h) - math.max(rect.y, edge)
+            area = area + math.max(0, w) * math.max(0, h)
+        end
+        return area
+    end
+    local above_area, below_area = overlapAt(y_min), overlapAt(y_max)
+    return at(x, above_area < below_area and y_min or y_max)
 end
 
 function ReaderHighlight:saveHighlightFormatted(extend_to_sentence, hlStyle, hlColor)

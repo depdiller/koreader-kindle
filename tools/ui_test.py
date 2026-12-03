@@ -152,7 +152,13 @@ def exercise(args, output, core, source, digest):
             f'{migrated_core}{disabled_plugins}footer = {{ time = false }} }}\n'
         )
         fixture = workspace / "test-book.txt"
-        fixture.write_text("A Reader opens a book to check how the highlight menu looks.\n", encoding="utf-8")
+        fixture.write_text(
+            "A Reader opens a book to check how the highlight menu looks.\n\n"
+            "Anchorage marks the beginning of a longer passage.\n"
+            + "The old navigation chart records the currents and rocks along the coast.\n" * 7
+            + "Harbour marks the end of the passage.\n",
+            encoding="utf-8",
+        )
 
         env = {
             key: value for key, value in os.environ.items()

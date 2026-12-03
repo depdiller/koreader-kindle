@@ -1,5 +1,6 @@
 local dbg = require("dbg")
 local DataStorage = require("datastorage")
+local _ = require("gettext")
 local Device = require("device")
 local Event = require("ui/event")
 local Geom = require("ui/geometry")
@@ -235,21 +236,25 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     tapBox(assert(selected_viewer._titlebar.left_button).dimen)
     local language = UIManager:getTopmostVisibleWidget()
     assert(language.title == "Answer language", "The header did not open the answer language picker")
-    local choices = language.item_table
-    assert(choices[1].text == "Auto" and choices[2].text == "English" and choices[3].text == "Russian")
-    language:onMenuSelect(choices[3])
+    assert(language:getButtonById("language_auto") and language:getButtonById("language_English"))
+    tapBox(assert(language:getButtonById("language_Russian")).dimen)
     local confirm = UIManager:getTopmostVisibleWidget()
     assert(confirm.text == "Regenerate in Russian?")
     confirm:onClose()
     assert(UIManager:getTopmostVisibleWidget() == selected_viewer)
 
     tapBox(selected_viewer.button_table:getButtonById("dictionary_actions").dimen)
-    tapBox(assert(selected_viewer._actions_menu:getButtonById("switch_action")).dimen)
+    local switch = assert(selected_viewer._actions_menu:getButtonById("switch_action")).dimen:copy()
+    tapBox(switch)
     local actions = UIManager:getTopmostVisibleWidget()
     assert(actions.title == "Dictionary Action")
     local options = actions.buttontable.buttons_layout
-    assert(options[1][1].text == "Dictionary" and options[1][2].text == "AI Wiki")
-    tapBox(options[#options][1].dimen)
+    assert(options[1][1].text == "Dictionary" and options[2][1].text == "AI Wiki"
+        and #options[1] == 1 and #options[2] == 1)
+    local action_box = actions.movable.dimen
+    assert(action_box.x < switch.x + switch.w and action_box.x + action_box.w > switch.x
+        and action_box:notIntersectWith(switch), "Switch Action opened away from its trigger")
+    actions:onClose()
     assert(UIManager:getTopmostVisibleWidget() == selected_viewer)
 
     local text_box = selected_viewer.scroll_text_w.dimen
@@ -333,6 +338,12 @@ local function viewerAction(widget, text)
     error("Missing reader action: " .. text)
 end
 
+local function tap(x, y)
+    UIManager:sendEvent(Event:new("Gesture", {
+        ges = "tap", pos = Geom:new{ x = x, y = y }, time = time.now(),
+    }))
+end
+
 local function checkVocabularyMenu(reader, output)
     local db_path = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
     local db = SQ3.open(db_path)
@@ -347,16 +358,35 @@ local function checkVocabularyMenu(reader, output)
     end
     local initial_footer = listFooter()
     Device.screen:shot(output .. "/vocabulary-list.png")
-    widget:onShowMenu()
+    local hamburger = widget.title_bar.left_button
+    local trigger = hamburger.dimen
+    local minimum = math.ceil(9.6 * (Device.display_dpi or Device.screen:getDPI()) / 25.4)
+    assert(trigger.w >= minimum and trigger.h >= minimum, "Vocabulary menu trigger is smaller than 9.6 mm")
+    tap(trigger.x + hamburger.padding_left + math.floor(hamburger.width / 2),
+        trigger.y + hamburger.padding_top + math.floor(hamburger.height / 2))
     UIManager:forceRePaint()
     local menu = UIManager:getTopmostVisibleWidget()
+    local area = menu.movable.dimen
     local button = assert(menu.buttontable:getButtonById("cloud_sync"), "Vocabulary List has no Cloud sync action")
-    assert(not menu.cropping_widget and button.dimen.y + button.dimen.h <= Device.screen:getHeight(),
-        "Vocabulary List menu extends off screen")
+    assertOnScreen(area)
+    assert(not menu.title and area.x == trigger.x and area.y == trigger.y + trigger.h + Size.margin.default
+        and area.w < widget._float_w / 2, "Vocabulary menu should be compact and attached to its titlebar button")
+    for _, row in ipairs(menu.buttontable.buttons_layout) do
+        assert(#row == 1 and row[1].align == "left" and row[1].dimen.h >= minimum
+            and not row[1].did_truncation_tweaks, "Vocabulary menu items must fit at normal size")
+    end
+    local metrics = assert(io.open(output .. "/vocabulary-menu-anchor.tsv", "w"))
+    metrics:write("box\tx\ty\tw\th\n")
+    for _, item in ipairs({ { "trigger", trigger }, { "menu", area } }) do
+        local box = item[2]
+        metrics:write(string.format("%s\t%d\t%d\t%d\t%d\n", item[1], box.x, box.y, box.w, box.h))
+    end
+    metrics:close()
     Device.screen:shot(output .. "/vocabulary-menu.png")
     button.callback()
     local cloud = UIManager:getTopmostVisibleWidget()
-    assert(not UIManager:isWidgetShown(menu) and cloud.title == "Cloud sync settings", "Cloud sync settings did not open")
+    assert(not UIManager:isWidgetShown(menu) and not widget._actions_menu and cloud.title == "Cloud sync settings",
+        "Cloud sync settings did not replace the Vocabulary menu")
     cloud:onClose()
     widgetAction(widget, "Start review · 1 due").callback()
     assert(widget._view_mode == "card" and widget.review_queue, "Vocabulary did not enter Review")
@@ -468,13 +498,41 @@ local function checkVocabularyMenu(reader, output)
     assert(last[1].enabled and last[2].enabled and last[4].enabled and not last[5].enabled,
         "Last page disabled wraparound or offered a jump to itself")
     assert(adequate_target_sizes, "An active Vocabulary navigation control is smaller than 9.6 mm")
+    widget:onShowMenu()
+    local open_menu = UIManager:getTopmostVisibleWidget()
+    assert(open_menu ~= widget and open_menu:getButtonById("cloud_sync"))
     widget:onClose()
+    assert(not UIManager:isWidgetShown(widget) and not UIManager:isWidgetShown(open_menu) and not widget._actions_menu,
+        "Vocabulary menu remained open after programmatic close of its owner")
 end
 
-local function tap(x, y)
-    UIManager:sendEvent(Event:new("Gesture", {
-        ges = "tap", pos = Geom:new{ x = x, y = y }, time = time.now(),
-    }))
+local function checkDictionaryToolbar(popup, output, scene, saved)
+    local toolbar = popup.button_table
+    local vocab = assert(toolbar:getButtonById("vocabulary"))
+    local ai = assert(toolbar:getButtonById("koa_dictionary_more"))
+    local minimum = math.ceil(9.6 * (Device.display_dpi or Device.screen:getDPI()) / 25.4)
+    local metrics = assert(io.open(output .. "/dictionary-toolbar-" .. scene .. ".tsv", "w"))
+    metrics:write("button\tx\ty\tw\th\tlabel-width\tlabel\n")
+    for _, id in ipairs({ "prev_dict", "vocabulary", "koa_dictionary_more", "next_dict" }) do
+        local item = toolbar:getButtonById(id)
+        if item then
+            local box = item.dimen
+            metrics:write(string.format("%s\t%d\t%d\t%d\t%d\t%d\t%s\n",
+                id, box.x, box.y, box.w, box.h, item.label_widget:getSize().w, item.text))
+            assertOnScreen(box)
+            assert(box.w >= minimum and box.h >= minimum, "Dictionary tap target smaller than 9.6 mm")
+        end
+    end
+    metrics:close()
+    assert(vocab.dimen.w > ai.dimen.w, "Vocabulary should have more space than the AI trigger")
+    assert(ai.text == _("AI…") and not ai.did_truncation_tweaks)
+    assert(ai.dimen.w <= math.max(minimum, ai.label_widget:getSize().w + 2 * (Size.padding.button + Size.margin.default)),
+        "The AI trigger takes more than its physical target or label width")
+    assert(vocab.text == (saved and _("View card") or _("Add to Vocabulary")) and not vocab.did_truncation_tweaks)
+    assert(vocab.dimen.w - vocab.label_widget:getSize().w >= 2 * (Size.padding.button + Size.margin.default),
+        "The Vocabulary label lacks horizontal space")
+    assert(not not popup._vocabulary_badge_visible == not not saved, "In Vocabulary visibility is incorrect")
+    return vocab, ai
 end
 
 local function checkActionsMenu(popup, trigger, expected_ids, placement)
@@ -488,9 +546,10 @@ local function checkActionsMenu(popup, trigger, expected_ids, placement)
     assertOnScreen(area)
     assert(area.x >= box.x and area.x + area.w <= box.x + box.w and area.w < box.w,
         "AI actions should fit inside the dictionary's horizontal bounds")
-    assert(area.x < trigger.x + trigger.w and area.x + area.w > trigger.x,
-        "AI actions must align with their trigger")
     local gap = Size.margin.default
+    local expected_x = trigger.x + math.floor((trigger.w - area.w) / 2)
+    expected_x = math.max(box.x + gap, math.min(expected_x, box.x + box.w - gap - area.w))
+    assert(area.x == expected_x, "AI actions must center on the actual trigger where space permits")
     if placement == "below" then
         assert(area.y == trigger.y + trigger.h + gap, "AI actions did not open below the trigger")
     else
@@ -512,6 +571,44 @@ local function checkActionsMenu(popup, trigger, expected_ids, placement)
     end
     assert(i == #expected_ids, "Unexpected AI actions")
     return menu
+end
+
+local function checkLocalizedToolbar(reader, output, finish)
+    local previous_lang = _.current_lang
+    assert(_.changeLang("ru"), "Missing Russian catalogue")
+    -- These project-specific labels are absent from the upstream catalogue.
+    _.translation["Add to Vocabulary"] = "Добавить это новое слово в Словарь изучения"
+    _.translation["View card"] = "Посмотреть карточку"
+    _.translation["In Vocabulary"] = "В словаре"
+    _.translation["AI…"] = "ИИ…"
+    local function restore(ok, err)
+        _.changeLang(previous_lang)
+        finish(ok, err)
+    end
+    reader.dictionary:onLookupWord("Choice", true)
+    waitForLookup(reader, nil, function(popup)
+        assert(#popup.results == 2)
+        UIManager:forceRePaint()
+        local vocab, ai = checkDictionaryToolbar(popup, output, "multiple-ru")
+        local toolbar = popup.button_table
+        if #toolbar.buttons > 1 then
+            assert(vocab.dimen.w == toolbar.width and vocab.dimen.y < ai.dimen.y,
+                "A longer localized action did not get a dedicated row")
+            assert(toolbar:getButtonById("prev_dict").dimen.y == ai.dimen.y
+                and toolbar:getButtonById("next_dict").dimen.y == ai.dimen.y,
+                "The extra row split the Dictionary navigation")
+        end
+        Device.screen:shot(output .. "/dictionary-navigation-ru.png")
+        local original = vocab.dimen:copy()
+        vocab.callback()
+        UIManager:forceRePaint()
+        checkDictionaryToolbar(popup, output, "saved-ru", true)
+        assert(popup._vocabulary_status.text == _("In Vocabulary") and vocab.dimen == original,
+            "A localized saved label moved its Vocabulary button or failed to update the badge")
+        Device.screen:shot(output .. "/dictionary-saved-ru.png")
+        popup:onClose()
+        restore(true)
+    end, restore)
 end
 
 local function checkConfiguredActions(reader, output, finish)
@@ -536,6 +633,8 @@ local function checkConfiguredActions(reader, output, finish)
             assertOnScreen(button.dimen)
         end
         Device.screen:shot(output .. "/dictionary-navigation.png")
+        local _, real_more = checkDictionaryToolbar(popup, output, "multiple")
+        assert(real_more == more)
         local updates = {}
         local original_log = dbg.v
         dbg.v = function(self, message, update, ...)
@@ -613,13 +712,12 @@ local function checkConfiguredActions(reader, output, finish)
         waitForLookup(reader, popup, function(single)
             assert(#single.results == 1)
             assert(not single.button_table:getButtonById("koa_dictionary_dictionary"))
-            local trigger = assert(single.button_table:getButtonById("koa_dictionary_more"))
-            assert(trigger.text == "AI actions…" and not trigger.did_truncation_tweaks)
             UIManager:forceRePaint()
+            local _, trigger = checkDictionaryToolbar(single, output, "single-ai")
             checkActionsMenu(single, trigger.dimen, { "quick_define" }, "below")
             Device.screen:shot(output .. "/dictionary-ai-actions-only.png")
             single:onClose()
-            finish(true)
+            checkLocalizedToolbar(reader, output, finish)
         end, finish)
     end, finish)
 end
@@ -635,11 +733,8 @@ return function(reader, point, output, finish)
         Device.screen:shot(output .. "/dictionary.png")
         assert(not vocabularyRow("Reader"), "Dictionary lookup added a word without a manual action")
         local original_selection = reader.highlight.selected_text
-        local button = assert(popup.button_table:getButtonById("vocabulary"), "Missing Add to vocabulary builder")
-        local ai = assert(popup.button_table:getButtonById("koa_dictionary_more"))
-        assert(ai.text == "AI actions…" and button.text == "Add to Vocabulary")
-        assertOnScreen(button.dimen)
-        assertOnScreen(ai.dimen)
+        local button, ai = checkDictionaryToolbar(popup, output, "single")
+        local vocab_width, ai_x = button.dimen.w, ai.dimen.x
         if mode == "manual-legacy" then
             local history = require("luadata"):open(DataStorage:getSettingsDir() .. "/lookup_history.lua", "LookupHistory")
             assert(history:readSetting("lookup_history")[1].word == "Historical", "Dictionary history was lost")
@@ -835,6 +930,8 @@ return function(reader, point, output, finish)
         assert(button.text == "View card" and popup._vocabulary_saved, "Saved word is missing its confirmation")
         UIManager:forceRePaint()
         Device.screen:shot(output .. "/dictionary-saved.png")
+        checkDictionaryToolbar(popup, output, "saved", true)
+        assert(button.dimen.w == vocab_width and ai.dimen.x == ai_x, "Saving moved the Dictionary actions")
         button.callback()
         local card = UIManager:getTopmostVisibleWidget()
         assert(card.title == "Word details" and vocabularyRow("Reader"), "View card should open the saved word")
@@ -885,7 +982,7 @@ return function(reader, point, output, finish)
         local dialog = assert(highlight.highlight_dialog)
         for _, row in ipairs(dialog.buttons) do
             for _, button in ipairs(row) do
-                if button.text == "Dictionary" then button.callback() return end
+                if button.icon == "hl.dict" then button.callback() return end
             end
         end
         error("Highlight menu has no Dictionary action")

@@ -56,6 +56,9 @@ end
 local BookNoteViewer = TextViewer:extend{}
 
 function BookNoteViewer:onCloseWidget()
+    local actions = self._note_actions
+    self._note_actions = nil
+    if actions then UIManager:close(actions) end
     closeBookPassage(self)
     return TextViewer.onCloseWidget(self)
 end
@@ -198,6 +201,8 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
         })
     end
     local function showMore()
+        if textviewer._note_actions then return end
+        local trigger = textviewer.button_table:getButtonById("book_note_actions")
         local dialog
         local buttons = {}
         local function add(text, callback)
@@ -222,7 +227,17 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             add(_("Remove note text…"), function() remove(true) end)
             add(_("Remove annotation…"), function() remove(false) end)
         end
-        dialog = ButtonDialog:new{ title = _("Book note actions"), buttons = buttons }
+        dialog = ButtonDialog:new{
+            width = math.min(textviewer.width, Screen:scaleBySize(340)),
+            shrink_unneeded_width = true,
+            buttons = buttons,
+            anchor = trigger.dimen,
+        }
+        function dialog:onCloseWidget()
+            textviewer._note_actions = nil
+            return ButtonDialog.onCloseWidget(self)
+        end
+        textviewer._note_actions = dialog
         UIManager:show(dialog)
     end
     local function edit()
@@ -256,7 +271,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
     end
     buttons[#buttons + 1] = {
         { text = _("Edit note"), height = button_height, font_bold = true, callback = edit },
-        { text = _("More…"), height = button_height, callback = showMore },
+        { text = _("More…"), id = "book_note_actions", height = button_height, callback = showMore },
     }
     textviewer = BookNoteViewer:new{
         title = total == 1 and _("Book note") or T(_("Book note · %1 of %2"), nav_idx, total),

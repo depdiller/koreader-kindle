@@ -322,6 +322,20 @@ return function(reader, _, output, finish)
             geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", id, box.x, box.y, box.w, box.h))
         end
 
+        local function checkMenu(id, menu, trigger, below)
+            local box = menu.movable.dimen
+            local anchor = trigger.dimen
+            local above_gap = anchor.y - box.y - box.h
+            local below_gap = box.y - anchor.y - anchor.h
+            local gap = below and below_gap or above_gap
+            if below == "either" then gap = math.max(above_gap, below_gap) end
+            assert(gap >= 0 and gap <= screen:scaleBySize(16), id .. " is separated from its trigger: " .. gap)
+            assert(box.x < anchor.x + anchor.w and anchor.x < box.x + box.w, id .. " misses the trigger horizontally")
+            assert(box.x >= 0 and box.y >= 0 and box.x + box.w <= screen:getWidth()
+                and box.y + box.h <= screen:getHeight(), "Offscreen menu: " .. id)
+            geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", id, box.x, box.y, box.w, box.h))
+        end
+
         local function showMore()
             tapButton(viewer.button_table:getButtonById("chat_actions"))
             return assert(viewer._actions_menu)
@@ -358,13 +372,16 @@ return function(reader, _, output, finish)
                 check(spec.id, toolbar:getButtonById(spec.id))
             end
         end
-        assert(toolbar:getButtonById("copy_chat").text == "Copy")
         local reply = toolbar:getButtonById("ask_another_question")
         assert(reply.text == "Reply…" and reply.text_font_bold
             and reply.dimen.w > toolbar:getButtonById("chat_actions").dimen.w)
-        tapButton(toolbar:getButtonById("save_destinations"))
+        local save = toolbar:getButtonById("save_destinations")
+        tapButton(save)
         local destinations = UIManager:getTopmostVisibleWidget()
+        screen:shot(output .. "/chat-save-menu.png")
+        checkMenu("save-menu", destinations, save)
         assert(destinations.title == "Save reply")
+        assert(toolbar:getButtonById("copy_chat").icon == "hl.copy")
         tapButton(destinations:getButtonById("save_chat"))
         assert(saved and toolbar:getButtonById("save_destinations").text == "Save…")
         assert(toolbar:getButtonById("chat_actions").text == "More")
@@ -441,14 +458,37 @@ return function(reader, _, output, finish)
         local web_off = more:getButtonById("toggle_web_search")
         assert(web_off.text == "Web Search · OFF")
         check("web-off", web_off)
-        tapButton(more:getButtonById("pin_star"))
+        local pin_star = more:getButtonById("pin_star")
+        tapButton(pin_star)
         local pin_menu = assert(viewer._actions_menu)
         assert(pin_menu ~= more and not UIManager:isWidgetShown(more))
+        checkMenu("pin-menu", pin_menu, pin_star)
+        screen:shot(output .. "/chat-pin-menu.png")
         assert(pin_menu:getButtonById("pin").text == "Pin as Artifact")
         check("pin", pin_menu:getButtonById("pin"))
         check("star", pin_menu:getButtonById("star"))
         tapButton(pin_menu:getButtonById("pin"))
         assert(pinned and not viewer._actions_menu)
+
+        viewer.original_history = history
+        viewer.configuration.features.export_content = "ask"
+        more = showMore()
+        local export = more:getButtonById("export_chat")
+        tapButton(export)
+        local export_menu = assert(viewer._actions_menu)
+        assert(export_menu.title == "Export Content")
+        checkMenu("export-menu", export_menu, export)
+        screen:shot(output .. "/chat-export-menu.png")
+        UIManager:close(export_menu)
+        viewer.original_history = nil
+
+        more = showMore()
+        local view_settings = more:getButtonById("view_settings")
+        tapButton(view_settings)
+        local settings_menu = assert(viewer._actions_menu)
+        assert(settings_menu.title == "View settings")
+        checkMenu("view-settings-menu", settings_menu, view_settings, "either")
+        UIManager:close(settings_menu)
 
         more = showMore()
         tapButton(more:getButtonById("toggle_highlight"))
@@ -538,16 +578,52 @@ return function(reader, _, output, finish)
         screen:shot(output .. "/chat-long-formatted.png")
         local globe = long_viewer._titlebar.left_button
         check("answer-language", globe)
+        local icon = globe.image.dimen
+        local globe_box = globe.dimen
+        assert(math.abs(2 * (icon.y - globe_box.y) + icon.h - globe_box.h) <= 2,
+            "The globe is vertically off center in its touch area")
+        assert(long_viewer._titlebar.subtitle_widget.text == "Follow input")
         tapButton(globe)
         local languages = UIManager:getTopmostVisibleWidget()
-        assert(languages.title == "Language for next reply")
-        languages:onMenuSelect(languages.item_table[3])
+        screen:shot(output .. "/chat-language-menu.png")
+        checkMenu("language-menu", languages, globe, true)
+        local lang_box = languages.movable.dimen
+        assert(lang_box.w < long_viewer.width * 0.8 and lang_box.h < screen:getHeight() * 0.55,
+            "Three answer-language choices should occupy a compact popup")
+        assert(languages.title == "Language for next reply" and not languages.cropping_widget)
+        local auto = languages:getButtonById("language_auto")
+        local english = languages:getButtonById("language_English")
+        local russian = languages:getButtonById("language_Russian")
+        check("language-auto", auto)
+        check("language-english", english)
+        check("language-russian", russian)
+        assert(auto.text == "✓  Follow question or selection" and russian.text == "Russian")
+        tapButton(russian)
         local confirm = UIManager:getTopmostVisibleWidget()
         assert(confirm.ok_text == "Use")
         confirm.ok_callback()
         UIManager:close(confirm)
         assert(long_viewer.configuration.features.response_language == "Russian")
         assert(long_viewer._titlebar.subtitle_widget.text == "Russian")
+        UIManager:forceRePaint()
+        tapButton(globe)
+        languages = assert(long_viewer._actions_menu)
+        assert(languages:getButtonById("language_Russian").text == "✓  Russian")
+        screen:shot(output .. "/chat-language-selected.png")
+        tapButton(languages:getButtonById("language_auto"))
+        confirm = assert(long_viewer._actions_menu)
+        assert(confirm.ok_text == "Use" and confirm.text == "Follow the language of your question or selection?")
+        UIManager:close(confirm)
+        UIManager:forceRePaint()
+        assert(long_viewer.configuration.features.response_language == "Russian")
+        long_viewer._plugin.getCombinedLanguages = function() return {} end
+        local primary = require("prompts/system_prompts").parseUserLanguages(nil)
+        tapButton(globe)
+        languages = assert(long_viewer._actions_menu)
+        check("language-fallback", languages:getButtonById("language_" .. primary))
+        assert(languages:getButtonById("language_Russian").text == "✓  Russian")
+        UIManager:close(languages)
+        UIManager:forceRePaint()
         tapButton(long_viewer._passage_button)
         local context = UIManager:getTopmostVisibleWidget()
         assert(context.text:find("Last selected words.", 1, true))

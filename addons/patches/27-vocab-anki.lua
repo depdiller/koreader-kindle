@@ -278,6 +278,14 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             show_parent = vbw,
         }
 
+        local menu_button = vbw.title_bar.left_button
+        local target = touchTarget()
+        local extra_height = target - menu_button:getSize().h
+        if extra_height > 0 then
+            menu_button.padding_bottom = menu_button.padding_bottom + extra_height
+            menu_button:update()
+        end
+
         -- Rebuild footer (temporarily set dimen to float size for width calculations)
         vbw.page_info = HorizontalGroup:new{}
         vbw.footer_left = nil
@@ -1247,8 +1255,15 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             end)
         end
 
+        local orig_onCloseWidget = vbw.onCloseWidget
+        function vbw:onCloseWidget()
+            if self._actions_menu then UIManager:close(self._actions_menu) end
+            if orig_onCloseWidget then return orig_onCloseWidget(self) end
+        end
+
         -- Menu (mode-aware)
         function vbw:onShowMenu()
+            if self._actions_menu then return end
             local dialog
             local buttons = {}
 
@@ -1311,12 +1326,39 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 },
             })
 
+            local target = touchTarget()
+            local inner_width = target
+            local button_face = Font:getFace("cfont", 18)
+            for _, row in ipairs(buttons) do
+                local button = row[1]
+                local label = TextWidget:new{
+                    text = button.checked_func and button.text .. Button.checkmark or button.text,
+                    face = button_face,
+                }
+                inner_width = math.max(inner_width, label:getSize().w + 2 * Size.padding.large)
+                label:free()
+                button.align = "left"
+                button.font_size = 18
+                button.font_bold = false
+                button.height = target - 2 * Size.padding.buttontable
+            end
+            local gap = Size.margin.default
+            local width = math.min(self._float_w - 2 * gap,
+                inner_width + 2 * (Size.border.window + Size.padding.button))
             dialog = ButtonDialog:new{
-                title = _("Vocabulary builder"),
-                title_face = Font:getFace("x_smalltfont"),
+                width = width,
                 buttons = buttons,
                 dismissable = true,
+                anchor = function()
+                    local trigger = self.title_bar.left_button.dimen
+                    return { x = trigger.x, y = trigger.y, w = trigger.w, h = trigger.h + gap }, true
+                end,
+                onCloseWidget = function(closing)
+                    self._actions_menu = nil
+                    return ButtonDialog.onCloseWidget(closing)
+                end,
             }
+            self._actions_menu = dialog
             UIManager:show(dialog)
         end
 

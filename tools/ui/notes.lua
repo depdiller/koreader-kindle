@@ -93,19 +93,21 @@ return function(reader, point, output, finish)
         highlight:onHoldRelease()
         UIManager:forceRePaint()
         local menu = highlight.highlight_dialog
-        local function findButton(label)
+        local function findButton(label, icon)
             for row, specs in ipairs(menu.buttons) do
                 for index, spec in ipairs(specs) do
-                    if spec.text == label then return menu.buttontable.buttons_layout[row][index] end
+                    if spec.text == label or (icon and spec.icon == icon) then
+                        return menu.buttontable.buttons_layout[row][index]
+                    end
                 end
             end
         end
-        local note = findButton("Add note…")
+        local note = findButton("Add note…", "hl.note")
         if not note then
             tap(assert(findButton("More…") or findButton("Book actions…")))
             UIManager:forceRePaint()
             menu = highlight.highlight_dialog
-            note = findButton("Add note…")
+            note = findButton("Add note…", "hl.note")
         end
         tap(assert(note), nil, 12)
         local dialog = assert(find_editor(), "Book note editor did not open")
@@ -185,6 +187,16 @@ return function(reader, point, output, finish)
         local nav = UIManager:getTopmostVisibleWidget()
         assert(nav.text == annotations[1].note)
         inspect(nav, "note-viewer-first")
+        local actions_button = assert(nav.button_table:getButtonById("book_note_actions"))
+        tap(actions_button)
+        local actions = UIManager:getTopmostVisibleWidget()
+        UIManager:forceRePaint()
+        assert(actions ~= nav and actions.dimen.y + actions.dimen.h == actions_button.dimen.y,
+            "Book note More opened away from its button")
+        assert(actions.dimen.x < actions_button.dimen.x + actions_button.dimen.w
+            and actions.dimen.x + actions.dimen.w > actions_button.dimen.x)
+        actions:onClose()
+        assert(UIManager:getTopmostVisibleWidget() == nav and not nav._note_actions)
         local source = viewer_button(nav, 3, 1)
         assert(source.text == "Read full passage")
         tap(source)
@@ -200,8 +212,14 @@ return function(reader, point, output, finish)
         phase = "note-previous-tap"
         tap(viewer_button(next_nav, 1, 1), 2)
         assert(UIManager:getTopmostVisibleWidget().text == annotations[1].note, "Previous did not return to first note")
-        UIManager:getTopmostVisibleWidget():onClose()
-        assert(UIManager:getTopmostVisibleWidget() == reader)
+        local returned = UIManager:getTopmostVisibleWidget()
+        UIManager:forceRePaint()
+        tap(returned.button_table:getButtonById("book_note_actions"))
+        local pending_actions = UIManager:getTopmostVisibleWidget()
+        assert(pending_actions ~= returned)
+        UIManager:close(returned)
+        assert(not UIManager:isWidgetShown(pending_actions) and UIManager:getTopmostVisibleWidget() == reader,
+            "Closing the note left its actions menu open")
 
         bookmark:showBookmarkDetails(1)
         local details = UIManager:getTopmostVisibleWidget()

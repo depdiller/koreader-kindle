@@ -23,8 +23,7 @@ local REMOVE_BUTTON_IDS = {
 }
 
 local function showAssistantActions(dict, actions)
-    local trigger = dict.button_table:getButtonById("koa_dictionary_more").dimen
-    local frame = dict.dict_frame.dimen
+    local trigger = dict.button_table:getButtonById("koa_dictionary_more")
     local gap = Size.margin.default
     local menu
     local buttons = {}
@@ -38,17 +37,18 @@ local function showAssistantActions(dict, actions)
             end,
         }
     end
-    local max_width = math.min(Screen:scaleBySize(356), frame.w - 2 * gap)
+    local max_width = math.min(Screen:scaleBySize(356), dict.dict_frame.dimen.w - 2 * gap)
     local rows, width = require("koassistant_ui.action_grid").layout(buttons, max_width)
     menu = ButtonDialog:new{
         width = width,
         buttons = rows,
         anchor = function()
-            -- Align trailing edges, keeping the menu inside the dictionary's horizontal bounds.
+            local box = trigger.dimen
+            local frame = dict.dict_frame.dimen
             local width = menu:getContentSize().w
-            local x = BD.mirroredUILayout() and trigger.x or trigger.x + trigger.w - width
+            local x = box.x + math.floor((box.w - width) / 2)
             x = math.max(frame.x + gap, math.min(x, frame.x + frame.w - gap - width))
-            return { x = x, y = trigger.y - gap, w = width, h = trigger.h + 2 * gap }, true
+            return { x = x, y = box.y - gap, w = width, h = box.h + 2 * gap }, true
         end,
         tap_close_callback = function()
             dict.menu_opened[menu] = nil
@@ -83,7 +83,8 @@ local function compactDictButtons(dict, buttons, width)
 
     local target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
     local height = target - 2 * Size.padding.buttontable
-    local has_multiple_results = #dict.results > 1
+    local navigable = #dict.results > 1 and prev and next
+    local label_padding = Size.padding.button + Size.margin.default
     local function add(button)
         if not button then return end
         button.height = height
@@ -92,45 +93,45 @@ local function compactDictButtons(dict, buttons, width)
         toolbar[#toolbar + 1] = button
     end
 
-    local navigation_width = 0
-    if has_multiple_results and prev and next then
-        prev.width = target
-        next.width = target
-        navigation_width = 2 * (target + Size.line.medium)
-        add(prev)
-    end
     local function labelWidth(text)
         local label = TextWidget:new{ text = text, face = Font:getFace("cfont", 18) }
-        local min = math.max(target, label:getSize().w + 2 * Size.padding.button)
+        local width = math.max(target, label:getSize().w + 2 * label_padding)
         label:free()
-        return min
+        return width
     end
-    local assistant_label = _("AI actions…")
-    local assistant = #actions > 0 and {
-        id = "koa_dictionary_more",
-        text = assistant_label,
-        callback = function() showAssistantActions(dict, actions) end,
-    } or nil
+
+    local assistant
+    if #actions > 0 then
+        local label = _("AI…")
+        assistant = {
+            id = "koa_dictionary_more",
+            text = label,
+            width = labelWidth(label),
+            callback = function() showAssistantActions(dict, actions) end,
+        }
+    end
+    local navigation_width = navigable and 2 * (target + Size.line.medium) or 0
     if vocab then
+        -- A single flexible cell uses the remaining width. Reserve room for both labels
+        -- before choosing the layout so recording a word cannot move its neighbours.
         local vocab_width = math.max(labelWidth(_("Add to Vocabulary")), labelWidth(_("View card")))
-        if assistant and navigation_width + vocab_width + labelWidth(assistant_label) + Size.line.medium > width then
+        local assistant_width = assistant and assistant.width + Size.line.medium or 0
+        if navigation_width + vocab_width + assistant_width > width then
             add(vocab)
             result[#result + 1] = toolbar
             toolbar = {}
-        else
-            vocab.width = assistant and vocab_width or nil
-            add(vocab)
+            vocab = nil
         end
     end
+
+    if navigable then
+        prev.width = target
+        next.width = target
+        add(prev)
+    end
+    add(vocab)
     add(assistant)
-    if has_multiple_results and prev and next then
-        -- Keep the navigation pair in the same row if labels require another row.
-        if toolbar[1] ~= prev and result[#result] and result[#result][1] == prev then
-            table.remove(result[#result], 1)
-            table.insert(toolbar, 1, prev)
-        end
-        add(next)
-    end
+    if navigable then add(next) end
     if #toolbar > 0 then result[#result + 1] = toolbar end
     return result
 end

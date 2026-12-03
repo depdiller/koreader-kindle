@@ -50,9 +50,10 @@ return function(reader, _, output, finish)
         tasks = {}
         saw_display_task = false
         StreamHandler:new():showStreamDialog(function(_, fd)
-            if case.cancel == "waiting" then ffiutil.usleep(250000) end
-            writeResponse(fd, case.response)
-            if case.cancel == "content" then ffiutil.usleep(500000) end
+            if case.cancel ~= "waiting" then writeResponse(fd, case.response) end
+            -- Stop kills the child. Keep the stream open while SDL repaints or rotates,
+            -- with a watchdog so a broken cancellation cannot leave the fixture running.
+            if case.cancel then ffiutil.usleep(5000000) end
         end, "Fixture", "Fixture", {
             poll_interval_ms = 25,
             display_interval_ms = 500,
