@@ -17,6 +17,7 @@ local ConfirmBox = require("ui/widget/confirmbox")
 local Blitbuffer = require("ffi/blitbuffer")
 local Font = require("ui/font")
 local Layout = require("kindle_action_layout")
+local Windows = require("kindle_dialog_ownership")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
@@ -26,8 +27,10 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 
 local function closeBookPassage(owner)
     local passage = owner._book_passage_view
-    owner._book_passage_view = nil
-    if passage then UIManager:close(passage) end
+    if passage then
+        passage.keep_keyboard_hidden = true
+        Windows.close(passage)
+    end
 end
 
 local function showBookPassage(passage, owner)
@@ -41,20 +44,17 @@ local function showBookPassage(passage, owner)
         auto_para_direction = true,
     }
     function viewer:onCloseWidget()
-        if owner._book_passage_view == self then
-            owner._book_passage_view = nil
-            if keyboard and UIManager:isWidgetShown(owner) then owner:onShowKeyboard() end
+        if keyboard and not self.keep_keyboard_hidden and not Windows.isClosing(owner)
+                and UIManager:isWidgetShown(owner) then
+            owner:onShowKeyboard()
         end
         return TextViewer.onCloseWidget(self)
     end
-    owner._book_passage_view = viewer
-    UIManager:show(viewer)
+    Windows.show(owner, viewer, "_book_passage_view")
 end
 
 local function closeNoteConfirmation(owner)
-    local confirmation = owner._note_confirmation
-    owner._note_confirmation = nil
-    if confirmation then UIManager:close(confirmation) end
+    Windows.close(owner._note_confirmation)
 end
 
 local function showNoteConfirmation(owner, opts)
@@ -65,12 +65,7 @@ local function showNoteConfirmation(owner, opts)
         closeNoteConfirmation(owner)
         confirmed()
     end
-    opts.onCloseWidget = function(closing)
-        if owner._note_confirmation == closing then owner._note_confirmation = nil end
-        return ConfirmBox.onCloseWidget(closing)
-    end
-    owner._note_confirmation = ConfirmBox:new(opts)
-    UIManager:show(owner._note_confirmation)
+    Windows.show(owner, ConfirmBox:new(opts), "_note_confirmation")
 end
 
 local function noteButtonHeight()
@@ -78,15 +73,6 @@ local function noteButtonHeight()
 end
 
 local BookNoteViewer = TextViewer:extend{}
-
-function BookNoteViewer:onCloseWidget()
-    local actions = self._note_actions
-    self._note_actions = nil
-    if actions then UIManager:close(actions) end
-    closeBookPassage(self)
-    closeNoteConfirmation(self)
-    return TextViewer.onCloseWidget(self)
-end
 
 function BookNoteViewer:init(reinit)
     local vertical = VerticalGroup:new{ align = "left" }
@@ -281,12 +267,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             parents = { textviewer.button_table.dimen },
             viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
         })
-        function dialog:onCloseWidget()
-            if textviewer._note_actions == self then textviewer._note_actions = nil end
-            return ButtonDialog.onCloseWidget(self)
-        end
-        textviewer._note_actions = dialog
-        UIManager:show(dialog)
+        Windows.show(textviewer, dialog, "_note_actions")
     end
     local function edit()
         local current = currentIndex()

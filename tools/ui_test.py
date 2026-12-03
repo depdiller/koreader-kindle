@@ -37,6 +37,34 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=build.ROOT)
 
 
+def write_selection_pdf(path):
+    pages = ("Anchorage begins the range.", "Midway continues the range.", "Harbour ends the range.")
+    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(len(pages)))
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        f"<< /Type /Pages /Count {len(pages)} /Kids [{kids}] >>".encode(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    for i, line in enumerate(pages):
+        content = f"BT /F1 23 Tf 60 656 Td ({line}) Tj 0 -32 Td (A second line of print.) Tj ET\n".encode()
+        objects.extend([
+            (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 540 720] "
+             f"/Resources << /Font << /F1 3 0 R >> >> /Contents {5 + 2 * i} 0 R >>").encode(),
+            f"<< /Length {len(content)} >>\nstream\n".encode() + content + b"endstream",
+        ])
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, obj in enumerate(objects, 1):
+        offsets.append(len(pdf))
+        pdf += f"{i} 0 obj\n".encode() + obj + b"\nendobj\n"
+    xref = len(pdf)
+    pdf += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    for offset in offsets:
+        pdf += f"{offset:010d} 00000 n \n".encode()
+    pdf += f"trailer << /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    path.write_bytes(pdf)
+
+
 def exercise(args, output, core, source, digest):
     width, height, dpi = PROFILES[args.profile]
     legacy_russian_ui = args.legacy_russian_ui or args.assistant_chat == "ru"
@@ -58,6 +86,8 @@ def exercise(args, output, core, source, digest):
         "notes": args.notes,
         "library": args.library,
         "translation": args.translation,
+        "pdf_selection": args.pdf_selection,
+        "xray": args.xray,
         "legacy_russian_ui": legacy_russian_ui,
     }
     (output / "profile.json").write_text(json.dumps(metadata, indent=2) + "\n")
@@ -209,6 +239,11 @@ def exercise(args, output, core, source, digest):
             env["KINDLE_NOTES_SCENARIO"] = str(ASSETS / "notes.lua")
         if args.translation:
             env["KINDLE_TRANSLATION_SCENARIO"] = str(ASSETS / "translation.lua")
+        if args.pdf_selection:
+            pdf = workspace / "selection.pdf"
+            write_selection_pdf(pdf)
+            env["KINDLE_SELECTION_PDF"] = str(pdf)
+            env["KINDLE_PDF_SELECTION_SCENARIO"] = str(ASSETS / "pdf-selection.lua")
         if args.xray:
             env["KINDLE_XRAY_SCENARIO"] = str(ASSETS / "xray.lua")
         if args.library:
@@ -254,6 +289,7 @@ def main():
     scenario.add_argument("--notes", action="store_true", help="exercise book notes and the virtual keyboard")
     scenario.add_argument("--library", action="store_true", help="exercise Simple UI and a locked PDF")
     scenario.add_argument("--translation", action="store_true", help="exercise the Translator with fixed local text")
+    scenario.add_argument("--pdf-selection", action="store_true", help="exercise multipage PDF selection")
     scenario.add_argument("--xray", action="store_true", help="exercise the X-Ray Details selection menu")
     scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")
     parser.add_argument("--legacy-russian-ui", action="store_true",

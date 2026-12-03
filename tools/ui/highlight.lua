@@ -107,8 +107,7 @@ end
 
 local function checkClear()
     local highlight = reader.highlight
-    assert(not highlight.highlight_dialog and not next(highlight._highlight_submenus or {})
-        and not highlight.selected_text and not highlight.hold_pos,
+    assert(not highlight.highlight_dialog and not highlight.selected_text and not highlight.hold_pos,
         "Closing the selection menu left the selection active")
 end
 
@@ -406,7 +405,7 @@ local function run_cycle()
         local extra = checkSubmenu(root, highlight.selected_text, "Repeated More AI submenu")
         repaint("repeat-close-root", function() UIManager:close(root) end)
         assert(not UIManager:isWidgetShown(child) and not UIManager:isWidgetShown(extra)
-            and #highlight._highlight_submenus == 0, "Closing the main panel left nested menus")
+            and not root.highlight_submenu, "Closing the main panel left nested menus")
         checkClear()
     end
 
@@ -527,6 +526,47 @@ local function finish(ok, err)
     end
 end
 
+local function checkOutsideCascade()
+    local highlight = reader.highlight
+    local root = select_word()
+    repaint("cascade-open")
+    repaint("cascade-ai", function() tapButton(root:getButtonById("highlight_ai").dimen) end)
+    local ai = assert(UIManager:getTopmostVisibleWidget())
+    repaint("cascade-more-ai", function() tapButton(ai:getButtonById("highlight_more_ai").dimen) end)
+    local more = assert(UIManager:getTopmostVisibleWidget())
+    local menu_bounds = { root:getContentSize(), ai:getContentSize(), more:getContentSize() }
+    local outside
+    for _, corner in ipairs({
+        { x = 8, y = 8 },
+        { x = screen:getWidth() - 9, y = 8 },
+        { x = 8, y = screen:getHeight() - 9 },
+        { x = screen:getWidth() - 9, y = screen:getHeight() - 9 },
+    }) do
+        local probe = Geom:new{ x = corner.x, y = corner.y, w = 1, h = 1 }
+        local overlaps = false
+        for _, bounds in ipairs(menu_bounds) do
+            overlaps = overlaps or bounds:intersectWith(probe)
+        end
+        if not overlaps then
+            outside = corner
+            break
+        end
+    end
+    assert(outside, "No common outside tap for the three menus")
+    local selection = highlight.selected_text
+    for i, current in ipairs({ more, ai, root }) do
+        repaint("cascade-outside-" .. i, function() tap(outside.x, outside.y) end)
+        assert(not UIManager:isWidgetShown(current), "Outside tap did not dismiss its menu level")
+        if i < 3 then
+            assert(UIManager:getTopmostVisibleWidget() == (i == 1 and ai or root)
+                and highlight.selected_text == selection, "Outside tap skipped a surviving level")
+        else
+            checkClear()
+        end
+        screen:shot(output .. "/cascade-outside-" .. i .. ".png")
+    end
+end
+
 local function checkRotatedCascade()
     local original_rotation, original_width = screen:getRotationMode(), screen:getWidth()
     local root = select_word()
@@ -580,11 +620,15 @@ local function step()
         or os.getenv("KINDLE_ASSISTANT_CHAT_SCENARIO")
         or os.getenv("KINDLE_NOTES_SCENARIO") or os.getenv("KINDLE_LIBRARY_SCENARIO")
         or os.getenv("KINDLE_TRANSLATION_SCENARIO") or os.getenv("KINDLE_XRAY_SCENARIO")
+        or os.getenv("KINDLE_PDF_SELECTION_SCENARIO")
     if ok and scenario then
         local start = dofile(scenario)
         start(reader, point, output, finish)
     elseif ok and menu == "defaults" then
-        ok, err = xpcall(checkRotatedCascade, debug.traceback)
+        ok, err = xpcall(function()
+            checkOutsideCascade()
+            checkRotatedCascade()
+        end, debug.traceback)
         if not ok then finish(ok, err) end
     else
         finish(ok, err)

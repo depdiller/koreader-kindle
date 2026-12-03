@@ -12,6 +12,9 @@ maintaining a stack for back-arrow support.
 @module koassistant_xray_browser
 ]]
 
+local ActionGrid = require("koassistant_ui/action_grid")
+local ActionMenu = require("koassistant_ui/action_menu")
+local BD = require("ui/bidi")
 local ButtonDialog = require("ui/widget/buttondialog")
 local Device = require("device")
 local Event = require("ui/event")
@@ -19,6 +22,10 @@ local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
 local Menu = require("ui/widget/menu")
 local Notification = require("ui/widget/notification")
+local OverlapGroup = require("ui/widget/overlapgroup")
+local ScrollableContainer = require("ui/widget/container/scrollablecontainer")
+local Size = require("ui/size")
+local TitleBar = require("ui/widget/titlebar")
 local Screen = Device.screen
 local TextViewer = require("ui/widget/textviewer")
 local UIManager = require("ui/uimanager")
@@ -749,6 +756,58 @@ local function handleTextSelection(text, opts)
     })
 end
 
+local XrayDetailViewer = TextViewer:extend{}
+
+function XrayDetailViewer:init(reinit)
+    -- TextViewer creates its title before measuring the body, including when rebuilding it
+    -- after a settings change. Scope the title customization to this construction.
+    local previous_new, new = rawget(TitleBar, "new"), TitleBar.new
+    TitleBar.new = function(class, options)
+        local title = new(class, options)
+        if options.show_parent == self and Device:isTouchDevice() then
+            local min_height = ActionGrid.target() + Size.border.window
+            for _, button in ipairs{ title.right_button, title.left_button } do
+                local extra = min_height - button.dimen.h
+                if extra > 0 then
+                    button.padding_bottom = button.padding_bottom + extra
+                    button:update()
+                    title.titlebar_height = math.max(title.titlebar_height, button.dimen.h)
+                end
+            end
+            title.dimen.h = title.titlebar_height
+            OverlapGroup.init(title)
+        end
+        return title
+    end
+    local ok, err = pcall(TextViewer.init, self, reinit)
+    TitleBar.new = previous_new
+    if not ok then error(err, 0) end
+
+    local scroll = self.scroll_text_w
+    scroll.text_widget.highlight_text_selection = true
+    local drag = self.ges_events and self.ges_events.HoldPanText
+    if drag then
+        drag[1].ges = "hold_pan"
+        drag[1].rate = Screen.low_pan_rate and 5.0 or 30.0
+    end
+    -- The native scroll handler returns nil at a text boundary.
+    for event, navigate in pairs(self.boundary_navigation) do
+        local scroll_text = scroll[event]
+        scroll[event] = function(widget)
+            if scroll_text(widget) then return true end
+            navigate()
+            return true
+        end
+    end
+end
+
+function XrayDetailViewer:onCloseWidget()
+    ActionMenu.close(self)
+    local Viewer = require("koassistant_chatgptviewer")
+    if Viewer.closeTextSelectionPopup then Viewer.closeTextSelectionPopup(self) end
+    return TextViewer.onCloseWidget(self)
+end
+
 -- Emoji mappings for category keys (used when enable_emoji_icons is on)
 local CATEGORY_EMOJIS = {
     characters = "👥", key_figures = "👥",
@@ -1275,17 +1334,14 @@ function XrayBrowser:showItemDetail(item, category_key, title, source, nav_conte
         (nav_context.entries and #nav_context.entries > 1))
 
     -- Back button: show source name when navigating from connections
-    local back_text = "←"
+    local mirrored = BD.mirroredUILayout()
+    local back_text = mirrored and "→" or "←"
     if source then
-        local back_name = source.breadcrumb or source.title or ""
-        if back_name ~= "" then
-            if #back_name > 12 then
-                back_name = back_name:sub(1, 10) .. "…"
-            end
-            back_text = "← " .. back_name
-        end
+        local back_name = source.breadcrumb or source.title
+        if back_name and back_name ~= "" then back_text = back_text .. " " .. back_name end
     end
     table.insert(row, {
+        id = "back",
         text = back_text,
         callback = function()
             if viewer then viewer:onClose() end
@@ -1341,8 +1397,8 @@ function XrayBrowser:showItemDetail(item, category_key, title, source, nav_conte
             end
         end
 
-        table.insert(row, { text = "◀", callback = navigatePrev })
-        table.insert(row, { text = "▶", callback = navigateNext })
+        table.insert(row, { id = "prev", text = mirrored and "▶" or "◀", callback = navigatePrev })
+        table.insert(row, { id = "next", text = mirrored and "◀" or "▶", callback = navigateNext })
     else
         table.insert(row, {
             text = "⇱",
@@ -1369,6 +1425,7 @@ function XrayBrowser:showItemDetail(item, category_key, title, source, nav_conte
         })
     end
 
+    local button_height = ActionGrid.buttonHeight()
     local buttons_rows = {}
 
     -- "Chapter Appearances" + "Add Search Term" row (searchable categories)
@@ -1428,7 +1485,9 @@ function XrayBrowser:showItemDetail(item, category_key, title, source, nav_conte
         -- Characters/key_figures: resolve connections (other characters/items)
         -- Other categories: resolve references or characters field
         local names_list
-        if category_key == "characters" or category_key == "key_figures" or category_key == "referenced_works" then
+        local has_connections = category_key == "characters" or category_key == "key_figures"
+            or category_key == "referenced_works"
+        if has_connections then
             names_list = item.connections
         else
             names_list = item.references or item.characters
@@ -1464,36 +1523,55 @@ function XrayBrowser:showItemDetail(item, category_key, title, source, nav_conte
                     })
                 end
             end
-            -- Build connection buttons with nav_context for prev/next arrows
-            local conn_row = {}
+            local connection_buttons = {}
             for conn_idx, entry in ipairs(conn_entries) do
                 local captured_idx = conn_idx
-                table.insert(conn_row, {
+                connection_buttons[conn_idx] = {
+                    id = "connection_" .. conn_idx,
                     text = entry.button_text,
+                    height = button_height,
                     callback = function()
-                        if viewer then viewer:onClose() end
-                        self_ref:showItemDetail(entry.item,
-                            entry.category_key,
-                            entry.name, current_source, {
+                        viewer:onClose()
+                        self_ref:showItemDetail(entry.item, entry.category_key, entry.name, current_source, {
                             entries = conn_entries, index = captured_idx,
                             source = current_source,
                         })
                     end,
-                })
-                -- Start a new row every 3 buttons
-                if #conn_row == 3 then
-                    table.insert(buttons_rows, conn_row)
-                    conn_row = {}
-                end
+                }
             end
-            if #conn_row > 0 then
-                table.insert(buttons_rows, conn_row)
+            if #connection_buttons > 3 then
+                local label = has_connections and _("Connections") or _("References")
+                table.insert(buttons_rows, {{
+                    id = "connections", text = label,
+                    callback = function()
+                        local rows = {}
+                        for i, button in ipairs(connection_buttons) do rows[i] = { button } end
+                        -- Keep a full touch target outside each side even when the list scrolls.
+                        local width = math.min(math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9),
+                            Screen:getWidth() - 2 * ActionGrid.target() - ScrollableContainer:getScrollbarWidth())
+                        local dialog = ButtonDialog:new{
+                            title = label,
+                            buttons = rows,
+                            width = width,
+                        }
+                        local layout = package.loaded.kindle_action_layout
+                        if layout then layout.dismissOnViewportChange(dialog) end
+                        ActionMenu.show(viewer, dialog)
+                    end,
+                }})
+            elseif #connection_buttons > 0 then
+                table.insert(buttons_rows, connection_buttons)
             end
         end
     end
 
     -- Navigation bar (last row — arrows + chat)
     table.insert(buttons_rows, row)
+    for _, buttons in ipairs(buttons_rows) do
+        for _, button in ipairs(buttons) do
+            button.height = button_height
+        end
+    end
 
     -- Title: prepend position indicator when navigating within a category/list
     local display_title = title or _("Details")
@@ -1504,52 +1582,17 @@ function XrayBrowser:showItemDetail(item, category_key, title, source, nav_conte
         end
     end
 
-    viewer = TextViewer:new{
+    viewer = XrayDetailViewer:new{
         title = display_title,
         text = detail_text,
         width = Screen:getWidth(),
         height = Screen:getHeight(),
         buttons_table = buttons_rows,
+        boundary_navigation = { onScrollUp = navigatePrev, onScrollDown = navigateNext },
         text_selection_callback = function(text)
             handleTextSelection(text, { ui = captured_ui, plugin = self_ref.metadata.plugin, viewer = viewer })
         end,
-        onCloseWidget = function(widget)
-            local Viewer = require("koassistant_chatgptviewer")
-            if Viewer.closeTextSelectionPopup then Viewer.closeTextSelectionPopup(widget) end
-            return TextViewer.onCloseWidget(widget)
-        end,
     }
-    -- Enable gray highlight on text selection (TextViewer doesn't expose this prop)
-    if viewer.scroll_text_w and viewer.scroll_text_w.text_widget then
-        viewer.scroll_text_w.text_widget.highlight_text_selection = true
-    end
-    -- Fix live highlight during drag: TextViewer uses ges="hold" for HoldPanText
-    -- (fires once) instead of ges="hold_pan" (fires continuously during drag)
-    if viewer.ges_events and viewer.ges_events.HoldPanText
-            and viewer.ges_events.HoldPanText[1] then
-        viewer.ges_events.HoldPanText[1].ges = "hold_pan"
-        viewer.ges_events.HoldPanText[1].rate = Screen.low_pan_rate and 5.0 or 30.0
-    end
-    -- Hook page-turn keys for prev/next navigation when at scroll boundaries.
-    -- ScrollTextWidget.onScrollUp/Down return nil at top/bottom boundaries,
-    -- letting the event propagate. We catch it to navigate items.
-    if navigatePrev and navigateNext and viewer.scroll_text_w then
-        local stw = viewer.scroll_text_w
-        local orig_onScrollUp = stw.onScrollUp
-        stw.onScrollUp = function(self_w)
-            local result = orig_onScrollUp(self_w)
-            if result then return result end
-            navigatePrev()
-            return true
-        end
-        local orig_onScrollDown = stw.onScrollDown
-        stw.onScrollDown = function(self_w)
-            local result = orig_onScrollDown(self_w)
-            if result then return result end
-            navigateNext()
-            return true
-        end
-    end
     -- Store reference so wiki generation can close and re-open with fresh button state
     self._detail_viewer = viewer
     UIManager:show(viewer)

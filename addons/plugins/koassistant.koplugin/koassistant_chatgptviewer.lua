@@ -1073,6 +1073,53 @@ function ChatGPTViewer:isDefinitionView()
   return self.minimal_buttons or self.compact_view or self.dictionary_view
 end
 
+function ChatGPTViewer:refreshVocabularyAction()
+  local button = self.button_table and self.button_table:getButtonById("vocab_add")
+  local notes = package.loaded.vocab_notes
+  local word = self.original_highlighted_text
+  if not button or not button.enabled or not notes or not word then return end
+  local saved, err = notes.hasWord(word)
+  if saved == nil then
+    logger.warn("KOAssistant: failed to read Vocabulary state", err)
+    return
+  end
+  local icon = saved and "check" or "hl.vocab"
+  if button.icon == icon then return end
+  button:setIcon(icon, button.width)
+  UIManager:setDirty(self, "ui", button.dimen)
+end
+
+function ChatGPTViewer:activateVocabularyCard()
+  local notes = package.loaded.vocab_notes
+  local word = self.original_highlighted_text
+  if not notes or not word or word == "" then return end
+  local saved, err = notes.hasWord(word)
+  local message
+  if saved == nil then
+    logger.warn("KOAssistant: failed to read Vocabulary state", err)
+    message = _("Unable to read Vocabulary.")
+  elseif saved then
+    local ReaderUI = require("apps/reader/readerui")
+    local opened = notes.openCard(word, ReaderUI.instance or self._ui, self)
+    self:refreshVocabularyAction()
+    if opened then return end
+    message = _("Unable to open Vocabulary card.")
+  else
+    local features = self.configuration.features or {}
+    local book = features.book_metadata
+    local entry = self._vocabulary_entry or { word = word, book_title = book and book.title or _("AI Dictionary lookup") }
+    local ok, detail = notes.addWord(entry)
+    if ok then
+      self:refreshVocabularyAction()
+      message = T(_("Added '%1' to vocabulary"), word)
+    else
+      logger.warn("KOAssistant: failed to add Vocabulary word", detail)
+      message = _("Error adding to vocabulary.")
+    end
+  end
+  UIManager:show(Notification:new{ text = message, timeout = 2 })
+end
+
 function ChatGPTViewer:getResponseLanguage()
   local features = self.configuration.features or {}
   if self:isDefinitionView() then return features.dictionary_language end
@@ -1853,71 +1900,22 @@ function ChatGPTViewer:init()
     end,
   })
 
-  if self._vocab_word_added then
+  if self:isDefinitionView() then
+    local notes = package.loaded.vocab_notes
+    local word = self.original_highlighted_text
+    local enabled = notes and word and word ~= ""
+    local saved = enabled and notes.hasWord(word)
     table.insert(dictionary_buttons, {
-      icon = "check",
+      icon = saved and "check" or "hl.vocab",
       icon_width = icon_size,
       icon_height = icon_size,
       id = "vocab_add",
-      enabled = false,
-      allow_hold_when_disabled = true,
+      enabled = enabled == true,
+      callback = function() self:activateVocabularyCard() end,
       hold_callback = function()
+        local button = self.button_table:getButtonById("vocab_add")
         UIManager:show(Notification:new{
-          text = _("Word added to vocabulary builder"),
-          timeout = 2,
-        })
-      end,
-    })
-  else
-    table.insert(dictionary_buttons, {
-      icon = "hl.vocab",
-      icon_width = icon_size,
-      icon_height = icon_size,
-      enabled = self.original_highlighted_text ~= nil and self.original_highlighted_text ~= "",
-      id = "vocab_add",
-      callback = function()
-        local word = self.original_highlighted_text
-        if word and word ~= "" then
-          local ReaderUI = require("apps/reader/readerui")
-          local reader_ui = ReaderUI.instance
-          if reader_ui then
-            local config = self.configuration or {}
-            local source_path = config.document_path
-            local source_book = config.features and config.features.book_metadata
-            local same_book = reader_ui.document and reader_ui.document.file == source_path
-            local book_title = (same_book and reader_ui.doc_props and reader_ui.doc_props.display_title)
-              or (source_book and source_book.title) or _("AI Dictionary lookup")
-            local Event = require("ui/event")
-            if not reader_ui:handleEvent(Event:new("WordLookedUp", word, book_title, true, {
-              document_path = source_path,
-              selection = self.selection_data,
-            })) then return end
-            self._vocab_word_added = true
-            UIManager:show(Notification:new{
-              text = T(_("Added '%1' to vocabulary"), word),
-              timeout = 2,
-            })
-            local button = self.button_table and self.button_table.button_by_id and self.button_table.button_by_id["vocab_add"]
-            if button then
-              button:setIcon("check", button.width)
-              button:disable()
-              button.allow_hold_when_disabled = true
-              UIManager:setDirty(self, function()
-                return "ui", button.dimen
-              end)
-            end
-          else
-            UIManager:show(Notification:new{
-              text = _("Vocabulary builder not available"),
-              timeout = 2,
-            })
-          end
-        end
-      end,
-      hold_callback = function()
-        UIManager:show(Notification:new{
-          text = self._vocab_word_added and _("Word added to vocabulary builder")
-            or _("Add word to vocabulary builder"),
+          text = button.icon == "check" and _("View card") or _("Add to Vocabulary"),
           timeout = 2,
         })
       end,
@@ -3087,6 +3085,7 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
   end
   viewer = TextViewer:new{
     title = _("Request options"),
+    show_menu = false,
     text = table.concat(sections, "\n\n"),
     width = UIConstants.CHAT_WIDTH(),
     height = UIConstants.CHAT_HEIGHT(),
@@ -3170,6 +3169,7 @@ function ChatGPTViewer.showPartialResponse(partial, options)
   local width = UIConstants.CHAT_WIDTH()
   viewer = TextViewer:new{
     title = options.stopped and _("Stopped · partial answer") or _("Failed · partial answer"),
+    show_menu = false,
     text = reason and reason .. "\n\n" .. partial or partial,
     width = width,
     height = UIConstants.CHAT_HEIGHT(),
@@ -3670,7 +3670,7 @@ function ChatGPTViewer:expandToDictionaryView()
     original_highlighted_text = self.original_highlighted_text,
     _ui = self._ui,
     _plugin = self._plugin,
-    _vocab_word_added = self._vocab_word_added,
+    _vocabulary_entry = self._vocabulary_entry,
     configuration = config_for_dict_view,
     onAskQuestion = self.onAskQuestion,
     save_callback = self.save_callback,
@@ -5056,7 +5056,7 @@ function ChatGPTViewer:captureState()
     configuration = self.configuration,
     compact_view = self.compact_view,
     dictionary_view = self.dictionary_view,
-    _vocab_word_added = self._vocab_word_added,
+    _vocabulary_entry = self._vocabulary_entry,
     original_history = self.original_history,
     original_highlighted_text = self.original_highlighted_text,
     assistant_turn_count = self._message_history and self._message_history:getAssistantTurnCount(),

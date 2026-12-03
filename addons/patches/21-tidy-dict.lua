@@ -13,6 +13,7 @@ local Size = require("ui/size")
 local Font = require("ui/font")
 local TextWidget = require("ui/widget/textwidget")
 local Layout = require("kindle_action_layout")
+local Windows = require("kindle_dialog_ownership")
 local saveVocabularySelection = package.loaded.vocab_selection
 local _ = require("gettext")
 
@@ -45,7 +46,6 @@ local function showAssistantActions(dict, actions)
         width = width,
         buttons = rows,
         onCloseWidget = function(closing)
-            if dict._assistant_actions_menu == closing then dict._assistant_actions_menu = nil end
             dict.menu_opened[closing] = nil
             return ButtonDialog.onCloseWidget(closing)
         end,
@@ -56,9 +56,8 @@ local function showAssistantActions(dict, actions)
         parents = { dict.button_table.dimen },
         viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
     })
-    dict._assistant_actions_menu = menu
     dict.menu_opened[menu] = true
-    UIManager:show(menu)
+    Windows.show(dict, menu, "_assistant_actions_menu")
 end
 
 local function compactDictButtons(dict, buttons, width)
@@ -151,11 +150,6 @@ end
 
 local orig_onCloseWidget = DictQuickLookup.onCloseWidget
 function DictQuickLookup:onCloseWidget()
-    if self._assistant_actions_menu then UIManager:close(self._assistant_actions_menu) end
-    if self._definition_popup then
-        self._definition_popup.keep_selection = true
-        UIManager:close(self._definition_popup)
-    end
     if self._vocabulary_status then self._vocabulary_status:free() end
     return orig_onCloseWidget(self)
 end
@@ -174,11 +168,6 @@ end
 
 local orig_update = DictQuickLookup.update
 function DictQuickLookup:update()
-    if self._assistant_actions_menu then UIManager:close(self._assistant_actions_menu) end
-    if self._definition_popup then
-        self._definition_popup.keep_selection = true
-        UIManager:close(self._definition_popup)
-    end
     -- KOReader can reuse the same selection widget for the next definition.
     local text_w = self.stw_widget and self.stw_widget.text_widget
         or self.shw_widget and self.shw_widget.htmlbox_widget
@@ -309,9 +298,8 @@ function DictQuickLookup:init()
             width = width,
             buttons = rows,
             onCloseWidget = function(closing)
-                if dict_self._definition_popup == closing then
-                    dict_self._definition_popup = nil
-                    if not closing.keep_selection then dict_self:clearDictionaryHighlight() end
+                if not closing.keep_selection and not Windows.isClosing(dict_self) then
+                    dict_self:clearDictionaryHighlight()
                 end
                 return ButtonDialog.onCloseWidget(closing)
             end,
@@ -320,8 +308,7 @@ function DictQuickLookup:init()
             selection = Layout.textSelection(text_w),
             viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
         })
-        dict_self._definition_popup = popup
-        UIManager:show(popup)
+        Windows.show(dict_self, popup, "_definition_popup")
     end
 end
 

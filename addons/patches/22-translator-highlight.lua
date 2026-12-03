@@ -24,6 +24,7 @@ local T = require("ffi/util").template
 local util = require("util")
 local _ = require("gettext")
 local Layout = require("kindle_action_layout")
+local Windows = require("kindle_dialog_ownership")
 local saveVocabularySelection = package.loaded.vocab_selection
 local Screen = Device.screen
 
@@ -72,20 +73,11 @@ end
 local TranslationView = TextViewer:extend{}
 
 function TranslationView:closeChild()
-    local child = self.child
-    self.child = nil
-    if child then UIManager:close(child) end
+    Windows.close(self.child)
 end
 
 function TranslationView:showChild(child)
-    self:closeChild()
-    self.child = child
-    local onCloseWidget = child.onCloseWidget
-    child.onCloseWidget = function(widget)
-        if self.child == widget then self.child = nil end
-        return onCloseWidget(widget)
-    end
-    UIManager:show(child)
+    Windows.show(self, child, "child")
 end
 
 function TranslationView:showOriginal()

@@ -1380,7 +1380,8 @@ local function showTagsMenu(document_path, chat_id, chat_history_manager)
     UIManager:show(current_tags_dialog)
 end
 
-local function showResponseDialog(title, history, highlightedText, addMessage, temp_config, document_path, plugin, book_metadata, launch_context, ui_instance)
+local function showResponseDialog(title, history, highlightedText, addMessage, temp_config, document_path,
+        plugin, book_metadata, launch_context, ui_instance, vocabulary_entry)
     local result_features = (temp_config or CONFIGURATION).features or {}
     if highlightedText and highlightedText ~= "" and not (result_features.is_book_context
             or result_features.is_multi_book_context or result_features.translate_view
@@ -1444,7 +1445,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             scroll_to_bottom = arrived_during_rotation and not scroll_to_last_question,
             compact_view = state.compact_view,
             dictionary_view = state.dictionary_view,
-            _vocab_word_added = state._vocab_word_added,
+            _vocabulary_entry = state._vocabulary_entry,
             render_markdown = state.render_markdown,
             _display_override = state._display_override,
             show_debug_in_chat = state.show_debug_in_chat,
@@ -1610,6 +1611,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
         minimal_buttons = use_minimal_buttons,  -- Use minimal buttons for dictionary lookups
         translate_view = use_translate_view,  -- Use translate view for translations
         translate_hide_quote = translate_hide_quote,  -- Initial hide state for original text
+        _vocabulary_entry = vocabulary_entry,
         selection_data = selection_data,  -- For "Save to Note" feature
         -- Scroll to last question if setting enabled AND this is a follow-up response
         -- First response should always start from top (user needs to read it)
@@ -5187,7 +5189,7 @@ local executeActionForResult
 -- @param highlighted_text string: The highlighted text
 -- @param configuration table: The configuration table
 -- @param plugin table: The plugin instance
-local function executeDirectAction(ui, action, highlighted_text, configuration, plugin, previous_viewer)
+local function executeDirectAction(ui, action, highlighted_text, configuration, plugin, previous_viewer, vocabulary_entry)
     local logger = require("logger")
 
     if not action then
@@ -5258,6 +5260,27 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
 
     local prior_history = previous_viewer and previous_viewer._message_history
     if prior_history and prior_history._regenerating then return end
+    vocabulary_entry = vocabulary_entry or (previous_viewer and previous_viewer._vocabulary_entry)
+    local features = configuration and configuration.features or {}
+    local notes = package.loaded.vocab_notes
+    if notes and highlighted_text and highlighted_text ~= "" and not vocabulary_entry
+            and (action.compact_view or action.dictionary_view or action.minimal_buttons
+                or features.compact_view or features.dictionary_view or features.minimal_buttons) then
+        -- Freeze the source before the asynchronous response, while the selection still belongs to this book.
+        local selection = features.selection_data
+        if selection and ui and ui.document and not features._no_context_available then
+            local ok, entry = pcall(notes.capture, highlighted_text, nil, ui, selection)
+            if ok then
+                vocabulary_entry = entry
+            else
+                logger.warn("KOAssistant: failed to capture Vocabulary source", entry)
+            end
+        end
+        vocabulary_entry = vocabulary_entry or {
+            word = highlighted_text,
+            book_title = cfg_metadata and cfg_metadata.title or _("AI Dictionary lookup"),
+        }
+    end
     local function onComplete(history, temp_config_or_error, partial, stopped)
         if prior_history then prior_history._regenerating = nil end
         local active = _G.ActiveChatViewer
@@ -5448,7 +5471,8 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
                 end
                 return nil
             end
-            showResponseDialog(action.text, history, highlighted_text, addMessage, temp_config, document_path, plugin, book_metadata, nil, ui)
+            showResponseDialog(action.text, history, highlighted_text, addMessage, temp_config, document_path,
+                plugin, book_metadata, nil, ui, vocabulary_entry)
         else
             local error_msg = temp_config_or_error or _("Unknown error")
             if previous_viewer then
@@ -5462,7 +5486,7 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
                 ChatGPTViewer.showPartialResponse(partial, {
                     err = error_msg, stopped = stopped,
                     retry = function()
-                        executeDirectAction(ui, action, highlighted_text, configuration, plugin)
+                        executeDirectAction(ui, action, highlighted_text, configuration, plugin, nil, vocabulary_entry)
                     end,
                 })
             else

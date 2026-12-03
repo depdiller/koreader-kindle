@@ -1236,7 +1236,9 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 local due = item.due_time <= os.time() and _("Due now") or T(_("Due in %1"), formatTimeUntil(item.due_time))
                 table.insert(parts, due)
             end
-            viewer = self:_showText(_("Word details"), table.concat(parts, "\n\n"), actions)
+            local owner = lookup and lookup ~= self._opened_from_dictionary
+                and UIManager:isWidgetShown(lookup) and lookup or self
+            viewer = self:_showText(_("Word details"), table.concat(parts, "\n\n"), actions, owner)
             self._card_viewer = viewer
         end
 
@@ -1471,7 +1473,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             inner_frame,
         }
 
-        vbw.covers_fullscreen = true
+        vbw.covers_fullscreen = false -- The margins show the underlying window.
 
     end
 

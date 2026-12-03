@@ -14,6 +14,27 @@ local function tap(widget)
     UIManager:forceRePaint()
 end
 
+local function tapRange(widget)
+    for _, ranges in pairs(widget.ges_events) do
+        for _, range in ipairs(ranges) do
+            if range.ges == "tap" and range.range then
+                if type(range.range) == "function" then return assert(range.range()) end
+                return range.range
+            end
+        end
+    end
+    error("No tap range for " .. (widget.text or widget.icon or "X-Ray widget"))
+end
+
+local function tapBottomOf(box)
+    local screen = Device.screen
+    gesture("tap", Geom:new{
+        x = box.x + math.floor(box.w / 2),
+        y = math.min(box.y + box.h, screen:getHeight()) - 1,
+    })
+    UIManager:forceRePaint()
+end
+
 local function wordAt(text, line_number, from_right)
     local line = assert(text.vertical_string_list[line_number])
     local words = {}
@@ -62,6 +83,34 @@ local function run(reader, output)
         geometry:write(string.format("%s\t%s\t%d\t%d\t%d\t%d\n", position, region, box.x, box.y, box.w, box.h))
     end
     local violations = {}
+    local target = math.ceil(9.6 * (Device:getDeviceScreenDPI() or screen:getDPI()) / 25.4)
+    local function checkTarget(position, name, box)
+        record(position, name, box)
+        local width = math.min(box.x + box.w, screen:getWidth()) - math.max(0, box.x)
+        local height = math.min(box.y + box.h, screen:getHeight()) - math.max(0, box.y)
+        if width < target or height < target then
+            violations[#violations + 1] = string.format("%s %s is %d×%d px, need %d",
+                position, name, width, height, target)
+        end
+    end
+    local function checkViewerTargets(position)
+        local active_title = viewer.titlebar
+        for _, name in ipairs{ "left_button", "right_button" } do
+            local button = assert(active_title[name])
+            local range = tapRange(button)
+            checkTarget(position, name, range)
+            assert(range:notIntersectWith(viewer.scroll_text_w.text_widget.dimen),
+                "A title button overlaps selectable text")
+        end
+        for i, row in ipairs(viewer.button_table.buttons_layout) do
+            for j, button in ipairs(row) do
+                if button ~= active_title.left_button then
+                    checkTarget(position, string.format("dock-%d-%d", i, j), tapRange(button))
+                end
+            end
+        end
+    end
+    checkViewerTargets("before-settings")
     local function checkMenu(position)
         local menu = assert(viewer._text_selection_popup, "X-Ray selection did not open a menu")
         local box = menu:getContentSize()
@@ -105,8 +154,6 @@ local function run(reader, output)
         assert(not UIManager:isWidgetShown(menu) and UIManager:getTopmostVisibleWidget() == viewer
             and not inner.highlight_rects, "An outside tap failed to dismiss only the selection menu")
     end
-    geometry:close()
-    assert(#violations == 0, table.concat(violations, "; "))
 
     local first, last, word, phrase = wordAt(inner, 2, true)
     selectText(first)
@@ -146,7 +193,122 @@ local function run(reader, output)
     menu = assert(viewer._text_selection_popup)
     UIManager:close(viewer)
     assert(UIManager:getTopmostVisibleWidget() == categories and not UIManager:isWidgetShown(menu))
+
+    tap(categories.item_group[1])
+    viewer = assert(browser._detail_viewer)
+    local button_table = viewer.button_table
+    local before = viewer.scroll_text_w
+    tapBottomOf(tapRange(assert(button_table:getButtonById("bottom"))))
+    local low, high = before.text_widget:getVisibleHeightRatios()
+    assert(low > 0 and high == 1, "The dock did not scroll to the end of X-Ray Details")
+    tapBottomOf(tapRange(assert(button_table:getButtonById("top"))))
+    assert(before.text_widget:getVisibleHeightRatios() == 0, "The dock did not scroll to the first line")
+
+    tapBottomOf(tapRange(viewer.titlebar.left_button))
+    local settings_menu = UIManager:getTopmostVisibleWidget()
+    assert(settings_menu ~= viewer and settings_menu.buttontable, "The bottom edge of Settings does not open its menu")
+    tap(settings_menu.buttontable.buttons_layout[2][1]) -- Monospace font
+    assert(viewer.scroll_text_w ~= before, "Settings did not reinitialize Details")
+    UIManager:close(settings_menu)
+    UIManager:forceRePaint()
+    checkViewerTargets("after-settings")
+
+    inner = viewer.scroll_text_w.text_widget
+    first, last = wordAt(inner, 1, false)
+    gesture("hold", first)
+    local initial = inner.highlight_rects and inner.highlight_rects[1].w
+    gesture("hold_pan", last)
+    if not initial or not inner.highlight_rects or inner.highlight_rects[1].w <= initial then
+        violations[#violations + 1] = "Selection does not extend while dragging after Settings"
+    end
+    gesture("hold_release", last)
+    UIManager:forceRePaint()
+    if not viewer._text_selection_popup or not inner.highlight_rects then
+        violations[#violations + 1] = "Selection or its highlight disappears after Settings"
+    end
+    local close_range = tapRange(viewer.titlebar.right_button)
+    if viewer._text_selection_popup then tapBottomOf(close_range) end
+    tapBottomOf(close_range)
+    assert(UIManager:getTopmostVisibleWidget() == categories, "The bottom edge of Close does not dismiss Details")
+    screen:shot(output .. "/xray-closed-after-settings.png")
     UIManager:close(categories)
+    local source_name = "南海潮汐記録館の記録係"
+    local connections, characters = {}, {
+        { name = source_name, description = ("Readers study the harbour charts. "):rep(30) },
+    }
+    characters[1].connections = connections
+    local connection_count = 54
+    for i = 1, connection_count do
+        connections[i] = string.format("Harbour reader %03d", i)
+        characters[i + 1] = {
+            name = connections[i],
+            description = "The reader studies the ships.",
+            connections = i == connection_count and { connections[1] } or {},
+        }
+    end
+    browser:show({ type = "fiction", characters = characters }, { title = "Fixture", enable_emoji = false }, reader)
+    UIManager:forceRePaint()
+    categories = assert(browser.menu)
+    assert(categories.item_table[1].text == _("Cast"))
+    tap(categories.item_group[1])
+    tap(categories.item_group[1])
+    viewer = assert(browser._detail_viewer)
+    assert(viewer.scroll_text_w.text_widget.lines_per_page >= 3, "Linked items displaced the reading area")
+    local open_connections = assert(viewer.button_table:getButtonById("connections"),
+        "Many linked items did not consolidate into a scrollable list")
+    checkViewerTargets("connections-source")
+    screen:shot(output .. "/xray-connections-detail.png")
+    tapBottomOf(tapRange(open_connections))
+    local connections_dialog = assert(viewer._assistant_submenu)
+    local connections_box = connections_dialog:getContentSize()
+    local right_margin = screen:getWidth() - connections_box.x - connections_box.w
+    record("connections-list", "dialog", connections_box)
+    assert(math.min(connections_box.x, right_margin) >= target,
+        string.format("The outside tap zones of Connections are %d/%d px, need %d",
+            connections_box.x, right_margin, target))
+    gesture("tap", Geom:new{
+        x = math.floor(connections_box.x / 2),
+        y = connections_box.y + math.floor(connections_box.h / 2),
+    })
+    assert(not viewer._assistant_submenu and UIManager:getTopmostVisibleWidget() == viewer,
+        "An outside tap did not dismiss only the connections list")
+    tap(assert(viewer.button_table:getButtonById("connections")))
+    connections_dialog = assert(viewer._assistant_submenu)
+    assert(connections_dialog.cropping_widget and #connections_dialog.buttons == connection_count,
+        "Some linked items are unavailable")
+    local scrollbar = assert(connections_dialog.cropping_widget._v_scroll_bar)
+    tapBottomOf(assert(tapRange(scrollbar)))
+    local end_button = assert(connections_dialog:getButtonById("connection_" .. connection_count))
+    assert(end_button.dimen:intersectWith(connections_dialog.cropping_widget.dimen), "Scrolling did not expose the last linked item")
+    screen:shot(output .. "/xray-connections-list.png")
+    tap(end_button)
+    assert(not UIManager:isWidgetShown(viewer) and not UIManager:isWidgetShown(connections_dialog))
+    viewer = assert(browser._detail_viewer)
+    assert(viewer.title:find(connections[connection_count], 1, true))
+    assert(viewer.button_table:getButtonById("connection_1") and not viewer._assistant_submenu,
+        "A short connection list is not directly accessible")
+    local back = assert(viewer.button_table:getButtonById("back"))
+    assert(back.text:find(source_name, 1, true), "The source name was cut before laying out Back")
+    tapBottomOf(tapRange(assert(viewer.button_table:getButtonById("next"))))
+    viewer = assert(browser._detail_viewer)
+    assert(viewer.title:find(connections[1], 1, true), "Next did not wrap within the linked list")
+    tapBottomOf(tapRange(assert(viewer.button_table:getButtonById("prev"))))
+    viewer = assert(browser._detail_viewer)
+    assert(viewer.title:find(connections[connection_count], 1, true), "Previous did not wrap within the linked list")
+    checkViewerTargets("connected-item")
+    screen:shot(output .. "/xray-connections-linked.png")
+    tapBottomOf(tapRange(assert(viewer.button_table:getButtonById("back"))))
+    viewer = assert(browser._detail_viewer)
+    assert(viewer.title:find(source_name, 1, true), "Back did not return to the originating Details")
+    tap(assert(viewer.button_table:getButtonById("connections")))
+    connections_dialog = assert(viewer._assistant_submenu)
+    UIManager:close(viewer)
+    assert(UIManager:getTopmostVisibleWidget() == categories and not UIManager:isWidgetShown(connections_dialog),
+        "The connections dialog outlived its Details")
+    UIManager:close(categories)
+
+    geometry:close()
+    assert(#violations == 0, table.concat(violations, "; "))
 end
 
 return function(reader, _, output, finish)

@@ -4,11 +4,15 @@ local ActionMenu = {}
 
 function ActionMenu.close(owner)
     local submenu = owner._assistant_submenu
-    if submenu then UIManager:close(submenu) end
+    local ownership = package.loaded.kindle_dialog_ownership
+    if ownership then
+        ownership.close(submenu)
+    elseif submenu then
+        UIManager:close(submenu)
+    end
 end
 
 function ActionMenu.show(owner, menu, trigger, options)
-    ActionMenu.close(owner)
     local layout = package.loaded.kindle_action_layout
     if trigger and layout and layout.attach then
         layout.attach(menu, trigger, options)
@@ -17,6 +21,12 @@ function ActionMenu.show(owner, menu, trigger, options)
         menu.movable.ges_events = {}
         menu.movable.key_events = {}
     end
+    local ownership = package.loaded.kindle_dialog_ownership
+    if ownership then
+        ownership.show(owner, menu, "_assistant_submenu")
+        return
+    end
+    ActionMenu.close(owner)
     owner._assistant_submenu = menu
     local on_close = menu.onCloseWidget
     menu.onCloseWidget = function(closing)

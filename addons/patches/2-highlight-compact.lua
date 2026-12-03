@@ -14,9 +14,9 @@ local Geom = require("ui/geometry")
 local ffiUtil = require("ffi/util")
 local ButtonDialog = require("ui/widget/buttondialog")
 local Layout = require("kindle_action_layout")
+local Windows = require("kindle_dialog_ownership")
 
 local EXCLUDED_BUTTONS = {
-    ["01_select"] = true,
     ["05_wikipedia"] = true,
     ["09_view_html"] = true,
 }
@@ -26,26 +26,16 @@ local orig_clear = ReaderHighlight.clear
 local orig_onClose = ReaderHighlight.onClose
 local orig_onHighlightSearch = ReaderHighlight.onHighlightSearch
 
-local function closeSubmenus(highlight, keep)
-    local menus = highlight._highlight_submenus
-    while menus and #menus > (keep or 0) do
-        UIManager:close(table.remove(menus))
-    end
-end
-
 local function closeMenuForAction(highlight)
-    closeSubmenus(highlight)
     local dialog = highlight.highlight_dialog
     highlight.highlight_dialog = nil
-    if dialog then UIManager:close(dialog) end
+    Windows.close(dialog)
 end
 
 local function closeMenuWidget(highlight, dialog)
     if highlight.highlight_dialog == dialog then
-        closeSubmenus(highlight)
         highlight.highlight_dialog = nil
         highlight:clear()
-        highlight.selected_text = nil
     end
     return ButtonDialog.onCloseWidget(dialog)
 end
@@ -68,13 +58,16 @@ function ReaderHighlight:clear(clear_id)
         end
         return
     end
+    if not clear_id or clear_id == self.clear_id then
+        self.selected_link = nil
+        self.selected_text = nil
+    end
     return orig_clear(self, clear_id)
 end
 
 function ReaderHighlight:init()
     orig_init(self)
 
-    self._highlight_buttons["01_select"] = nil
     self._highlight_buttons["02_highlight"] = nil
     self._highlight_buttons["03_copy"] = nil
     self._highlight_buttons["04_add_note"] = nil
@@ -85,6 +78,7 @@ function ReaderHighlight:init()
 
     self._highlight_buttons["02_highlight"] = function(this)
         return {
+            id = "save_book_highlight",
             text = _("Highlight"),
             enabled = this.hold_pos ~= nil,
             callback = function()
@@ -116,6 +110,7 @@ function ReaderHighlight:init()
 
     self._highlight_buttons["05_dict"] = function(this, index)
         return {
+            id = "lookup_book_selection",
             text = _("Dictionary"),
             callback = function()
                 this:lookupDict(index)
@@ -186,28 +181,16 @@ local function showHighlightDialog(highlight, index, rows, width)
     UIManager:show(dialog)
 end
 
-local function showSubmenu(highlight, dialog, position)
-    local menus = highlight._highlight_submenus or {}
-    highlight._highlight_submenus = menus
-    table.insert(menus, dialog)
+local function showSubmenu(parent, dialog, position)
     Layout.attachAt(dialog, position)
-    function dialog:onCloseWidget()
-        for i = #menus, 1, -1 do
-            if menus[i] == self then
-                closeSubmenus(highlight, i)
-                table.remove(menus)
-                break
-            end
-        end
-        return ButtonDialog.onCloseWidget(self)
-    end
-    UIManager:show(dialog)
+    Windows.show(parent, dialog, "highlight_submenu")
 end
 
 function ReaderHighlight:onShowHighlightMenu(index)
     if not self.selected_text then return end
     closeMenuForAction(self)
 
+    if index then self.selected_link = nil end
     local target = Layout.target()
     local frame = 2 * (Size.border.window + Size.padding.button)
     local max_inner = math.floor(Screen:getWidth() * 0.94) - frame
@@ -219,6 +202,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
         if not EXCLUDED_BUTTONS[id] then
             local button = factory(self, index)
             if button and (not button.show_in_highlight_dialog_func or button.show_in_highlight_dialog_func()) then
+                if id == "01_select" then button.id = "extend_book_selection" end
                 button.font_size = button.font_size or 18
                 button.font_bold = false
                 local role = getAssistantRole(id)
@@ -259,7 +243,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
             item.align = "left"
             if not item.opens_submenu then
                 item.callback = function()
-                    closeSubmenus(self)
+                    Windows.closeChildren(self.highlight_dialog)
                     spec.callback()
                 end
             end
@@ -304,14 +288,14 @@ function ReaderHighlight:onShowHighlightMenu(index)
                 local alternate, anchor, overlap, attached, selected = place(grid, width)
                 if attached and overlap <= blocked and selected <= selection then
                     dialog:free()
-                    showSubmenu(self, alternate, anchor)
+                    showSubmenu(parent, alternate, anchor)
                     return
                 end
                 alternate:free()
             end
         end
         if (blocked == 0 and connected and not dialog.cropping_widget) or #rows <= 2 then
-            showSubmenu(self, dialog, position)
+            showSubmenu(parent, dialog, position)
             return
         end
         dialog:free()
@@ -343,7 +327,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
         local function showPage(first)
             local function changePage(next_first)
                 return function()
-                    closeSubmenus(self, #self._highlight_submenus - 1)
+                    Windows.close(parent.highlight_submenu)
                     showPage(next_first)
                 end
             end
@@ -351,7 +335,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
                 first > 1 and changePage(first - page_size) or nil,
                 first + page_size <= #rows and changePage(first + page_size) or nil)
             local page, anchor = place(items)
-            showSubmenu(self, page, anchor)
+            showSubmenu(parent, page, anchor)
         end
         showPage(1)
     end
@@ -374,8 +358,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
                     id = "highlight_more_ai", text = _("More AI…"), font_size = 18, font_bold = false,
                     opens_submenu = true,
                     callback = function()
-                        local menus = self._highlight_submenus
-                        openActions(extra_ai, menus[#menus], "highlight_more_ai")
+                        openActions(extra_ai, self.highlight_dialog.highlight_submenu, "highlight_more_ai")
                     end,
                 })
             end
@@ -427,48 +410,70 @@ function ReaderHighlight:addNote(text)
     self:editNote(index, true, text)
 end
 
-local function getSelectionBoxes(highlight, index, screen_w, screen_h)
-    local selection = index and highlight.ui.annotation.annotations[index] or highlight.selected_text
+local function getSelectionBoxes(highlight, index)
+    local selection = highlight.selected_text
+    if index then selection = highlight.ui.annotation.annotations[index] end
     local boxes = {}
     if not selection then return boxes end
     local function collect(rectangles, page)
         for _, box in ipairs(rectangles or {}) do
             local rect = box
             if page then rect = highlight.view:pageToScreenTransform(page, box) end
-            if rect and rect.w > 0 and rect.h > 0 and rect.x < screen_w and rect.y < screen_h
-                    and rect.x + rect.w > 0 and rect.y + rect.h > 0 then
-                table.insert(boxes, rect)
+            if rect then
+                local x = math.max(0, rect.x)
+                local y = math.max(0, rect.y)
+                local right = math.min(Screen:getWidth(), rect.x + rect.w)
+                local bottom = math.min(Screen:getHeight(), rect.y + rect.h)
+                if right > x and bottom > y then
+                    boxes[#boxes + 1] = Geom:new{ x = x, y = y, w = right - x, h = bottom - y }
+                end
             end
         end
     end
-    if highlight.ui.paging and selection.ext then
+    if highlight.ui.paging then
         for _, page in ipairs(highlight.view:getCurrentPageList()) do
-            local part = selection.ext[page]
-            if part then
-                collect(highlight.document:getPageBoxesFromPositions(page, part.pos0, part.pos1), page)
+            if selection.ext then
+                local part = selection.ext[page]
+                if part then
+                    collect(highlight.document:getPageBoxesFromPositions(page, part.pos0, part.pos1), page)
+                end
+            elseif selection.pos0 and page == selection.pos0.page then
+                local rectangles = index and highlight:getHighlightVisibleBoxes(index)
+                    or selection.pboxes or selection.sboxes
+                collect(rectangles, page)
             end
         end
     else
         local rectangles = index and highlight:getHighlightVisibleBoxes(index) or selection.sboxes or selection.pboxes
-        collect(rectangles, highlight.ui.paging and selection.pos0.page or nil)
+        collect(rectangles)
     end
     return boxes
 end
 
+function ReaderHighlight:lookupDict(index)
+    self:highlightFromHoldPos()
+    if self.selected_text then
+        self.ui.dictionary:onLookupWord(util.cleanupSelectedText(self.selected_text.text), false,
+            getSelectionBoxes(self, index), self)
+    end
+end
+
 function ReaderHighlight:_getHighlightAnchor(dialog, index)
     local position = G_reader_settings:readSetting("highlight_dialog_position", "gesture")
-    local boxes = getSelectionBoxes(self, index, Screen:getWidth(), Screen:getHeight())
+    local boxes = getSelectionBoxes(self, index)
     return Layout.selectionAnchor(dialog:getContentSize(), boxes, position)
 end
 
 function ReaderHighlight:_getSubmenuAnchor(index, box, trigger)
-    local parents = { self.highlight_dialog:getContentSize() }
-    for _, menu in ipairs(self._highlight_submenus or {}) do
+    local parents = {}
+    local menu = self.highlight_dialog
+    while menu do
         parents[#parents + 1] = menu:getContentSize()
+        menu = menu.highlight_submenu
     end
     return Layout.anchor(box, trigger, {
         parents = parents,
-        selection = getSelectionBoxes(self, index, Screen:getWidth(), Screen:getHeight()),
+        selection = getSelectionBoxes(self, index),
         prefer_down = true,
     })
 end

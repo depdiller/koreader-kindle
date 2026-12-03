@@ -292,6 +292,109 @@ local function checkLiveReplyRotation(reader, output, finish)
     end)
 end
 
+local function checkDefinitionVocabulary(reader, point, output)
+    local Dialogs = require("koassistant_dialogs")
+    local notes = assert(package.loaded.vocab_notes)
+    local action = assert(require("prompts.actions").special.quick_define)
+    local screen = Device.screen
+    local response = "A Quick Define response from the local fixture."
+    UIManager:sendEvent(Event:new("Gesture", { ges = "hold", pos = point, time = time.now() }))
+    local selection = assert(reader.highlight.selected_text)
+    local word, position = selection.text, selection.pos0
+    assert(word == "Reader" and reader.document:isXPointerInDocument(position))
+    UIManager:sendEvent(Event:new("Gesture", { ges = "hold_release", pos = point, time = time.now() }))
+    reader.highlight:onClose()
+    assert(notes.hasWord(word) == false, "The test word already exists in Vocabulary")
+
+    local pending
+    local restore_query = replaceQuery(function(_, _, callback) pending = callback end)
+    local doc_props = reader.doc_props
+    local function openDefinition()
+        Dialogs.executeDirectAction(reader, action, word, { features = {
+            selection_data = selection, auto_save_all_chats = false,
+        } }, reader.koassistant)
+        local complete = assert(pending, "Quick Define did not reach the local request fixture")
+        pending = nil
+        -- Source metadata can change while a response is in flight.
+        reader.doc_props = { title = "Renamed after the request", display_title = "Renamed after the request" }
+        complete(true, response)
+        reader.doc_props = doc_props
+        UIManager:forceRePaint()
+        local viewer = assert(_G.ActiveChatViewer)
+        local button = assert(viewer.button_table:getButtonById("vocab_add"))
+        assert(viewer.text:find(response, 1, true))
+        return viewer, button
+    end
+    local function tapLabel(viewer, text)
+        for _, row in ipairs(viewer.button_table.layout) do
+            for _, button in ipairs(row) do
+                if button.text == text then
+                    tapButton(button)
+                    return
+                end
+            end
+        end
+        error("Missing card action " .. text)
+    end
+    local ok, err = xpcall(function()
+        local first, add = openDefinition()
+        assert(add.enabled and add.icon == "hl.vocab")
+        screen:shot(output .. "/ai-vocab-add.png")
+        tapButton(add)
+        local card = assert(notes.getCard(word), "Quick Define Add did not persist the word")
+        assert(add.enabled and add.icon == "check", "Saved Quick Define word still does not offer View card")
+        local source = assert(notes.decodeSource(card), "Quick Define Add lost the source")
+        assert(source[1] == reader.document.file and source[3] == position and source[4] == word
+            and notes.resolveSource(card, reader) == position and card.book_title == notes.getBookTitle(reader),
+            "Quick Define Add did not retain the original edition and selection")
+        local notification = UIManager:getTopmostVisibleWidget()
+        if notification ~= first then UIManager:close(notification) end
+        UIManager:close(first)
+
+        local reopened, view = openDefinition()
+        assert(view.enabled and view.icon == "check", "Quick Define did not reload the saved card state")
+        screen:shot(output .. "/ai-vocab-saved.png")
+        tapButton(view)
+        local details = UIManager:getTopmostVisibleWidget()
+        assert(details.title == "Word details" and details.text:find(word, 1, true),
+            "View card did not open the saved word")
+        screen:shot(output .. "/ai-vocab-card.png")
+        tapLabel(details, "Source details")
+        local source_view = UIManager:getTopmostVisibleWidget()
+        assert(source_view.title == "Source details" and not source_view.text:find("Renamed after the request", 1, true))
+        tapLabel(source_view, "Back")
+        assert(UIManager:getTopmostVisibleWidget() == details)
+        tapLabel(details, "Back")
+        local words = UIManager:getTopmostVisibleWidget()
+        assert(words.title_bar and words._opened_from_dictionary == reopened)
+        words:onClose()
+        UIManager:forceRePaint()
+        assert(UIManager:getTopmostVisibleWidget() == reopened and _G.ActiveChatViewer == reopened
+            and reopened.text:find(response, 1, true), "Closing Vocabulary did not return to the original answer")
+        tapButton(view)
+        local reopened_details = UIManager:getTopmostVisibleWidget()
+        assert(reopened_details.title == "Word details")
+        local reopened_words = assert(reopened_details._kindle_dialog_owner)
+        UIManager:close(reopened)
+        assert(not UIManager:isWidgetShown(reopened_details) and not UIManager:isWidgetShown(reopened_words),
+            "Closing an answer left its Vocabulary windows open")
+
+        assert(reader:handleEvent(Event:new("ShowVocabBuilder")))
+        local existing_words = UIManager:getTopmostVisibleWidget()
+        local another_answer, saved = openDefinition()
+        tapButton(saved)
+        local other_details = UIManager:getTopmostVisibleWidget()
+        assert(other_details.title == "Word details")
+        UIManager:close(another_answer)
+        assert(not UIManager:isWidgetShown(other_details) and UIManager:getTopmostVisibleWidget() == existing_words,
+            "Closing an answer did not restore the already open Vocabulary")
+        existing_words:onClose()
+    end, debug.traceback)
+    restore_query()
+    reader.doc_props = doc_props
+    assert(ok, err)
+end
+
 local function checkDefinitionRequestOptions(reader, output, finish)
     local Dialogs = require("koassistant_dialogs")
     local action = assert(require("prompts.actions").special.quick_define)
@@ -318,6 +421,8 @@ local function checkDefinitionRequestOptions(reader, output, finish)
         tapButton(assert(owner._actions_menu:getButtonById("toggle_context")))
         local options = assert(owner._actions_menu)
         assert(options.title == "Request options" and UIManager:getTopmostVisibleWidget() == options)
+        assert(not options.show_menu and not options.titlebar.left_button,
+            "Request options exposed the generic viewer menu")
         return options
     end
     local function response(...)
@@ -529,6 +634,7 @@ end
 return function(reader, point, output, finish)
     local ok, err = xpcall(function()
         checkDelayedSelection(reader)
+        checkDefinitionVocabulary(reader, point, output)
         local Viewer = require("koassistant_chatgptviewer")
         local language = os.getenv("KINDLE_ASSISTANT_CHAT_LANGUAGE")
         local translate = require("koassistant_gettext")
@@ -547,6 +653,8 @@ return function(reader, point, output, finish)
             if spec[2] then
                 local expected = spec[3] and spec[2] or "Test provider failed\n\n" .. spec[2]
                 assert(failure.text == expected, "Partial answer did not preserve the request status")
+                assert(not failure.show_menu and not failure.titlebar.left_button,
+                    "Partial answer exposed the generic viewer menu")
                 failure.button_table:getButtonById("copy_partial").callback()
                 assert(Device.input.getClipboardText() == spec[2], "Copy partial included the request failure")
             end

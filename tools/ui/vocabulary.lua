@@ -1,4 +1,5 @@
 local dbg = require("dbg")
+local Blitbuffer = require("ffi/blitbuffer")
 local DataStorage = require("datastorage")
 local _ = require("gettext")
 local Device = require("device")
@@ -9,6 +10,7 @@ local Size = require("ui/size")
 local SQ3 = require("lua-ljsqlite3/init")
 local UIManager = require("ui/uimanager")
 local time = require("ui/time")
+local Widget = require("ui/widget/widget")
 
 local function vocabularyRow(word)
     local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
@@ -176,7 +178,7 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     tapBox(button.dimen)
     reader.highlight.selected_text = live_selection
     local saved = assert(vocabularyRow("AI fixture"), "AI dictionary manual action did not save")
-    assert(viewer._vocab_word_added and not saved[7] and saved[2] == "AI Dictionary lookup",
+    assert(not saved[7] and saved[2] == "AI Dictionary lookup",
         "An old AI response borrowed the live book's title or passage")
     assert(reader:handleEvent(Event:new("WordLookedUp", "AI verified source", "Fixture", true, {
         document_path = reader.document.file, selection = original_selection,
@@ -187,7 +189,7 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
         "An explicitly verified AI selection did not keep its passage")
     UIManager:close(UIManager:getTopmostVisibleWidget()) -- the successful add notification
     shot("-saved")
-    assert(button.icon == "check" and not button.enabled, "Vocabulary saved state is ambiguous")
+    assert(button.icon == "check" and button.enabled, "Saved word did not offer View card")
     tapBox(more.dimen)
     local menu = assert(viewer._actions_menu)
     UIManager:close(viewer)
@@ -202,7 +204,7 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     }
     local selected_viewer = Viewer:new{
         title = "Quick Define", text = "A second definition.", _ui = reader, _plugin = plugin,
-        selection_data = {}, original_highlighted_text = "AI fixture", _vocab_word_added = true,
+        selection_data = {}, original_highlighted_text = "AI fixture",
         configuration = {
             features = { compact_view = true, minimal_buttons = true },
             _rerun_action = current_action, _rerun_ui = reader, _rerun_plugin = plugin,
@@ -213,8 +215,9 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     assert(selected_viewer.frame.dimen.h <= screen:getHeight() * 0.65,
         "AI dictionary lost compact height when opened from its configuration")
     local state = selected_viewer:captureState()
-    assert(state.compact_view and state._vocab_word_added,
-        "AI dictionary lost compact or saved state in its rotation snapshot")
+    assert(state.compact_view and state.original_highlighted_text == "AI fixture"
+        and selected_viewer.button_table:getButtonById("vocab_add").icon == "check",
+        "AI dictionary did not retain the lookup or restore its saved state")
 
     tapBox(selected_viewer.button_table:getButtonById("dictionary_actions").dimen)
     shot("-compact-more")
@@ -287,7 +290,7 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
 
     local compact = Viewer:new{
         title = "Quick Define", text = "A third definition.", _ui = reader, _plugin = plugin,
-        original_highlighted_text = "AI fixture", _vocab_word_added = true,
+        original_highlighted_text = "AI fixture",
         configuration = { features = { compact_view = true, minimal_buttons = true } },
     }
     local function afterExpansion(check)
@@ -356,6 +359,59 @@ local function wordsSearchDialog()
         if widget.title == "Search words" and widget.getInputText then return widget end
     end
     error("Vocabulary search dialog did not open")
+end
+
+local function checkVocabularyBackdrop(words, output)
+    local screen = Device.screen
+    local frame = words[1][1].dimen
+    local region = Geom:new{ x = 0, y = 0, w = 8, h = 8 }
+    assert(frame.x >= region.w and frame.y >= region.h, "The probe extends into the Vocabulary frame")
+    local function pixels()
+        local patch = {}
+        for y = 0, region.h - 1 do
+            for x = 0, region.w - 1 do
+                patch[#patch + 1] = string.char(screen.bb:getPixel(x, y):getColor8().a)
+            end
+        end
+        return table.concat(patch)
+    end
+    local before = pixels()
+    local color = before:byte() > 127 and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE
+    local overlay = Widget:new{
+        paintTo = function(_, bb, x, y)
+            bb:paintRect(x, y, region.w, region.h, color)
+        end,
+    }
+
+    screen:shot(output .. "/vocabulary-backdrop-before.png")
+    UIManager:show(overlay, "ui", region)
+    UIManager:forceRePaint()
+    assert(pixels() ~= before, "The probe did not paint the exposed background")
+    screen:shot(output .. "/vocabulary-backdrop-overlay.png")
+
+    local updates = {}
+    local original_log = dbg.v
+    dbg.v = function(self, message, update, ...)
+        if message == "triggering refresh" then updates[#updates + 1] = update end
+        return original_log(self, message, update, ...)
+    end
+    local ok, err = pcall(function()
+        UIManager:close(overlay, "ui", region)
+        UIManager:forceRePaint()
+    end)
+    dbg.v = original_log
+    assert(ok, err)
+    screen:shot(output .. "/vocabulary-backdrop-after.png")
+    local geometry = assert(io.open(output .. "/vocabulary-backdrop-refresh.tsv", "w"))
+    geometry:write("mode\tx\ty\tw\th\n")
+    for _, update in ipairs(updates) do
+        local box = update.region
+        geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", update.mode, box.x, box.y, box.w, box.h))
+    end
+    geometry:close()
+    assert(pixels() == before, "Closing an overlay left stale pixels outside the Vocabulary frame")
+    assert(#updates == 1 and updates[1].mode == "ui" and updates[1].region == region,
+        "Restoring the exposed background refreshed more than the covered area")
 end
 
 local function checkReviewLookupOwner(reader, position, finish)
@@ -1115,6 +1171,8 @@ return function(reader, point, output, finish)
                 "Closing a card left its confirmation or deleted the card")
             local words = UIManager:getTopmostVisibleWidget()
             assert(words._view_mode == "list" and words._list_items[1].word == "Reader")
+            UIManager:forceRePaint()
+            checkVocabularyBackdrop(words, output)
             widgetAction(words, "Search words")
             local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
             local stmt = db:prepare("UPDATE vocabulary SET due_time=0, note=? WHERE word='Reader'")
