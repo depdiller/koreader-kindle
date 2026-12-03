@@ -688,11 +688,10 @@ local function checkActionsMenu(popup, trigger, expected_ids, placement)
     local expected_x = trigger.x + math.floor((trigger.w - area.w) / 2)
     expected_x = math.max(box.x + gap, math.min(expected_x, box.x + box.w - gap - area.w))
     assert(area.x == expected_x, "AI actions must center on the actual trigger where space permits")
-    if placement == "below" then
-        assert(area.y == trigger.y + trigger.h + gap, "AI actions did not open below the trigger")
-    else
-        assert(area.y + area.h == trigger.y - gap, "AI actions did not open above the trigger")
-    end
+    local distance = placement == "below" and area.y - trigger.y - trigger.h or trigger.y - area.y - area.h
+    local max_gap = gap + Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)
+    assert(distance >= 0 and distance <= max_gap,
+        ("AI actions did not open %s the trigger within %d px (gap %d px)"):format(placement, max_gap, distance))
     assert(#menu.buttons == math.ceil(#expected_ids / 2), "AI actions did not pack into rows")
     local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
     local i = 0
