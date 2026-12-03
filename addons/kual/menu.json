@@ -24,6 +24,14 @@
                     "internal": "status Start KOReader"
                 },
                 {
+                    "name": "Start without Kindle framework",
+                    "priority": 4,
+                    "action": "./bin/koreader-ext.sh",
+                    "params": "start_koreader --kual --framework_stop",
+                    "status": false,
+                    "internal": "status Stop the Kindle framework and start KOReader"
+                },
+                {
                     "name": "Update KOReader…",
                     "priority": 7,
                     "action": "./bin/koreader-ext.sh",
