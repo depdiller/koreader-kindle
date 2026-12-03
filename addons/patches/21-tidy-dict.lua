@@ -118,13 +118,14 @@ local function compactDictButtons(dict, buttons, width)
         assistant.width = math.min(Layout.measure(assistant, target), width)
     end
     local navigation_width = navigable and 2 * (target + Size.line.medium) or 0
+    local assistant_width = assistant and assistant.width + Size.line.medium or 0
+    local label_inset = assistant and assistant.compact_trigger and assistant_width or 0
     if vocab then
         vocab.font_bold = true
         -- A single flexible cell uses the remaining width. Reserve room for both labels
         -- before choosing the layout so recording a word cannot move its neighbours.
         local vocab_width = math.max(labelWidth(_("Add to Vocabulary"), true), labelWidth(_("View card"), true))
-        local assistant_width = assistant and assistant.width + Size.line.medium or 0
-        if navigation_width + vocab_width + assistant_width > width then
+        if navigation_width + vocab_width + assistant_width + label_inset > width then
             add(vocab)
             result[#result + 1] = toolbar
             toolbar = {}
@@ -151,17 +152,21 @@ local function compactDictButtons(dict, buttons, width)
     if navigable then add(next) end
     if #toolbar > 0 then result[#result + 1] = toolbar end
     for _, row in ipairs(result) do Layout.styleToolbar(row) end
-    return result
+    return result, vocab and label_inset or 0
 end
 
 local orig_ButtonTable_init = ButtonTable.init
 function ButtonTable:init()
     local owner = self.show_parent
+    local label_inset = 0
     if self.zero_sep and getmetatable(owner) == DictQuickLookup and not owner.is_wiki
             and not owner.is_wiki_fullpage and Device:isTouchDevice() then
-        self.buttons = compactDictButtons(owner, self.buttons, self.width)
+        self.buttons, label_inset = compactDictButtons(owner, self.buttons, self.width)
     end
-    return orig_ButtonTable_init(self)
+    orig_ButtonTable_init(self)
+    if label_inset > 0 then
+        Layout.centerLabelInRow(self:getButtonById("vocabulary"), label_inset)
+    end
 end
 
 local function getBookSelection(popup)

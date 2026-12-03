@@ -2728,8 +2728,11 @@ function ChatGPTViewer:init()
 
   local layout = package.loaded.kindle_action_layout
   if layout then
-    layout.compactTrigger(chat_toolbar[4])
-    layout.compactTrigger(more)
+    for _, trigger in ipairs({ chat_toolbar[4], more }) do
+      trigger.font_size = 18
+      trigger.label_padding = Size.padding.large
+      layout.compactTrigger(trigger)
+    end
     for _, row in ipairs({ chat_toolbar, dictionary_buttons }) do
       for _, button in ipairs(row) do
         button.font_size = button.font_size or 18

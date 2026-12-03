@@ -14,7 +14,7 @@ local UIManager = require("ui/uimanager")
 local Layout = {}
 
 local function labelPadding(action)
-    return action.align == "left" and Size.padding.large or Size.padding.button
+    return action.label_padding or (action.align == "left" and Size.padding.large or Size.padding.button)
 end
 
 function Layout.measure(action, target)
@@ -80,6 +80,12 @@ function Layout.installWrappedLabels(dialog)
             end
         end
     end
+end
+
+-- Balance a trailing control inside the label area while keeping the native tap target.
+function Layout.centerLabelInRow(button, trailing_width)
+    button.frame.padding_left = button.frame.padding_left + trailing_width
+    button.label_container.dimen.w = button.label_container.dimen.w - trailing_width
 end
 
 function Layout.compactTrigger(action)
