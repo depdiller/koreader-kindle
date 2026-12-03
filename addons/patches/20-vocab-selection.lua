@@ -18,7 +18,7 @@ local Layout = require("kindle_action_layout")
 local Ownership = require("kindle_dialog_ownership")
 local Windows = { track = Ownership.track, show = Ownership.show }
 
-function Windows.attachTextMenu(viewer)
+function Windows.attachTextMenu(viewer, extra_action)
     function viewer:onShowMenu()
         if UIManager:getTopmostVisibleWidget() ~= self then return end
         TextViewer.onShowMenu(self)
@@ -34,6 +34,15 @@ function Windows.attachTextMenu(viewer)
             if getmetatable(editor) == require("ui/widget/spinwidget") then
                 Windows.track(self, editor)
             end
+        end
+        if extra_action then
+            table.insert(menu.buttons, {{
+                text = extra_action.text, align = extra_action.align,
+                callback = function()
+                    UIManager:close(menu)
+                    extra_action.callback()
+                end,
+            }})
         end
         local height = Layout.buttonHeight()
         for _, row in ipairs(menu.buttons) do
@@ -169,7 +178,7 @@ local function saveVocabularySelection(word, text, reader, selection, options)
         Windows.show(options.owner, dialog)
     end
 
-    save()
+    save(options.expected)
 end
 
 package.loaded.vocab_windows = Windows
