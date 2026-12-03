@@ -24,6 +24,7 @@ MENU = "extensions/koreader/menu.json"
 SCRIPT = "extensions/koreader/bin/koreader-ext.sh"
 LAUNCHER = "koreader/koreader.sh"
 STATE = ".koreader-project-installed-v1"
+MANUAL_STATE = "KOReader-INSTALL.state"
 STAGING = ".koreader-project-staging-v1"
 PENDING = ".koreader-project-pending-v1"
 MANIFEST = "KOReader-UPDATE.sha256"
@@ -351,14 +352,22 @@ def verify(work, distribution):
     assert (stale.storage / FIRST).read_bytes() == BASE[FIRST]
     stale.clean()
 
-    manual = Fixture(work / "manual", established=False)
-    for name, data in BASE.items():
-        write(manual.storage / name, data)
-    write(manual.storage / MANIFEST, lines(BASE).encode())
-    manual.serve()
-    expect(manual.run(), 0, "installed. Start KOReader")
-    assert not (manual.storage / RETIRED).exists()
-    manual.clean()
+    for established in (False, True):
+        # The newer USB record wins even if the device has an older Wi-Fi state.
+        manual = Fixture(work / f"manual-{established}", established=established)
+        usb_files = BASE | {FIRST: b"first from USB"}
+        for name, data in usb_files.items():
+            write(manual.storage / name, data)
+        usb_release = f"{'1' * 64}  koreader-kindlehf-v2025.10-6.zip\n"
+        write(manual.storage / MANUAL_STATE, usb_release.encode() + lines(usb_files).encode())
+        manual.serve()
+        expect(manual.run(), 0, "Keeping installed KOReader 2025.10-6")
+        assert (manual.storage / FIRST).read_bytes() == usb_files[FIRST]
+        manual.serve(package="koreader-kindlehf-v2025.10-7.zip")
+        expect(manual.run(), 0, "KOReader 2025.10-7 installed")
+        expect(manual.run(), 0, "KOReader 2025.10-7 is already installed")
+        assert not (manual.storage / RETIRED).exists()
+        manual.clean()
 
     # Older USB installs have no installed release record or copied manifest. Only
     # bytes in a verified released manifest can be adopted in that case.

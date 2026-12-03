@@ -9,6 +9,7 @@ releases=https://github.com/depdiller/koreader-kindle/releases
 stage=$storage/.koreader-project-staging-v1
 pending=$storage/.koreader-project-pending-v1
 state=.koreader-project-installed-v1
+manual_state=KOReader-INSTALL.state
 manifest=KOReader-UPDATE.sha256
 legacy_version=2025.10-3
 legacy_sha=041f017cdd32b07fe276dad92f0b5ada9bfde72247ff6573c23fd19ee06d9d38
@@ -225,26 +226,35 @@ unpack_release() {
 
 read_install_state() {
     : > "$stage/previous" || return 1
-    file_destination "$state" || return 1
+    file_destination "$state" && file_destination "$manual_state" || return 1
+    installed_record=
     if [ -f "$storage/$state" ]; then
-        IFS= read -r previous_release < "$storage/$state" || return 1
+        installed_record=$storage/$state
+        IFS= read -r previous_release < "$installed_record" || return 1
         previous_package=$(printf '%s\n' "$previous_release" | release_checksum -) || return 1
-        sed '1d' "$storage/$state" > "$stage/previous" || return 1
-    else
-        # The ZIP also supplies this manifest for an installation copied over USB.
-        file_destination "$manifest" || return 1
-        if [ -f "$storage/$manifest" ]; then
-            cp "$storage/$manifest" "$stage/previous" || return 1
+    fi
+    if [ -f "$storage/$manual_state" ]; then
+        # A newer USB installation supersedes an earlier update over Wi-Fi.
+        IFS= read -r manual_release < "$storage/$manual_state" || return 1
+        manual_package=$(printf '%s\n' "$manual_release" | release_checksum -) || return 1
+        if [ -z "$previous_package" ] || release_is_older "$previous_package" "$manual_package"; then
+            installed_record=$storage/$manual_state
+            previous_release=$manual_release
+            previous_package=$manual_package
         fi
+    fi
+    if [ -n "$installed_record" ]; then
+        sed '1d' "$installed_record" > "$stage/previous" || return 1
+        [ -s "$stage/previous" ] || return 1
     fi
     manifest_paths "$stage/previous" > "$stage/previous-paths" || return 1
     validate_paths "$stage/previous-paths" 0 || return 1
 }
 
-# Releases copied before the USB instructions included the manifest can adopt
+# Releases copied before the USB instructions included a release record can adopt
 # exact packaged files. Verify a pinned archive once and cache only its manifest.
 matches_untracked_release() {
-    [ ! -f "$storage/$state" ] && [ ! -f "$storage/$manifest" ] || return 1
+    [ ! -f "$storage/$state" ] && [ ! -f "$storage/$manual_state" ] || return 1
     bootstrap_path=$1
     bootstrap_hash=$2
     while read -r known_version known_hash; do
