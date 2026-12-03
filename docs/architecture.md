@@ -15,7 +15,7 @@ _Рабочая сборка Kindle HF на базе KOReader v2025.10. Архи
 | Изменение | Назначение |
 | --- | --- |
 | [Восемь патчей Lua](../addons/patches/) | Загружаются при запуске KOReader из `koreader/patches/`. |
-| [Восемь SVG `hl.*`](../addons/icons/) | Иконки пользовательских действий в диалогах. При развёртывании попадают в `koreader/icons/`. |
+| [Контурные SVG `hl.*`](../addons/icons/) | Иконки пользовательских действий в диалогах. При развёртывании попадают в `koreader/icons/`. |
 | [Переопределение `reader.lua`](../runtime/overrides/reader.patch) | Сохраняет содержимое файла из базовой сборки. Отличие только в комментарии `confwig` вместо `config`. |
 | [Переопределение Vocab Builder](../addons/overrides/vocabbuilder.patch) | В ручном действии «добавить слово из словаря» передаёт в `WordLookedUp` источник в формате `title - authors` при наличии обоих полей. Использует `title`, `display_title` или локализованное `Dictionary lookup` как запасные значения. |
 | [KOAssistant](koassistant.md) | Отдельный каталог `koassistant.koplugin`, устанавливается как плагин в `koreader/plugins/`. В первоначальном дереве KOReader этого каталога нет. |

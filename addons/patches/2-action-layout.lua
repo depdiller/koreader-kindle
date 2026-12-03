@@ -149,6 +149,7 @@ local selection_icons = {
     book_note = "hl.note",
     search_selection = "hl.search",
     copy_selection = "hl.copy",
+    highlight_ai = "hl.ai",
 }
 
 function Layout.selectionIcon(action, role)

@@ -659,7 +659,7 @@ local function run_cycle()
         local icons = {}
         for _, row in ipairs(dialog.buttons) do
             for _, action in ipairs(row) do
-                if action.icon then icons[#icons + 1] = action.icon end
+                if action.icon and action.id ~= "highlight_ai" then icons[#icons + 1] = action.icon end
             end
         end
         assert(table.concat(icons, ",") == table.concat(expected_icons, ","), "Book actions are out of order")
@@ -706,10 +706,8 @@ local function run_cycle()
         local selection = highlight.selected_text
         local ai = assert(shown.buttontable:getButtonById("highlight_ai"))
         local ai_box = ai.dimen
-        assert(ai.text == "AI…" and ai_box.w <= shown:getContentSize().w, "AI trigger overflows the main bar")
-        assert(not ai.label_widget.bold and ai.label_widget.face.orig_size == 24
-            and not ai.did_truncation_tweaks and not ai.label_widget:isTruncated(),
-            "The AI label should fit its icon slot at the larger size")
+        assert(ai.icon == "hl.ai" and ai_box.w <= shown:getContentSize().w,
+            "The AI trigger should use the toolbar stroke and fit its icon slot")
         if menu == "defaults" then
             assert(type(highlight._highlight_buttons["12_generate_qr_code"]) == "function",
                 "The full profile should load QR Clipboard to exercise the selection toolbar")

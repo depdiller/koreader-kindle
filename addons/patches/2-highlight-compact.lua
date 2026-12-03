@@ -480,6 +480,9 @@ function ReaderHighlight:onShowHighlightMenu(index)
         callback = function() openActions(ai_actions, self.highlight_dialog, "highlight_ai") end,
     })
     if ai_button then
+        if #tools == 0 and ai_button.compact_trigger and ai_button.text == "AI…" then
+            Layout.selectionIcon(ai_button)
+        end
         local width = Layout.measure(ai_button, target)
         if #tools == 0 and ai_button.compact_trigger and width == target then
             primary[#primary + 1] = ai_button
