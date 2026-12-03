@@ -1,6 +1,7 @@
 local Device = require("device")
 local InputDialog = require("ui/widget/inputdialog")
 local ButtonDialog = require("ui/widget/buttondialog")
+local ActionMenu = require("koassistant_ui.action_menu")
 local ChatGPTViewer = require("koassistant_chatgptviewer")
 local UIManager = require("ui/uimanager")
 local InfoMessage = require("ui/widget/infomessage")
@@ -1419,18 +1420,28 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
 
     -- Recreate function for rotation handling
     -- Takes state captured by ChatGPTViewer:captureState() and recreates the viewer
-    recreate_func = function(state)
-        -- Close existing viewer if any
-        if _G.ActiveChatViewer then
-            UIManager:close(_G.ActiveChatViewer)
-            _G.ActiveChatViewer = nil
+    recreate_func = function(state, previous_viewer)
+        if _G.ActiveChatViewer ~= previous_viewer then return end
+
+        local arrived_during_rotation = state.assistant_turn_count
+            and history:getAssistantTurnCount() > state.assistant_turn_count
+        local scroll_to_last_question = arrived_during_rotation
+            and state.configuration.features and state.configuration.features.scroll_to_last_message == true
+        if arrived_during_rotation then
+            state.title = _("Chat")
+            state.text = history:createResultText(highlightedText, state.configuration)
+            state.reply_draft = previous_viewer.reply_draft
         end
+        local failure = previous_viewer._reply_failure or state.reply_failure
+        previous_viewer._reply_failure = nil
 
         -- Create new viewer with captured state but new dimensions
         local new_viewer = ChatGPTViewer:new {
             title = state.title,
             text = state.text,
             configuration = state.configuration,
+            scroll_to_last_question = scroll_to_last_question,
+            scroll_to_bottom = arrived_during_rotation and not scroll_to_last_question,
             compact_view = state.compact_view,
             dictionary_view = state.dictionary_view,
             _vocab_word_added = state._vocab_word_added,
@@ -1477,12 +1488,17 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
         UIManager:show(new_viewer)
 
         -- Restore scroll position
-        if state.scroll_ratio and state.scroll_ratio > 0 then
+        if not arrived_during_rotation and state.scroll_ratio and state.scroll_ratio > 0 then
             new_viewer:restoreScrollPosition(state.scroll_ratio)
         end
-        if state.reply_open then
+        if failure then
+            new_viewer:showReplyFailure(failure.err, failure.partial)
+        elseif state.reply_open then
             new_viewer._restore_reply_keyboard = state.reply_keyboard
             new_viewer:askAnotherQuestion()
+            if state.reply_overlay and new_viewer._reply_dialog then
+                state.reply_overlay._assistant_reopen(new_viewer._reply_dialog)
+            end
         end
     end
 
@@ -1672,7 +1688,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             -- Function to update the viewer with new content
             local function updateViewer()
                 -- Check if our global reference is still the same
-                if _G.ActiveChatViewer == viewer then
+                if _G.ActiveChatViewer == viewer and not viewer._recreating then
                     -- Always close the existing viewer
                     UIManager:close(viewer)
                     _G.ActiveChatViewer = nil
@@ -1694,6 +1710,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                         show_debug_in_chat = viewer.show_debug_in_chat,
                         _display_override = viewer._display_override,
                         reply_draft = viewer.reply_draft,
+                        include_reply_nearby = viewer.include_reply_nearby,
                         -- Set BOTH property names for compatibility:
                         -- original_history: used by toggleDebugDisplay, toggleHighlightVisibility, etc.
                         -- _message_history: used by expandToFullView for text regeneration
@@ -1929,8 +1946,10 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                     end
                 else
                     closeLoadingDialog()
-                    if UIManager:isWidgetShown(viewer) then
-                        viewer.reply_draft = viewer.reply_draft or question
+                    viewer.reply_draft = viewer.reply_draft or question
+                    if viewer._recreating and _G.ActiveChatViewer == viewer then
+                        viewer._reply_failure = { err = err, partial = partial }
+                    elseif UIManager:isWidgetShown(viewer) then
                         viewer:showReplyFailure(err, partial)
                     end
                 end
@@ -4081,13 +4100,14 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                 text = enable_emoji and (_("Send") .. " ➤") or _("Send"),
                 id = "send",
             callback = function()
-                -- Block empty sends for contexts without highlighted text (nothing useful to send)
+                -- The focused composer needs a question. The action picker can send a passage alone.
                 local composer = input_dialog
                 local typed_text = composer:getInputText()
                 if compose_state.pending then return end
                 if (not typed_text or not typed_text:find("%S")) and (focused or not highlighted_text) then
                     UIManager:show(InfoMessage:new{
-                        text = _("Type a message first, or tap an action button."),
+                        text = focused and _("Type a question first.")
+                            or _("Type a message first, or tap an action button."),
                         timeout = 2,
                     })
                     return
@@ -4101,6 +4121,10 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                 end
                 -- Note: Loading dialog now handled by handleNonStreamingBackground in gpt_query.lua
                 UIManager:scheduleIn(0.1, function()
+                    if focused and not UIManager:isWidgetShown(compose_state.dialog) then
+                        compose_state.pending = false
+                        return
+                    end
                     -- NEW ARCHITECTURE (v0.5.2+): Unified request config for all providers
                     -- System prompt and domain are built by buildUnifiedRequestConfig
 
@@ -4228,7 +4252,8 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                                 if keyboard_visible then active_composer:onShowKeyboard() end
                                 if partial then
                                     ChatGPTViewer.showPartialResponse(partial, function()
-                                        local button = active_composer.button_table:getButtonById("send")
+                                        local current = compose_state.dialog
+                                        local button = current and current.button_table:getButtonById("send")
                                         if button then button.callback() end
                                     end, active_composer)
                                     return
@@ -4496,13 +4521,13 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
 
     -- Refresh dialog by close-and-reopen (reinit loses title bar X and causes visual glitches)
     refreshInputDialog = function()
-        if not input_dialog then return end
+        if not UIManager:isWidgetShown(input_dialog) then return end
         local current_text = input_dialog:getInputText()
-        local keyboard_visible = input_dialog:isKeyboardVisible()
+        local overlay = input_dialog._assistant_overlay
+        local keyboard_visible = input_dialog:isKeyboardVisible() or (overlay and overlay._assistant_keyboard_visible)
         input_dialog._input_widget:resyncPos()
         local cursor = input_dialog._input_widget.charpos
         UIManager:close(input_dialog)
-        if plugin then plugin.current_input_dialog = nil end
         -- Re-set transient flags for the reopen
         if configuration and configuration.features then
             if is_xray_chat then configuration.features._xray_chat_context = true end
@@ -4516,6 +4541,7 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
         if focused then
             if cursor then reopened._input_widget:moveCursorToCharPos(cursor) end
             if not keyboard_visible then reopened:onCloseKeyboard() end
+            if overlay then overlay._assistant_reopen(reopened) end
         end
     end
 
@@ -4544,6 +4570,7 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                 text = _("Attached passage…"),
                 id = "attached_passage",
                 height = height,
+                font_bold = false,
                 callback = function()
                     ChatGPTViewer.showRequestOptions(highlighted_text, configuration.features._compose_nearby_text,
                         configuration.features._compose_include_nearby, function(include)
@@ -4569,12 +4596,14 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
         -- Settings icon in title bar — opens anchored gear menu
         title_bar_left_icon = not focused and "appbar.settings" or nil,
         title_bar_left_icon_tap_callback = function()
-            input_dialog:onCloseKeyboard()
+            local height = require("koassistant_ui.action_grid").buttonHeight()
             local gear_menu
             gear_menu = ButtonDialog:new{
                 buttons = {
-                    {{ text = _("Quick Settings"), callback = function()
+                    {{ text = _("Quick Settings…"), height = height, align = "left", font_bold = false,
+                        callback = function()
                         UIManager:close(gear_menu)
+                        input_dialog:onCloseKeyboard()
                         if plugin then
                             plugin:onKOAssistantAISettings(function()
                                 plugin:updateConfigFromSettings()
@@ -4582,8 +4611,10 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                             end)
                         end
                     end }},
-                    {{ text = _("Choose and Sort Actions…"), callback = function()
+                    {{ text = _("Choose and Sort Actions…"), height = height, align = "left", font_bold = false,
+                        callback = function()
                         UIManager:close(gear_menu)
+                        input_dialog:onCloseKeyboard()
                         if not plugin then return end
                         local PromptsManager = require("koassistant_ui/prompts_manager")
                         PromptsManager:new(plugin):showInputActionsManager(input_context, function()
@@ -4593,18 +4624,16 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                             end)
                         end)
                     end }},
-                    {{ text = show_all_actions and _("Show Fewer Actions") or _("Show More Actions…"), callback = function()
+                    {{ text = show_all_actions and _("Show Fewer Actions") or _("Show More Actions…"), height = height, align = "left", font_bold = false,
+                        callback = function()
                         UIManager:close(gear_menu)
                         show_all_actions = not show_all_actions
                         refreshInputDialog()
                     end }},
                 },
                 shrink_unneeded_width = true,
-                anchor = function()
-                    return input_dialog.title_bar.left_button.image.dimen, true
-                end,
             }
-            UIManager:show(gear_menu)
+            ActionMenu.show(input_dialog, gear_menu, input_dialog.title_bar.left_button.dimen, { prefer_down = true })
         end,
     }
 
@@ -4630,13 +4659,26 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
         return true
     end
 
-    -- Rotation support via in-place refresh (no close-and-reopen gap)
-    input_dialog.onScreenResize = function(self, dimen)
-        refreshInputDialog()
-        return true
+    local function reflowInputDialog()
+        if input_dialog.screen_width ~= Screen:getWidth() or input_dialog.screen_height ~= Screen:getHeight() then
+            refreshInputDialog()
+        end
     end
-    input_dialog.onSetRotationMode = function(self, rotation)
-        return self:onScreenResize(nil)
+    local function scheduleReflow()
+        -- ReaderView updates the screen during the broadcast. Reopening in its handler
+        -- would insert another dialog into the same broadcast.
+        UIManager:unschedule(reflowInputDialog)
+        UIManager:nextTick(reflowInputDialog)
+    end
+    input_dialog.onScreenResize = scheduleReflow
+    input_dialog.onSetRotationMode = scheduleReflow
+    input_dialog.onCloseWidget = function(dialog)
+        UIManager:unschedule(reflowInputDialog)
+        ActionMenu.close(dialog)
+        ChatGPTViewer.closeComposerOverlay(dialog)
+        if compose_state.dialog == dialog then compose_state.dialog = nil end
+        if plugin and plugin.current_input_dialog == dialog then plugin.current_input_dialog = nil end
+        InputDialog.onCloseWidget(dialog)
     end
 
     -- If a prompt_type is specified, automatically trigger it after dialog is shown

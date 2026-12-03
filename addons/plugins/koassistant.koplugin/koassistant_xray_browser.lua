@@ -736,6 +736,7 @@ local function handleTextSelection(text, opts)
     -- 2+ words or no dictionary: show selection popup via shared builder
     local ChatGPTViewer = require("koassistant_chatgptviewer")
     ChatGPTViewer.buildTextSelectionPopup(text, {
+        owner = opts.viewer,
         ui = ui,
         plugin = opts.plugin,
         configuration = opts.plugin and opts.plugin.configuration,
@@ -1506,6 +1507,11 @@ function XrayBrowser:showItemDetail(item, category_key, title, source, nav_conte
         buttons_table = buttons_rows,
         text_selection_callback = function(text)
             handleTextSelection(text, { ui = captured_ui, plugin = self_ref.metadata.plugin, viewer = viewer })
+        end,
+        onCloseWidget = function(widget)
+            local Viewer = require("koassistant_chatgptviewer")
+            if Viewer.closeTextSelectionPopup then Viewer.closeTextSelectionPopup(widget) end
+            return TextViewer.onCloseWidget(widget)
         end,
     }
     -- Enable gray highlight on text selection (TextViewer doesn't expose this prop)

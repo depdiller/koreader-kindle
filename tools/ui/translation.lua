@@ -21,8 +21,8 @@ return function(reader, point, output, finish)
     local native_copy = Device.input.setClipboardText
     local original = string.rep("An original passage with words from the source language. ", 40) .. "End of original."
     local translation = string.rep("Fixture response means example. ", 35) .. "End of translation."
-    local details = "Romanized fixture"
-    local copied, standalone, interrupted
+    local details = "Romanization\nRomanized fixture"
+    local copied, standalone, interrupted, show_details, natural_short
 
     local function stage(name)
         UIManager:forceRePaint()
@@ -38,7 +38,17 @@ return function(reader, point, output, finish)
             menu = assert(highlight.highlight_dialog)
         end
         Trapper.dismissableRunInSubprocess = function()
-            return not interrupted, { { {translation, source, nil, details} }, nil, "en" }
+            local result = { { {translation, source, nil, "Romanized fixture"} }, nil, "en" }
+            if show_details then
+                result[1][1][1] = "A short translated passage."
+                result[6] = { { "noun", nil, { { "An alternate version" } } } }
+                result[13] = { { "noun", { { "A definition" } } } }
+            end
+            if natural_short then
+                result[1][1][4] = "Mōsugu ame ga yamu."
+                result[3] = "ja"
+            end
+            return not interrupted, result
         end
         Translator:_showTranslation(source, true, "en", "en", not standalone)
         assert(not menu or not UIManager:isWidgetShown(menu), "Book menu remained open")
@@ -47,17 +57,32 @@ return function(reader, point, output, finish)
     end
 
     local function checkDock(viewer)
-        local preview = viewer.frame[1][2].dimen
+        local source = viewer.original_preview or viewer.frame[1][2]
+        local preview = source.dimen
         local body = viewer.textw.dimen
         local dock = viewer.button_table.dimen
+        assert(body.y < preview.y, "Original appears before the translation")
+        assert(not source[1][1].bold, "Original text is emphasized in bold")
+        assert((viewer.button_table:getButtonById("copy_translation")
+            or viewer.button_table:getButtonById("copy_selection")).icon == "hl.copy",
+            "The familiar copy icon was lost")
+        local more = viewer.button_table:getButtonById("translation_actions")
+        local copy = viewer.button_table:getButtonById("copy_translation")
+            or viewer.button_table:getButtonById("copy_selection")
+        assert(not more or more.dimen.w < copy.dimen.w * 1.4,
+            "The secondary menu crowds the other actions")
+        local source_section = viewer.frame[1][#viewer.frame[1] - 1]
+        local divider_height = source_section[1]:getSize().h
+        assert(divider_height > 0 and preview.y - divider_height >= body.y + body.h,
+            "Original text has no visual boundary")
         assert(preview.y >= 0 and dock.y + dock.h <= screen:getHeight())
         assert(dock:notIntersectWith(body) and dock:notIntersectWith(preview) and body:notIntersectWith(preview),
             "Original, translation and actions overlap")
         for _, button in ipairs(viewer.button_table.buttons_layout[1]) do
-            if button.text then
+            if button.text or button.icon == "hl.copy" then
                 local box = button.dimen
                 assert(box.w >= minimum and box.h >= minimum and not button.did_truncation_tweaks,
-                    "Invalid Translator action target: " .. button.text)
+                    "Invalid Translator action target: " .. (button.text or button.icon))
             end
         end
     end
@@ -65,7 +90,7 @@ return function(reader, point, output, finish)
     local function checkCopy(action, value)
         copied = nil
         action.callback()
-        assert(copied == value, "Wrong clipboard content for " .. action.text)
+        assert(copied == value, "Wrong clipboard content for " .. (action.text or action.icon))
         local notification = UIManager:getTopmostVisibleWidget()
         assert(notification.text == "Copied to clipboard.")
         UIManager:close(notification)
@@ -97,12 +122,18 @@ return function(reader, point, output, finish)
         stage("translation")
         checkDock(viewer)
         assert(not viewer.button_table:getButtonById("book_note"), "Detached translation offers a book note")
-        local preview = viewer.frame[1][2][1]
+        local preview = viewer.original_preview[1]
         assert(preview[2].line_with_ellipsis and preview[2].lines_per_page == 2)
+        local body = viewer.scroll_text_w.text_widget
+        assert(body:getAllLineCount() > body:getVisLineCount(), "Long translation lost scrollable space")
+        viewer.scroll_text_w:scrollToBottom()
+        assert(select(2, body:getVisibleHeightRatios()) == 1, "The end of the translation is unreachable")
+        viewer.scroll_text_w:scrollToTop()
         local open_original = assert(findButton(preview[3], "Read full original…"))
         open_original.callback()
         local child = UIManager:getTopmostVisibleWidget()
         assert(child ~= viewer and child.title == "Original text" and child.text == original)
+        stage("translation-original-start")
         child.scroll_text_w:scrollToBottom()
         stage("translation-original")
         child:onClose()
@@ -110,14 +141,42 @@ return function(reader, point, output, finish)
 
         checkCopy(assert(viewer.button_table:getButtonById("copy_translation")), translation)
         local function checkMore(label, value)
-            viewer.button_table:getButtonById("translation_actions").callback()
+            local trigger = viewer.button_table:getButtonById("translation_actions")
+            trigger.callback()
+            UIManager:forceRePaint()
             local menu = UIManager:getTopmostVisibleWidget()
+            local popup = menu.dimen
+            local button = trigger.dimen
+            local gap = math.max(button.y - popup.y - popup.h, popup.y - button.y - button.h)
+            local size = require("ui/size")
+            assert(gap >= 0 and gap <= size.padding.small + size.border.window + size.padding.button,
+                ("Translate More opened %d px from its button"):format(gap))
+            assert(popup.x < button.x + button.w and popup.x + popup.w > button.x,
+                "Translate More did not align with its button")
+            local frame = viewer.frame.dimen
+            assert(popup.x > frame.x and popup.x + popup.w < frame.x + frame.w,
+                "Translate More extends past the result window")
+            stage("translation-more")
+            assert(not findButton(menu.buttontable, "Copy translation"),
+                "More repeats the primary Copy translation command")
             checkCopy(assert(findButton(menu.buttontable, label)), value)
             assert(UIManager:getTopmostVisibleWidget() == viewer)
         end
         checkMore("Copy original", original)
         checkMore("Copy original and translation", original .. "\n\n" .. translation)
-        checkMore("Copy all details", original .. "\n\n" .. translation .. "\n\n" .. details)
+        checkMore("Copy all with details", original .. "\n\n" .. translation .. "\n\n" .. details)
+        assert(viewer.button_table:getButtonById("translation_actions")).callback()
+        UIManager:forceRePaint()
+        local outside_menu = assert(viewer.child)
+        UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{ x = 1, y = 1 } }))
+        assert(not UIManager:isWidgetShown(outside_menu) and not viewer.child
+            and UIManager:getTopmostVisibleWidget() == viewer, "Outside tap did not dismiss only Translator More")
+        assert(viewer.button_table:getButtonById("translation_actions")).callback()
+        local obsolete_menu = assert(viewer.child)
+        viewer:reinit()
+        assert(not UIManager:isWidgetShown(obsolete_menu) and not viewer.child
+            and UIManager:getTopmostVisibleWidget() == viewer, "Translator kept its old More menu after relayout")
+        UIManager:forceRePaint()
         selectWord(viewer)
         stage("translation-selection")
         assert(not viewer.button_table:getButtonById("save_definition"), "Long source was offered as a headword")
@@ -128,7 +187,7 @@ return function(reader, point, output, finish)
         standalone = false
         viewer = open("Reader")
         assert(viewer.context.selection == highlight.selected_text)
-        assert(viewer.frame[1][2][1][3] == nil, "Short original displays an unnecessary full-view command")
+        assert(viewer.original_preview[1][3] == nil, "Short original displays an unnecessary full-view command")
         local note = assert(viewer.button_table:getButtonById("book_note"), "Verified source cannot be added to a book note")
         note.callback()
         local editor
@@ -147,8 +206,46 @@ return function(reader, point, output, finish)
         assert(viewer.button_table:getButtonById("save_definition")).callback()
         assert(not viewer.selected_translation and require("vocab_notes").getDefinition("Reader") == "Fixture")
         assert(#reader.annotation.annotations == 0, "Saving a definition created a book note")
+        local saved_notification = UIManager:getTopmostVisibleWidget()
+        if saved_notification ~= viewer then UIManager:close(saved_notification) end
         viewer:onClose()
         assert(not highlight.highlight_dialog and not highlight.selected_text)
+
+        standalone = true
+        show_details = true
+        viewer = open("A short original passage.")
+        local content = viewer.scroll_text_w.text_widget
+        local first_heading = assert(content.text:find("Alternate translations:", 1, true))
+        assert(content._ptf_char_is_bold[first_heading] and content._ptf_char_is_bold[1],
+            "Supporting sections have no visible heading hierarchy")
+        assert(content.text == viewer.text and not viewer.text:find(require("ui/widget/textboxwidget").PTF_HEADER, 1, true),
+            "Visual formatting changed the plain translation")
+        stage("translation-details")
+        viewer:onClose()
+
+        local long_translation = translation
+        translation, show_details, natural_short = "The rain will stop soon.", false, true
+        viewer = open("もうすぐ雨がやむ。")
+        assert(viewer.frame.dimen.h < screen:getHeight() * 0.75,
+            "A one-line translation fills almost the entire screen")
+        local short_body = viewer.scroll_text_w.text_widget
+        assert(short_body:getVisLineCount() == short_body:getAllLineCount(),
+            "A compact translation must fit without extra blank lines or scrolling")
+        assert(short_body.text:find("Mōsugu ame ga yamu.", 1, true))
+        checkDock(viewer)
+        stage("translation-short")
+        viewer:onClose()
+        translation, natural_short = long_translation, false
+        viewer = open(original)
+        viewer:showOriginal()
+        local original_view = UIManager:getTopmostVisibleWidget()
+        UIManager:close(viewer)
+        assert(not UIManager:isWidgetShown(original_view), "Closing Translator left the original viewer on screen")
+        viewer = open(original)
+        viewer.button_table:getButtonById("translation_actions").callback()
+        local copy_menu = UIManager:getTopmostVisibleWidget()
+        UIManager:close(viewer)
+        assert(not UIManager:isWidgetShown(copy_menu), "Closing Translator left its copy menu on screen")
         print("KINDLE_TRANSLATION_DOCK_OK")
     end, debug.traceback)
     Trapper.dismissableRunInSubprocess = native_query

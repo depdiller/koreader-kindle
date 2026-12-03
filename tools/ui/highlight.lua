@@ -1,4 +1,6 @@
 local Device = require("device")
+local DataStorage = require("datastorage")
+local Size = require("ui/size")
 local Event = require("ui/event")
 local dbg = require("dbg")
 local Geom = require("ui/geometry")
@@ -9,7 +11,8 @@ local output = assert(os.getenv("KINDLE_TEST_OUTPUT"))
 local cycles = assert(tonumber(os.getenv("KINDLE_TEST_CYCLES")))
 local screen = Device.screen
 local menu = assert(os.getenv("KINDLE_TEST_MENU"))
-local expected_labels = { "AI Definition", "Explain", "→ Ask AI…" }
+local expected_icons = { "hl.dict", "hl.translate", "hl.lighten", "hl.note", "hl.search", "hl.copy" }
+local expected_labels = { "AI Definition", "Explain", "Ask AI… →" }
 
 local cycle = 0
 local reader, point, metrics, refresh_log
@@ -35,33 +38,92 @@ function dbg:v(message, update, ...)
     return original_verbose_log(self, message, update, ...)
 end
 
-local function repaint(phase)
+local function repaint(phase, action)
     refresh_phase, refresh_count = phase, 0
+    if action then action() end
     UIManager:forceRePaint()
     refresh_phase = nil
     assert(refresh_count > 0, "No screen refresh when " .. phase)
 end
 
-local function find_word()
-    for y = 8, math.min(300, screen:getHeight() / 3), 8 do
+local function find_word(label, top, bottom, optional)
+    for y = top or 8, bottom or math.min(300, screen:getHeight() / 3), 8 do
         for x = 8, math.min(300, screen:getWidth() / 2), 8 do
             local position = Geom:new{ x = x, y = y }
             local page = reader.view:screenToPageTransform(position)
             local word = page and reader.document:getWordFromPosition(page, true)
-            if word and word.word == "Reader" then
-                return position
-            end
+            if word and word.word == label then return position end
         end
     end
-    error("Could not locate the fixture word on the rendered page")
+    if not optional then error("Could not locate fixture word " .. label) end
+end
+
+local function gesture(name, pos)
+    UIManager:sendEvent(Event:new("Gesture", { ges = name, pos = pos, time = time.now() }))
 end
 
 local function tap(x, y)
-    UIManager:sendEvent(Event:new("Gesture", {
-        ges = "tap",
-        pos = Geom:new{ x = x, y = y },
-        time = time.now(),
-    }))
+    gesture("tap", Geom:new{ x = x, y = y })
+end
+
+local function tapButton(box)
+    tap(box.x + math.floor(box.w / 2), box.y + 2)
+end
+
+local function select_word()
+    gesture("hold", point)
+    local highlight = reader.highlight
+    assert(highlight.selected_text and highlight.selected_text.text == "Reader", "Wrong word selected")
+    gesture("hold_release", point)
+    return assert(highlight.highlight_dialog, "Highlight dialog did not open")
+end
+
+local function checkBounds(box, label)
+    assert(box.x >= 0 and box.y >= 0 and box.w > 0 and box.h > 0
+        and box.x + box.w <= screen:getWidth() and box.y + box.h <= screen:getHeight(),
+        label .. " is off screen: " .. tostring(box))
+end
+
+local function checkNextTo(box, trigger, label)
+    local dx = math.max(box.x - trigger.x - trigger.w, trigger.x - box.x - box.w, 0)
+    local dy = math.max(box.y - trigger.y - trigger.h, trigger.y - box.y - box.h, 0)
+    local gap = Size.padding.small + Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)
+    local cx, cy = trigger.x + trigger.w / 2, trigger.y + trigger.h / 2
+    local aligned_x = box.x <= cx and cx <= box.x + box.w
+    local aligned_y = box.y <= cy and cy <= box.y + box.h
+    assert((aligned_x and dy <= gap) or (aligned_y and dx <= gap),
+        string.format("%s did not open next to its trigger: %s vs %s (gap %d)", label, box, trigger, gap))
+end
+
+local function coveredSelection(box, lines)
+    local area = 0
+    for _, line in ipairs(lines) do
+        local w = math.min(line.x + line.w, box.x + box.w) - math.max(line.x, box.x)
+        local h = math.min(line.y + line.h, box.y + box.h) - math.max(line.y, box.y)
+        area = area + math.max(0, w) * math.max(0, h)
+    end
+    return area
+end
+
+local function checkClear()
+    local highlight = reader.highlight
+    assert(not highlight.highlight_dialog and not next(highlight._highlight_submenus or {})
+        and not highlight.selected_text and not highlight.hold_pos,
+        "Closing the selection menu left the selection active")
+end
+
+local function checkTargets(dialog, geometry)
+    local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
+    for row, specs in ipairs(dialog.buttons) do
+        for index, spec in ipairs(specs) do
+            local action = spec.icon or spec.text
+            local button = dialog.buttontable.buttons_layout[row][index]
+            local b = button.dimen
+            if geometry then geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", action, b.x, b.y, b.w, b.h)) end
+            assert(b.w >= minimum and b.h >= minimum, "Touch target too small: " .. action)
+            assert(not button.did_truncation_tweaks, "Reduced or wrapped label: " .. action)
+        end
+    end
 end
 
 local function checkActionHit(spec, button)
@@ -69,72 +131,381 @@ local function checkActionHit(spec, button)
     local called = 0
     spec.callback = function() called = called + 1 end
     local box = button.dimen
-    tap(box.x + math.floor(box.w / 2), box.y + 2)
+    tap(box.x + 2, box.y + 2)
+    tap(box.x + box.w - 3, box.y + box.h - 3)
     spec.callback = callback
-    assert(called == 1, "Tap near top of action did not hit: " .. (spec.icon or spec.text))
+    assert(called == 2, "Tap near a corner of the action did not hit: " .. (spec.icon or spec.text))
+end
+
+local function measureSelection(selection, dialog, filename, trigger)
+    local box = dialog:getContentSize()
+    local bounds = Geom.boundingBox(selection.sboxes)
+    checkBounds(box, "Highlight menu")
+    screen:shot(output .. "/" .. filename .. ".png")
+    local report = assert(io.open(output .. "/" .. filename .. "-anchor.tsv", "w"))
+    report:write("part\tx\ty\tw\th\n")
+    for _, entry in ipairs({ {"selection", bounds}, {"dialog", box} }) do
+        local r = entry[2]
+        report:write(string.format("%s\t%d\t%d\t%d\t%d\n", entry[1], r.x, r.y, r.w, r.h))
+    end
+    if trigger then
+        report:write(string.format("trigger\t%d\t%d\t%d\t%d\n", trigger.x, trigger.y, trigger.w, trigger.h))
+    end
+    report:close()
+    return box, bounds
+end
+
+local function checkSubmenu(parent, selection, name)
+    local submenu = UIManager:getTopmostVisibleWidget()
+    assert(submenu and submenu ~= parent, name .. " did not open")
+    assert(reader.highlight.highlight_dialog == parent and UIManager:isWidgetShown(parent)
+        and reader.highlight.selected_text == selection, name .. " replaced the panel or cleared the selection")
+    local box = submenu:getContentSize()
+    checkBounds(box, name)
+    assert(box:notIntersectWith(parent:getContentSize()), name .. " covers the main panel")
+    return submenu
+end
+
+local function checkTightAnchor()
+    local layout = require("kindle_action_layout")
+    local padding = Size.padding.small
+    local allowance = Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)
+    local box = { w = 54, h = 47 }
+    local parent = { x = 0, y = box.h + padding + 10, w = 94, h = allowance + 45 }
+    local trigger = { x = 18, y = parent.y + allowance + 1, w = 22, h = 25 }
+    local viewport = { x = 0, y = 0, w = parent.w, h = parent.y + parent.h + padding + 3 }
+    local position, overlap, attached = layout.anchor(box, trigger, { parents = { parent }, viewport = viewport })
+    assert(attached and overlap == 0 and position.y + box.h < parent.y,
+        "Popup lost its trigger when the normal gap above the parent was too wide")
+end
+
+local function checkAnchorEdges(highlight)
+    local w, h = screen:getWidth(), screen:getHeight()
+    local x_left, x_right = 7, w - 61
+    local y_top, y_mid, y_bottom = 10, math.floor(h * 0.5), h - 38
+    local function edge(x, y)
+        return Geom:new{ x = x, y = y, w = 54, h = 27 }
+    end
+    local cases = {
+        { "top-left", { edge(x_left, y_top) } },
+        { "top-right", { edge(x_right, y_top) } },
+        { "left", { edge(x_left, y_mid) } },
+        { "right", { edge(x_right, y_mid) } },
+        { "bottom-left", { edge(x_left, y_bottom) } },
+        { "bottom-right", { edge(x_right, y_bottom) } },
+        { "tall-left", { Geom:new{ x = 10, y = 10, w = 65, h = h - 20 } } },
+        { "split", { Geom:new{ x = 0, y = 0, w = w, h = 30 },
+            Geom:new{ x = 0, y = h - 15, w = w, h = 15 } } },
+    }
+    for _, spec in ipairs(cases) do
+        local name, rects = spec[1], spec[2]
+        local selection = { text = "Reader", sboxes = rects }
+        highlight.selected_text = selection
+        -- Paint the same screen-space rectangles used by the anchor in the e-reader view.
+        reader.view.highlight.temp[highlight.hold_pos and highlight.hold_pos.page or 1] = rects
+        repaint(name .. "-panel", function() highlight:onShowHighlightMenu() end)
+        local panel = assert(highlight.highlight_dialog)
+        local main = panel:getContentSize():copy()
+        checkBounds(main, name .. " panel")
+        local ai = panel:getButtonById("highlight_ai").dimen:copy()
+        repaint(name .. "-ai", function() tapButton(ai) end)
+        local popup = checkSubmenu(panel, selection, name .. " submenu")
+        local box = measureSelection(selection, popup, "highlight-edge-" .. name, ai)
+        checkNextTo(box, ai, name .. " submenu")
+        assert(coveredSelection(box, rects) == 0, name .. " popup covers the selected text")
+        local current = panel:getContentSize()
+        assert(main.x == current.x and main.y == current.y, name .. " main panel moved")
+        if #rects == 1 then
+            assert(coveredSelection(main, rects) == 0, name .. " panel covers the selected text")
+        end
+        repaint(name .. "-dismiss", function() tapButton(ai) end)
+        assert(UIManager:getTopmostVisibleWidget() == panel and highlight.selected_text == selection)
+        UIManager:close(panel)
+    end
+    reader.view.highlight.temp = {}
+    repaint("edges-cleanup")
+end
+
+local function checkRightWord(highlight)
+    local w, h = screen:getWidth(), screen:getHeight()
+    local position
+    for x = w - 12, math.floor(w * 0.88), -4 do
+        for y = math.floor(h * 0.45), math.floor(h * 0.55), 4 do
+            local probe = Geom:new{ x = x, y = y }
+            local page = reader.view:screenToPageTransform(probe)
+            local word = page and reader.document:getWordFromPosition(page, true)
+            local bounds = word and word.sbox
+            if bounds and bounds.x <= x and bounds.x + bounds.w >= x
+                and bounds.y <= y and bounds.y + bounds.h >= y then
+                position = probe
+                break
+            end
+        end
+        if position then break end
+    end
+    assert(position, "Could not locate a real word near the right screen edge")
+    gesture("hold", position)
+    local selection = assert(highlight.selected_text)
+    assert(selection.pos0 and selection.pos1 and selection.sboxes[1].x + selection.sboxes[1].w >= w * 0.88)
+    gesture("hold_release", position)
+    local panel = assert(highlight.highlight_dialog)
+    repaint("right-word-panel")
+    local ai = panel:getButtonById("highlight_ai").dimen:copy()
+    repaint("right-word-ai", function() tapButton(ai) end)
+    local popup = checkSubmenu(panel, selection, "Right-edge word submenu")
+    local box = measureSelection(selection, popup, "highlight-right-word", ai)
+    checkNextTo(box, ai, "Right-edge word submenu")
+    assert(coveredSelection(box, selection.sboxes) == 0, "Submenu covers the selected word")
+    local grid = popup.buttontable.buttons_layout
+    if #grid == 2 and #grid[1] == 2 and #grid[2] == 2 then
+        for column = 1, 2 do
+            assert(grid[1][column].dimen.x == grid[2][column].dimen.x
+                and grid[1][column].dimen.w == grid[2][column].dimen.w,
+                "Adaptive AI menu does not share column boundaries")
+        end
+    end
+    checkTargets(popup)
+    UIManager:close(panel)
+    checkClear()
+end
+
+local function checkLongSelection()
+    local highlight = reader.highlight
+    local start = find_word("Anchorage", 16, screen:getHeight() - 60)
+    local height = screen:getHeight()
+    local finish = find_word("Harbour", start.y + 8, height - 60, true)
+        or find_word("The", math.max(start.y + 8, math.floor(height * 0.65)), height - 60)
+    gesture("hold", start)
+    gesture("hold_pan", finish)
+    local selection = assert(highlight.selected_text)
+    assert(#selection.sboxes >= 5 and selection.text:find("Anchorage", 1, true)
+        and selection.sboxes[#selection.sboxes].y > start.y + height / 3,
+        "Fixture did not drag through the long passage")
+    gesture("hold_release", finish)
+    local dialog = assert(highlight.highlight_dialog)
+    repaint("long-selection")
+    local box, bounds = measureSelection(selection, dialog, "highlight-long")
+
+    local trigger = assert(dialog.buttontable:getButtonById("highlight_ai")).dimen
+    repaint("long-ai", function() tapButton(trigger) end)
+    local submenu = checkSubmenu(dialog, selection, "Long selection AI submenu")
+    local menu_box = measureSelection(selection, submenu, "highlight-long-ai", trigger)
+    local edge = menu_box:copy()
+    local margin = Size.padding.small
+    edge.x = trigger.x + trigger.w / 2 > screen:getWidth() / 2 and screen:getWidth() - edge.w - margin or margin
+    local shared = math.min(edge.x + edge.w, trigger.x + trigger.w) - math.max(edge.x, trigger.x)
+    if edge:notIntersectWith(box) and shared >= math.ceil(math.min(edge.w, trigger.w) / 2) then
+        assert(coveredSelection(menu_box, selection.sboxes) <= coveredSelection(edge, selection.sboxes),
+            "AI submenu unnecessarily covers more of the long selection")
+    end
+    repaint("long-ai-dismiss", function() tapButton(trigger) end)
+    local returned = assert(highlight.highlight_dialog)
+    assert(returned == dialog and UIManager:getTopmostVisibleWidget() == dialog
+        and highlight.selected_text == selection, "Dismissing AI discarded the long selection")
+    UIManager:close(returned)
+    checkClear()
+    repaint("long-close")
+    return box, bounds
+end
+
+local function checkLongSubmenu(highlight)
+    local called
+    local action_count = 24
+    local function key(i) return string.format("90_%03d_koassistant_ui_fixture", 100 + i) end
+    for i = 1, action_count do
+        local id = key(i)
+        highlight._highlight_buttons[id] = function()
+            return { id = id, text = "Test action " .. i, callback = function()
+                called = id
+                highlight:onClose()
+            end }
+        end
+    end
+
+    local panel = select_word()
+    repaint("many-actions-panel")
+    local selection = highlight.selected_text
+    repaint("many-actions-ai", function() tapButton(panel:getButtonById("highlight_ai").dimen) end)
+    local ai = checkSubmenu(panel, selection, "AI with many extra actions")
+    local trigger = ai:getButtonById("highlight_more_ai").dimen
+    repaint("many-actions-more", function() tapButton(trigger) end)
+    local function page()
+        local dialog = checkSubmenu(panel, selection, "Paginated More AI")
+        assert(UIManager:isWidgetShown(ai) and dialog:getContentSize():notIntersectWith(ai:getContentSize()))
+        checkNextTo(dialog:getContentSize(), trigger, "More AI page")
+        checkTargets(dialog)
+        local arrows = dialog.buttontable.buttons_layout[#dialog.buttons]
+        assert(arrows[1].text == "‹" and arrows[2].text == "›", "Long list did not paginate")
+        return dialog, arrows[1], arrows[2]
+    end
+    local first, previous, following = page()
+    local first_label = first.buttons[1][1].text
+    assert(not previous.enabled and following.enabled, "First page has incorrect navigation")
+    repaint("many-actions-next", function() tapButton(following.dimen) end)
+    local second
+    second, previous = page()
+    assert(second.buttons[1][1].text ~= first_label and previous.enabled)
+    repaint("many-actions-previous", function() tapButton(previous.dimen) end)
+    first = page()
+    assert(first.buttons[1][1].text == first_label, "Previous did not recover the first page")
+
+    local seen = {}
+    for _ = 1, action_count + 10 do
+        local current, _, next_page = page()
+        for i = 1, #current.buttons - 1 do
+            local id = current.buttons[i][1].id
+            if id then seen[id] = true end
+        end
+        if not next_page.enabled then
+            local last = assert(current:getButtonById(key(action_count)), "Last action is missing")
+            repaint("many-actions-final", function() tapButton(last.dimen) end)
+            assert(called == key(action_count), "Selecting a paginated action ran the wrong callback")
+            checkClear()
+            break
+        end
+        repaint("many-actions-next", function() tapButton(next_page.dimen) end)
+    end
+    for i = 1, action_count do
+        local id = key(i)
+        assert(seen[id], "Skipped paginated action " .. id)
+        highlight._highlight_buttons[id] = nil
+    end
 end
 
 local function run_cycle()
     local highlight = reader.highlight
     local started = time.now()
-    highlight:onHold(nil, { pos = point })
-    assert(highlight.selected_text and highlight.selected_text.text == "Reader", "Wrong word selected")
-    highlight:onHoldRelease()
-    local dialog = assert(highlight.highlight_dialog, "Highlight dialog did not open")
-    local top = UIManager:getTopmostVisibleWidget()
-    assert(top == dialog, "Another widget covers the highlight dialog: " .. tostring(top and (top.text or top.name)))
+    local dialog = select_word()
+    assert(UIManager:getTopmostVisibleWidget() == dialog, "Another widget covers the highlight menu")
     repaint("open")
     local render_ms = time.to_ms(time.now() - started)
     local box = dialog:getContentSize()
-    assert(box.x >= 0 and box.y >= 0 and box.w > 0 and box.h > 0
-        and box.x + box.w <= screen:getWidth() and box.y + box.h <= screen:getHeight(),
-        "Highlight dialog extends off the screen: " .. tostring(box))
-    local book_actions = assert(dialog.buttons[1], "Book actions row missing")
-    local rendered = dialog.buttontable.buttons_layout[1]
-    assert(book_actions[1].text == "Dictionary" or book_actions[1].text == "Book actions…",
-        "Dictionary is missing from the first row")
-    local ai_actions = assert(dialog.buttons[2], "AI actions row missing")
-    assert(#dialog.buttons == 2, "Book and AI actions should use two rows")
-    if #ai_actions == 1 then
-        assert(ai_actions[1].text == "AI actions…")
-    else
-        local expected_count = #expected_labels + (menu == "defaults" and 1 or 0)
-        assert(#ai_actions == expected_count)
-        for index, label in ipairs(expected_labels) do
-            assert(ai_actions[index].text == label, "Unexpected AI action: " .. tostring(ai_actions[index].text))
-        end
-        if menu == "defaults" then assert(ai_actions[expected_count].text == "More AI…") end
-    end
+    checkBounds(box, "Highlight menu")
     if cycle == 1 then
-        for _, selection in ipairs(highlight.selected_text.sboxes or {}) do
-            assert(box:notIntersectWith(selection), "Highlight menu covers the selected word")
-        end
-        screen:shot(output .. "/highlight.png")
+        local selection_bounds
+        box, selection_bounds = measureSelection(highlight.selected_text, dialog, "highlight")
         local geometry = assert(io.open(output .. "/geometry.tsv", "w"))
         geometry:write("word_x\tword_y\tdialog_x\tdialog_y\tdialog_w\tdialog_h\n")
         geometry:write(string.format("%d\t%d\t%d\t%d\t%d\t%d\n", point.x, point.y, box.x, box.y, box.w, box.h))
         geometry:close()
-        local buttons_geometry = assert(io.open(output .. "/highlight-buttons.tsv", "w"))
-        buttons_geometry:write("action\tx\ty\tw\th\n")
-        local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
-        for row, specs in ipairs(dialog.buttons) do
-            for index, spec in ipairs(specs) do
-                local action = spec.icon or spec.text
-                local button = dialog.buttontable.buttons_layout[row][index]
-                local b = button.dimen
-                buttons_geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", action, b.x, b.y, b.w, b.h))
-                assert(b.w >= minimum and b.h >= minimum, "Touch target too small: " .. action)
-                assert(not button.did_truncation_tweaks, "Reduced or wrapped label: " .. action)
-            end
-        end
-        buttons_geometry:close()
-        checkActionHit(dialog.buttons[1][1], rendered[1])
-        checkActionHit(dialog.buttons[2][1], dialog.buttontable.buttons_layout[2][1])
+        assert(box:notIntersectWith(selection_bounds), "Highlight menu covers the selected word")
     end
     tap(point.x, point.y)
     repaint("close")
-    assert(not UIManager:isWidgetShown(dialog) and not highlight._popup_visible
-        and not highlight.selected_text, "Highlight dialog or selection survived dismissal")
+    assert(not UIManager:isWidgetShown(dialog) and not highlight._popup_visible)
+    checkClear()
+
+    if menu == "defaults" then
+        local root = select_word()
+        repaint("repeat-menu")
+        local trigger = root:getButtonById("highlight_ai").dimen
+        repaint("repeat-ai", function() tapButton(trigger) end)
+        local child = checkSubmenu(root, highlight.selected_text, "Repeated AI submenu")
+        local more = child:getButtonById("highlight_more_ai").dimen
+        repaint("repeat-more-ai", function() tapButton(more) end)
+        local extra = checkSubmenu(root, highlight.selected_text, "Repeated More AI submenu")
+        repaint("repeat-close-root", function() UIManager:close(root) end)
+        assert(not UIManager:isWidgetShown(child) and not UIManager:isWidgetShown(extra)
+            and #highlight._highlight_submenus == 0, "Closing the main panel left nested menus")
+        checkClear()
+    end
+
+    if cycle == 1 then
+        local long_box, long_bounds = checkLongSelection()
+        local icons = {}
+        for _, row in ipairs(dialog.buttons) do
+            for _, action in ipairs(row) do
+                if action.icon then icons[#icons + 1] = action.icon end
+            end
+        end
+        assert(table.concat(icons, ",") == table.concat(expected_icons, ","), "Book actions are out of order")
+        assert(long_box:notIntersectWith(long_bounds), "Menu obscures the long selection despite available space")
+        assert(long_box.y >= long_bounds.y + long_bounds.h or long_box.y + long_box.h <= long_bounds.y,
+            "The long selection menu is not beside the selected rows")
+
+        local shown = select_word()
+        repaint("commands")
+        local buttons_geometry = assert(io.open(output .. "/highlight-buttons.tsv", "w"))
+        buttons_geometry:write("action\tx\ty\tw\th\n")
+        checkTargets(shown, buttons_geometry)
+        buttons_geometry:close()
+        local grid = shown.buttontable.buttons_layout
+        local first = grid[1][1].dimen
+        for row, buttons in ipairs(grid) do
+            for index, button in ipairs(buttons) do
+                local cell = button.dimen
+                assert(cell.w == first.w and cell.h == first.h and cell.x == grid[1][index].dimen.x,
+                    "Selection buttons do not share the same grid")
+                if button.icon then
+                    assert(button.label_widget.file == DataStorage:getDataDir() .. "/icons/" .. button.icon .. ".svg",
+                        "Missing custom icon file " .. button.icon)
+                    checkActionHit(shown.buttons[row][index], button)
+                end
+            end
+        end
+        local selection = highlight.selected_text
+        local ai = assert(shown.buttontable:getButtonById("highlight_ai"))
+        local ai_box = ai.dimen
+        assert(ai.text == "AI…" and ai_box.w < shown:getContentSize().w / 3, "AI trigger occupies the main bar")
+        repaint("ai-menu", function() tapButton(ai_box) end)
+        local submenu = checkSubmenu(shown, selection, "AI submenu")
+        local menu_box = submenu:getContentSize()
+        checkBounds(menu_box, "AI menu")
+        assert(menu_box.w < shown:getContentSize().w, "AI submenu is wider than the main bar")
+        checkNextTo(menu_box, ai_box, "AI submenu")
+        assert(menu_box:notIntersectWith(Geom.boundingBox(selection.sboxes)), "AI submenu covers selected text")
+        screen:shot(output .. "/highlight-ai.png")
+        checkTargets(submenu)
+        assert(#submenu.buttons == #expected_labels + (menu == "defaults" and 1 or 0),
+            "AI submenu includes a redundant navigation row")
+        for index, label in ipairs(expected_labels) do
+            local spec = submenu.buttons[index][1]
+            assert(spec.text == label, "Unexpected AI action: " .. tostring(spec.text))
+            checkActionHit(spec, submenu.buttontable.buttons_layout[index][1])
+        end
+        if menu == "defaults" then
+            local more = assert(submenu.buttontable:getButtonById("highlight_more_ai"))
+            assert(more.text == "More AI…")
+            local more_box = more.dimen
+            repaint("more-ai-menu", function() tapButton(more_box) end)
+            local extras = checkSubmenu(shown, selection, "More AI submenu")
+            assert(UIManager:isWidgetShown(submenu)
+                and extras:getContentSize():notIntersectWith(submenu:getContentSize()),
+                "More AI covers or replaces its parent")
+            checkNextTo(extras:getContentSize(), more_box, "More AI submenu")
+            checkActionHit(extras.buttons[1][1], extras.buttontable.buttons_layout[1][1])
+            repaint("more-ai-dismiss", function() tapButton(more_box) end)
+            assert(UIManager:getTopmostVisibleWidget() == submenu and not UIManager:isWidgetShown(extras))
+        end
+        repaint("ai-dismiss", function() tapButton(ai_box) end)
+        local returned = assert(highlight.highlight_dialog)
+        assert(returned == shown and UIManager:getTopmostVisibleWidget() == shown and highlight.selected_text == selection,
+            "Returning from the submenu discarded the selected word")
+        if menu == "defaults" then
+            local more = assert(returned.buttontable:getButtonById("highlight_more"))
+            local more_box = more.dimen
+            repaint("more-menu", function() tapButton(more_box) end)
+            local tools = checkSubmenu(returned, selection, "More submenu")
+            checkNextTo(tools:getContentSize(), more_box, "More submenu")
+            checkActionHit(tools.buttons[1][1], tools.buttontable.buttons_layout[1][1])
+            repaint("more-dismiss", function() tap(point.x, point.y) end)
+            returned = assert(highlight.highlight_dialog)
+            assert(returned == shown and UIManager:getTopmostVisibleWidget() == shown and highlight.selected_text == selection,
+                "Dismissing More discarded the selected word")
+        end
+        repaint("ai-reopen", function() tapButton(ai_box) end)
+        local pending = checkSubmenu(shown, selection, "Reopened AI submenu")
+        UIManager:close(shown)
+        assert(not UIManager:isWidgetShown(pending), "Closing the main panel stranded the AI submenu")
+        checkClear()
+        repaint("direct-close")
+        checkTightAnchor()
+        checkAnchorEdges(highlight)
+        if menu == "defaults" then
+            checkRightWord(highlight)
+            checkLongSubmenu(highlight)
+        end
+    end
 
     local proc = assert(io.open("/proc/self/status", "r"))
     local rss = assert(proc:read("*a"):match("VmRSS:%s+(%d+)"), "VmRSS unavailable")
@@ -165,7 +536,7 @@ local function step()
                 assert(loaded, "Patch failed to load: " .. name)
             end
             UIManager:forceRePaint()
-            point = find_word()
+            point = find_word("Reader")
             metrics = assert(io.open(output .. "/memory.tsv", "w"))
             metrics:write("cycle\topen_render_ms\trss_kib\tlua_kib\n")
             refresh_log = assert(io.open(output .. "/refresh.tsv", "w"))

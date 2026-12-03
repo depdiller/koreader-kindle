@@ -5,11 +5,290 @@ local Geom = require("ui/geometry")
 local UIManager = require("ui/uimanager")
 local time = require("ui/time")
 
+local function checkDelayedSelection(reader)
+    local ReaderUI = require("apps/reader/readerui")
+    local NetworkMgr = require("ui/network/manager")
+    local Dialogs = require("koassistant_dialogs")
+    local assistant = reader.koassistant
+    local old_actions = assistant.settings:readSetting("highlight_menu_actions")
+    local old_buttons = {}
+    local registered = reader.highlight._highlight_buttons
+    for id, callback in pairs(registered) do old_buttons[id] = callback end
+    local original_reader, original_document = ReaderUI.instance, reader.document
+    local original_network = NetworkMgr.runWhenOnline
+    local original_extract = Dialogs.extractSurroundingContext
+    local original_execute = rawget(assistant, "executeQuickAction")
+    local ok, err = xpcall(function()
+        assistant.settings:saveSetting("highlight_menu_actions", { "quick_define", "explain" })
+        assistant:registerHighlightMenuActions()
+        local pending, dispatched
+        NetworkMgr.runWhenOnline = function(_, callback) pending = callback end
+        Dialogs.extractSurroundingContext = function(owner, quote)
+            assert(owner == reader and quote == "Original passage")
+            return "Original nearby text"
+        end
+        assistant.executeQuickAction = function(_, action, quote, _, selection, nearby)
+            assert(quote == "Original passage" and selection.text == quote and selection.pos0 == 42)
+            assert(nearby == "Original nearby text")
+            dispatched = action.id
+        end
+        for _, name in ipairs{ "quick_define", "explain" } do
+            local factory
+            for id, callback in pairs(registered) do
+                if id:match("^90_%d%d_koassistant_" .. name .. "$") then factory = callback break end
+            end
+            assert(factory, "Selection action missing: " .. name)
+            local function tapSelection()
+                local highlight = {
+                    selected_text = { text = "Original passage", pos0 = 42 },
+                    onClose = function(self) self.selected_text = nil end,
+                }
+                pending, dispatched = nil, nil
+                factory(highlight).callback()
+                assert(not highlight.selected_text, "Selection overlay stayed open")
+                return assert(pending, "Selection action never reached the network boundary")
+            end
+
+            tapSelection()()
+            assert(dispatched == name, "Original selection was lost on reconnection")
+            local finish_old_request = tapSelection()
+            ReaderUI.instance, reader.document = {}, nil
+            finish_old_request()
+            assert(not dispatched, "Old selection dispatched after closing the original Reader: " .. name)
+            ReaderUI.instance, reader.document = original_reader, original_document
+            local finish_replaced_request = tapSelection()
+            reader.document = { file = "/different.epub" }
+            finish_replaced_request()
+            assert(not dispatched, "Old selection dispatched against a different document: " .. name)
+            reader.document = original_document
+        end
+    end, debug.traceback)
+    ReaderUI.instance, reader.document = original_reader, original_document
+    NetworkMgr.runWhenOnline = original_network
+    Dialogs.extractSurroundingContext = original_extract
+    assistant.executeQuickAction = original_execute
+    assistant.settings:saveSetting("highlight_menu_actions", old_actions)
+    for id in pairs(registered) do registered[id] = nil end
+    for id, callback in pairs(old_buttons) do registered[id] = callback end
+    assert(ok, err)
+end
+
+local function checkLiveComposerRotation(reader, output, finish)
+    local Dialogs = require("koassistant_dialogs")
+    local assistant = reader.koassistant
+    local screen = Device.screen
+    local original_rotation = screen:getRotationMode()
+    local original_width = screen:getWidth()
+    local passage = "A passage attached while writing."
+    local draft = "Draft with an in-progress edit."
+    local configuration = { features = {
+        _focused_composer = true,
+        _compose_nearby_text = "Nearby evidence.",
+        _compose_include_nearby = true,
+    } }
+
+    local function run(action)
+        local ok, err = xpcall(action, debug.traceback)
+        if not ok then finish(false, err) end
+    end
+
+    run(function()
+        local compose = Dialogs.showChatGPTDialog(reader, passage, configuration, nil, assistant)
+        compose:setInputText(draft, true)
+        compose._input_widget:moveCursorToCharPos(9)
+        assert(compose:isKeyboardVisible())
+        local old_show, replacements = UIManager.show, 0
+        UIManager.show = function(self, widget, ...)
+            if widget.title == "Ask AI…" then
+                replacements = replacements + 1
+                assert(replacements == 1, "Rotation repeatedly opened new composers during event dispatch")
+            end
+            return old_show(self, widget, ...)
+        end
+        local rotated, err = xpcall(function()
+            UIManager:broadcastEvent(Event:new("SetRotationMode", (original_rotation + 1) % 4))
+        end, debug.traceback)
+        UIManager.show = old_show
+        assert(rotated, err)
+        assert(screen:getWidth() ~= original_width, "Open composer prevented screen rotation")
+        UIManager:scheduleIn(0.3, function()
+            run(function()
+                local resized = assert(assistant.current_input_dialog, "Composer disappeared during rotation")
+                assert(resized ~= compose and UIManager:isWidgetShown(resized), "Composer did not reflow")
+                assert(resized.screen_width == screen:getWidth() and resized.screen_height == screen:getHeight())
+                assert(resized:getInputText() == draft and resized._input_widget.charpos == 9)
+                assert(resized:isKeyboardVisible() and configuration.features._compose_include_nearby)
+                screen:shot(output .. "/chat-composer-rotated.png")
+                resized.button_table:getButtonById("attached_passage").callback()
+                local options = UIManager:getTopmostVisibleWidget()
+                options.button_table:getButtonById("nearby_text").callback()
+                assert(not resized:isKeyboardVisible() and configuration.features._compose_include_nearby)
+                UIManager:broadcastEvent(Event:new("SetRotationMode", original_rotation))
+                UIManager:scheduleIn(0.3, function()
+                    run(function()
+                        local restored = assert(assistant.current_input_dialog)
+                        local rotated_options = UIManager:getTopmostVisibleWidget()
+                        assert(rotated_options.title == options.title and rotated_options ~= options,
+                            "Request options became detached from the rotated composer")
+                        assert(not UIManager:isWidgetShown(options), "Old request options remained on screen")
+                        assert(configuration.features._compose_include_nearby
+                            and rotated_options.button_table:getButtonById("nearby_text").text == "Nearby text: excluded",
+                            "Rotation lost an unconfirmed option")
+                        rotated_options.button_table:getButtonById("apply").callback()
+                        assert(not configuration.features._compose_include_nearby and restored:isKeyboardVisible())
+                        assert(restored:getInputText() == draft and restored._input_widget.charpos == 9)
+                        restored.button_table:getButtonById("attached_passage").callback()
+                        local closing_options = UIManager:getTopmostVisibleWidget()
+                        UIManager:broadcastEvent(Event:new("SetRotationMode", (original_rotation + 1) % 4))
+                        UIManager:close(restored)
+                        UIManager:scheduleIn(0.3, function()
+                            run(function()
+                                assert(not assistant.current_input_dialog, "Pending rotation resurrected a closed composer")
+                                assert(not UIManager:isWidgetShown(closing_options), "Closed composer left request options open")
+                                UIManager:broadcastEvent(Event:new("SetRotationMode", original_rotation))
+                                finish(true)
+                            end)
+                        end)
+                    end)
+                end)
+            end)
+        end)
+    end)
+end
+
+local function checkLiveReplyRotation(reader, output, finish)
+    local Dialogs = require("koassistant_dialogs")
+    local launch = Dialogs.launchArtifactChat
+    local screen = Device.screen
+    local original_rotation = screen:getRotationMode()
+    local original_width = screen:getWidth()
+    local query_index, original_query
+    local index = 1
+    while true do
+        local name, value = debug.getupvalue(launch, index)
+        if not name then break end
+        if name == "queryChatGPT" then
+            query_index, original_query = index, value
+            break
+        end
+        index = index + 1
+    end
+
+    local function run(action)
+        local ok, err = xpcall(action, debug.traceback)
+        if not ok then
+            if query_index then debug.setupvalue(launch, query_index, original_query) end
+            finish(false, err)
+        end
+    end
+
+    run(function()
+        assert(query_index, "Could not install the local reply fixture")
+        local pending, calls
+        calls = 0
+        debug.setupvalue(launch, query_index, function(messages, _, callback)
+            calls = calls + 1
+            if calls == 1 then
+                callback(true, "Original answer before rotation.")
+            else
+                assert(not pending, "More than one request was submitted")
+                local sent = messages[#messages].content
+                assert(sent:find("Nearby text:\nNearby evidence for Reply.", 1, true),
+                    "Reply did not send the applied nearby text")
+                pending = callback
+            end
+        end)
+        launch("Original question", "An artifact.", "Fixture", reader,
+            { features = { auto_save_all_chats = false, _compose_nearby_text = "Nearby evidence for Reply." } },
+            reader.koassistant)
+        local original = assert(_G.ActiveChatViewer)
+        original.original_highlighted_text = "Original passage for Reply."
+        original:askAnotherQuestion()
+        local compose = assert(original._reply_dialog)
+        compose:setInputText("Single reply during rotation", true)
+        original:showAttachedPassage(compose, true)
+        local options = UIManager:getTopmostVisibleWidget()
+        options.button_table:getButtonById("nearby_text").callback()
+        assert(not original.include_reply_nearby)
+        UIManager:broadcastEvent(Event:new("SetRotationMode", (original_rotation + 1) % 4))
+        assert(screen:getWidth() ~= original_width, "Screen did not rotate")
+
+        UIManager:scheduleIn(0.3, function()
+            run(function()
+                local rotated = assert(_G.ActiveChatViewer)
+                local reopened_options = UIManager:getTopmostVisibleWidget()
+                assert(reopened_options.title == options.title and reopened_options ~= options,
+                    "Rotation discarded the unconfirmed Reply options")
+                assert(not rotated.include_reply_nearby and not UIManager:isWidgetShown(options))
+                assert(reopened_options.button_table:getButtonById("nearby_text").text == "Nearby text: included")
+                reopened_options.button_table:getButtonById("apply").callback()
+                assert(rotated.include_reply_nearby and not original.include_reply_nearby,
+                    "Apply updated the old Reply owner")
+                local reopened = assert(rotated._reply_dialog)
+                assert(reopened:getInputText() == "Single reply during rotation" and reopened:isKeyboardVisible())
+                reopened.button_table:getButtonById("send").callback()
+                assert(pending, "Reply did not reach the local request fixture")
+
+                UIManager:broadcastEvent(Event:new("SetRotationMode", original_rotation))
+                local complete = pending
+                pending = nil
+                complete(true, "Reply arrived while rotating.")
+                debug.setupvalue(launch, query_index, original_query)
+                UIManager:scheduleIn(0.3, function()
+                    run(function()
+                        local restored = assert(_G.ActiveChatViewer)
+                        assert(restored ~= rotated and UIManager:isWidgetShown(restored), "Chat did not reflow")
+                        assert(restored._message_history:getAssistantTurnCount() == 2, "Reply was lost from history")
+                        assert(restored.text:find("Reply arrived while rotating.", 1, true),
+                            "Reply saved in history is missing from the rotated viewer")
+                        assert(not restored.reply_draft, "Sent draft reappeared after rotation")
+                        assert(restored.include_reply_nearby, "Rotation lost the applied Reply setting")
+                        assert(calls == 2, "A rotation submitted a duplicate request")
+                        screen:shot(output .. "/chat-reply-rotated.png")
+                        restored:showReplyFailure("Test failure before rotation", "Part of a reply.")
+                        local previous_failure = UIManager:getTopmostVisibleWidget()
+                        UIManager:broadcastEvent(Event:new("SetRotationMode", (original_rotation + 1) % 4))
+                        UIManager:scheduleIn(0.3, function()
+                            run(function()
+                                local chat = assert(_G.ActiveChatViewer)
+                                local failure = UIManager:getTopmostVisibleWidget()
+                                assert(not UIManager:isWidgetShown(previous_failure)
+                                    and failure.text == "Part of a reply.", "Partial answer did not follow its rotated Chat")
+                                UIManager:close(chat)
+                                assert(not UIManager:isWidgetShown(failure), "Rotated Chat left its partial answer open")
+                                UIManager:broadcastEvent(Event:new("SetRotationMode", original_rotation))
+                                finish(true)
+                            end)
+                        end)
+                    end)
+                end)
+            end)
+        end)
+    end)
+end
+
 return function(reader, _, output, finish)
     local ok, err = xpcall(function()
+        checkDelayedSelection(reader)
         local Viewer = require("koassistant_chatgptviewer")
         local language = os.getenv("KINDLE_ASSISTANT_CHAT_LANGUAGE")
         local translate = require("koassistant_gettext")
+        for _, spec in ipairs{
+            { "Failed to get response", false },
+            { "Stopped · partial answer", "Part of the answer." },
+        } do
+            local chat = Viewer:new{
+                title = "Chat", text = "Previous response.", onAskQuestion = function() end,
+            }
+            UIManager:show(chat)
+            chat:showReplyFailure("Test provider failed", spec[2])
+            local failure = UIManager:getTopmostVisibleWidget()
+            assert(failure.title:find(spec[1], 1, true))
+            UIManager:forceRePaint()
+            Device.screen:shot(output .. (spec[2] and "/chat-reply-partial.png" or "/chat-reply-error.png"))
+            UIManager:close(chat)
+            assert(not UIManager:isWidgetShown(failure), "Closed Chat left " .. spec[1] .. " open")
+        end
         local screen = Device.screen
         local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
         local submitted, saved, pinned
@@ -34,6 +313,14 @@ return function(reader, _, output, finish)
             local box = button.dimen
             tap(box.x + math.floor(box.w / 2), box.y + 2)
         end
+        local function swipeUp(box)
+            UIManager:sendEvent(Event:new("Gesture", {
+                ges = "swipe", direction = "north", distance = math.floor(box.h * 0.8),
+                pos = Geom:new{ x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h * 0.9) },
+                time = time.now(),
+            }))
+            UIManager:forceRePaint()
+        end
         local geometry = assert(io.open(output .. "/chat-geometry.tsv", "w"))
         geometry:write("id\tx\ty\tw\th\n")
         local function check(id, button, min_height)
@@ -42,6 +329,30 @@ return function(reader, _, output, finish)
                 and box.y + box.h <= screen:getHeight(), "Offscreen action: " .. id)
             assert(box.w >= minimum and box.h >= (min_height or minimum), "Small action: " .. id)
             assert(not button.did_truncation_tweaks, "Reduced or wrapped label: " .. id)
+            geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", id, box.x, box.y, box.w, box.h))
+        end
+
+        local function checkMenu(id, menu, trigger, below)
+            local box = menu.movable.dimen
+            local anchor = trigger.dimen
+            local above_gap = anchor.y - box.y - box.h
+            local below_gap = box.y - anchor.y - anchor.h
+            local gap = below and below_gap or above_gap
+            if below == "either" then gap = math.max(above_gap, below_gap) end
+            assert(gap >= 0 and gap <= screen:scaleBySize(16), id .. " is separated from its trigger: " .. gap)
+            assert(box.x < anchor.x + anchor.w and anchor.x < box.x + box.w, id .. " misses the trigger horizontally")
+            assert(box.x >= 0 and box.y >= 0 and box.x + box.w <= screen:getWidth()
+                and box.y + box.h <= screen:getHeight(), "Offscreen menu: " .. id)
+            geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", id, box.x, box.y, box.w, box.h))
+        end
+
+        local function checkAttached(id, menu, trigger, parent)
+            local box = menu:getContentSize()
+            local anchor = trigger.dimen
+            assert(box.x >= 0 and box.y >= 0 and box.x + box.w <= screen:getWidth()
+                and box.y + box.h <= screen:getHeight(), "Offscreen menu: " .. id)
+            assert(box:notIntersectWith(anchor), id .. " covers its trigger")
+            if parent then assert(UIManager:isWidgetShown(parent), id .. " replaced its parent") end
             geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", id, box.x, box.y, box.w, box.h))
         end
 
@@ -71,6 +382,40 @@ return function(reader, _, output, finish)
             UIManager:forceRePaint()
         end
 
+        local mid_languages = require("koassistant_languages").getAllIds()
+        local mid_viewer = Viewer:new{
+            title = "Chat", text = "An answer with seven configured languages.",
+            original_highlighted_text = ("A complete attached passage. "):rep(30),
+            configuration = { features = {} },
+            _plugin = {
+                getCombinedLanguages = function()
+                    return { unpack(mid_languages, 1, 7) }
+                end,
+            },
+        }
+        UIManager:show(mid_viewer)
+        UIManager:forceRePaint()
+        local mid_globe = mid_viewer._titlebar.left_button
+        tapButton(mid_globe)
+        local mid_picker = assert(mid_viewer._actions_menu)
+        local mid_more = assert(mid_picker:getButtonById("more_languages"))
+        checkAttached("language-menu-mid-picker", mid_picker, mid_globe)
+        tapButton(mid_more)
+        local mid_choices = assert(mid_viewer._actions_menu)
+        screen:shot(output .. "/chat-language-mid.png")
+        checkAttached("language-menu-mid", mid_choices, mid_more, mid_picker)
+        assert(mid_choices:getContentSize():notIntersectWith(mid_picker:getContentSize()),
+            "More languages covers the first language menu")
+        assert(not mid_choices.cropping_widget and not mid_choices:getButtonById("language_auto"))
+        tap(screen:getWidth() - 1, 0)
+        tap(screen:getWidth() - 1, 0)
+        tapButton(mid_viewer.button_table:getButtonById("chat_actions"))
+        tapButton(mid_viewer._actions_menu:getButtonById("request_options"))
+        local request_options = UIManager:getTopmostVisibleWidget()
+        assert(request_options.title == "Request options")
+        UIManager:close(mid_viewer)
+        assert(not UIManager:isWidgetShown(request_options), "Closed Chat left Request options open")
+
         UIManager:show(viewer)
         UIManager:forceRePaint()
         screen:shot(output .. "/chat.png")
@@ -81,16 +426,19 @@ return function(reader, _, output, finish)
                 check(spec.id, toolbar:getButtonById(spec.id))
             end
         end
-        assert(toolbar:getButtonById("copy_chat").text == "Copy")
         local reply = toolbar:getButtonById("ask_another_question")
         assert(reply.text == "Reply…" and reply.text_font_bold
             and reply.dimen.w > toolbar:getButtonById("chat_actions").dimen.w)
-        tapButton(toolbar:getButtonById("save_destinations"))
+        local save = toolbar:getButtonById("save_destinations")
+        tapButton(save)
         local destinations = UIManager:getTopmostVisibleWidget()
+        screen:shot(output .. "/chat-save-menu.png")
+        checkMenu("save-menu", destinations, save)
         assert(destinations.title == "Save reply")
+        assert(toolbar:getButtonById("copy_chat").icon == "hl.copy")
         tapButton(destinations:getButtonById("save_chat"))
         assert(saved and toolbar:getButtonById("save_destinations").text == "Save…")
-        assert(toolbar:getButtonById("chat_actions").text == "More")
+        assert(toolbar:getButtonById("chat_actions").text == "More…")
         tapButton(toolbar:getButtonById("copy_chat"))
         assert(UIManager:getTopmostVisibleWidget().text == translate("No chat to copy"))
         UIManager:close(UIManager:getTopmostVisibleWidget())
@@ -164,16 +512,48 @@ return function(reader, _, output, finish)
         local web_off = more:getButtonById("toggle_web_search")
         assert(web_off.text == "Web Search · OFF")
         check("web-off", web_off)
-        tapButton(more:getButtonById("pin_star"))
+        local pin_star = more:getButtonById("pin_star")
+        tapButton(pin_star)
         local pin_menu = assert(viewer._actions_menu)
-        assert(pin_menu ~= more and not UIManager:isWidgetShown(more))
+        screen:shot(output .. "/chat-pin-menu.png")
+        assert(pin_menu ~= more and UIManager:isWidgetShown(more), "Pin menu replaced the More panel")
+        local parent_box = more:getContentSize()
+        local pin_box = pin_menu:getContentSize()
+        assert(pin_box.x + pin_box.w <= parent_box.x or pin_box.y + pin_box.h <= parent_box.y
+            or parent_box.x + parent_box.w <= pin_box.x or parent_box.y + parent_box.h <= pin_box.y,
+            "The short Pin menu hides the More panel")
+        checkAttached("pin-menu", pin_menu, pin_star, more)
+        tap(viewer.frame.dimen.x + 1, viewer.frame.dimen.y + 1)
+        assert(viewer._actions_menu == more and UIManager:isWidgetShown(more)
+            and not UIManager:isWidgetShown(pin_menu), "An outside tap did not dismiss exactly one menu")
+        tapButton(pin_star)
+        pin_menu = assert(viewer._actions_menu)
         assert(pin_menu:getButtonById("pin").text == "Pin as Artifact")
         check("pin", pin_menu:getButtonById("pin"))
         check("star", pin_menu:getButtonById("star"))
         tapButton(pin_menu:getButtonById("pin"))
         assert(pinned and not viewer._actions_menu)
 
+        viewer.original_history = history
+        viewer.configuration.features.export_content = "ask"
         more = showMore()
+        local export = more:getButtonById("export_chat")
+        tapButton(export)
+        local export_menu = assert(viewer._actions_menu)
+        assert(export_menu.title == "Export Content")
+        checkAttached("export-menu", export_menu, export, more)
+        screen:shot(output .. "/chat-export-menu.png")
+        tap(viewer.frame.dimen.x + 1, viewer.frame.dimen.y + 1)
+        assert(viewer._actions_menu == more and not UIManager:isWidgetShown(export_menu))
+        viewer.original_history = nil
+        local view_settings = more:getButtonById("view_settings")
+        tapButton(view_settings)
+        local settings_menu = assert(viewer._actions_menu)
+        assert(settings_menu.title == "View settings")
+        checkAttached("view-settings-menu", settings_menu, view_settings, more)
+        screen:shot(output .. "/chat-view-settings-menu.png")
+        UIManager:close(settings_menu)
+        assert(viewer._actions_menu == more)
         tapButton(more:getButtonById("toggle_highlight"))
         assert(viewer.hide_highlighted_text == true)
         UIManager:close(UIManager:getTopmostVisibleWidget())
@@ -206,6 +586,16 @@ return function(reader, _, output, finish)
             "Reply overlaps its keyboard")
         assert(close.dimen.y + close.dimen.h <= keyboard.dimen.y and send.dimen.y + send.dimen.h <= keyboard.dimen.y,
             "Reply commands overlap the keyboard")
+        assert(send.text_font_bold and not button_table:getButtonById("attached_passage").text_font_bold)
+        tap(send.dimen.x + math.floor(send.dimen.w / 2), send.dimen.y + math.floor(send.dimen.h / 2))
+        local empty_reply_notice = UIManager:getTopmostVisibleWidget()
+        assert(empty_reply_notice.text == "Type a reply first." and submitted == nil
+            and viewer._reply_dialog == dialog and dialog:isKeyboardVisible(),
+            string.format("Empty reply produced %s; submitted=%s, drawer=%s, keyboard=%s, current=%s",
+                tostring(empty_reply_notice.text), tostring(submitted), tostring(viewer._reply_dialog == dialog),
+                tostring(dialog:isKeyboardVisible()), tostring(dialog:getInputText())))
+        screen:shot(output .. "/reply-empty.png")
+        UIManager:close(empty_reply_notice)
         local draft = "Сохранённый черновик. Draft text."
         dialog:setInputText(draft, true)
         UIManager:forceRePaint()
@@ -229,8 +619,11 @@ return function(reader, _, output, finish)
         check("saved-auto", toolbar:getButtonById("save_destinations"))
 
         more = showMore()
+        tapButton(more:getButtonById("pin_star"))
+        local nested = assert(viewer._actions_menu)
         UIManager:close(viewer)
-        assert(not UIManager:isWidgetShown(more))
+        assert(not UIManager:isWidgetShown(more) and not UIManager:isWidgetShown(nested)
+            and not viewer._actions_menu, "Closing Chat left an owned submenu")
 
         local autosaved = Viewer:new{
             title = "Chat", text = "Saved reply.",
@@ -261,16 +654,52 @@ return function(reader, _, output, finish)
         screen:shot(output .. "/chat-long-formatted.png")
         local globe = long_viewer._titlebar.left_button
         check("answer-language", globe)
+        local icon = globe.image.dimen
+        local globe_box = globe.dimen
+        assert(math.abs(2 * (icon.y - globe_box.y) + icon.h - globe_box.h) <= 2,
+            "The globe is vertically off center in its touch area")
+        assert(long_viewer._titlebar.subtitle_widget.text == "Follow input")
         tapButton(globe)
         local languages = UIManager:getTopmostVisibleWidget()
-        assert(languages.title == "Language for next reply")
-        languages:onMenuSelect(languages.item_table[3])
+        screen:shot(output .. "/chat-language-menu.png")
+        checkMenu("language-menu", languages, globe, true)
+        local lang_box = languages.movable.dimen
+        assert(lang_box.w < long_viewer.width * 0.8 and lang_box.h < screen:getHeight() * 0.55,
+            "Three answer-language choices should occupy a compact popup")
+        assert(languages.title == "Language for next reply" and not languages.cropping_widget)
+        local auto = languages:getButtonById("language_auto")
+        local english = languages:getButtonById("language_English")
+        local russian = languages:getButtonById("language_Russian")
+        check("language-auto", auto)
+        check("language-english", english)
+        check("language-russian", russian)
+        assert(auto.text == "✓  Follow question or selection" and russian.text == "Russian")
+        tapButton(russian)
         local confirm = UIManager:getTopmostVisibleWidget()
         assert(confirm.ok_text == "Use")
         confirm.ok_callback()
         UIManager:close(confirm)
         assert(long_viewer.configuration.features.response_language == "Russian")
         assert(long_viewer._titlebar.subtitle_widget.text == "Russian")
+        UIManager:forceRePaint()
+        tapButton(globe)
+        languages = assert(long_viewer._actions_menu)
+        assert(languages:getButtonById("language_Russian").text == "✓  Russian")
+        screen:shot(output .. "/chat-language-selected.png")
+        tapButton(languages:getButtonById("language_auto"))
+        confirm = assert(long_viewer._actions_menu)
+        assert(confirm.ok_text == "Use" and confirm.text == "Follow the language of your question or selection?")
+        UIManager:close(confirm)
+        UIManager:forceRePaint()
+        assert(long_viewer.configuration.features.response_language == "Russian")
+        long_viewer._plugin.getCombinedLanguages = function() return {} end
+        local primary = require("prompts/system_prompts").parseUserLanguages(nil)
+        tapButton(globe)
+        languages = assert(long_viewer._actions_menu)
+        check("language-fallback", languages:getButtonById("language_" .. primary))
+        assert(languages:getButtonById("language_Russian").text == "✓  Russian")
+        UIManager:close(languages)
+        UIManager:forceRePaint()
         tapButton(long_viewer._passage_button)
         local context = UIManager:getTopmostVisibleWidget()
         assert(context.text:find("Last selected words.", 1, true))
@@ -305,6 +734,32 @@ return function(reader, _, output, finish)
         UIManager:close(long_viewer)
         UIManager:forceRePaint()
 
+        local BD = require("ui/bidi")
+        local locale = require("gettext").current_lang
+        BD.setup("ar")
+        local mixed = ("مختصر مفيد — Mixed English, русский и مصدر 20٪.\n\n"):rep(15)
+        local mirrored = Viewer:new{
+            title = "Chat", text = mixed,
+            configuration = { features = { response_language = "Arabic", render_markdown = true } },
+            _plugin = {
+                getCombinedLanguages = function() return { "English", "Arabic", "Russian" } end,
+            },
+        }
+        UIManager:show(mirrored)
+        UIManager:forceRePaint()
+        screen:shot(output .. "/chat-mixed-rtl.png")
+        local rtl_globe = mirrored._titlebar.left_button
+        assert(rtl_globe.dimen.x > screen:getWidth() / 2)
+        tapButton(rtl_globe)
+        local rtl_menu = assert(mirrored._actions_menu)
+        screen:shot(output .. "/chat-language-rtl.png")
+        checkMenu("language-rtl", rtl_menu, rtl_globe, true)
+        assert(rtl_menu:getButtonById("language_Arabic").text == "✓  Arabic")
+        UIManager:close(mirrored)
+        assert(not UIManager:isWidgetShown(rtl_menu))
+        BD.setup(locale)
+        UIManager:forceRePaint()
+
         local Dialogs = require("koassistant_dialogs")
         local compose_config = {
             features = {
@@ -315,6 +770,16 @@ return function(reader, _, output, finish)
         local compose = Dialogs.showChatGPTDialog(reader, passage, compose_config, nil, assistant)
         UIManager:forceRePaint()
         assert(compose.title == "Ask AI…" and compose:isKeyboardVisible())
+        assert(compose:getInputText() == "")
+        local compose_send = compose.button_table:getButtonById("send")
+        assert(compose_send.text_font_bold and not compose.button_table:getButtonById("attached_passage").text_font_bold)
+        screen:shot(output .. "/chat-composer-empty.png")
+        tapButton(compose_send)
+        local empty_question_notice = UIManager:getTopmostVisibleWidget()
+        assert(empty_question_notice.text == "Type a question first."
+            and UIManager:isWidgetShown(compose) and compose:isKeyboardVisible())
+        screen:shot(output .. "/chat-composer-empty-send.png")
+        UIManager:close(empty_question_notice)
         compose:setInputText("Draft kept on return.", true)
         tapButton(compose.button_table:getButtonById("attached_passage"))
         local options = UIManager:getTopmostVisibleWidget()
@@ -324,6 +789,22 @@ return function(reader, _, output, finish)
         assert(compose_config.features._compose_include_nearby == true)
         assert(compose:isKeyboardVisible() and compose:getInputText() == "Draft kept on return.")
         UIManager:close(compose)
+
+        local input_actions = Dialogs.showChatGPTDialog(reader, passage, { features = {} }, nil, assistant)
+        UIManager:forceRePaint()
+        local keyboard_visible = input_actions:isKeyboardVisible()
+        local input_gear = assert(input_actions.title_bar.left_button)
+        tapButton(input_gear)
+        local menu = assert(input_actions._assistant_submenu)
+        checkAttached("input-gear", menu, input_gear, input_actions)
+        screen:shot(output .. "/input-gear.png")
+        tap(screen:getWidth() - 1, 0)
+        assert(UIManager:isWidgetShown(input_actions) and not input_actions._assistant_submenu
+            and input_actions:isKeyboardVisible() == keyboard_visible, "Outside tap changed the composer")
+        tapButton(input_gear)
+        menu = assert(input_actions._assistant_submenu)
+        UIManager:close(input_actions)
+        assert(not UIManager:isWidgetShown(menu), "Composer close left its gear menu showing")
 
         local panel_height = math.ceil(8.5 * (Device.display_dpi or screen:getDPI()) / 25.4)
         for _, spec in ipairs{
@@ -340,10 +821,13 @@ return function(reader, _, output, finish)
             assert(box.x >= 0 and box.y >= 0 and box.x + box.w <= screen:getWidth()
                 and box.y + box.h <= screen:getHeight())
             local found_pair = false
+            local found_bypass_pair = false
             local viewport = dialog.cropping_widget and dialog.cropping_widget.dimen or box
             for _, row in ipairs(dialog.buttontable.buttons_layout) do
                 local first = row[1].dimen
                 found_pair = found_pair or #row == 2
+                found_bypass_pair = found_bypass_pair or (#row == 2
+                    and row[1].text == "Skip highlight menu: OFF" and row[2].text == "Skip dictionary popup: OFF")
                 for _, button in ipairs(row) do
                     assert(button.align == "center" and not button.did_truncation_tweaks,
                         "Unexpected button style: " .. button.text)
@@ -353,19 +837,96 @@ return function(reader, _, output, finish)
                 end
             end
             assert(found_pair, "No two-column rows in " .. spec[1])
+            assert(spec[2] ~= "quick-settings" or found_bypass_pair, "Quick Settings bypass labels do not share a row")
             geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", spec[2], box.x, box.y, box.w, box.h))
             screen:shot(output .. "/" .. spec[2] .. ".png")
+            if spec[2] == "quick-settings" then
+                local provider = assert(dialog.buttontable:getButtonById("provider"))
+                tapButton(provider)
+                local choices = assert(dialog._assistant_submenu)
+                checkAttached("quick-settings-provider", choices, provider, dialog)
+                for _, row in ipairs(choices.buttons) do
+                    for _, option in ipairs(row) do assert(option.text ~= "Close" and option.text ~= "Back") end
+                end
+                screen:shot(output .. "/quick-settings-provider.png")
+                tap(screen:getWidth() - 1, 0)
+                assert(UIManager:isWidgetShown(dialog) and not dialog._assistant_submenu)
+            end
             if dialog.cropping_widget then
                 local crop = dialog.cropping_widget
                 local original_y = crop:getScrolledOffset().y
-                crop:_scrollBy(0, viewport.h, true)
-                UIManager:forceRePaint()
-                assert(crop:getScrolledOffset().y > original_y, "Cannot reach the bottom of " .. spec[1])
+                swipeUp(viewport)
+                assert(crop:getScrolledOffset().y > original_y, "Swipe did not scroll " .. spec[1])
+                screen:shot(output .. "/" .. spec[2] .. "-swiped.png")
             end
-            tap(0, 0)
-            assert(not UIManager:isWidgetShown(dialog))
+            local gear = assert(dialog.title_bar.left_button)
+            tapButton(gear)
+            local child = assert(dialog._assistant_submenu)
+            checkAttached(spec[2] .. "-gear", child, gear, dialog)
+            screen:shot(output .. "/" .. spec[2] .. "-gear.png")
+            UIManager:close(dialog)
+            assert(not UIManager:isWidgetShown(dialog) and not UIManager:isWidgetShown(child))
         end
+        local configured = require("koassistant_languages").getAllIds()
+        local last = configured[#configured]
+        local many_languages = Viewer:new{
+            title = "Chat", text = "An answer with many configured languages.",
+            configuration = { features = { response_language = last } },
+            _plugin = { getCombinedLanguages = function() return configured end },
+        }
+        UIManager:show(many_languages)
+        UIManager:forceRePaint()
+        local many_globe = many_languages._titlebar.left_button
+        tapButton(many_globe)
+        local picker = assert(many_languages._actions_menu)
+        screen:shot(output .. "/chat-language-many.png")
+        checkMenu("language-menu-many", picker, many_globe, true)
+        local checked = picker:getButtonById("language_" .. last)
+        assert(checked.text == "✓  " .. last and not picker.cropping_widget)
+        check("configured-language-selected", checked)
+        local browse = picker:getButtonById("more_languages")
+        check("more-languages", browse)
+        tapButton(browse)
+        local all_languages = assert(many_languages._actions_menu)
+        local crop = assert(all_languages.cropping_widget)
+        assert(not all_languages.item_table and UIManager:isWidgetShown(picker))
+        checkAttached("language-menu-all", all_languages, browse, picker)
+        screen:shot(output .. "/chat-language-all.png")
+        tap(screen:getWidth() - 1, 0)
+        assert(many_languages._actions_menu == picker and not UIManager:isWidgetShown(all_languages))
+        tapButton(browse)
+        all_languages = assert(many_languages._actions_menu)
+        crop = assert(all_languages.cropping_widget)
+        local viewport = crop.dimen
+        local other = configured[#configured - 1]
+        local target = all_languages:getButtonById("language_" .. other)
+        for _ = 1, #configured do
+            if target.dimen.y >= viewport.y and target.dimen.y + target.dimen.h <= viewport.y + viewport.h then break end
+            local before_y = crop:getScrolledOffset().y
+            swipeUp(viewport)
+            assert(crop:getScrolledOffset().y > before_y, "Last configured language is out of swipe reach")
+        end
+        assert(target.dimen.y >= viewport.y and target.dimen.y + target.dimen.h <= viewport.y + viewport.h)
+        screen:shot(output .. "/chat-language-all-swiped.png")
+        tapButton(target)
+        assert(not UIManager:isWidgetShown(all_languages) and not UIManager:isWidgetShown(picker))
+        local confirmation = UIManager:getTopmostVisibleWidget()
+        assert(confirmation.ok_text == "Use")
+        confirmation.ok_callback()
+        UIManager:close(confirmation)
+        assert(many_languages.configuration.features.response_language == other)
+        UIManager:close(many_languages)
         geometry:close()
     end, debug.traceback)
-    finish(ok, err)
+    if ok then
+        checkLiveComposerRotation(reader, output, function(success, failure)
+            if success then
+                checkLiveReplyRotation(reader, output, finish)
+            else
+                finish(false, failure)
+            end
+        end)
+    else
+        finish(false, err)
+    end
 end

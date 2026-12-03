@@ -43,9 +43,14 @@ return function(reader, point, output, finish)
         local panel = (window.dialog_frame or window.frame).dimen
         assert(panel.y >= 0 and panel.y + panel.h <= max_y, "Dialog overlaps its keyboard: " .. tostring(panel))
         local text = assert(window._input_widget or window.scroll_text_w)
-        local visible_lines = text.text_widget and text.text_widget.lines_per_page
-            or text.text_widget and text.text_widget.text_widget and text.text_widget.text_widget.lines_per_page
-            or 0
+        local text_widget = text.text_widget
+        if keyboard then text_widget = text_widget.text_widget end
+        local visible_lines = text_widget.lines_per_page
+        if keyboard then
+            assert(visible_lines >= 2, "The note editor has room for only one line")
+        elseif name == "bookmark-details-first" then
+            assert(visible_lines >= 3, "Bookmark actions leave fewer than three lines of the note")
+        end
         local layout = window.button_table.buttons_layout
         local offset = #layout - #(window.buttons_table or window.buttons)
         for ri = offset + 1, #layout do
@@ -93,19 +98,21 @@ return function(reader, point, output, finish)
         highlight:onHoldRelease()
         UIManager:forceRePaint()
         local menu = highlight.highlight_dialog
-        local function findButton(label)
+        local function findButton(label, icon)
             for row, specs in ipairs(menu.buttons) do
                 for index, spec in ipairs(specs) do
-                    if spec.text == label then return menu.buttontable.buttons_layout[row][index] end
+                    if spec.text == label or (icon and spec.icon == icon) then
+                        return menu.buttontable.buttons_layout[row][index]
+                    end
                 end
             end
         end
-        local note = findButton("Add note…")
+        local note = findButton("Add note…", "hl.note")
         if not note then
             tap(assert(findButton("More…") or findButton("Book actions…")))
             UIManager:forceRePaint()
             menu = highlight.highlight_dialog
-            note = findButton("Add note…")
+            note = findButton("Add note…", "hl.note")
         end
         tap(assert(note), nil, 12)
         local dialog = assert(find_editor(), "Book note editor did not open")
@@ -129,12 +136,12 @@ return function(reader, point, output, finish)
             tap(dialog.button_table.buttons_layout[1][2], 2)
             assert(dialog:getInputText() == selected, "Paste did not keep the selected text")
             dialog:setInputText(body)
-            tap(dialog.button_table.buttons_layout[2][1])
+            tap(assert(dialog.button_table:getButtonById("book_passage")))
             local passage = UIManager:getTopmostVisibleWidget()
             assert(passage.text == selected and not dialog:isKeyboardVisible())
-            passage:onClose()
+            UIManager:close(passage)
             assert(dialog:getInputText() == body and dialog:isKeyboardVisible(),
-                "The full passage lost the draft or keyboard")
+                "Closing the full passage through UIManager lost the draft or keyboard")
             local up = dialog.button_table:getButtonById("up")
             dialog._input_widget:scrollToBottom()
             UIManager:forceRePaint()
@@ -185,28 +192,69 @@ return function(reader, point, output, finish)
         local nav = UIManager:getTopmostVisibleWidget()
         assert(nav.text == annotations[1].note)
         inspect(nav, "note-viewer-first")
-        local source = viewer_button(nav, 3, 1)
-        assert(source.text == "Read full passage")
+        local actions_button = assert(nav.button_table:getButtonById("book_note_actions"))
+        tap(actions_button)
+        local actions = UIManager:getTopmostVisibleWidget()
+        UIManager:forceRePaint()
+        local popup, button = actions.dimen, actions_button.dimen
+        local gap = math.max(button.y - popup.y - popup.h, popup.y - button.y - button.h)
+        local size = require("ui/size")
+        assert(actions ~= nav and gap >= 0 and gap <= size.padding.small + size.border.window + size.padding.button,
+            ("Book note More opened %d px from its button"):format(gap))
+        assert(actions.dimen.x < actions_button.dimen.x + actions_button.dimen.w
+            and actions.dimen.x + actions.dimen.w > actions_button.dimen.x)
+        local frame = nav.frame.dimen
+        assert(actions.dimen.x > frame.x and actions.dimen.x + actions.dimen.w < frame.x + frame.w,
+            "Book note More extends past the note window")
+        stage("note-actions")
+        UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{ x = 1, y = 1 }, time = time.now() }))
+        assert(UIManager:getTopmostVisibleWidget() == nav and not nav._note_actions,
+            "Outside tap did not dismiss only the note menu")
+        local source = assert(nav.button_table:getButtonById("full_book_passage"))
         tap(source)
         local full = UIManager:getTopmostVisibleWidget()
         assert(full.text == original and UIManager:isWidgetShown(nav))
         full:onClose()
         assert(UIManager:getTopmostVisibleWidget() == nav)
         phase = "note-next-tap"
-        tap(viewer_button(nav, 1, 2))
+        tap(assert(nav.button_table:getButtonById("next_note")))
         local next_nav = UIManager:getTopmostVisibleWidget()
         assert(next_nav.text == annotations[2].note and not UIManager:isWidgetShown(nav), "Next did not replace viewer")
         inspect(next_nav, "note-viewer-next")
         phase = "note-previous-tap"
-        tap(viewer_button(next_nav, 1, 1), 2)
+        tap(assert(next_nav.button_table:getButtonById("previous_note")), 2)
         assert(UIManager:getTopmostVisibleWidget().text == annotations[1].note, "Previous did not return to first note")
-        UIManager:getTopmostVisibleWidget():onClose()
-        assert(UIManager:getTopmostVisibleWidget() == reader)
+        local returned = UIManager:getTopmostVisibleWidget()
+        UIManager:forceRePaint()
+        tap(returned.button_table:getButtonById("book_note_actions"))
+        local pending_actions = UIManager:getTopmostVisibleWidget()
+        assert(pending_actions ~= returned)
+        UIManager:close(returned)
+        assert(not UIManager:isWidgetShown(pending_actions) and UIManager:getTopmostVisibleWidget() == reader,
+            "Closing the note left its actions menu open")
+
+        highlight:showChooseHighlightDialog({ 1, 2 })
+        local owner = UIManager:getTopmostVisibleWidget()
+        UIManager:forceRePaint()
+        tap(assert(owner.button_table:getButtonById("book_note_actions")))
+        local remove_menu = UIManager:getTopmostVisibleWidget()
+        tap(assert(remove_menu:getButtonById("remove_book_note")))
+        local confirmation = UIManager:getTopmostVisibleWidget()
+        assert(confirmation.text == "Remove this note?" and UIManager:isWidgetShown(owner))
+        UIManager:close(owner)
+        assert(not UIManager:isWidgetShown(remove_menu) and not UIManager:isWidgetShown(confirmation)
+            and UIManager:getTopmostVisibleWidget() == reader and #annotations == 2,
+            "Closing the note viewer left its confirmation covering the book")
 
         bookmark:showBookmarkDetails(1)
         local details = UIManager:getTopmostVisibleWidget()
         assert(TextViewer.new == text_new, "Transient Details constructor escaped")
         inspect(details, "bookmark-details-first")
+        tap(assert(details.button_table:getButtonById("full_book_passage")))
+        local details_passage = UIManager:getTopmostVisibleWidget()
+        assert(details_passage.text == original and UIManager:isWidgetShown(details))
+        details_passage:onClose()
+        UIManager:forceRePaint()
         tap(viewer_button(details, 1, 3))
         local next_details = UIManager:getTopmostVisibleWidget()
         assert(next_details ~= details and next_details.buttons_table[1][2].enabled

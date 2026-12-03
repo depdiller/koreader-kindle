@@ -79,6 +79,44 @@ function PluginLoader:genPluginManagerSubItem(...)
     return items
 end
 
+local FileManager = require("apps/filemanager/filemanager")
+local setupLayout = FileManager.setupLayout
+function FileManager:setupLayout()
+    if self.simpleui and self.simpleui._orig_fm_setup then
+        -- Simple UI wraps the chooser and instance event handlers after each build.
+        self._navbar_inner = nil
+        local handlers = self._kindle_simpleui_layout_handlers
+        if handlers then
+            self.onShow = handlers.onShow
+            self.onCloseAllMenus = handlers.onCloseAllMenus
+        else
+            self._kindle_simpleui_layout_handlers = {
+                onShow = rawget(self, "onShow"),
+                onCloseAllMenus = rawget(self, "onCloseAllMenus"),
+            }
+        end
+    end
+    return setupLayout(self)
+end
+
+local createPluginInstance = PluginLoader.createPluginInstance
+local simpleui_setup, previous_simpleui_setup
+function PluginLoader:createPluginInstance(plugin, attr)
+    if plugin.name ~= "simpleui" then return createPluginInstance(self, plugin, attr) end
+    -- Moving between the reader and library creates a fresh Simple UI instance
+    -- while the preceding instance's FileManager hook is still installed.
+    if FileManager.setupLayout == simpleui_setup then
+        FileManager.setupLayout = previous_simpleui_setup
+    end
+    local previous_setup = FileManager.setupLayout
+    local ok, instance = createPluginInstance(self, plugin, attr)
+    if ok and instance._orig_fm_setup == previous_setup and FileManager.setupLayout ~= previous_setup then
+        previous_simpleui_setup = previous_setup
+        simpleui_setup = FileManager.setupLayout
+    end
+    return ok, instance
+end
+
 local FileManagerMenu = require("apps/filemanager/filemanagermenu")
 local ConfirmBox = require("ui/widget/confirmbox")
 local Device = require("device")

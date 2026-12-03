@@ -1,7 +1,6 @@
 local logger = require("logger")
 logger.info("Applying edit-note margins patch")
 
-local ConfirmBox = require("ui/widget/confirmbox")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
 local TextViewer = require("ui/widget/textviewer")
@@ -12,9 +11,16 @@ local Event = require("ui/event")
 local UIManager = require("ui/uimanager")
 local _ = require("gettext")
 local Screen = Device.screen
+local Layout = require("kindle_action_layout")
 local bookPassage = require("kindle_book_passage")
 
 local NoteInputDialog = InputDialog:extend{}
+
+function NoteInputDialog:onCloseWidget()
+    bookPassage.close(self)
+    bookPassage.closeConfirmation(self)
+    return InputDialog.onCloseWidget(self)
+end
 
 function NoteInputDialog:init()
     self.screen_margin = Screen:scaleBySize(15)
@@ -44,13 +50,23 @@ function NoteInputDialog:_addScrollButtons(nav_bar)
     InputDialog._addScrollButtons(self, nav_bar)
     local row = self.buttons[1]
     local row_width = self.width - 2 * self.button_padding
-    local arrow_width = math.min(self._note_target, math.floor(row_width / #row))
+    local height = self._note_target - 2 * Size.padding.buttontable
+    local source_row = self.buttons[2]
+    -- Reserve square scroll buttons, then measure the text actions with the remaining width.
+    local actions, arrows = {}, {}
     for _, button in ipairs(row) do
-        button.height = self._note_target - 2 * Size.padding.buttontable
+        button.height = height
         button.font_bold = button.is_enter_default == true
-        if button.id == "up" or button.id == "down" then
-            button.width = arrow_width
-        end
+        button.width = nil
+        local group = (button.id == "up" or button.id == "down") and arrows or actions
+        group[#group + 1] = button
+    end
+    for _, button in ipairs(arrows) do button.width = self._note_target end
+    if source_row then actions[#actions + 1] = source_row[1] end
+    if Layout.fit(actions, row_width - #arrows * (self._note_target + Size.line.medium)) then
+        for _, button in ipairs(arrows) do actions[#actions + 1] = button end
+        self.buttons[1] = actions
+        self.buttons[2] = nil
     end
 end
 
@@ -85,9 +101,14 @@ function ReaderBookmark:showBookmarkDetails(item_or_index)
             opts.book_passage = item.text_orig or item.text
             opts.text = item.note or ""
             opts.show_menu = false
+            opts.passage_replaces_close = true
             opts.alignment = "left"
             opts.auto_para_direction = true
-            local remove = opts.buttons_table[3][1]
+            local actions = opts.buttons_table[3]
+            local remove = actions[1]
+            actions[2].font_bold = true
+            local width = opts.width or Screen:getWidth() - Screen:scaleBySize(30)
+            local dock_width = width - 2 * TextViewer.button_padding
             if item.note and item.drawer == "none" and remove.enabled then
                 local details
                 local function removeNote()
@@ -101,17 +122,19 @@ function ReaderBookmark:showBookmarkDetails(item_or_index)
                 remove.text = _("Remove note…")
                 remove.callback = function(confirmed)
                     if confirmed == true then return removeNote() end
-                    UIManager:show(ConfirmBox:new{
+                    bookPassage.confirm(details, {
                         text = _("Remove this note?"),
                         ok_text = _("Remove"),
                         ok_callback = removeNote,
                     })
                 end
+                Layout.fit(actions, dock_width)
                 details = orig_new(bookPassage.viewer, opts)
                 return details
             elseif item.note then
                 remove.text = _("Remove annotation…")
             end
+            Layout.fit(actions, dock_width)
             return orig_new(bookPassage.viewer, opts)
         end
         return orig_new(cls, opts)
@@ -179,6 +202,8 @@ function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, ca
             if annotation.text and annotation.text ~= "" then
                 opts.buttons[2] = { {
                     text = _("Book passage…"),
+                    id = "book_passage",
+                    font_bold = false,
                     height = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
                         - 2 * Size.padding.buttontable,
                     callback = function() bookPassage.show(annotation.text, dialog) end,
@@ -198,7 +223,7 @@ function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, ca
                 if is_new_note and annotation.drawer == "none" then return cancel() end
                 if not previous or previous == "" then return saveDraft() end
                 local note_only = annotation.drawer == "none"
-                UIManager:show(ConfirmBox:new{
+                bookPassage.confirm(dialog, {
                     text = note_only and _("Remove this note?") or _("Remove the note text and keep the highlight?"),
                     ok_text = _("Remove"),
                     ok_callback = function()

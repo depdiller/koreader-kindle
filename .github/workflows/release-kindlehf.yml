@@ -89,6 +89,10 @@ jobs:
           mkdir release
           mv checked/kindle.zip "release/$package"
           (cd release && sha256sum "$package" > SHA256SUMS)
+          {
+            cat release/SHA256SUMS
+            unzip -p "release/$package" KOReader-UPDATE.sha256
+          } > release/KOReader-INSTALL.state
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "package=$package" >> "$GITHUB_OUTPUT"
           printf "### KindleHF %s\n\nCommit: \`%s\`\n\n" "$tag" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
@@ -125,13 +129,18 @@ jobs:
           artifact-ids: ${{ needs.prepare.outputs.artifact_id }}
           merge-multiple: true
           path: release
-      - name: Publish the checked ZIP and checksum
+      - name: Publish the checked release files
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           PACKAGE: ${{ needs.prepare.outputs.package }}
         run: |
           (cd release && sha256sum --strict -c SHA256SUMS)
+          {
+            cat release/SHA256SUMS
+            unzip -p "release/$PACKAGE" KOReader-UPDATE.sha256
+          } > expected-install-state
+          cmp expected-install-state release/KOReader-INSTALL.state
           repo="repos/$GITHUB_REPOSITORY"
           existing=$(gh api --paginate "$repo/releases" --jq ".[] | select(.tag_name == \"$RELEASE_TAG\") | .html_url")
           if [[ -n "$existing" ]]; then
@@ -158,6 +167,6 @@ jobs:
             gh api --method POST "$repo/git/refs" -f ref="refs/tags/$RELEASE_TAG" \
               -f sha="$GITHUB_SHA" --silent
           fi
-          gh release create "$RELEASE_TAG" "release/$PACKAGE" release/SHA256SUMS \
+          gh release create "$RELEASE_TAG" "release/$PACKAGE" release/SHA256SUMS release/KOReader-INSTALL.state \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "KOReader KindleHF ${RELEASE_TAG#kindlehf-}" --generate-notes

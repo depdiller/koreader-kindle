@@ -384,7 +384,10 @@ preload("userpatch", {
     end,
 })
 preload("ui/event", {})
-package.loaded.util.partialMD5 = function(path) return path == "/book.epub" and "fixture-md5" end
+package.loaded.util.partialMD5 = function(path)
+    if path == "/book.epub" then return "fixture-md5" end
+    if path == "/other.epub" then return "other-md5" end
+end
 dofile(install .. "/patches/26-vocab-notes.lua")
 migrations[1]()
 migrations[1]()
@@ -452,5 +455,25 @@ end)
 local conflicting_remote = withSource(fixture("conflicting-source", {edited = "remote note"}), {edited = "diverged source"})
 local sync_ok = DB.onSync(anchored_local, anchored_base, conflicting_remote)
 assert(not sync_ok, "Simultaneous changes to a definition's source were silently merged")
+
+local shared_word, shared_note = "shared", "unchanged definition"
+local same_note = { [shared_word] = shared_note }
+local other_reader = {
+    document = { file = "/other.epub", isXPointerInDocument = function(_, pos) return pos == "/fixture" end },
+    rolling = true, doc_props = { title = "Other book" },
+}
+local local_anchor = notes.capture(shared_word, shared_note, reader, selection)
+local remote_anchor = notes.capture(shared_word, shared_note, other_reader, selection)
+assert(local_anchor.source and remote_anchor.source and local_anchor.source ~= remote_anchor.source)
+local legacy_source_base = fixture("legacy-source-base", same_note)
+local legacy_source_local = withSource(fixture("legacy-source-local", same_note), { [shared_word] = local_anchor.source })
+local legacy_source_remote = withSource(fixture("legacy-source-remote", same_note), { [shared_word] = remote_anchor.source })
+local local_before = readFile(legacy_source_local)
+local cache_before = readFile(legacy_source_base)
+local remote_before = readFile(legacy_source_remote)
+assert(not DB.onSync(legacy_source_local, legacy_source_base, legacy_source_remote),
+    "Two different book sources silently synced against a legacy source-less cache")
+assert(readFile(legacy_source_local) == local_before and readFile(legacy_source_base) == cache_before
+    and readFile(legacy_source_remote) == remote_before, "Failed source merge changed an input")
 
 print("Vocabulary saves and sync verified on local SQLite, WAL, and scripted WebDAV fixtures")

@@ -106,6 +106,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     local animation_task = nil
     local poll_task = nil
     local ui_update_task = nil  -- Forward declaration for display throttling
+    local resize_task
     local first_content_received = false
 
     -- Stream processing state
@@ -225,7 +226,8 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             UIManager:unschedule(ui_update_task)
             ui_update_task = nil
         end
-        UIManager:close(streamDialog)
+        if resize_task then UIManager:unschedule(resize_task) end
+        if UIManager:isWidgetShown(streamDialog) then UIManager:close(streamDialog) end
 
         local result = table.concat(result_buffer):match("^%s*(.-)%s*$") or "" -- trim
 
@@ -320,12 +322,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         finishStream()
     end
 
-    local target = ActionGrid.target()
-    local chrome_height = Screen:scaleBySize(120) + math.max(0, target - Screen:scaleBySize(38))
     local large_dialog = settings and settings.large_stream_dialog ~= false
-    local width = UIConstants.CHAT_WIDTH()
-    local text_height = (large_dialog and UIConstants.CHAT_HEIGHT() or UIConstants.COMPACT_DIALOG_HEIGHT())
-        - chrome_height
 
     local font_size = (settings and settings.response_font_size) or 20
     local auto_scroll = settings and settings.stream_auto_scroll ~= false
@@ -451,11 +448,21 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         end
     end
 
-    local button_room = width - 2 * Size.padding.default - 3 * Size.line.medium
-    local status_width = math.max(ActionGrid.labelWidth(autoscroll_on), ActionGrid.labelWidth(autoscroll_off))
-    local scroll_width = math.min(button_room - 3 * target,
-        math.max(math.floor(button_room / 3), status_width + 2 * Size.margin.default))
-    local stop_width = math.floor((button_room - scroll_width) / 3)
+    local function getLayout()
+        local width = UIConstants.CHAT_WIDTH()
+        local target = ActionGrid.target()
+        local chrome_height = Screen:scaleBySize(120) + math.max(0, target - Screen:scaleBySize(38))
+        local text_height = (large_dialog and UIConstants.CHAT_HEIGHT() or UIConstants.COMPACT_DIALOG_HEIGHT())
+            - chrome_height
+        local button_room = width - 2 * Size.padding.default - 3 * Size.line.medium
+        local status_width = math.max(ActionGrid.labelWidth(autoscroll_on), ActionGrid.labelWidth(autoscroll_off))
+        local scroll_width = math.min(button_room - 3 * target,
+            math.max(math.floor(button_room / 3), status_width + 2 * Size.margin.default))
+        local stop_width = math.floor((button_room - scroll_width) / 3)
+        return width, text_height, stop_width, scroll_width
+    end
+
+    local width, text_height, stop_width, scroll_width = getLayout()
 
     -- Build buttons - always include Autoscroll toggle
     local dialog_buttons = {
@@ -498,12 +505,17 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         auto_para_direction = true,
         scroll_by_pan = true,
         buttons = dialog_buttons,
+        onCloseWidget = function(dialog)
+            InputDialog.onCloseWidget(dialog)
+            if not completed then
+                -- UIManager removes the dialog after sending CloseWidget.
+                UIManager:nextTick(_closeStreamDialog)
+            end
+        end,
     }
 
-    UIManager:show(streamDialog)
-
     -- Install manual-scroll handlers even when auto-scroll starts disabled.
-    do
+    local function hookManualScroll()
         -- Hook scroll buttons on InputText (called by △/▽ button callbacks)
         local original_scrollUp = streamDialog._input_widget.scrollUp
         streamDialog._input_widget.scrollUp = function(self_widget, ...)
@@ -561,6 +573,49 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         end
         hookInnerWidget(streamDialog._input_widget)
     end
+    hookManualScroll()
+
+    resize_task = function()
+        if completed or not UIManager:isWidgetShown(streamDialog) then return end
+        if streamDialog.screen_width == Screen:getWidth() and streamDialog.screen_height == Screen:getHeight() then
+            return
+        end
+        local scroll = streamDialog._input_widget.text_widget
+        local inner = scroll and scroll.text_widget
+        local first_line = inner and inner.vertical_string_list[inner.virtual_line_num]
+        local anchor = first_line and first_line.offset
+
+        local resized_width, resized_height, resized_stop, resized_scroll = getLayout()
+        streamDialog.width = resized_width
+        streamDialog.orig_text_height = resized_height
+        dialog_buttons[1][1].width = resized_stop
+        local scroll_button = dialog_buttons[1][2]
+        scroll_button.width = resized_scroll
+        scroll_button.text = auto_scroll_active and autoscroll_on or autoscroll_off
+        scroll_button.callback = auto_scroll_active and turnOffAutoScroll or turnOnAutoScroll
+        streamDialog:reinit()
+        hookManualScroll()
+
+        local input = streamDialog._input_widget
+        page_top_line = 1
+        if auto_scroll_active and first_content_received then
+            if page_scroll then
+                applyPageScroll(input, input:getText())
+            else
+                input:scrollToBottom()
+            end
+        elseif anchor then
+            input.text_widget:moveCursorToCharPos(anchor, 1)
+        end
+    end
+    local function queueReflow()
+        -- ReaderView updates the screen after dispatch reaches the stream window.
+        UIManager:unschedule(resize_task)
+        UIManager:nextTick(resize_task)
+    end
+    streamDialog.onSetRotationMode = queueReflow
+    streamDialog.onScreenResize = queueReflow
+    UIManager:show(streamDialog)
 
     -- Set up waiting animation
     local animation = self:createWaitingAnimation()

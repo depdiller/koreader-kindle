@@ -4,6 +4,7 @@ local NetworkMgr = require("ui/network/manager")
 local Dispatcher = require("dispatcher")
 local _ = require("koassistant_gettext")
 local ActionGrid = require("koassistant_ui.action_grid")
+local ActionMenu = require("koassistant_ui.action_menu")
 local Size = require("ui/size")
 local UIManager = require("ui/uimanager")
 local InfoMessage = require("ui/widget/infomessage")
@@ -3666,8 +3667,10 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
 
   -- Get configured actions for dictionary popup
   -- Filter out actions requiring open book if no book is open (should always be true for dictionary)
-  local has_open_book = self.ui and self.ui.document ~= nil
-  local document_path = has_open_book and self.ui.document.file
+  local reader = self.ui
+  local document = reader and reader.document
+  local has_open_book = document ~= nil
+  local document_path = document and document.file
   local popup_actions = self.action_service:getDictionaryPopupActionObjects(has_open_book, document_path)
   if #popup_actions == 0 then
     return  -- No actions configured
@@ -3736,6 +3739,10 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
         else
           -- Ensure network is available
           NetworkMgr:runWhenOnline(function()
+            if document then
+              local ReaderUI = require("apps/reader/readerui")
+              if self_ref.ui ~= reader or ReaderUI.instance ~= reader or reader.document ~= document then return end
+            end
             -- Make sure we're using the latest configuration
             self_ref:updateConfigFromSettings()
             -- Get effective dictionary language
@@ -7570,40 +7577,21 @@ end
 --- @param title string: Dialog title
 --- @param menu_items table: Array of menu items from build*Menu functions
 --- @param close_on_select boolean: If true, close popup after selection (default: true)
-function AskGPT:showQuickSettingsPopup(title, menu_items, close_on_select, on_close_callback)
-  local ButtonDialog = require("ui/widget/buttondialog")
-  local self_ref = self
-
-  -- Default to closing after selection
-  if close_on_select == nil then
-    close_on_select = true
-  end
-
+function AskGPT:showQuickSettingsPopup(title, menu_items, close_on_select, on_close_callback, owner, trigger)
+  local dialog
   local buttons = {}
-  for _idx, item in ipairs(menu_items) do
+  for _, item in ipairs(menu_items) do
     if item.text then
       local is_checked = item.checked_func and item.checked_func()
-      local text = item.text
-      if is_checked then
-        text = "✓ " .. text
-      end
       buttons[#buttons + 1] = {
-        text = text,
+        text = is_checked and "✓ " .. item.text or item.text,
         callback = function()
-          if item.callback then
-            item.callback()
-          end
-          UIManager:close(self_ref._quick_settings_dialog)
-          if not close_on_select then
-            -- Reopen to show updated state
-            self_ref._quick_settings_dialog = nil
-            self_ref:showQuickSettingsPopup(title, menu_items, close_on_select, on_close_callback)
-          else
-            self_ref._quick_settings_dialog = nil
-            -- Call the close callback if provided (e.g., to reopen parent dialog)
-            if on_close_callback then
-              on_close_callback()
-            end
+          UIManager:close(dialog)
+          if item.callback then item.callback() end
+          if close_on_select == false then
+            self:showQuickSettingsPopup(title, menu_items, false, on_close_callback, owner, trigger)
+          elseif on_close_callback then
+            on_close_callback()
           end
         end,
       }
@@ -7612,33 +7600,32 @@ function AskGPT:showQuickSettingsPopup(title, menu_items, close_on_select, on_cl
 
   local max_width = math.min(Screen:scaleBySize(392), math.floor(Screen:getWidth() * 0.9))
   local rows, width = ActionGrid.layout(buttons, max_width)
-  rows[#rows + 1] = {{
-    text = _("Close"),
-    height = ActionGrid.buttonHeight(),
-    font_bold = false,
-    callback = function()
-      UIManager:close(self_ref._quick_settings_dialog)
-      self_ref._quick_settings_dialog = nil
-      if on_close_callback then
-        on_close_callback()
-      end
-    end,
-  }}
-
-  self._quick_settings_dialog = ButtonDialog:new{
+  if not owner then
+    rows[#rows + 1] = {{
+      text = _("Close"),
+      height = ActionGrid.buttonHeight(),
+      font_bold = false,
+      callback = function() dialog:onClose() end,
+    }}
+  end
+  dialog = ButtonDialog:new{
     title = title,
     title_align = "center",
     width = math.min(max_width, math.max(width, Screen:scaleBySize(230))),
     buttons = rows,
-    -- Handle escape key and tap-outside to return to parent dialog
-    tap_close_callback = function()
-      self_ref._quick_settings_dialog = nil
-      if on_close_callback then
-        on_close_callback()
-      end
-    end,
+    rows_per_page = owner and 4 or nil,
+    tap_close_callback = not owner and on_close_callback or nil,
   }
-  UIManager:show(self._quick_settings_dialog)
+  if owner then
+    ActionMenu.show(owner, dialog, trigger, { prefer_down = true })
+  else
+    self._quick_settings_dialog = dialog
+    dialog.onCloseWidget = function(closing)
+      if self._quick_settings_dialog == closing then self._quick_settings_dialog = nil end
+      ButtonDialog.onCloseWidget(closing)
+    end
+    UIManager:show(dialog)
+  end
 end
 
 function AskGPT:showQuickModelPicker(on_close)
@@ -7841,6 +7828,7 @@ function TitledButtonDialog:onShow()
 end
 
 function TitledButtonDialog:onCloseWidget()
+  ActionMenu.close(self)
   UIManager:setDirty(nil, function()
     return "flashui", self.movable.dimen
   end)
@@ -7869,15 +7857,15 @@ end
 --- Combined AI Quick Settings popup (for gesture action)
 --- Two-column layout with commonly used settings
 --- @param on_close_callback function: Optional callback called when user closes the dialog
-function AskGPT:onKOAssistantAISettings(on_close_callback)
+function AskGPT:onKOAssistantAISettings(on_close_callback, scroll_offset)
   local SpinWidget = require("ui/widget/spinwidget")
   local DomainLoader = require("domain_loader")
   local SystemPrompts = require("prompts/system_prompts")
   local self_ref = self
 
   -- Helper to reopen this dialog after sub-dialog closes (immediate, no delay)
-  local function reopenQuickSettings()
-    self_ref:onKOAssistantAISettings(on_close_callback)
+  local function reopenQuickSettings(offset)
+    self_ref:onKOAssistantAISettings(on_close_callback, offset)
   end
 
   local features = self.settings:readSetting("features") or {}
@@ -7954,7 +7942,17 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
   -- Order driven by stored qs_items_order (user-sortable)
   -- Buttons populate in order, two per row, Close always last and alone
   local dialog  -- Forward declaration for callbacks
-  local all_buttons = {}  -- All buttons except Close
+  local all_buttons = {}
+
+  local function showSettingChoices(id, title, choices)
+    local trigger = dialog.buttontable:getButtonById(id).dimen
+    self_ref:showQuickSettingsPopup(title, choices, true, function()
+      local offset = dialog.cropping_widget and dialog.cropping_widget:getScrolledOffset()
+      opening_subdialog = true
+      UIManager:close(dialog)
+      reopenQuickSettings(offset)
+    end, dialog, trigger)
+  end
 
   -- Helper to check if a QS item is enabled (default true)
   local function isQsEnabled(key)
@@ -7970,10 +7968,7 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
   button_defs["provider"] = {
     text = enable_emoji and ("\u{1F517} " .. provider_display) or T(_("Provider: %1"), provider_display),
     callback = function()
-      opening_subdialog = true
-      UIManager:close(dialog)
-      local menu_items = self_ref:buildProviderMenu(true)
-      self_ref:showQuickSettingsPopup(_("Provider"), menu_items, true, reopenQuickSettings)
+      showSettingChoices("provider", _("Provider"), self_ref:buildProviderMenu(true))
     end,
   }
 
@@ -7991,20 +7986,14 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
   button_defs["behavior"] = {
     text = enable_emoji and ("🎭 " .. behavior_display) or T(_("Behavior: %1"), behavior_display),
     callback = function()
-      opening_subdialog = true
-      UIManager:close(dialog)
-      local menu_items = self_ref:buildBehaviorMenu()
-      self_ref:showQuickSettingsPopup(_("AI Behavior"), menu_items, true, reopenQuickSettings)
+      showSettingChoices("behavior", _("AI Behavior"), self_ref:buildBehaviorMenu())
     end,
   }
 
   button_defs["domain"] = {
     text = E("\u{1F4DA}", T(_("Domain: %1"), domain_display)),
     callback = function()
-      opening_subdialog = true
-      UIManager:close(dialog)
-      local menu_items = self_ref:buildDomainMenu()
-      self_ref:showQuickSettingsPopup(_("Knowledge Domain"), menu_items, true, reopenQuickSettings)
+      showSettingChoices("domain", _("Knowledge Domain"), self_ref:buildDomainMenu())
     end,
   }
 
@@ -8077,35 +8066,26 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
   button_defs["language"] = {
     text = E("\u{1F30D}", T(_("Fallback: %1"), lang_display)),
     callback = function()
-      opening_subdialog = true
-      UIManager:close(dialog)
-      local menu_items = self_ref:buildPrimaryLanguageMenu()
-      self_ref:showQuickSettingsPopup(_("Fallback answer language"), menu_items, true, reopenQuickSettings)
+      showSettingChoices("language", _("Fallback answer language"), self_ref:buildPrimaryLanguageMenu())
     end,
   }
 
   button_defs["translation_language"] = {
     text = E("\u{1F30D}", T(_("Translation: %1"), trans_display)),
     callback = function()
-      opening_subdialog = true
-      UIManager:close(dialog)
-      local menu_items = self_ref:buildTranslationLanguageMenu()
-      self_ref:showQuickSettingsPopup(_("Translation Language"), menu_items, true, reopenQuickSettings)
+      showSettingChoices("translation_language", _("Translation Language"), self_ref:buildTranslationLanguageMenu())
     end,
   }
 
   button_defs["dictionary_language"] = {
     text = E("\u{1F30D}", T(_("Definition: %1"), dict_display)),
     callback = function()
-      opening_subdialog = true
-      UIManager:close(dialog)
-      local menu_items = self_ref:buildDictionaryLanguageMenu()
-      self_ref:showQuickSettingsPopup(_("AI definition language"), menu_items, true, reopenQuickSettings)
+      showSettingChoices("dictionary_language", _("AI definition language"), self_ref:buildDictionaryLanguageMenu())
     end,
   }
 
   button_defs["h_bypass"] = {
-    text = E("\u{26A1}", highlight_bypass and _("H.Bypass: ON") or _("H.Bypass: OFF")),
+    text = E("\u{26A1}", T(_("Skip highlight menu: %1"), highlight_bypass and _("ON") or _("OFF"))),
     callback = function()
       local f = self_ref.settings:readSetting("features") or {}
       f.highlight_bypass_enabled = not f.highlight_bypass_enabled
@@ -8119,7 +8099,7 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
   }
 
   button_defs["d_bypass"] = {
-    text = E("\u{26A1}", dict_bypass and _("D.Bypass: ON") or _("D.Bypass: OFF")),
+    text = E("\u{26A1}", T(_("Skip dictionary popup: %1"), dict_bypass and _("ON") or _("OFF"))),
     callback = function()
       local f = self_ref.settings:readSetting("features") or {}
       f.dictionary_bypass_enabled = not f.dictionary_bypass_enabled
@@ -8251,6 +8231,7 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
   for _, item_id in ipairs(self.action_service:getQsItemsOrder()) do
     local button = button_defs[item_id]
     if isQsEnabled(item_id) and button then
+      button.id = item_id
       if features.qs_left_align == true then button.align = "left" end
       all_buttons[#all_buttons + 1] = button
     end
@@ -8263,14 +8244,13 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
     width = math.min(max_width, math.max(width, Screen:scaleBySize(245))),
     buttons = rows,
     left_icon_tap_callback = function()
+      local height = ActionGrid.buttonHeight()
       local qs_gear_dialog
       qs_gear_dialog = ButtonDialog:new{
         shrink_unneeded_width = true,
-        anchor = function()
-          return dialog.title_bar.left_button.image.dimen, true
-        end,
         buttons = {
-          {{ text = _("Sort Items"), callback = function()
+          {{ text = _("Sort Items"), height = height, align = "left", font_bold = false,
+             callback = function()
             UIManager:close(qs_gear_dialog)
             -- Close QS panel before sorting (invisible under fullscreen sorting manager)
             UIManager:close(dialog)
@@ -8278,7 +8258,8 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
               reopenQuickSettings()
             end)
           end }},
-          {{ text = features.qs_left_align == true and _("Align Buttons ✓") or _("Align Buttons"), callback = function()
+          {{ text = features.qs_left_align == true and _("Align Buttons ✓") or _("Align Buttons"), height = height, align = "left", font_bold = false,
+             callback = function()
             UIManager:close(qs_gear_dialog)
             local f = self_ref.settings:readSetting("features") or {}
             f.qs_left_align = not f.qs_left_align
@@ -8291,7 +8272,7 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
           end }},
         },
       }
-      UIManager:show(qs_gear_dialog)
+      ActionMenu.show(dialog, qs_gear_dialog, dialog.title_bar.left_button.dimen, { prefer_down = true })
     end,
     close_callback = function()
       if not opening_subdialog and on_close_callback then
@@ -8300,6 +8281,9 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
     end,
   }
 
+  if scroll_offset and dialog.cropping_widget then
+    dialog.cropping_widget:setScrolledOffset(scroll_offset)
+  end
   UIManager:show(dialog)
   return true
 end
@@ -8412,28 +8396,29 @@ function AskGPT:onKOAssistantQuickActions()
     width = math.min(max_width, math.max(width, Screen:scaleBySize(245))),
     buttons = rows,
     left_icon_tap_callback = function()
+      local height = ActionGrid.buttonHeight()
       local chooser_dialog
       chooser_dialog = ButtonDialog:new{
         shrink_unneeded_width = true,
-        anchor = function()
-          return dialog.title_bar.left_button.image.dimen, true
-        end,
         buttons = {
-          {{ text = _("Panel Actions"), callback = function()
+          {{ text = _("Panel Actions"), height = height, align = "left", font_bold = false,
+             callback = function()
             UIManager:close(chooser_dialog)
             UIManager:close(dialog)  -- Close QA panel (invisible under fullscreen sorting)
             PromptsManager:new(self_ref):showQuickActionsManager(function()
               self_ref:onKOAssistantQuickActions()
             end)
           end }},
-          {{ text = _("Panel Utilities"), callback = function()
+          {{ text = _("Panel Utilities"), height = height, align = "left", font_bold = false,
+             callback = function()
             UIManager:close(chooser_dialog)
             UIManager:close(dialog)  -- Close QA panel (invisible under fullscreen sorting)
             PromptsManager:new(self_ref):showQaUtilitiesManager(nil, function()
               self_ref:onKOAssistantQuickActions()
             end)
           end }},
-          {{ text = features.qa_left_align == true and _("Align Buttons ✓") or _("Align Buttons"), callback = function()
+          {{ text = features.qa_left_align == true and _("Align Buttons ✓") or _("Align Buttons"), height = height, align = "left", font_bold = false,
+             callback = function()
             UIManager:close(chooser_dialog)
             local f = self_ref.settings:readSetting("features") or {}
             if f.qa_left_align == true then
@@ -8449,7 +8434,7 @@ function AskGPT:onKOAssistantQuickActions()
           end }},
         },
       }
-      UIManager:show(chooser_dialog)
+      ActionMenu.show(dialog, chooser_dialog, dialog.title_bar.left_button.dimen, { prefer_down = true })
     end,
   }
   UIManager:show(dialog)
@@ -9269,30 +9254,31 @@ function AskGPT:registerHighlightMenuActions()
         text = ActionService.getActionDisplayText(fresh_action, cur_features) .. " (KOA)",
         enabled = Device:hasClipboard(),
         callback = function()
-          -- Capture text and extract context BEFORE closing highlight overlay
-          local selected_text = reader_highlight_instance.selected_text.text
+          -- Keep the selection tied to its source while networking is pending.
+          local ReaderUI = require("apps/reader/readerui")
+          local reader = self.ui
+          local document = reader and reader.document
+          local selected = reader_highlight_instance.selected_text
+          if not document or ReaderUI.instance ~= reader or not selected or not selected.text then return end
+          local selected_text = selected.text
           local context_mode = cur_features.dictionary_context_mode or "none"
           local available_mode = context_mode ~= "none" and context_mode or "sentence"
           local nearby = Dialogs.extractSurroundingContext(
-            self.ui, selected_text, available_mode, cur_features.dictionary_context_chars
+            reader, selected_text, available_mode, cur_features.dictionary_context_chars
           )
           local context = context_mode ~= "none" and nearby or ""
 
           -- Capture full selection data for "Save to Note" feature (before onClose clears it)
-          local selection_data = nil
-          if reader_highlight_instance.selected_text then
-            local st = reader_highlight_instance.selected_text
-            selection_data = {
-              text = st.text,
-              pos0 = st.pos0,
-              pos1 = st.pos1,
-              sboxes = st.sboxes,
-              pboxes = st.pboxes,
-              ext = st.ext,
-              drawer = st.drawer or "lighten",
-              color = st.color or "yellow",
-            }
-          end
+          local selection_data = {
+            text = selected_text,
+            pos0 = selected.pos0,
+            pos1 = selected.pos1,
+            sboxes = selected.sboxes,
+            pboxes = selected.pboxes,
+            ext = selected.ext,
+            drawer = selected.drawer or "lighten",
+            color = selected.color or "yellow",
+          }
 
           -- Close highlight overlay to prevent darkening on saved highlights
           reader_highlight_instance:onClose()
@@ -9303,6 +9289,7 @@ function AskGPT:registerHighlightMenuActions()
             self:executeQuickAction(fresh_action, selected_text, context, selection_data, nearby, available_mode)
           else
             NetworkMgr:runWhenOnline(function()
+              if self.ui ~= reader or ReaderUI.instance ~= reader or reader.document ~= document then return end
               self:updateConfigFromSettings()
               -- Pass extracted context and selection data to executeQuickAction
               self:executeQuickAction(fresh_action, selected_text, context, selection_data, nearby, available_mode)

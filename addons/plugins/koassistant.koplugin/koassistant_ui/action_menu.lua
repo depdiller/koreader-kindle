@@ -1,0 +1,30 @@
+local UIManager = require("ui/uimanager")
+
+local ActionMenu = {}
+
+function ActionMenu.close(owner)
+    local submenu = owner._assistant_submenu
+    if submenu then UIManager:close(submenu) end
+end
+
+function ActionMenu.show(owner, menu, trigger, options)
+    ActionMenu.close(owner)
+    local layout = package.loaded.kindle_action_layout
+    if trigger and layout and layout.attach then
+        layout.attach(menu, trigger, options)
+    elseif trigger then
+        menu.movable.anchor = function() return trigger, options and options.prefer_down end
+        menu.movable.ges_events = {}
+        menu.movable.key_events = {}
+    end
+    owner._assistant_submenu = menu
+    local on_close = menu.onCloseWidget
+    menu.onCloseWidget = function(closing)
+        if owner._assistant_submenu == closing then owner._assistant_submenu = nil end
+        ActionMenu.close(closing)
+        if on_close then on_close(closing) end
+    end
+    UIManager:show(menu)
+end
+
+return ActionMenu
