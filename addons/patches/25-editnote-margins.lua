@@ -144,15 +144,15 @@ function ReaderBookmark:showBookmarkDetails(item_or_index)
     return result
 end
 
-local function sameBookmarkAnnotation(item, annotation)
+local function sameBookmarkAnnotation(item, annotation, matchesPosition)
     return annotation and item.drawer == annotation.drawer and item.color == annotation.color
         and item.note == annotation.note and item.text_orig == (annotation.text or "")
+        and matchesPosition(item, annotation)
 end
 
 local function findMatchingBookmarkAnnotation(item, annotations, matchesPosition, assigned)
     for index, annotation in ipairs(annotations) do
-        if not (assigned and assigned[annotation]) and sameBookmarkAnnotation(item, annotation)
-                and matchesPosition(item, annotation) then
+        if not (assigned and assigned[annotation]) and sameBookmarkAnnotation(item, annotation, matchesPosition) then
             return index
         end
     end
@@ -161,12 +161,13 @@ end
 local orig_getBookmarkItemIndex = ReaderBookmark.getBookmarkItemIndex
 function ReaderBookmark:getBookmarkItemIndex(item)
     local index = orig_getBookmarkItemIndex(self, item)
-    if not self.bookmark_menu or not item.idx or not item.drawer then return index end
+    if not self.bookmark_menu or not item.drawer then return index end
 
     local source = self.ui.annotation
-    if sameBookmarkAnnotation(item, source.annotations[index]) then return index end
-    -- Date sorting and filters can return another annotation at the same position and second.
-    return findMatchingBookmarkAnnotation(item, source.annotations, source:getMatchFunc()) or index
+    local matchesPosition = source:getMatchFunc()
+    if sameBookmarkAnnotation(item, source.annotations[index], matchesPosition) then return index end
+    -- Bulk selection includes rows that have no rendered index. Position alone can match another note.
+    return findMatchingBookmarkAnnotation(item, source.annotations, matchesPosition) or index
 end
 
 local function getRemoveBookmarkCallback()
@@ -249,7 +250,7 @@ local function snapshotNoteTargets(bookmark, rows)
     for _, row in ipairs(rows) do
         if row.dim and row.note then
             local target = source.annotations[bookmark:getBookmarkItemIndex(row)]
-            if not sameBookmarkAnnotation(row, target) or assigned[target] then
+            if not sameBookmarkAnnotation(row, target, matchesPosition) or assigned[target] then
                 local index = findMatchingBookmarkAnnotation(row, source.annotations, matchesPosition, assigned)
                 target = source.annotations[index]
             end

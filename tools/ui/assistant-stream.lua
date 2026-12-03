@@ -53,14 +53,24 @@ return function(reader, _, output, finish)
     local ndjson_error = '{"error":"provider failed"}'
     local connection_error = 'Connection error: disconnected'
     local transport_status = 'X-NON-200-STATUS:' .. connection_error
-    local long_text = ("A streamed line of the fixture.\n"):rep(55) .. "Last streamed line."
+    local function contentEvent(text)
+        return "data: " .. require("json").encode({ choices = { { delta = { content = text } } } }) .. "\n\n"
+    end
+    local long_text = ("A streamed line of the fixture.\n"):rep(140) .. "Last streamed line."
     local long_response = "data: " .. require("json").encode({
         choices = { { delta = { content = long_text } } },
     }) .. "\n\n"
     local cases = {
         { response = body .. '\n\ndata: [DONE]\n\n', content = "fixture" },
+        { response = contentEvent("<th") .. contentEvent("ink>reason</Th")
+            .. contentEvent("ink>fixture") .. "data: [DONE]\n\n", content = "fixture", reasoning = "reason" },
+        { response = contentEvent("<3") .. "data: [DONE]\n\n", content = "<3" },
+        { response = contentEvent("<") .. "data: [DONE]\n\n", content = "<" },
+        { response = body .. '\n\ndata: {"choices":1}\n\n',
+            error = "Failed to parse the AI response", partial = "fixture" },
         { response = body, content = "fixture" },
         { response = ndjson_body, content = "fixture" },
+        { response = '{"done":true,"message":{"content":"fixture"}}', content = "fixture" },
         { response = ndjson_body .. '\n' .. ndjson_error, error = "provider failed", partial = "fixture" },
         { response = body .. '\n\n' .. sse_error .. '\n\n', error = "provider failed", partial = "fixture" },
         { response = body .. '\r\n\r\n' .. transport_status, error = connection_error, partial = "fixture" },
@@ -74,11 +84,16 @@ return function(reader, _, output, finish)
     }
     local scheduleIn = UIManager.scheduleIn
     local tasks
+    local updater_watchdog
+    local shorten_update_timeout = false
     function UIManager:scheduleIn(seconds, action, ...)
         local source = debug.getinfo(action, "S").source
         if source:match("/stream_handler%.lua$") and seconds ~= 0.1 then
             -- The 0.1s child reaper is allowed to outlive the dialog.
             tasks[action] = seconds
+        elseif source:match("/koassistant_async_pipe%.lua$") and seconds == 15 then
+            updater_watchdog = action
+            if shorten_update_timeout then seconds = 0.1 end
         end
         return scheduleIn(self, seconds, action, ...)
     end
@@ -86,10 +101,136 @@ return function(reader, _, output, finish)
         UIManager.scheduleIn = scheduleIn
         finish(ok, error)
     end
+    local function assertReaped(callback)
+        local pid = tostring(ffi.C.getpid())
+        UIManager:scheduleIn(0.25, function()
+            local children = assert(io.open("/proc/self/task/" .. pid .. "/children"))
+            local remaining = children:read("*a")
+            children:close()
+            if remaining ~= "" then
+                done(false, "AI subprocess was not reaped")
+            else
+                callback()
+            end
+        end)
+    end
+
+    local update_cases = {
+        { text = "You are running the latest version", status = 200 },
+        { text = "Please check your internet connection", status = 503 },
+        { text = "Failed to check for updates (timed out)", timeout = true },
+    }
+    local function testUpdateCheck(index)
+        local case = update_cases[index]
+        if not case then
+            done(true)
+            return
+        end
+        local updater = require("koassistant_update_checker")
+        local http = require("socket.http")
+        local original_request = http.request
+        local json = require("json")
+        local response = json.encode({ 1, {
+            tag_name = updater.getCurrentVersion(),
+            body = ("A block of release notes."):rep(9000),
+        } })
+        http.request = function(request)
+            if case.timeout then ffiutil.usleep(5000000) end
+            for offset = 1, #response, 4096 do
+                assert(request.sink(response:sub(offset, offset + 4095)))
+            end
+            assert(request.sink(nil))
+            return 1, case.status, {}, "Release check"
+        end
+        shorten_update_timeout = case.timeout
+        updater_watchdog = nil
+        local ok, err = pcall(updater.checkForUpdates, false)
+        http.request = original_request
+        if not ok then
+            done(false, err)
+            return
+        end
+        local attempts = 0
+        local function check()
+            local result = UIManager:getTopmostVisibleWidget()
+            local text = result.text or ""
+            if text == "Checking for updates..." and attempts < 120 then
+                attempts = attempts + 1
+                UIManager:scheduleIn(0.02, check)
+                return
+            end
+            if not text:find(case.text, 1, true) or not updater_watchdog then
+                done(false, "Unexpected update check result: " .. text)
+                return
+            end
+            for _, queued in ipairs(UIManager._task_queue) do
+                if queued.action == updater_watchdog then
+                    done(false, "Update check left the timeout queued")
+                    return
+                end
+            end
+            UIManager:close(result)
+            assertReaped(function() testUpdateCheck(index + 1) end)
+        end
+        UIManager:scheduleIn(0.02, check)
+    end
+
+    local nonstream_cases = {
+        { body = '{"message":{"content":"X-NON-200-STATUS: is literal text"}}',
+            content = "X-NON-200-STATUS: is literal text" },
+        { body = "1", status = 400, error = "Error 400: Bad Request" },
+        { body = '{"error":"provider rejected it"}', status = 400, error = "provider rejected it" },
+        { body = '{"message":1}', error = "Failed to parse the AI response" },
+        { disconnect = true, error = "Connection error: disconnected" },
+        { cancel = true, error = "Request cancelled by user." },
+    }
+    local function testNonStreaming(index)
+        local case = nonstream_cases[index]
+        if not case then
+            testUpdateCheck(1)
+            return
+        end
+
+        local query = require("koassistant_gpt_query")
+        local http = require("socket.http")
+        local original_request = http.request
+        -- The child inherits this HTTP fixture at fork. The real provider, query,
+        -- pipe transport and dialog continue to run through their normal paths.
+        http.request = function(request)
+            if case.cancel then ffiutil.usleep(5000000) end
+            if case.disconnect then return nil, "disconnected" end
+            request.sink(case.body)
+            request.sink(nil)
+            return 1, case.status or 200, {}, case.status and "HTTP/1.1 400 Bad Request" or "HTTP/1.1 200 OK"
+        end
+        local completed = false
+        local query_ok, result = pcall(query.query, { { role = "user", content = "fixture" } }, {
+            provider = "ollama",
+            features = { enable_streaming = false },
+        }, function(ok, content, err)
+            local success, problem = xpcall(function()
+                assert(not completed, "Non-streaming query completed twice")
+                completed = true
+                assert(ok == (case.content ~= nil) and content == case.content and err == case.error,
+                    ("Non-streaming case %d got %s, %q, %q"):format(index, tostring(ok), content or "", err or ""))
+                assert(UIManager:getTopmostVisibleWidget() == reader, "Non-streaming dialog still open")
+                assertReaped(function() testNonStreaming(index + 1) end)
+            end, debug.traceback)
+            if not success then done(false, problem) end
+        end)
+        http.request = original_request
+        if not query_ok or not query.isStreamingInProgress(result) then
+            done(false, "Could not start non-streaming query fixture: " .. tostring(result))
+        elseif case.cancel then
+            local dialog = UIManager:getTopmostVisibleWidget()
+            UIManager:close(dialog)
+        end
+    end
+
     local function step(index)
         local case = cases[index]
         if not case then
-            done(true)
+            testNonStreaming(1)
             return
         end
         local completed = false
@@ -104,12 +245,13 @@ return function(reader, _, output, finish)
             display_interval_ms = 500,
             stream_auto_scroll = not case.manual_scroll,
             large_stream_dialog = not case.manual_scroll,
-        }, function(ok, text, err, _, _, partial, stopped)
+        }, function(ok, text, err, reasoning, _, partial, stopped)
             local success, problem = xpcall(function()
                 assert(not completed, "Stream callback ran twice")
                 completed = true
                 assert(ok == (case.content ~= nil) and text == case.content and err == case.error,
                     ("Stream case %d got %s, %q, %q"):format(index, tostring(ok), text or "", err or ""))
+                assert(reasoning == case.reasoning, "Wrong streamed reasoning")
                 assert(partial == case.partial and (stopped == true) == (case.cancel ~= nil),
                     "Wrong partial response state")
                 assert(not _G.KOAssistantStreaming, "Stream still marked active")
@@ -118,16 +260,20 @@ return function(reader, _, output, finish)
                     local delay = tasks[queued.action]
                     assert(not delay, ("Stream case %d retained a %.3fs callback after close"):format(index, delay or 0))
                 end
-                local pid = tostring(ffi.C.getpid())
-                UIManager:scheduleIn(0.25, function()
-                    local children = assert(io.open("/proc/self/task/" .. pid .. "/children"))
-                    local remaining = children:read("*a")
-                    children:close()
-                    if remaining ~= "" then
-                        done(false, "Stream subprocess was not reaped")
-                    else
+                assertReaped(function()
+                    if not case.close_dialog then
                         step(index + 1)
+                        return
                     end
+                    UIManager:scheduleIn(0.1, function()
+                        local popup = UIManager:getTopmostVisibleWidget()
+                        if popup.title ~= "KOAssistant Update Available" then
+                            done(false, "Closing a stream left the update popup deferred")
+                            return
+                        end
+                        UIManager:close(popup)
+                        step(index + 1)
+                    end)
                 end)
             end, debug.traceback)
             if not success then done(false, problem) end
@@ -191,17 +337,46 @@ return function(reader, _, output, finish)
                             "Auto-scroll label needed font reduction or wrapping")
                         tap(toggle)
                         assert(toggle.text == "Autoscroll ON")
+                        UIManager:forceRePaint()
+                        screen:shot(output .. "/stream-manual-latest.png")
+                        local dbg = require("dbg")
+                        local refresh_log = assert(io.open(output .. "/stream-manual-refresh.tsv", "w"))
+                        refresh_log:write("swipe\tmode\tx\ty\tw\th\n")
                         local widget = dialog._input_widget.text_widget
                         local box = widget.dimen
-                        local at_line = widget.text_widget.virtual_line_num
-                        UIManager:sendEvent(Event:new("Gesture", {
-                            ges = "swipe", direction = "south", distance = math.floor(box.h / 2),
-                            pos = Geom:new{ x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h / 4) },
-                            time = time.now(),
-                        }))
-                        assert(widget.text_widget.virtual_line_num < at_line
-                            and toggle.text == "Jump to latest", "Swipe did not pause autoscroll and move up")
-                        UIManager:forceRePaint()
+                        local function swipe(number)
+                            local at_line = widget.text_widget.virtual_line_num
+                            UIManager:sendEvent(Event:new("Gesture", {
+                                ges = "swipe", direction = "south", distance = math.floor(box.h / 2),
+                                pos = Geom:new{ x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h / 4) },
+                                time = time.now(),
+                            }))
+                            assert(widget.text_widget.virtual_line_num < at_line
+                                and toggle.text == "Jump to latest", "Swipe did not move up in manual mode")
+                            local count = 0
+                            local old_verbose_log = dbg.v
+                            function dbg:v(message, update, ...)
+                                if message == "triggering refresh" then
+                                    local region = update.region
+                                    refresh_log:write(("%d\t%s\t%d\t%d\t%d\t%d\n"):format(
+                                        number, update.mode, region.x, region.y, region.w, region.h))
+                                    count = count + 1
+                                end
+                                return old_verbose_log(self, message, update, ...)
+                            end
+                            local paint_ok, paint_err = pcall(UIManager.forceRePaint, UIManager)
+                            dbg.v = old_verbose_log
+                            refresh_log:flush()
+                            assert(paint_ok, paint_err)
+                            assert(count > 0, "Stream scroll did not refresh the screen")
+                        end
+                        local scroll_ok, scroll_err = pcall(function()
+                            swipe(1)
+                            swipe(2)
+                        end)
+                        refresh_log:close()
+                        assert(scroll_ok, scroll_err)
+                        screen:shot(output .. "/stream-manual-scrolled.png")
                     end
                     local stop = dialog.button_table:getButtonById("close")
                     assert(stop.text == "Stop" and not stop.did_truncation_tweaks)
@@ -210,7 +385,18 @@ return function(reader, _, output, finish)
                     for _, button in ipairs(row) do
                         assert(button.dimen.w >= minimum and button.dimen.h >= minimum)
                     end
-                    if case.close_dialog then UIManager:close(dialog) else tap(stop) end
+                    if case.close_dialog then
+                        local updater = require("koassistant_update_checker")
+                        updater.pending_update = {
+                            current_version = updater.getCurrentVersion(),
+                            latest_version = "99.0.0",
+                            release_notes = "Local update fixture",
+                            download_url = "https://example.invalid",
+                        }
+                        UIManager:close(dialog)
+                    else
+                        tap(stop)
+                    end
                     if case.rotate then
                         UIManager:broadcastEvent(Event:new("SetRotationMode", original_rotation))
                     end

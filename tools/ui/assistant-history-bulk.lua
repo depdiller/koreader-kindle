@@ -8,7 +8,6 @@ local LuaSettings = require("luasettings")
 local UIManager = require("ui/uimanager")
 local lfs = require("libs/libkoreader-lfs")
 local time = require("ui/time")
-local util = require("util")
 
 local function tap(button)
     local box = assert(button.dimen)
@@ -195,16 +194,18 @@ return function(reader, output, finish)
             assert(history:saveGeneralChat(savedChat("__GENERAL_CHATS__", "General chat to retry")))
             assert(history:saveChatToDocSettings(reader, savedChat(open_book, "Another book chat to remove")))
             local all = showHistory()
-            local write = util.writeToFile
-            util.writeToFile = function(data, path, ...)
-                if path == history.GENERAL_CHAT_FILE then return nil, "Simulated write failure" end
-                return write(data, path, ...)
+            local open = io.open
+            io.open = function(path, mode)
+                if path == history.GENERAL_CHAT_FILE .. ".koassistant-tmp" and mode == "wb" then
+                    return nil, "Simulated write failure"
+                end
+                return open(path, mode)
             end
             local ok, err = xpcall(function()
                 openMenuAction(all, "Delete all chats")
                 confirm(translate("Delete"))
             end, debug.traceback)
-            util.writeToFile = write
+            io.open = open
             assert(ok, err)
             assert(history:getGeneralChatById("General chat to retry") and not saved("Another book chat to remove"),
                 "A failed General write prevented deleting another book or erased the General chat")

@@ -155,7 +155,7 @@ def exercise(args, output, core, source, digest):
         if (application / "git-rev").read_text().strip() != core["version"]:
             raise ValueError("Desktop and KindleHF core versions differ")
 
-        for path in build.VOCAB_BUILDER_FILES:
+        for path in build.PATCHED_RUNTIME_FILES:
             relative = path.relative_to("koreader")
             if not (staged / relative).is_file():
                 continue

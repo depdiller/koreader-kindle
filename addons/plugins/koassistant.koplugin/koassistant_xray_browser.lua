@@ -734,7 +734,6 @@ local function handleTextSelection(text, opts)
     if word_count == 1 then
         -- Single word: auto dictionary lookup (fast path)
         if ui and ui.dictionary then
-            ui.dictionary._koassistant_non_reader_lookup = true
             ui.dictionary:onLookupWord(text)
             clear_highlight()
             return

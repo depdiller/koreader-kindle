@@ -150,11 +150,15 @@ package.loaded.kindle_book_passage = {
     confirm = showNoteConfirmation, closeConfirmation = closeNoteConfirmation,
 }
 
-local orig_getExtendedHighlightPage = ReaderHighlight.getExtendedHighlightPage
-
 function ReaderHighlight:getExtendedHighlightPage(pos0, pos1, page)
+    if page < pos0.page or page > pos1.page then return {} end
+
     local boxes = self.document:getTextBoxes(page)
-    if not boxes or not boxes[1] or not boxes[1][1] then
+    local first_line = boxes and boxes[1]
+    local last_line = boxes and boxes[#boxes]
+    local first_word = first_line and first_line[1]
+    local last_word = last_line and last_line[#last_line]
+    if not first_word or not last_word then
         -- The native range keeps a slot for each page, including pages without text.
         return {
             text = "",
@@ -163,9 +167,16 @@ function ReaderHighlight:getExtendedHighlightPage(pos0, pos1, page)
             pos1 = { page = page, x = 0, y = 0 },
         }
     end
-    local part = orig_getExtendedHighlightPage(self, pos0, pos1, page)
-    if page < pos1.page and part.text ~= "" then part.text = part.text .. " " end
-    return part
+
+    local start = page == pos0.page and { page = page, x = pos0.x, y = pos0.y }
+        or { page = page, x = first_word.x0, y = first_word.y0 }
+    local ends_at_page_bottom = page == pos0.page or page < pos1.page
+    local finish = ends_at_page_bottom and { page = page, x = last_word.x1, y = last_word.y1 }
+        or { page = page, x = pos1.x, y = pos1.y }
+    local selected = self.document:getTextFromPositions(start, finish)
+    local text = selected.text
+    if page < pos1.page and text ~= "" then text = text .. " " end
+    return { text = text, pboxes = selected.pboxes, pos0 = start, pos1 = finish }
 end
 
 local orig_writePdfAnnotation = ReaderHighlight.writePdfAnnotation

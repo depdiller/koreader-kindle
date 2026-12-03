@@ -1,0 +1,41 @@
+--- a/koreader/frontend/apps/filemanager/filemanagerbookinfo.lua
++++ b/koreader/frontend/apps/filemanager/filemanagerbookinfo.lua
+@@ -516,15 +516,17 @@
+
+ function BookInfo:setCustomCoverFromImage(file, image_file)
+     local custom_book_cover = DocSettings:findCustomCoverFile(file)
+-    if custom_book_cover then
++    local saved, new_cover_file = DocSettings:flushCustomCover(file, image_file)
++    if not saved then return false end
++    if custom_book_cover and custom_book_cover ~= new_cover_file then
+         os.remove(custom_book_cover)
+     end
+-    DocSettings:flushCustomCover(file, image_file)
+     if self.ui.doc_settings then
+         self.ui.doc_settings:getCustomCoverFile(true) -- reset cover file cache
+     end
+     UIManager:broadcastEvent(Event:new("InvalidateMetadataCache", file))
+     UIManager:broadcastEvent(Event:new("BookMetadataChanged"))
++    return true, new_cover_file
+ end
+
+ function BookInfo:setCustomMetadata(file, book_props, prop_key, prop_value)
+--- a/koreader/frontend/ui/widget/screenshoter.lua
++++ b/koreader/frontend/ui/widget/screenshoter.lua
+@@ -76,9 +76,13 @@
+                 text = _("Set as book cover"),
+                 enabled = file and true or false,
+                 callback = function()
+-                    self.ui.bookinfo:setCustomCoverFromImage(file, screenshot_name)
+-                    os.remove(screenshot_name)
+-                    dialog:onClose()
++                    local saved, cover_file = self.ui.bookinfo:setCustomCoverFromImage(file, screenshot_name)
++                    if saved then
++                        if screenshot_name ~= cover_file then
++                            os.remove(screenshot_name)
++                        end
++                        dialog:onClose()
++                    end
+                 end,
+             },
+         },

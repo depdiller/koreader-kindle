@@ -9,8 +9,21 @@ ffi.cdef[[
     void free(void*);
     int mkdir(const char*, unsigned int);
     int rmdir(const char*);
+    void* opendir(const char*);
+    int closedir(void*);
+    long readlink(const char*, char*, unsigned long);
+    int fork(void);
+    int pipe(int*);
+    long read(int, void*, unsigned long);
+    long write(int, const void*, unsigned long);
+    int close(int);
+    int pause(void);
+    int kill(int, int);
+    int waitpid(int, int*, int);
+    void _exit(int);
 ]]
 local active_staging, stage_creations = 0, 0
+local staging_paths = {}
 local function preload(name, value)
     package.preload[name] = function() return value end
 end
@@ -32,14 +45,40 @@ preload("logger", { dbg = noop, warn = logWarning, err = logWarning })
 preload("libs/libkoreader-lfs", {
     mkdir = function(path)
         assert(ffi.C.mkdir(path, 0x1C0) == 0, "could not create fixture staging")
+        staging_paths[path] = true
         active_staging = active_staging + 1
         stage_creations = stage_creations + 1
         return true
     end,
     rmdir = function(path)
         assert(ffi.C.rmdir(path) == 0, "fixture staging leaked files")
-        active_staging = active_staging - 1
+        if staging_paths[path] then
+            staging_paths[path] = nil
+            active_staging = active_staging - 1
+        end
         return true
+    end,
+    dir = function(path)
+        local escaped_path = "'" .. path:gsub("'", "'\\''") .. "'"
+        local handle = assert(io.popen("ls -1a " .. escaped_path))
+        local files = {}
+        for file in handle:lines() do files[#files + 1] = file end
+        assert(handle:close())
+        return function() return table.remove(files) end
+    end,
+    symlinkattributes = function(path, name)
+        assert(name == "mode")
+        if ffi.C.readlink(path, ffi.new("char[1]"), 1) >= 0 then return "link" end
+        local directory = ffi.C.opendir(path)
+        if directory ~= nil then
+            assert(ffi.C.closedir(directory) == 0)
+            return "directory"
+        end
+        local file = io.open(path, "rb")
+        if file then
+            file:close()
+            return "file"
+        end
     end,
     attributes = function(path)
         local file = io.open(path, "rb")
@@ -119,7 +158,7 @@ end
 
 local function expect(path, expected)
     withDatabase(path, function(conn)
-        local rows = conn:exec("SELECT word, note FROM vocabulary")
+        local rows = conn:exec("SELECT word, note FROM vocabulary") or { word = {} }
         local seen = 0
         for i, word in ipairs(rows.word) do
             assert(rows.note[i] == expected[word], word .. " has an unexpected definition")
@@ -236,11 +275,16 @@ local function transport(local_file, attempts)
         local attempt = assert(attempts[gets], "unexpected GET")
         writeFile(path, attempt.remote and readFile(attempt.remote) or "an HTTP error response")
         if attempt.after_download then attempt.after_download() end
-        return attempt.download_status or 200, "version-" .. gets
+        return attempt.download_status or 200, '"version-' .. gets .. '"'
     end
-    function api:uploadFile(url, user, pass, path, etag)
+    function api:uploadFile(url, user, pass, path, etag, create_only)
         assert(url == expected_url and user == "reader" and pass == "secret")
-        assert(etag == "version-" .. gets and basename(path) == basename(local_file))
+        assert(basename(path) == basename(local_file))
+        if attempts[gets].download_status == 404 then
+            assert(etag == nil and create_only)
+        else
+            assert(etag == '"version-' .. gets .. '"' and not create_only)
+        end
         puts = puts + 1
         local attempt = attempts[gets]
         assert(attempt.upload_status, "unexpected PUT")
@@ -258,12 +302,13 @@ local function withCache(name, local_words, base_words)
     return path
 end
 
-local function run(local_file, merge)
+local function run(local_file, merge, target)
     local synced
-    SyncService.sync(server, local_file, merge or DB.onSync, false, function(path, sync_files, merge_db)
+    local staging_before = active_staging
+    SyncService.sync(target or server, local_file, merge or DB.onSync, false, function(path, sync_files, merge_db)
         synced = DB.withSyncFiles(path, sync_files, merge_db)
     end)
-    assert(active_staging == 0, "scope did not remove temporary databases")
+    assert(active_staging == staging_before, "scope did not remove temporary databases")
     return synced
 end
 
@@ -360,6 +405,75 @@ writer:close()
 expect(wal_path, { word = "only in WAL" })
 expect(wal_path .. ".sync", { word = "only in WAL" })
 
+-- A PUT may commit on the server before the connection drops. Retrying with the
+-- previous .sync must preserve any word recreated by another reader in between.
+local after_crash = withCache("http-after-crash", {}, { word = "old definition" })
+local remote_recreated = fixture("remote-recreated", { word = "old definition" })
+local old_cache = readFile(after_crash .. ".sync")
+transport(after_crash, { {
+    remote = remote_recreated,
+    upload_status = 200,
+    expected = {},
+    on_upload = function()
+        withDatabase(remote_recreated, function(conn) conn:exec("DELETE FROM vocabulary") end)
+        error("response lost after server accepted the staged database")
+    end,
+} })
+assert(not run(after_crash))
+expect(remote_recreated, {})
+assert(readFile(after_crash .. ".sync") == old_cache)
+withDatabase(remote_recreated, function(conn)
+    conn:exec("INSERT INTO vocabulary (word, title_id, create_time, due_time, note) VALUES ('word',1,10,50,'new definition')")
+end)
+transport(after_crash, { {
+    remote = remote_recreated, upload_status = 200, expected = { word = "new definition" },
+} })
+assert(run(after_crash))
+expect(after_crash, { word = "new definition" })
+expect(after_crash .. ".sync", { word = "new definition" })
+
+local local_recreated = fixture("local-recreated", { word = "new local definition" })
+local remote_deleted = fixture("remote-deleted-old-word", {})
+local cached_deleted = fixture("cached-old-word", { word = "old definition" })
+withDatabase(local_recreated, function(conn) conn:exec("UPDATE vocabulary SET create_time = 10") end)
+assert(DB.onSync(local_recreated, cached_deleted, remote_deleted))
+expect(local_recreated, { word = "new local definition" })
+
+-- A separate process dies during staging. While it lives, its files stay intact.
+local abandoned = fixture("abandoned-staging", { word = "my word" })
+local stage_directory = abandoned .. ".sync-stage"
+local ready = ffi.new("int[2]")
+assert(ffi.C.pipe(ready) == 0)
+local child = ffi.C.fork()
+assert(child >= 0)
+if child == 0 then
+    ffi.C.close(ready[0])
+    DB.withSyncFiles(abandoned, function(upload, _, income)
+        writeFile(upload, "partial staging")
+        writeFile(income .. "-wal", "SQLite sidecar from interrupted sync")
+        writeFile(upload .. "-mj1234ABCD", "SQLite super-journal from interrupted sync")
+        assert(ffi.C.write(ready[1], "s", 1) == 1)
+        while true do ffi.C.pause() end
+    end, DB.onSync)
+    ffi.C._exit(1)
+end
+ffi.C.close(ready[1])
+local staged = ffi.C.read(ready[0], ffi.new("char[1]"), 1)
+ffi.C.close(ready[0])
+local entered = false
+local competing = pcall(DB.withSyncFiles, abandoned, function() entered = true end, DB.onSync)
+assert(ffi.C.kill(child, 9) == 0 or staged == 0)
+assert(ffi.C.waitpid(child, nil, 0) == child)
+assert(staged == 1 and not competing and not entered)
+assert(readFile(stage_directory .. "/" .. basename(abandoned)) == "partial staging")
+assert(readFile(stage_directory .. "/download-wal") == "SQLite sidecar from interrupted sync")
+assert(readFile(stage_directory .. "/" .. basename(abandoned) .. "-mj1234ABCD") == "SQLite super-journal from interrupted sync")
+transport(abandoned, { { download_status = 404, upload_status = 201, expected = { word = "my word" } } })
+assert(run(abandoned))
+local lfs = package.loaded["libs/libkoreader-lfs"]
+assert(not lfs.symlinkattributes(stage_directory, "mode"))
+expect(abandoned .. ".sync", { word = "my word" })
+
 -- The existing unscoped caller (Statistics) still gets its ordinary files and
 -- replaces its own cache after the shared upload.
 local unscoped = scratch .. "/legacy-unscoped.db"
@@ -375,6 +489,184 @@ end, false)
 assert(readFile(unscoped) == readFile(http_second))
 assert(readFile(unscoped .. ".sync") == readFile(http_second))
 assert(not io.open(unscoped .. ".temp", "rb"))
+
+-- Exercise both assembled transports, with the HTTP server interleaving two first syncs.
+local JSON = require("json")
+local http = {}
+preload("socket.http", http)
+preload("socket", { skip = function(n, ...) return select(n + 1, ...) end })
+preload("socketutil", {
+    set_timeout = noop,
+    reset_timeout = noop,
+    chainSinkWithProgressCallback = function(sink) return sink end,
+})
+preload("document/documentregistry", {})
+local attributes = package.loaded["libs/libkoreader-lfs"].attributes
+package.loaded["libs/libkoreader-lfs"].attributes = function(path, name)
+    if name == "size" then return #readFile(path) end
+    return attributes(path, name)
+end
+package.loaded["apps/cloudstorage/webdavapi"] = dofile(install .. "/frontend/apps/cloudstorage/webdavapi.lua")
+preload("apps/cloudstorage/dropboxapi", dofile(install .. "/frontend/apps/cloudstorage/dropboxapi.lua"))
+
+local function response(request, code, headers, body)
+    if request.sink then
+        if body then assert(request.sink(body)) end
+        assert(request.sink(nil))
+    end
+    return 1, code, headers or {}, tostring(code)
+end
+
+local function requestBody(request)
+    local chunks = {}
+    for chunk in request.source do chunks[#chunks + 1] = chunk end
+    return table.concat(chunks)
+end
+
+local dropbox = { type = "dropbox", url = "/книги", password = "fixture-token" }
+local not_found = '{"error":{".tag":"path","path":{".tag":"not_found"}}}'
+local path_conflict = '{"error":{".tag":"path","path":{".tag":"conflict","conflict":{".tag":"file"}}}}'
+
+for _, target in ipairs({ server, dropbox }) do
+    local is_dropbox = target.type == "dropbox"
+    local device_a = fixture(target.type .. "-device-a", { apple = "A" })
+    local device_b = fixture(target.type .. "-device-b", { banana = "B" })
+    local remote_file = scratch .. "/" .. target.type .. "-server.db"
+    local revision, reads, writes = 0, 0, {}
+    local uploading_device = "A"
+    local function rev()
+        return ("%09x"):format(revision)
+    end
+    http.request = function(request)
+        local args
+        if is_dropbox then
+            assert(request.headers["Authorization"] == "Bearer fixture-token")
+            assert(not request.headers["Dropbox-API-Arg"], "non-ASCII Dropbox path was passed in a header")
+            local encoded_args = assert(request.url:match("%?arg=(.+)$"))
+            assert(not encoded_args:find("[^%z\1-\127]"))
+            args = JSON.decode(require("socket.url").unescape(encoded_args))
+            assert(args.path == "/книги/" .. basename(device_a))
+        else
+            assert(request.url == "https://fixture.invalid/books/" .. basename(device_a))
+            assert(request.user == "reader" and request.password == "secret")
+        end
+        if request.method == "GET" then
+            reads = reads + 1
+            if revision == 0 then
+                return response(request, is_dropbox and 409 or 404, nil, is_dropbox and not_found or "missing")
+            end
+            local headers = is_dropbox and { ["dropbox-api-result"] = JSON.encode{ rev = rev() } }
+                or { etag = '"' .. rev() .. '"' }
+            return response(request, 200, headers, readFile(remote_file))
+        end
+
+        local body = requestBody(request)
+        local create_only
+        if is_dropbox then
+            assert(request.method == "POST" and request.url:match("/files/upload%?"))
+            assert(args.autorename == false and args.strict_conflict == true and not request.headers["If-Match"])
+            create_only = args.mode == "add"
+            if not create_only then assert(args.mode[".tag"] == "update" and args.mode.update == rev()) end
+        else
+            assert(request.method == "PUT")
+            create_only = request.headers["If-None-Match"] == "*"
+            assert(request.headers["If-Match"] == (not create_only and '"' .. rev() .. '"' or nil))
+        end
+        if create_only and uploading_device == "A" and revision == 0 then
+            uploading_device = "B"
+            assert(run(device_b, nil, target), target.type .. " winning first sync failed")
+            uploading_device = "A"
+        end
+        if create_only and revision > 0 then
+            local code = is_dropbox and 409 or 412
+            writes[#writes + 1] = { uploading_device, code, create_only }
+            assert(not io.open(device_a .. ".sync", "rb"))
+            expect(device_a, { apple = "A" })
+            return response(request, code, nil, is_dropbox and path_conflict or "already present")
+        end
+        revision = revision + 1
+        writeFile(remote_file, body)
+        writes[#writes + 1] = { uploading_device, 200, create_only }
+        return response(request, 200)
+    end
+    -- Give the databases separately located files with the same remote basename.
+    local second_directory = scratch .. "/" .. target.type .. "-second"
+    assert(ffi.C.mkdir(second_directory, 0x1C0) == 0)
+    local second_file = second_directory .. "/" .. basename(device_a)
+    assert(os.rename(device_b, second_file))
+    device_b = second_file
+    assert(run(device_a, nil, target), target.type .. " conflicted first sync failed: " .. tostring(warnings[#warnings]))
+    assert(reads == 3 and #writes == 3)
+    assert(writes[1][1] == "B" and writes[1][2] == 200 and writes[1][3])
+    assert(writes[2][1] == "A" and writes[2][2] == (is_dropbox and 409 or 412) and writes[2][3])
+    assert(writes[3][1] == "A" and writes[3][2] == 200 and not writes[3][3])
+    expect(remote_file, { apple = "A", banana = "B" })
+    expect(device_a, { apple = "A", banana = "B" })
+    expect(device_a .. ".sync", { apple = "A", banana = "B" })
+    expect(device_b, { banana = "B" })
+end
+
+local unscoped_dropbox = { type = "dropbox", url = "/books", password = "fixture-token" }
+local legacy_upload = false
+http.request = function(request)
+    local args = JSON.decode(request.headers["Dropbox-API-Arg"])
+    assert(args.path == "/books/" .. basename(unscoped))
+    if request.method == "GET" then
+        return response(request, 200, { etag = '"legacy-tag"' }, readFile(http_second))
+    end
+    assert(request.method == "POST" and request.url:match("/files/upload$"))
+    assert(args.mode == "overwrite" and args.autorename == false and args.strict_conflict == false)
+    assert(request.headers["If-Match"] == '"legacy-tag"')
+    legacy_upload = requestBody(request) == readFile(http_second)
+    return response(request, 200)
+end
+SyncService.sync(unscoped_dropbox, unscoped, function(local_file, _, income_file)
+    writeFile(local_file, readFile(income_file))
+    return true
+end, false)
+assert(legacy_upload and readFile(unscoped .. ".sync") == readFile(http_second))
+
+local function rejectsUnverified(target, code, headers, body)
+    local path = withCache(target.type .. "-unverified", { word = "local" }, { word = "base" })
+    local before, cache_before = readFile(path), readFile(path .. ".sync")
+    local requests, merged = 0, false
+    http.request = function(request)
+        requests = requests + 1
+        assert(request.method == "GET", "unverified remote database was overwritten")
+        return response(request, code, headers, body)
+    end
+    assert(not run(path, function()
+        merged = true
+        return true
+    end, target))
+    assert(not merged and requests == 1 and readFile(path) == before and readFile(path .. ".sync") == cache_before)
+    assert(os.remove(path) and os.remove(path .. ".sync"))
+end
+
+for _, headers in ipairs({ {}, { etag = 'W/"weak"' }, { etag = "*" }, { etag = "unquoted" } }) do
+    rejectsUnverified(server, 200, headers, readFile(http_second))
+end
+for _, metadata in ipairs({ "{}", '{"rev":"not-hexadecimal"}', "invalid JSON" }) do
+    rejectsUnverified(dropbox, 200, { ["dropbox-api-result"] = metadata }, readFile(http_second))
+end
+rejectsUnverified(dropbox, 409, nil, '{"error":{".tag":"path","path":{".tag":"not_file"}}}')
+
+local exhausted = withCache("http-exhausted", { word = "base" }, { word = "base" })
+local exhausted_before, exhausted_cache = readFile(exhausted), readFile(exhausted .. ".sync")
+local reads, writes = 0, 0
+http.request = function(request)
+    if request.method == "GET" then
+        reads = reads + 1
+        assert(reads <= 3, "too many retry attempts")
+        return response(request, 200, { etag = '"another-version"' }, readFile(http_second))
+    end
+    writes = writes + 1
+    assert(request.headers["If-Match"] == '"another-version"')
+    requestBody(request)
+    return response(request, 412)
+end
+assert(not run(exhausted) and reads == 3 and writes == 3)
+assert(readFile(exhausted) == exhausted_before and readFile(exhausted .. ".sync") == exhausted_cache)
 
 local migrations = {}
 preload("userpatch", {
@@ -476,4 +768,4 @@ assert(not DB.onSync(legacy_source_local, legacy_source_base, legacy_source_remo
 assert(readFile(legacy_source_local) == local_before and readFile(legacy_source_base) == cache_before
     and readFile(legacy_source_remote) == remote_before, "Failed source merge changed an input")
 
-print("Vocabulary saves and sync verified on local SQLite, WAL, and scripted WebDAV fixtures")
+print("Vocabulary saves and sync verified on local SQLite, WAL, and scripted WebDAV and Dropbox fixtures")

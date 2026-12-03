@@ -1,0 +1,216 @@
+--- a/koreader/ffi/util.lua
++++ b/koreader/ffi/util.lua
+@@ -211,24 +211,39 @@
+ end
+
+ --- Copies file.
+-function util.copyFile(from, to)
+-    local ffp, ferr = io.open(from, "rb")
+-    if not ffp then
+-        return ferr
+-    end
+-    local tfp, terr = io.open(to, "wb")
+-    if not tfp then
+-        return terr
++function util.copyFile(from, to, sync)
++    local source, err = io.open(from, "rb")
++    if not source then return err end
++    local destination
++    destination, err = io.open(to, "wb")
++    if not destination then
++        source:close()
++        return err
+     end
+     while true do
+-        local bytes = ffp:read(8192)
++        local bytes, read_err = source:read(8192)
+         if not bytes then
+-            ffp:close()
++            err = read_err
+             break
+         end
+-        tfp:write(bytes)
+-    end
+-    tfp:close()
++        local written, write_err = destination:write(bytes)
++        if not written then
++            err = write_err
++            break
++        end
++    end
++    source:close()
++    if not err and sync then
++        local flushed, flush_err = destination:flush()
++        if flushed then
++            local synced, sync_err = util.fsyncOpenedFile(destination)
++            if not synced then err = sync_err end
++        else
++            err = flush_err
++        end
++    end
++    local closed, close_err = destination:close()
++    return err or (not closed and close_err or nil)
+ end
+
+ --[[--
+--- a/koreader/frontend/docsettings.lua
++++ b/koreader/frontend/docsettings.lua
+@@ -313,6 +313,24 @@
+     return new
+ end
+
++local function copyCustomSidecar(source, target)
++    if source == target then return true end
++    local staged = target .. ".copy-tmp"
++    local err = ffiutil.copyFile(source, staged, true)
++    if not err then
++        local installed, rename_err = os.rename(staged, target)
++        if installed then
++            local directory_synced, sync_err = ffiutil.fsyncDirectory(target)
++            if directory_synced then return true end
++            rename_err = sync_err
++        end
++        err = rename_err
++    end
++    os.remove(staged)
++    logger.warn("DocSettings: Could not copy custom sidecar", source, target, err)
++    return false
++end
++
+ --- Serializes settings and writes them to `metadata.lua`.
+ function DocSettings:flush(data, no_custom_metadata)
+     data = data or self.data
+@@ -344,8 +362,7 @@
+                 metadata_file = self:getCustomCoverFile()
+                 if metadata_file then
+                     filepath, filename = util.splitFilePathName(metadata_file)
+-                    if filepath ~= sidecar_dir_slash then
+-                        ffiutil.copyFile(metadata_file, sidecar_dir_slash .. filename)
++                    if filepath ~= sidecar_dir_slash and copyCustomSidecar(metadata_file, sidecar_dir_slash .. filename) then
+                         os.remove(metadata_file)
+                         self:getCustomCoverFile(true) -- reset cache
+                     end
+@@ -354,8 +371,7 @@
+                 metadata_file = self:getCustomMetadataFile()
+                 if metadata_file then
+                     filepath, filename = util.splitFilePathName(metadata_file)
+-                    if filepath ~= sidecar_dir_slash then
+-                        ffiutil.copyFile(metadata_file, sidecar_dir_slash .. filename)
++                    if filepath ~= sidecar_dir_slash and copyCustomSidecar(metadata_file, sidecar_dir_slash .. filename) then
+                         os.remove(metadata_file)
+                         self:getCustomMetadataFile(true) -- reset cache
+                     end
+@@ -437,7 +453,8 @@
+     if not (has_sidecar_file or custom_cover_file or custom_metadata_file) then return end
+
+     local doc_settings = DocSettings:open(doc_path)
+-    local do_purge
++    local do_purge, sidecar_to_keep
++    local cover_to_purge, metadata_to_purge = custom_cover_file, custom_metadata_file
+
+     if new_doc_path then -- copy/rename/move
+         if G_reader_settings:readSetting("document_metadata_folder") ~= "hash" then -- keep hash location unchanged
+@@ -446,19 +463,28 @@
+                 local new_doc_settings = DocSettings:open(new_doc_path)
+                 doc_settings.data.doc_path = new_doc_path
+                 new_sidecar_dir = new_doc_settings:flush(doc_settings.data, true) -- without custom
+-            end
++                if new_sidecar_dir then
++                    sidecar_to_keep = new_sidecar_dir .. "/" .. new_doc_settings.sidecar_filename
++                end
++            end
++            local settings_copied = not has_sidecar_file or new_sidecar_dir ~= nil
+             if not new_sidecar_dir then
+                 new_sidecar_dir = DocSettings:getSidecarDir(new_doc_path)
+                 util.makePath(new_sidecar_dir)
+             end
++            local cover_copied, metadata_copied = true, true
+             if custom_cover_file then
+                 local _, filename = util.splitFilePathName(custom_cover_file)
+-                ffiutil.copyFile(custom_cover_file, new_sidecar_dir .. "/" .. filename)
++                local new_cover = new_sidecar_dir .. "/" .. filename
++                cover_copied = copyCustomSidecar(custom_cover_file, new_cover)
++                if new_cover == custom_cover_file then cover_to_purge = nil end
+             end
+             if custom_metadata_file then
+-                ffiutil.copyFile(custom_metadata_file, new_sidecar_dir .. "/" .. custom_metadata_filename)
+-            end
+-            do_purge = not copy
++                local new_metadata = new_sidecar_dir .. "/" .. custom_metadata_filename
++                metadata_copied = copyCustomSidecar(custom_metadata_file, new_metadata)
++                if new_metadata == custom_metadata_file then metadata_to_purge = nil end
++            end
++            do_purge = not copy and settings_copied and cover_copied and metadata_copied
+         end
+     else -- delete
+         if has_sidecar_file then
+@@ -471,9 +497,11 @@
+     end
+
+     if do_purge then
+-        doc_settings.custom_cover_file = custom_cover_file -- cache
+-        doc_settings.custom_metadata_file = custom_metadata_file -- cache
+-        doc_settings:purge()
++        doc_settings:purge(sidecar_to_keep, {
++            doc_settings = true,
++            custom_cover_file = cover_to_purge,
++            custom_metadata_file = metadata_to_purge,
++        })
+     end
+ end
+
+@@ -542,8 +570,8 @@
+     for _, sidecar_dir in ipairs(sidecar_dirs) do
+         util.makePath(sidecar_dir)
+         local new_cover_file = sidecar_dir .. new_cover_filename
+-        if ffiutil.copyFile(image_file, new_cover_file) == nil then
+-            return true
++        if copyCustomSidecar(image_file, new_cover_file) then
++            return true, new_cover_file
+         end
+     end
+ end
+--- a/koreader/frontend/util.lua
++++ b/koreader/frontend/util.lua
+@@ -1144,17 +1144,30 @@
+         local t = { "-- ", filepath, "\nreturn ", data, "\n" }
+         data = table.concat(t)
+     end
+-    local file, err = io.open(filepath, "wb")
+-    if not file then
+-        return nil, err
+-    end
+-    file:write(data)
+-    if force_flush then
+-        ffiUtil.fsyncOpenedFile(file)
+-    end
+-    file:close()
+-    if directory_updated then
+-        ffiUtil.fsyncDirectory(filepath)
++    local staged = force_flush and filepath .. ".write-tmp"
++    if staged then os.remove(staged) end
++    local file, err = io.open(staged or filepath, "wb")
++    if not file then return nil, err end
++    local ok
++    ok, err = file:write(data)
++    if ok and force_flush then
++        ok, err = file:flush()
++        if ok then ok, err = ffiUtil.fsyncOpenedFile(file) end
++    end
++    local closed, close_err = file:close()
++    if not ok or not closed then
++        if staged then os.remove(staged) end
++        return nil, err or close_err
++    end
++    if staged then
++        local installed, install_err = os.rename(staged, filepath)
++        if not installed then
++            os.remove(staged)
++            return nil, install_err
++        end
++    end
++    if staged or directory_updated then
++        return ffiUtil.fsyncDirectory(filepath)
+     end
+     return true
+ end

@@ -51,7 +51,13 @@ local Input = {
     voidEv = noop,
 }
 local logger = { dbg = noop, info = noop }
-local ReaderUI = {}
+local UIManager
+local ReaderUI = {
+    onClose = function(self)
+        self.saved_xpointer = self.rolling and self.rolling.xpointer
+        UIManager:close(self.dialog, "full")
+    end,
+}
 local Device = { screen = Screen, input = Input, _UIManagerReady = noop }
 preload("device", Device)
 preload("dbg", { guard = noop, v = noop })
@@ -63,7 +69,7 @@ preload("ui/time", { now = function() return 0 end, s = seconds })
 preload("gettext", function(text) return text end)
 preload("apps/reader/readerui", ReaderUI)
 
-local UIManager = require("ui/uimanager")
+UIManager = require("ui/uimanager")
 require("apps/reader/readerui")
 load_methods("device/input.lua", "Input", Input,
     { "newFrame", "clearTimeouts", "resetState", "inhibitInput" }, { logger = logger })
@@ -97,7 +103,7 @@ local function verify_reader(kind, class_name)
         { "onPan", "onPanRelease" }, { UIManager = UIManager })
     local reader = setmetatable({
         current_pos = 100,
-        ui = { scrolling = scrolling, document = { getXPointer = noop } },
+        ui = { scrolling = scrolling },
         view = { view_mode = "scroll", page_scroll = true, page_states = {} },
         scroll_method = scrolling.SCROLL_METHOD_CLASSIC,
         scroll_activation_delay = 1,
@@ -109,7 +115,11 @@ local function verify_reader(kind, class_name)
         onPanningRel = function(self, dist) self:_gotoPos(self.current_pos + dist) end,
     }, { __index = class })
     local dialog = { paintTo = noop, handleEvent = noop }
-    ReaderUI.instance = { [kind] = reader, dialog = dialog }
+    local document = { getXPointer = function() return "position-" .. reader.current_pos end }
+    reader.ui.document = document
+    local window = setmetatable({ [kind] = reader, dialog = dialog, document = document, scrolling = scrolling },
+        { __index = ReaderUI })
+    ReaderUI.instance = window
     UIManager:show(dialog, "full")
     expect_refresh(kind .. " show reader", "Full")
 
@@ -122,6 +132,11 @@ local function verify_reader(kind, class_name)
     expect_refresh(kind .. " pan before input is blocked", "Fast")
     Input:inhibitInput(true)
     Input:inhibitInput(false)
+    expect_refresh(kind .. " final repaint from input reset", "Partial")
+    if kind == "rolling" then
+        assert(reader.xpointer == document:getXPointer(), "input reset left the old reading position")
+    end
+    UIManager.refresh_count = 0
     UIManager:setDirty(nil, "full")
     expect_refresh(kind .. " full refresh after input resumes", "Full")
     assert(not reader._pan_started and not reader._pan_has_scrolled and not reader._pan_page_states_to_restore)
@@ -159,7 +174,10 @@ local function verify_reader(kind, class_name)
     assert(UIManager.currently_scrolling and reader._pan_started)
 
     -- Closing a reader and cancelling its replacement leaves no subsequent input reset.
-    UIManager:close(dialog, "full")
+    window:onClose()
+    if kind == "rolling" then
+        assert(window.saved_xpointer == document:getXPointer(), "closing saved the old reading position")
+    end
     expect_refresh(kind .. " close reader during live pan", "Full")
     assert(not UIManager.currently_scrolling and not reader._pan_started)
     ReaderUI.instance = nil

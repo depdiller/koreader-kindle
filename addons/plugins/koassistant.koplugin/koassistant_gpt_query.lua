@@ -4,8 +4,7 @@ local CONFIGURATION = nil
 local Defaults = require("koassistant_api.defaults")
 local ConfigHelper = require("koassistant_config_helper")
 local logger = require("logger")
-local ffi = require("ffi")
-local ffiutil = require("ffi/util")
+local AsyncPipe = require("koassistant_async_pipe")
 local json = require("json")
 local DebugUtils = require("koassistant_debug_utils")
 
@@ -104,60 +103,31 @@ local function handleNonStreamingBackground(background_fn, provider, on_complete
     local BaseHandler = require("koassistant_api.base")
     local T = require("ffi/util").template
 
-    local chunksize = 1024 * 64  -- Larger buffer for non-streaming (complete response)
-    local buffer = ffi.new('char[?]', chunksize, {0})
-    local buffer_ptr = ffi.cast('void*', buffer)
-    local PROTOCOL_NON_200 = BaseHandler.PROTOCOL_NON_200 or "X-NON-200-STATUS:"
+    local PROTOCOL_NON_200 = BaseHandler.PROTOCOL_NON_200
 
-    local loading_dialog
-    local poll_task = nil
-    local pid, parent_read_fd = nil, nil
+    local loading_dialog, cancel_query
     local completed = false
     local user_cancelled = false
-    local response_data = {}
-
-    -- Cleanup function
-    local function cleanup()
-        if poll_task then
-            UIManager:unschedule(poll_task)
-            poll_task = nil
-        end
-        if pid then
-            if user_cancelled then
-                ffiutil.terminateSubProcess(pid)
-            end
-            -- Schedule cleanup of subprocess
-            local collect_and_clean
-            collect_and_clean = function()
-                if ffiutil.isSubProcessDone(pid) then
-                    if parent_read_fd then
-                        ffiutil.readAllFromFD(parent_read_fd)
-                    end
-                    logger.dbg("collected non-streaming subprocess")
-                else
-                    if parent_read_fd and ffiutil.getNonBlockingReadSize(parent_read_fd) ~= 0 then
-                        ffiutil.readAllFromFD(parent_read_fd)
-                        parent_read_fd = nil
-                    end
-                    UIManager:scheduleIn(5, collect_and_clean)
-                    logger.dbg("non-streaming subprocess not yet collectable")
-                end
-            end
-            UIManager:scheduleIn(1, collect_and_clean)
-        end
-    end
 
     -- Handle completion
     local function finish(success_flag, content, err, reasoning, web_search_used)
         if completed then return end
         completed = true
-        cleanup()
+        if cancel_query then
+            cancel_query()
+            cancel_query = nil
+        end
         if loading_dialog then
+            loading_dialog.dismiss_callback = nil
             UIManager:close(loading_dialog)
             loading_dialog = nil
         end
         if on_complete then
-            on_complete(success_flag, content, err, reasoning, web_search_used)
+            if user_cancelled then
+                UIManager:nextTick(on_complete, success_flag, content, err, reasoning, web_search_used)
+            else
+                on_complete(success_flag, content, err, reasoning, web_search_used)
+            end
         end
     end
 
@@ -197,44 +167,26 @@ local function handleNonStreamingBackground(background_fn, provider, on_complete
     }
     loading_dialog.dismiss_callback = function()
         user_cancelled = true
+        -- UIManager is already closing this dialog.
+        loading_dialog = nil
         finish(false, nil, _("Request cancelled by user."))
     end
     UIManager:show(loading_dialog)
     UIManager:forceRePaint()
 
-    -- Start subprocess
-    pid, parent_read_fd = ffiutil.runInSubProcess(background_fn, true)
-
-    if not pid then
-        logger.warn("Failed to start non-streaming background request")
-        finish(false, nil, _("Failed to start subprocess for request"))
-        return
-    end
-
-    -- Set pipe to non-blocking mode so read() can distinguish
-    -- "no data yet" (returns -1/EAGAIN) from "pipe closed" (returns 0/EOF).
-    -- F_GETFL=3, F_SETFL=4 are universal POSIX constants.
-    local bit = require("bit")
-    local flags = ffi.C.fcntl(parent_read_fd, 3)  -- F_GETFL
-    if flags >= 0 then
-        ffi.C.fcntl(parent_read_fd, 4, ffi.cast("int", bit.bor(flags, ffi.C.O_NONBLOCK)))  -- F_SETFL
-    end
-
-    -- Process accumulated response data
-    local function processResponse()
-        local full_response = table.concat(response_data)
-
-        -- Check for error marker (plain find — PROTOCOL_NON_200 contains '-'
-        -- which is a Lua pattern quantifier, so pattern matching fails)
-        local marker_pos = full_response:find(PROTOCOL_NON_200, 1, true)
+    local function processResponse(full_response)
+        -- The child appends transport errors on a separate line. The marker may appear in answer text.
+        local marker_pos = full_response:find("\n" .. PROTOCOL_NON_200, 1, true)
+        if marker_pos then marker_pos = marker_pos + 1 end
         if marker_pos then
             -- Try to extract detailed error from JSON body (before the marker)
             local body = full_response:sub(1, marker_pos - 1):match("^%s*(.-)%s*$")
             if body and #body > 0 then
                 local decode_ok, j = pcall(json.decode, body)
-                if decode_ok and j then
-                    local err = (j.error and j.error.message) or j.message
-                    if err then
+                if decode_ok and type(j) == "table" then
+                    local err = type(j.error) == "table" and j.error.message or j.error
+                    if type(err) ~= "string" then err = j.message end
+                    if type(err) == "string" and err ~= "" then
                         finish(false, nil, err)
                         return
                     end
@@ -251,21 +203,24 @@ local function handleNonStreamingBackground(background_fn, provider, on_complete
 
         -- Parse JSON response
         local ok, parsed = pcall(json.decode, full_response)
-        if not ok then
-            logger.warn("Failed to parse non-streaming response:", full_response:sub(1, 200))
+        if not ok or type(parsed) ~= "table" then
+            logger.warn("Failed to parse non-streaming response from", provider)
             finish(false, nil, "Failed to parse response from " .. provider)
             return
         end
 
         -- Debug: Print token usage
         if config and config.features and config.features.debug then
-            DebugUtils.printUsage(provider, parsed)
+            pcall(DebugUtils.printUsage, provider, parsed)
         end
 
         -- Use response parser to extract content
         if response_parser then
-            local parse_success, content, reasoning, web_search_used = response_parser(parsed)
-            if parse_success then
+            local parser_ok, parse_success, content, reasoning, web_search_used = pcall(response_parser, parsed)
+            if not parser_ok then
+                logger.warn("Failed to process non-streaming response:", parse_success)
+                finish(false, nil, _("Failed to parse the AI response"))
+            elseif parse_success then
                 finish(true, content, nil, reasoning, web_search_used)
             else
                 finish(false, nil, content)  -- content is error message when parse fails
@@ -276,42 +231,21 @@ local function handleNonStreamingBackground(background_fn, provider, on_complete
         end
     end
 
-    -- Poll for completion using non-blocking read.
-    -- read() on non-blocking fd returns: >0 data, 0 EOF, -1 EAGAIN (no data yet).
-    -- This detects pipe close instantly without depending on waitpid,
-    -- which can take minutes on some Android devices.
-    local function pollForData()
-        if completed or user_cancelled then
-            return
-        end
-
-        -- Read all available data from the pipe
-        while true do
-            local bytes_read = tonumber(ffi.C.read(parent_read_fd, buffer_ptr, chunksize))
-            if bytes_read and bytes_read > 0 then
-                table.insert(response_data, ffi.string(buffer, bytes_read))
-            elseif bytes_read == 0 then
-                -- EOF: subprocess closed write end, process response immediately
-                processResponse()
-                return
-            else
-                -- EAGAIN/EWOULDBLOCK (-1): no data available right now
-                break
-            end
-        end
-
-        -- Fallback: check if subprocess exited (works on most devices)
-        if ffiutil.isSubProcessDone(pid) then
-            processResponse()
-            return
-        end
-
-        -- Continue polling
-        poll_task = UIManager:scheduleIn(0.1, pollForData)
+    local function fail(stage, detail)
+        logger.warn("AI background request failed:", stage, detail)
+        local message = stage == "start" and _("Failed to start subprocess for request")
+            or _("Failed to read the AI response")
+        finish(false, nil, message)
     end
-
-    -- Start polling
-    poll_task = UIManager:scheduleIn(0.1, pollForData)
+    local stage, detail
+    cancel_query, stage, detail = AsyncPipe.start(background_fn, function(ok, response, err)
+        if ok then
+            processResponse(response)
+        else
+            fail(response, err)
+        end
+    end)
+    if not cancel_query then fail(stage, detail) end
 end
 
 --- Query the AI with message history

@@ -3,8 +3,14 @@ local LuaSettings = require("luasettings")
 local logger = require("logger")
 local lfs = require("libs/libkoreader-lfs")
 local _ = require("koassistant_gettext")
-local DocSettings = require("docsettings")
+local FileStorage = require("koassistant_file_storage")
 local JSON = require("json")
+
+-- LuaJIT exposes a numeric wait status, while Lua 5.2 compatibility
+-- builds return the boolean result and process termination details.
+local function commandSucceeded(status, reason, code)
+    return status == 0 or (status == true and reason == "exit" and code == 0)
+end
 
 -- Get plugin directory by normalizing the path
 local function getPluginDir()
@@ -261,12 +267,15 @@ function BackupManager:_copyFile(src, dest)
         return false, "Invalid destination path: " .. err_dest
     end
 
-    local success, err = os.execute(string.format('cp "%s" "%s"', safe_src, safe_dest))
-    if not success then
-        logger.warn("BackupManager: Failed to copy file: " .. src .. " -> " .. dest .. " : " .. (err or "unknown error"))
-        return false
+    local staged = safe_dest .. ".koassistant-backup-partial"
+    if commandSucceeded(os.execute(string.format('cp "%s" "%s"', safe_src, staged))) then
+        local renamed, err = os.rename(staged, dest)
+        if renamed then return true end
+        logger.warn("BackupManager: Could not replace copied file:", err)
     end
-    return true
+    os.remove(staged)
+    logger.warn("BackupManager: Failed to copy file: " .. src .. " -> " .. dest)
+    return false, "Failed to copy file: " .. src
 end
 
 -- Copy directory recursively
@@ -327,15 +336,19 @@ function BackupManager:_createArchive(source_dir, archive_path)
     -- Use tar to create compressed archive
     -- -czf: create, compress with gzip, file
     -- -C: change to directory
-    local cmd = string.format('cd "%s" && tar -czf "%s" .', safe_source, safe_archive)
-    local success, exit_type, exit_code = os.execute(cmd)
-
-    if not success or (exit_type == "exit" and exit_code ~= 0) then
-        logger.err("BackupManager: Failed to create archive: " .. archive_path)
-        return false, "Failed to create archive (tar command failed)"
+    -- Backup creation holds the backup lock. Reuse the staging name if a
+    -- kill interrupts tar so partial archives do not accumulate by timestamp.
+    local staged = (safe_archive:match("(.*/)") or "") .. ".koassistant-backup-partial"
+    local cmd = string.format('tar -czf "%s" -C "%s" .', staged, safe_source)
+    local error_message = "Failed to create archive (tar command failed)"
+    if commandSucceeded(os.execute(cmd)) then
+        local renamed, err = os.rename(staged, archive_path)
+        if renamed then return true end
+        error_message = "Failed to publish archive: " .. tostring(err)
     end
-
-    return true
+    os.remove(staged)
+    logger.err("BackupManager: Failed to create archive: ", archive_path, error_message)
+    return false, error_message
 end
 
 -- Extract tar.gz archive (can extract specific files or all files)
@@ -353,28 +366,29 @@ function BackupManager:_extractArchive(archive_path, dest_dir, specific_file)
         return false, "Invalid destination directory: " .. err_dest
     end
 
-    -- Ensure destination directory exists
-    if not lfs.attributes(dest_dir, "mode") then
-        local success, err = lfs.mkdir(dest_dir)
-        if not success then
-            return false, "Failed to create extraction directory: " .. dest_dir
-        end
+    -- Each extraction uses its own staging directory. Never clean up a
+    -- directory owned by a different attempt.
+    if not lfs.mkdir(dest_dir) then
+        return false, "Failed to create extraction directory: " .. dest_dir
     end
 
     -- Use tar to extract
     -- -xzf: extract, uncompress with gzip, file
     -- -C: change to directory
     -- specific_file: optional, extract only this file (e.g., "manifest.json")
-    local cmd
+    local cmd = string.format('tar -xzf "%s" -C "%s"', safe_archive, safe_dest)
+    local extracted
     if specific_file then
-        cmd = string.format('tar -xzf "%s" -C "%s" "%s" 2>&1', safe_archive, safe_dest, specific_file)
+        -- KOAssistant creates archives from ".", yielding entries with "./".
+        -- Also accept archives that store names without this prefix.
+        extracted = commandSucceeded(os.execute(string.format('%s "./%s" 2>/dev/null', cmd, specific_file)))
+            or commandSucceeded(os.execute(string.format('%s "%s" 2>&1', cmd, specific_file)))
     else
-        cmd = string.format('tar -xzf "%s" -C "%s"', safe_archive, safe_dest)
+        extracted = commandSucceeded(os.execute(cmd))
     end
 
-    local success, exit_type, exit_code = os.execute(cmd)
-
-    if not success or (exit_type == "exit" and exit_code ~= 0) then
+    if not extracted then
+        self:_removeTempDir(dest_dir)
         logger.err("BackupManager: Failed to extract archive: " .. archive_path)
         return false, "Failed to extract archive (tar command failed)"
     end
@@ -697,7 +711,7 @@ function BackupManager:_countItems(options)
                         local doc_dir = self.CHAT_DIR .. "/" .. doc_hash
                         if lfs.attributes(doc_dir, "mode") == "directory" then
                             for entry in lfs.dir(doc_dir) do
-                                if entry ~= "." and entry ~= ".." and not entry:match("%.old$") then
+                                if entry:match("%.lua$") then
                                     total_chats = total_chats + 1
                                 end
                             end
@@ -758,14 +772,16 @@ function BackupManager:exportAllChatsToTable()
     local chat_index = chat_manager:getChatIndex()
 
     -- Export document chats
-    for doc_path, index_info in pairs(chat_index) do
+    for doc_path in pairs(chat_index) do
         -- Check if document still exists
         if lfs.attributes(doc_path, "mode") then
-            local success, doc_settings = pcall(DocSettings.open, doc_path)
+            local success, doc_settings = pcall(ChatHistoryManager.getDocumentSettings, doc_path)
             if success and doc_settings then
                 local chats = doc_settings:readSetting("koassistant_chats", {})
 
                 if next(chats) then
+                    local count = 0
+                    for _ in pairs(chats) do count = count + 1 end
                     -- Get book metadata
                     local doc_props = doc_settings:readSetting("doc_props") or {}
 
@@ -773,10 +789,10 @@ function BackupManager:exportAllChatsToTable()
                         chats = chats,
                         book_title = doc_props.title or "",
                         book_author = doc_props.authors or "",
-                        chat_count = index_info.count or 0,
+                        chat_count = count,
                     }
 
-                    logger.dbg("BackupManager: Exported", index_info.count, "chats from", doc_path)
+                    logger.dbg("BackupManager: Exported", count, "chats from", doc_path)
                 end
             else
                 logger.warn("BackupManager: Could not open DocSettings for", doc_path)
@@ -847,7 +863,8 @@ function BackupManager:createBackup(options)
     local timestamp = self:_getTimestamp()
     local random_suffix = tostring(math.random(100000, 999999))
     local temp_dir = self.BACKUP_DIR .. "/.temp_" .. timestamp .. "_" .. random_suffix
-    local backup_name = "koassistant_backup_" .. timestamp .. ".koa"
+    local prefix = options.restore_point and "koassistant_restore_point_" or "koassistant_backup_"
+    local backup_name = prefix .. timestamp .. ".koa"
     local backup_path = self.BACKUP_DIR .. "/" .. backup_name
 
     -- Create temp directory
@@ -859,6 +876,12 @@ function BackupManager:createBackup(options)
             end
             return { success = false, error = "Failed to create temporary directory: " .. (err or "unknown error") }
         end
+    end
+
+    local function failBackup(err)
+        self:_removeTempDir(temp_dir)
+        if not options.skip_lock then self:_releaseLock() end
+        return { success = false, error = err }
     end
 
     -- Count items for manifest
@@ -873,44 +896,28 @@ function BackupManager:createBackup(options)
         if lfs.attributes(settings_file, "mode") == "file" then
             if options.include_api_keys then
                 -- Copy settings as-is
-                self:_copyFile(settings_file, settings_dir .. "/koassistant_settings.lua")
+                local copied, err = self:_copyFile(settings_file, settings_dir .. "/koassistant_settings.lua")
+                if not copied then return failBackup(err) end
             else
-                -- Copy settings but remove API keys
                 local settings = LuaSettings:open(settings_file)
                 local features = settings:readSetting("features") or {}
-
-                -- Save API keys for later restoration
-                local api_keys = features.api_keys
-
-                -- Remove API keys temporarily
                 features.api_keys = nil
-
-                -- Save modified settings to temp location
-                local temp_settings = LuaSettings:open(settings_dir .. "/koassistant_settings.lua")
-                temp_settings:saveSetting("features", features)
-
-                -- Copy other top-level settings
-                for key, value in pairs(settings.data) do
-                    if key ~= "features" then
-                        temp_settings:saveSetting(key, value)
-                    end
-                end
-
-                temp_settings:flush()
-
-                -- Restore API keys in original settings (don't modify user's settings)
-                -- No need to restore since we're just reading
+                settings:saveSetting("features", features)
+                local written, err = FileStorage.writeTable(settings_dir .. "/koassistant_settings.lua", settings.data)
+                if not written then return failBackup(err) end
             end
         end
 
         -- Copy pinned artifact files (general + multi-book)
         local pinned_general = self.SETTINGS_DIR .. "/koassistant_pinned_general.lua"
         if lfs.attributes(pinned_general, "mode") == "file" then
-            self:_copyFile(pinned_general, settings_dir .. "/koassistant_pinned_general.lua")
+            local copied, err = self:_copyFile(pinned_general, settings_dir .. "/koassistant_pinned_general.lua")
+            if not copied then return failBackup(err) end
         end
         local pinned_multi = self.SETTINGS_DIR .. "/koassistant_pinned_multi_book.lua"
         if lfs.attributes(pinned_multi, "mode") == "file" then
-            self:_copyFile(pinned_multi, settings_dir .. "/koassistant_pinned_multi_book.lua")
+            local copied, err = self:_copyFile(pinned_multi, settings_dir .. "/koassistant_pinned_multi_book.lua")
+            if not copied then return failBackup(err) end
         end
     end
 
@@ -923,20 +930,23 @@ function BackupManager:createBackup(options)
         if options.include_api_keys then
             local apikeys_file = self.PLUGIN_DIR .. "/apikeys.lua"
             if lfs.attributes(apikeys_file, "mode") == "file" then
-                self:_copyFile(apikeys_file, configs_dir .. "/apikeys.lua")
+                local copied, err = self:_copyFile(apikeys_file, configs_dir .. "/apikeys.lua")
+                if not copied then return failBackup(err) end
             end
         end
 
         -- Copy configuration.lua if exists
         local config_file = self.PLUGIN_DIR .. "/configuration.lua"
         if lfs.attributes(config_file, "mode") == "file" then
-            self:_copyFile(config_file, configs_dir .. "/configuration.lua")
+            local copied, err = self:_copyFile(config_file, configs_dir .. "/configuration.lua")
+            if not copied then return failBackup(err) end
         end
 
         -- Copy custom_actions.lua if exists
         local custom_actions_file = self.PLUGIN_DIR .. "/custom_actions.lua"
         if lfs.attributes(custom_actions_file, "mode") == "file" then
-            self:_copyFile(custom_actions_file, configs_dir .. "/custom_actions.lua")
+            local copied, err = self:_copyFile(custom_actions_file, configs_dir .. "/custom_actions.lua")
+            if not copied then return failBackup(err) end
         end
     end
 
@@ -1000,17 +1010,8 @@ function BackupManager:createBackup(options)
                     return { success = false, error = "Failed to encode chats to JSON: " .. tostring(json_string) }
                 end
 
-                local file = io.open(json_path, "w")
-                if not file then
-                    self:_removeTempDir(temp_dir)
-                    if not options.skip_lock then
-                        self:_releaseLock()
-                    end
-                    return { success = false, error = "Failed to create chat JSON file" }
-                end
-
-                file:write(json_string)
-                file:close()
+                local written, err = FileStorage.write(json_path, function(write) write(json_string) end)
+                if not written then return failBackup(err) end
 
                 logger.info("BackupManager: Exported chats to JSON (v2 storage)")
             else
@@ -1020,9 +1021,8 @@ function BackupManager:createBackup(options)
             -- v1: Copy legacy CHAT_DIR directory
             if lfs.attributes(self.CHAT_DIR, "mode") == "directory" then
                 local dest_chats = temp_dir .. "/chats"
-                local success, err_msg = self:_copyDirectory(self.CHAT_DIR, dest_chats, function(entry, path)
-                    -- Skip .old backup files
-                    return not entry:match("%.old$")
+                local success, err_msg = self:_copyDirectory(self.CHAT_DIR, dest_chats, function(entry)
+                    return entry:match("%.lua$")
                 end)
                 if not success then
                     -- Clean up and return error
@@ -1040,16 +1040,8 @@ function BackupManager:createBackup(options)
 
     -- Create manifest
     local manifest_json = self:_createManifest(options, counts)
-    local manifest_file = io.open(temp_dir .. "/manifest.json", "w")
-    if not manifest_file then
-        self:_removeTempDir(temp_dir)
-        if not options.skip_lock then
-            self:_releaseLock()
-        end
-        return { success = false, error = "Failed to create manifest file" }
-    end
-    manifest_file:write(manifest_json)
-    manifest_file:close()
+    local written, write_err = FileStorage.write(temp_dir .. "/manifest.json", function(write) write(manifest_json) end)
+    if not written then return failBackup(write_err) end
 
     -- Create archive
     local success, err_msg = self:_createArchive(temp_dir, backup_path)
@@ -1271,33 +1263,8 @@ function BackupManager:createRestorePoint()
         skip_lock = true,  -- Don't try to acquire lock (already held by caller)
     }
 
-    local result = self:createBackup(options)
-    if not result.success then
-        return result
-    end
-
-    -- Rename to indicate it's a restore point
-    local restore_point_name = result.backup_name:gsub("^koassistant_backup_", "koassistant_restore_point_")
-    local restore_point_path = self.BACKUP_DIR .. "/" .. restore_point_name
-
-    -- Sanitize paths before mv operation
-    local safe_src, err_src = self:_sanitizePath(result.backup_path)
-    local safe_dest, err_dest = self:_sanitizePath(restore_point_path)
-
-    if safe_src and safe_dest then
-        os.execute(string.format('mv "%s" "%s"', safe_src, safe_dest))
-    else
-        logger.err("BackupManager: Path sanitization failed for mv:", err_src or err_dest)
-        return { success = false, error = "Failed to rename backup to restore point" }
-    end
-
-    logger.info("BackupManager: Created restore point: " .. restore_point_name)
-
-    return {
-        success = true,
-        backup_path = restore_point_path,
-        backup_name = restore_point_name,
-    }
+    options.restore_point = true
+    return self:createBackup(options)
 end
 
 -- Restore chats from JSON backup (v2 storage)
@@ -1323,90 +1290,91 @@ function BackupManager:restoreChatsFromJSON(json_path, merge_mode)
         return false, "Failed to decode chat JSON: " .. tostring(all_chats)
     end
 
-    local restored_count = 0
-    local skipped_count = 0
-
-    -- Restore chats for each document
+    if type(all_chats) ~= "table" then
+        return false, "Invalid chat JSON"
+    end
+    local first_error
     for doc_path, data in pairs(all_chats) do
-        if doc_path == "__GENERAL_CHATS__" then
-            -- Restore general chats
-            local settings = LuaSettings:open(chat_manager.GENERAL_CHAT_FILE)
-            local existing_chats = merge_mode and settings:readSetting("chats", {}) or {}
-
-            -- Merge or replace
-            for chat_id, chat_data in pairs(data.chats) do
-                existing_chats[chat_id] = chat_data
-                restored_count = restored_count + 1
+        if type(doc_path) ~= "string" or type(data) ~= "table" or type(data.chats) ~= "table" then
+            first_error = first_error or "Invalid chat data for " .. tostring(doc_path)
+        elseif doc_path == "__GENERAL_CHATS__" or doc_path == "__MULTI_BOOK_CHATS__"
+            or lfs.attributes(doc_path, "mode") then
+            local ok, err = chat_manager:restoreChats(doc_path, data.chats, merge_mode)
+            if not ok then
+                first_error = first_error or err or ("Failed to restore chats for " .. doc_path)
+                logger.warn("BackupManager: Failed to restore chats for", doc_path, err)
             end
-
-            settings:saveSetting("chats", existing_chats)
-            settings:flush()
-
-            logger.info("BackupManager: Restored", data.chat_count, "general chats")
-        elseif doc_path == "__MULTI_BOOK_CHATS__" then
-            -- Restore multi-book chats
-            local settings = LuaSettings:open(chat_manager.MULTI_BOOK_CHAT_FILE)
-            local existing_chats = merge_mode and settings:readSetting("chats", {}) or {}
-
-            -- Merge or replace
-            for chat_id, chat_data in pairs(data.chats) do
-                existing_chats[chat_id] = chat_data
-                restored_count = restored_count + 1
-            end
-
-            settings:saveSetting("chats", existing_chats)
-            settings:flush()
-
-            logger.info("BackupManager: Restored", data.chat_count, "multi-book chats")
         else
-            -- Restore document-specific chats
-            -- Check if document exists
-            if lfs.attributes(doc_path, "mode") then
-                local doc_settings = DocSettings:open(doc_path)
-
-                -- Get existing chats (for merge mode)
-                local existing_chats = merge_mode and doc_settings:readSetting("koassistant_chats", {}) or {}
-
-                -- Merge or replace
-                for chat_id, chat_data in pairs(data.chats) do
-                    existing_chats[chat_id] = chat_data
-                    restored_count = restored_count + 1
-                end
-
-                -- Save back to doc_settings
-                doc_settings:saveSetting("koassistant_chats", existing_chats)
-                doc_settings:flush()
-
-                -- Update chat index
-                chat_manager:updateChatIndex(doc_path, "restore", nil, existing_chats)
-
-                logger.info("BackupManager: Restored", data.chat_count, "chats to", doc_path)
-            else
-                -- Document doesn't exist on this device, skip
-                logger.warn("BackupManager: Skipping chats for missing document:", doc_path)
-                skipped_count = skipped_count + (data.chat_count or 0)
-            end
+            logger.warn("BackupManager: Skipping chats for missing document:", doc_path)
         end
     end
+    return first_error == nil, first_error
+end
 
-    logger.info("BackupManager: Restored", restored_count, "chats,", skipped_count, "skipped (missing documents)")
-    return true, nil
+function BackupManager:_restoreLegacyChats(source, merge)
+    local target = self.CHAT_DIR
+    local previous = target .. ".restore-previous"
+    if lfs.attributes(previous, "mode") then
+        if lfs.attributes(target, "mode") then
+            self:_removeTempDir(previous)
+            if lfs.attributes(previous, "mode") then return nil, "Cannot remove previous chat directory" end
+        else
+            local recovered, err = os.rename(previous, target)
+            if not recovered then return nil, err end
+        end
+    end
+    if merge then return self:_copyDirectory(source, target) end
+
+    local staged = target .. ".restore-tmp"
+    self:_removeTempDir(staged)
+    if lfs.attributes(staged, "mode") then return nil, "Cannot clear staged chat directory" end
+    local copied, err = self:_copyDirectory(source, staged)
+    if not copied then
+        self:_removeTempDir(staged)
+        return nil, err
+    end
+
+    if lfs.attributes(target, "mode") then
+        local moved
+        moved, err = os.rename(target, previous)
+        if not moved then
+            self:_removeTempDir(staged)
+            return nil, err
+        end
+    end
+    local moved
+    moved, err = os.rename(staged, target)
+    if not moved then
+        if lfs.attributes(previous, "mode") then
+            local recovered, recovery_err = os.rename(previous, target)
+            if not recovered then err = recovery_err end
+        end
+        self:_removeTempDir(staged)
+        return nil, err
+    end
+    self:_removeTempDir(previous)
+    return true
 end
 
 -- Restore from backup (with atomic rollback on failure)
-function BackupManager:restoreBackup(backup_path, options)
+local function restoreBackup(self, backup_path, options, lock_held)
     options = options or {}
 
-    -- Acquire lock to prevent concurrent operations
-    local lock_acquired, lock_err = self:_acquireLock()
-    if not lock_acquired then
-        return { success = false, error = lock_err }
+    if not lock_held then
+        local lock_acquired, lock_err = self:_acquireLock()
+        if not lock_acquired then
+            return { success = false, error = lock_err }
+        end
+    end
+
+    local function releaseLock()
+        if not lock_held then self:_releaseLock() end
     end
 
     -- Validate backup first
     local validation = self:validateBackup(backup_path)
     if not validation.valid then
-        self:_releaseLock()
+        releaseLock()
         return {
             success = false,
             error = "Backup validation failed: " .. table.concat(validation.errors, ", "),
@@ -1422,7 +1390,7 @@ function BackupManager:restoreBackup(backup_path, options)
         if not restore_result.success then
             logger.warn("BackupManager: Failed to create restore point: " .. (restore_result.error or "unknown error"))
             -- Don't continue without restore point - too risky
-            self:_releaseLock()
+            releaseLock()
             return {
                 success = false,
                 error = "Failed to create restore point. Aborting restore for safety.",
@@ -1437,7 +1405,7 @@ function BackupManager:restoreBackup(backup_path, options)
     local success, err_msg = self:_extractArchive(backup_path, temp_dir)
 
     if not success then
-        self:_releaseLock()
+        releaseLock()
         return {
             success = false,
             error = err_msg,
@@ -1519,7 +1487,7 @@ function BackupManager:restoreBackup(backup_path, options)
                     end
                 end
 
-                current_settings:flush()
+                assert(FileStorage.writeTable(current_settings_file, current_settings.data))
             else
                 -- Replace mode: replace entire settings file with validation
                 local backup_settings = LuaSettings:open(backup_settings_file)
@@ -1561,7 +1529,7 @@ function BackupManager:restoreBackup(backup_path, options)
                     end
                 end
 
-                new_settings:flush()
+                assert(FileStorage.writeTable(current_settings_file, new_settings.data))
 
                 -- If not restoring API keys, restore them from current settings
                 if not options.restore_api_keys or not manifest.contents.api_keys then
@@ -1573,11 +1541,11 @@ function BackupManager:restoreBackup(backup_path, options)
         -- Restore pinned artifact files (general + multi-book)
         local backup_pinned_general = temp_dir .. "/settings/koassistant_pinned_general.lua"
         if lfs.attributes(backup_pinned_general, "mode") == "file" then
-            self:_copyFile(backup_pinned_general, self.SETTINGS_DIR .. "/koassistant_pinned_general.lua")
+            assert(self:_copyFile(backup_pinned_general, self.SETTINGS_DIR .. "/koassistant_pinned_general.lua"))
         end
         local backup_pinned_multi = temp_dir .. "/settings/koassistant_pinned_multi_book.lua"
         if lfs.attributes(backup_pinned_multi, "mode") == "file" then
-            self:_copyFile(backup_pinned_multi, self.SETTINGS_DIR .. "/koassistant_pinned_multi_book.lua")
+            assert(self:_copyFile(backup_pinned_multi, self.SETTINGS_DIR .. "/koassistant_pinned_multi_book.lua"))
         end
     end
 
@@ -1588,7 +1556,7 @@ function BackupManager:restoreBackup(backup_path, options)
             local backup_apikeys = temp_dir .. "/configs/apikeys.lua"
             if lfs.attributes(backup_apikeys, "mode") == "file" then
                 local dest_apikeys = self.PLUGIN_DIR .. "/apikeys.lua"
-                self:_copyFile(backup_apikeys, dest_apikeys)
+                assert(self:_copyFile(backup_apikeys, dest_apikeys))
             end
         end
 
@@ -1596,14 +1564,14 @@ function BackupManager:restoreBackup(backup_path, options)
         local backup_config = temp_dir .. "/configs/configuration.lua"
         if lfs.attributes(backup_config, "mode") == "file" then
             local dest_config = self.PLUGIN_DIR .. "/configuration.lua"
-            self:_copyFile(backup_config, dest_config)
+            assert(self:_copyFile(backup_config, dest_config))
         end
 
         -- Restore custom_actions.lua if exists
         local backup_actions = temp_dir .. "/configs/custom_actions.lua"
         if lfs.attributes(backup_actions, "mode") == "file" then
             local dest_actions = self.PLUGIN_DIR .. "/custom_actions.lua"
-            self:_copyFile(backup_actions, dest_actions)
+            assert(self:_copyFile(backup_actions, dest_actions))
         end
     end
 
@@ -1622,7 +1590,7 @@ function BackupManager:restoreBackup(backup_path, options)
                     end
                 end
             end
-            self:_copyDirectory(backup_domains, dest_domains)
+            assert(self:_copyDirectory(backup_domains, dest_domains))
         end
 
         -- Restore behaviors
@@ -1638,7 +1606,7 @@ function BackupManager:restoreBackup(backup_path, options)
                     end
                 end
             end
-            self:_copyDirectory(backup_behaviors, dest_behaviors)
+            assert(self:_copyDirectory(backup_behaviors, dest_behaviors))
         end
     end
 
@@ -1661,17 +1629,10 @@ function BackupManager:restoreBackup(backup_path, options)
             -- v1: Legacy directory backup - restore to CHAT_DIR
             logger.info("BackupManager: Restoring chats from directory (v1 format)")
 
-            if not options.merge_mode then
-                -- Replace mode: clear existing chats first
-                if lfs.attributes(self.CHAT_DIR, "mode") == "directory" then
-                    local safe_path, _ = self:_sanitizePath(self.CHAT_DIR)
-                    if safe_path then
-                        os.execute(string.format('rm -rf "%s"', safe_path))
-                    end
-                end
+            local copied, err = self:_restoreLegacyChats(backup_chats_dir, options.merge_mode)
+            if not copied then
+                table.insert(warnings, "Failed to restore some chats: " .. (err or "unknown error"))
             end
-
-            self:_copyDirectory(backup_chats_dir, self.CHAT_DIR)
         else
             logger.warn("BackupManager: No chat backup found in archive (neither JSON nor directory)")
         end
@@ -1687,7 +1648,7 @@ function BackupManager:restoreBackup(backup_path, options)
     -- Handle restore result
     if pcall_success and restore_success then
         -- Restore succeeded
-        self:_releaseLock()
+        releaseLock()
         logger.info("BackupManager: Successfully restored backup: " .. backup_path)
 
         return {
@@ -1714,11 +1675,11 @@ function BackupManager:restoreBackup(backup_path, options)
                 merge_mode = false,  -- Full replace for rollback
             }
 
-            local rollback_result = self:restoreBackup(restore_point_path, rollback_options)
+            local rollback_result = restoreBackup(self, restore_point_path, rollback_options, true)
 
             if rollback_result.success then
                 logger.info("BackupManager: Successfully rolled back to restore point")
-                self:_releaseLock()
+                releaseLock()
                 return {
                     success = false,
                     error = "Restore failed and was rolled back: " .. restore_error,
@@ -1726,7 +1687,7 @@ function BackupManager:restoreBackup(backup_path, options)
                 }
             else
                 logger.err("BackupManager: Rollback also failed:", rollback_result.error)
-                self:_releaseLock()
+                releaseLock()
                 return {
                     success = false,
                     error = "Restore failed AND rollback failed. Manual recovery may be needed. Original error: " .. restore_error,
@@ -1736,13 +1697,17 @@ function BackupManager:restoreBackup(backup_path, options)
             end
         else
             -- No restore point, just return error
-            self:_releaseLock()
+            releaseLock()
             return {
                 success = false,
                 error = restore_error,
             }
         end
     end
+end
+
+function BackupManager:restoreBackup(backup_path, options)
+    return restoreBackup(self, backup_path, options)
 end
 
 -- List all backups

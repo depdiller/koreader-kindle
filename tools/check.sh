@@ -4,7 +4,8 @@ set -euo pipefail
 
 output=
 if [[ $# -eq 2 && $1 == --output && -n $2 ]]; then
-    output="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+    output_directory=$(cd -- "$(dirname -- "$2")" && pwd)
+    output="$output_directory/$(basename -- "$2")"
 elif [[ $# -ne 0 ]]; then
     echo "Usage: $0 [--output NEW_DIRECTORY]" >&2
     exit 2
@@ -30,12 +31,18 @@ find "$temp/install/koreader/patches" "$temp/install/koreader/plugins/koassistan
 for name in main.lua db.lua; do
     luajit -b "$temp/install/koreader/plugins/vocabbuilder.koplugin/$name" "$temp/compiled"
 done
-luajit -b "$temp/install/koreader/frontend/apps/cloudstorage/syncservice.lua" "$temp/compiled"
+for name in syncservice.lua webdavapi.lua dropboxapi.lua; do
+    luajit -b "$temp/install/koreader/frontend/apps/cloudstorage/$name" "$temp/compiled"
+done
 luajit -b "$temp/install/koreader/frontend/ui/otamanager.lua" "$temp/compiled"
 sh -n "$temp/install/koreader/koreader.sh"
 sh -n "$temp/install/extensions/koreader/bin/koreader-ext.sh"
 luajit tools/test-scroll-reset.lua
 luajit tools/test-locked-pdf-release.lua
+luajit tools/test-ffi-subprocess.lua "$temp/install/koreader/ffi/util.lua" "$temp/install/koreader/frontend/util.lua"
+mkdir "$temp/assistant-storage"
+luajit tools/test-koassistant-storage.lua "$temp/install/koreader/frontend" \
+    "$temp/install/koreader/plugins/koassistant.koplugin" "$temp/assistant-storage"
 mkdir "$temp/vocab-sync"
 luajit tools/test-vocab-sync.lua "$temp/install/koreader" "$temp/vocab-sync"
 if [[ -n "$output" ]]; then

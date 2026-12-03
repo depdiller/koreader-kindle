@@ -21,7 +21,23 @@ VOCAB_BUILDER_FILES = (
     Path("koreader/plugins/vocabbuilder.koplugin/main.lua"),
     Path("koreader/plugins/vocabbuilder.koplugin/db.lua"),
     Path("koreader/frontend/apps/cloudstorage/syncservice.lua"),
+    Path("koreader/frontend/apps/cloudstorage/webdavapi.lua"),
+    Path("koreader/frontend/apps/cloudstorage/dropboxapi.lua"),
 )
+RUNTIME_OVERRIDES = {
+    "vocabbuilder.patch": VOCAB_BUILDER_FILES,
+    "ffi-subprocess.patch": (Path("koreader/ffi/util.lua"),),
+    "sidecar-copy.patch": (
+        Path("koreader/ffi/util.lua"),
+        Path("koreader/frontend/docsettings.lua"),
+        Path("koreader/frontend/util.lua"),
+    ),
+    "cover-screenshot.patch": (
+        Path("koreader/frontend/apps/filemanager/filemanagerbookinfo.lua"),
+        Path("koreader/frontend/ui/widget/screenshoter.lua"),
+    ),
+}
+PATCHED_RUNTIME_FILES = tuple(dict.fromkeys(path for paths in RUNTIME_OVERRIDES.values() for path in paths))
 IGNORED = shutil.ignore_patterns(
     ".git", ".claude", ".DS_Store", "__pycache__",
 )
@@ -160,22 +176,25 @@ def main():
 
         stage = temp / "output"
         addons = sources / "addons"
-        vocab_override = addons / "overrides/vocabbuilder.patch"
-        if args.addons_only:
-            patch_lines = set(vocab_override.read_text().splitlines())
-            for path in VOCAB_BUILDER_FILES:
-                if f"+++ b/{path.as_posix()}" not in patch_lines:
-                    continue
-                target = stage / path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(sources / runtime / path, target)
-        else:
+        if not args.addons_only:
             shutil.copytree(sources / runtime, stage)
             reader_patch = sources / "runtime/overrides/reader.patch"
             if not reader_patch.is_file():
                 reader_patch = sources / "runtime/recovered/reader.patch"
             apply_patch(reader_patch, stage)
-        apply_patch(vocab_override, stage)
+        for name, paths in RUNTIME_OVERRIDES.items():
+            override = addons / "overrides" / name
+            if not override.is_file() and name != "vocabbuilder.patch":
+                continue  # Historical refs predate these runtime patches.
+            if args.addons_only:
+                patch_lines = set(override.read_text().splitlines())
+                for path in paths:
+                    if f"+++ b/{path.as_posix()}" in patch_lines:
+                        target = stage / path
+                        if not target.is_file():
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(sources / runtime / path, target)
+            apply_patch(override, stage)
         copy_entries(addons / "patches", stage / "koreader/patches")
         copy_entries(addons / "icons", stage / "koreader/icons")
         if args.with_koassistant or args.distribution:

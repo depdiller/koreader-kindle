@@ -249,6 +249,18 @@ return function(reader, point, output, finish)
         next_details:onClose()
         assert(UIManager:getTopmostVisibleWidget() == reader)
 
+        -- Select All includes rows on pages that Menu has not rendered, so idx may be absent.
+        annotations[2].datetime = annotations[1].datetime
+        local source = reader.annotation
+        local match = source:getMatchFunc()
+        assert(match(annotations[1], annotations[2]) and annotations[1].note ~= annotations[2].note)
+        local expected = source:getItemIndex(annotations[1]) == 1 and 2 or 1
+        local offscreen = require("util").tableDeepCopy(annotations[expected])
+        offscreen.text_orig = offscreen.text
+        bookmark:onShowBookmark()
+        assert(bookmark:getBookmarkItemIndex(offscreen) == expected, "Offscreen note resolved to a different annotation")
+        bookmark.bookmark_menu[1].close_callback()
+
         highlight:deleteHighlight(2)
         highlight:deleteHighlight(1)
         highlight:onHold(nil, { pos = point })

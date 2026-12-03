@@ -17,6 +17,8 @@ local UIConstants = require("koassistant_ui.constants")
 local ActionGrid = require("koassistant_ui.action_grid")
 local Constants = require("koassistant_constants")
 
+local active_streams = 0
+
 local StreamHandler = {
     interrupt_stream = nil,      -- function to interrupt the stream query
     user_interrupted = false,    -- flag to indicate if the stream was interrupted
@@ -30,7 +32,7 @@ function StreamHandler:new(o)
 end
 
 --- Custom InputText class for showing streaming responses
---- Uses fast e-ink refresh mode and ignores all input events
+--- Keeps automatic updates in a bounded ui refresh and supports manual scrolling.
 local StreamText = InputText:extend{}
 
 function StreamText:addChars(chars)
@@ -39,15 +41,24 @@ function StreamText:addChars(chars)
 end
 
 function StreamText:initTextBox(text, char_added)
-    self.for_measurement_only = true                -- trick the method from super class
-    InputText.initTextBox(self, text, char_added)   -- skips `UIManager:setDirty`
-    UIManager:setDirty(self.parent, function() return "ui", self.dimen end)
-    self.for_measurement_only = false
+    local measuring = self.for_measurement_only
+    self.for_measurement_only = true
+    InputText.initTextBox(self, text, char_added)
+    self.for_measurement_only = measuring
+    if not measuring then
+        -- The inner scroll widget must still request a repaint for manual input.
+        self.text_widget.for_measurement_only = false
+        UIManager:setDirty(self.parent, function() return "ui", self.dimen end)
+    end
 end
 
-function StreamText:onCloseWidget()
-    UIManager:setDirty(self.parent, function() return "ui", self.dimen end)
-    return InputText.onCloseWidget(self)
+function StreamText:scrollToBottom()
+    local scroll = self.text_widget
+    local measuring = scroll.for_measurement_only
+    -- The caller already queued a ui refresh for the new text or scroll button.
+    scroll.for_measurement_only = true
+    InputText.scrollToBottom(self)
+    scroll.for_measurement_only = measuring
 end
 
 local StreamDialog = InputDialog:extend{}
@@ -90,7 +101,7 @@ local function getProviderError(event)
     if type(err) == "table" then
         return tostring(err.message or err.type or err.code or json.encode(err))
     end
-    if err then return tostring(err) end
+    if type(err) == "string" or type(err) == "number" then return tostring(err) end
 end
 
 --- Show streaming dialog and process the stream using polling
@@ -127,7 +138,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     -- State for <think> tag parsing (R1-style models: groq, together, fireworks, sambanova, ollama, perplexity)
     local think_tag_active = false   -- Currently inside <think> block
     local think_tag_checked = false  -- Already determined if response starts with <think>
-    local think_tag_partial = ""     -- Buffer for partial tag detection at start
+    local think_tag_partial = ""     -- Buffer for a tag split across provider messages
 
     local chunksize = 1024 * 16
     local buffer = ffi.new('char[?]', chunksize, {0})
@@ -147,7 +158,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     local function processThinkTags(content, reasoning)
         -- Skip if provider already returned native reasoning (DeepSeek, Anthropic, Gemini, Z.AI)
         if reasoning then return content, reasoning end
-        if not content or #content == 0 then return content, nil end
+        if type(content) ~= "string" or content == "" then return content, nil end
 
         if not think_tag_checked then
             -- Accumulate start of response to detect <think> prefix
@@ -159,8 +170,8 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                 think_tag_checked = true
                 content = trimmed:gsub("^<[Tt]hink>", "")
                 think_tag_partial = ""
-            elseif #trimmed >= 7 or (trimmed ~= "" and not trimmed:match("^<")) then
-                -- Long enough to know it's not <think>, or doesn't start with <
+            elseif ("<think>"):sub(1, #trimmed) ~= trimmed:gsub("^<T", "<t") then
+                -- The initial text cannot be a partial opening tag.
                 think_tag_checked = true
                 content = think_tag_partial
                 think_tag_partial = ""
@@ -172,18 +183,25 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         end
 
         if think_tag_active then
-            -- Look for </think> closing tag
+            content = think_tag_partial .. content
+            think_tag_partial = ""
             local s, e = content:find("</[Tt]hink>")
             if s then
                 think_tag_active = false
                 local think_part = content:sub(1, s - 1)
                 local content_part = content:sub(e + 1):gsub("^%s*\n?", "")
-                return (#content_part > 0 and content_part or nil),
-                       (#think_part > 0 and think_part or nil)
-            else
-                -- All content is reasoning
-                return nil, content
+                return content_part, think_part
             end
+
+            local closing_tag = "</think>"
+            for length = math.min(#content, #closing_tag - 1), 1, -1 do
+                local suffix = content:sub(-length)
+                if suffix:gsub("^</T", "</t") == closing_tag:sub(1, length) then
+                    think_tag_partial = suffix
+                    return nil, content:sub(1, #content - length)
+                end
+            end
+            return nil, content
         end
 
         return content, nil
@@ -198,15 +216,16 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             UIManager:unschedule(poll_task)
             poll_task = nil
         end
-        if parent_read_fd then
+        if type(parent_read_fd) == "number" then
             ffi.C.close(parent_read_fd)
-            parent_read_fd = nil
         end
+        parent_read_fd = nil
         if pid then
             local child = pid
             pid = nil
-            ffiutil.terminateSubProcess(child)
             local function collect()
+                -- The first termination attempt can race with the child's setpgid().
+                ffiutil.terminateSubProcess(child)
                 if not ffiutil.isSubProcessDone(child) then
                     UIManager:scheduleIn(0.1, collect)
                 end
@@ -219,8 +238,8 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         if completed then return end
         completed = true
         cleanup()
-        -- Clear streaming flag immediately (all exit paths)
-        _G.KOAssistantStreaming = nil
+        active_streams = active_streams - 1
+        _G.KOAssistantStreaming = active_streams > 0 and true or nil
 
         -- Cancel pending UI update if any
         if ui_update_task then
@@ -229,7 +248,19 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         end
         if resize_task then UIManager:unschedule(resize_task) end
         if UIManager:isWidgetShown(streamDialog) then UIManager:close(streamDialog) end
+        local updater = package.loaded.koassistant_update_checker
+        if active_streams == 0 and type(updater) == "table" then
+            updater.showPendingUpdate()
+        end
 
+        if think_tag_partial ~= "" then
+            if think_tag_active then
+                table.insert(reasoning_buffer, think_tag_partial)
+            else
+                table.insert(result_buffer, think_tag_partial)
+                has_answer_content = has_answer_content or think_tag_partial:find("%S") ~= nil
+            end
+        end
         local raw_result = table.concat(result_buffer)
         if self.user_interrupted then
             stream_error = _("Request cancelled by user.")
@@ -256,7 +287,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                 local ok, j = pcall(json.decode, json_candidate:sub(1, #json_candidate - endPos + 1))
                 if ok then
                     local err = getProviderError(j) or (type(j) == "table" and j.message)
-                    if err then
+                    if type(err) == "string" and err ~= "" then
                         if on_complete then on_complete(false, nil, err) end
                         return
                     end
@@ -306,11 +337,6 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         local search_used = web_search_used and true or nil
         if on_complete then on_complete(true, result, nil, reasoning_content, search_used) end
 
-        -- Show any pending update popup (deferred during streaming)
-        local ok, UpdateChecker = pcall(require, "koassistant_update_checker")
-        if ok and UpdateChecker and UpdateChecker.showPendingUpdate then
-            UpdateChecker.showPendingUpdate()
-        end
     end
 
     local function _closeStreamDialog()
@@ -370,7 +396,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         if ui_update_task or completed then return end
         ui_update_task = function()
             ui_update_task = nil
-            if not completed and streamDialog and streamDialog._input_widget then
+            if not completed and not self.user_interrupted and streamDialog and streamDialog._input_widget then
                 local iw = streamDialog._input_widget
                 if not auto_scroll_active then
                     -- Preserve user's manual scroll position
@@ -404,7 +430,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             if btn then
                 btn:setText(autoscroll_off, btn.width)
                 btn.callback = turnOnAutoScroll
-                UIManager:setDirty(streamDialog, "ui")
+                streamDialog:refreshButtons()
             end
         end
     end
@@ -441,7 +467,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         if btn then
             btn:setText(autoscroll_on, btn.width)
             btn.callback = turnOffAutoScroll
-            UIManager:setDirty(streamDialog, "ui")
+            streamDialog:refreshButtons()
         end
     end
 
@@ -504,8 +530,9 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         buttons = dialog_buttons,
         onCloseWidget = function(dialog)
             InputDialog.onCloseWidget(dialog)
-            if not completed then
-                -- UIManager removes the dialog after sending CloseWidget.
+            if not completed and not self.user_interrupted then
+                -- Stop callbacks now and finish after UIManager removes the dialog.
+                self.user_interrupted = true
                 UIManager:nextTick(_closeStreamDialog)
             end
         end,
@@ -618,14 +645,15 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     local animation = self:createWaitingAnimation()
     streamDialog._input_widget:setText(animation:getNextFrame(), true)
     animation_task = function()
-        if not first_content_received and not completed then
+        if not first_content_received and not completed and not self.user_interrupted then
             streamDialog._input_widget:setText(animation:getNextFrame(), true)
             UIManager:scheduleIn(0.4, animation_task)
         end
     end
     UIManager:scheduleIn(0.4, animation_task)
 
-    -- Mark streaming as active (for update checker to defer popups)
+    -- Keep update popups deferred while any stream is active.
+    active_streams = active_streams + 1
     _G.KOAssistantStreaming = true
 
     -- Start the subprocess
@@ -638,11 +666,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     end
 
     -- Polling function to check for data
-    poll_task = function()
-        if completed or self.user_interrupted then
-            return
-        end
-
+    local function poll()
         local readsize = ffiutil.getNonBlockingReadSize(parent_read_fd)
         if readsize == 0 and pid and ffiutil.isSubProcessDone(pid) then
             pid = nil
@@ -856,10 +880,6 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                             if err_message then
                                 finishStream(err_message)
                                 return
-                            -- Check for Ollama done signal
-                            elseif event.done == true then
-                                finishStream()
-                                return
                             else
                                 -- Try to extract streaming content
                                 local content, reasoning = self:extractContentFromSSE(event)
@@ -913,6 +933,11 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
 
                                     scheduleUIUpdate()
                                 end
+
+                                if event.done == true then
+                                    finishStream()
+                                    return
+                                end
                             end
                         else
                             logger.warn("Failed to parse NDJSON line:", line)
@@ -945,7 +970,17 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
 
         if eof then
             finishStream()
-        else
+        end
+    end
+
+    poll_task = function()
+        if completed or self.user_interrupted then return end
+        local ok, err = pcall(poll)
+        if not ok then
+            if completed then error(err, 0) end
+            logger.warn("Failed to process AI stream:", err)
+            finishStream(_("Failed to parse the AI response"))
+        elseif not completed then
             UIManager:scheduleIn(check_interval_sec, poll_task)
         end
     end

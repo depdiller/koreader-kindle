@@ -13,6 +13,7 @@ local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local DebugUtils = require("koassistant_debug_utils")
 local util = require("util")
+local FileStorage = require("koassistant_file_storage")
 
 local Export = {}
 
@@ -438,18 +439,12 @@ function Export.saveToFile(text, filepath)
         return false, "No file path specified"
     end
 
-    local file, err = io.open(filepath, "w")
-    if not file then
-        logger.warn("Export: Failed to open file for writing:", filepath, err)
-        return false, "Failed to open file: " .. (err or "unknown error")
-    end
-
-    local written, write_err = file:write(text)
-    local closed, close_err = file:close()
-
-    if not written or not closed then
-        logger.warn("Export: Failed to write to file:", filepath, write_err or close_err)
-        return false, "Failed to write file: " .. (write_err or close_err or "unknown error")
+    local saved, err = FileStorage.write(filepath, function(write)
+        write(text)
+    end)
+    if not saved then
+        logger.warn("Export: Failed to write to file:", filepath, err)
+        return false, "Failed to write file: " .. (err or "unknown error")
     end
 
     logger.info("Export: Successfully saved to:", filepath)

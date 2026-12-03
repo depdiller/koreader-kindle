@@ -224,10 +224,31 @@ unpack_release() {
     (cd "$stage/payload" && sha256sum -c "$manifest" >/dev/null) || return 1
 }
 
+read_install_manifest() {
+    sed '1d' "$1" > "$2" && [ -s "$2" ] &&
+        manifest_paths "$2" > "$stage/installed-paths" && validate_paths "$stage/installed-paths" 0
+}
+
+matches_manual_rollback() {
+    read_install_manifest "$storage/$manual_state" "$stage/manual" || return 1
+    # A stale USB record can survive Wi-Fi updates. Check one file that
+    # distinguishes the releases before hashing all files from the USB record.
+    sample=$(LC_ALL=C awk -v wifi="$stage/previous" '
+        FILENAME == wifi { previous[$2] = $1; next }
+        $2 in previous && previous[$2] != $1 { print; exit }
+    ' "$stage/previous" "$stage/manual") || return 1
+    [ -n "$sample" ] && (
+        cd "$storage" &&
+            printf '%s\n' "$sample" | sha256sum -c - >/dev/null 2>&1 &&
+            sha256sum -c "$stage/manual" >/dev/null 2>&1
+    )
+}
+
 read_install_state() {
     : > "$stage/previous" || return 1
     file_destination "$state" && file_destination "$manual_state" || return 1
     installed_record=
+    manual_package=
     if [ -f "$storage/$state" ]; then
         installed_record=$storage/$state
         IFS= read -r previous_release < "$installed_record" || return 1
@@ -244,11 +265,14 @@ read_install_state() {
         fi
     fi
     if [ -n "$installed_record" ]; then
-        sed '1d' "$installed_record" > "$stage/previous" || return 1
-        [ -s "$stage/previous" ] || return 1
+        read_install_manifest "$installed_record" "$stage/previous" || return 1
     fi
-    manifest_paths "$stage/previous" > "$stage/previous-paths" || return 1
-    validate_paths "$stage/previous-paths" 0 || return 1
+    if [ "$installed_record" = "$storage/$state" ] && [ -n "$manual_package" ] &&
+        release_is_older "$manual_package" "$previous_package" && matches_manual_rollback; then
+        mv -f "$stage/manual" "$stage/previous" || return 1
+        previous_release=$manual_release
+        previous_package=$manual_package
+    fi
 }
 
 # Releases copied before the USB instructions included a release record can adopt

@@ -13,55 +13,63 @@ text extraction permission to read).
 ]]
 
 local DocSettings = require("docsettings")
+local FileStorage = require("koassistant_file_storage")
+local dump = require("dump")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local T = require("ffi/util").template
 local _ = require("koassistant_gettext")
 
 local ActionCache = {}
+local CACHE_FILENAME = "koassistant_cache.lua"
+local ALIASES_FILENAME = "koassistant_user_aliases.lua"
 
---- Check alternate storage mode locations for a sidecar file (lazy migration on mode switch)
---- @param document_path string The document file path
---- @param filename string The sidecar filename (e.g., "koassistant_cache.lua")
---- @return string|nil alternate_path Path at alternate location if found
-local function findSidecarInAlternateLocation(document_path, filename)
+-- Metadata can live beside books, in the central directory, or under a hash.
+local function alternateSidecarPaths(document_path, filename)
     local current = G_reader_settings:readSetting("document_metadata_folder", "doc")
-    local alternates = { "doc", "dir" }
-    if DocSettings.isHashLocationEnabled() then
-        table.insert(alternates, "hash")
-    end
-    for _idx, loc in ipairs(alternates) do
-        if loc ~= current then
-            local alt_dir = DocSettings:getSidecarDir(document_path, loc)
-            local alt_path = alt_dir .. "/" .. filename
-            if lfs.attributes(alt_path, "mode") == "file" then
-                return alt_path
-            end
+    local locations = { "doc", "dir" }
+    if DocSettings.isHashLocationEnabled() then locations[#locations + 1] = "hash" end
+    local paths = {}
+    for _, location in ipairs(locations) do
+        if location ~= current then
+            local directory = DocSettings:getSidecarDir(document_path, location)
+            if directory then paths[#paths + 1] = directory .. "/" .. filename end
         end
     end
-    return nil
+    return paths
 end
 
---- Attempt to migrate a sidecar file from an alternate storage mode location
---- @param document_path string The document file path
---- @param current_path string The expected path in current storage mode
---- @param filename string The sidecar filename
---- @return boolean migrated Whether a file was migrated to current_path
-local function migrateSidecarIfNeeded(document_path, current_path, filename)
-    local alt = findSidecarInAlternateLocation(document_path, filename)
-    if alt then
-        local util = require("util")
-        local dir = current_path:match("(.*/)") or ""
-        if dir ~= "" then util.makePath(dir) end
-        local ok, err = os.rename(alt, current_path)
-        if ok then
-            logger.info("KOAssistant: Migrated sidecar file", filename, "from alternate storage location")
-            return true
-        else
-            logger.warn("KOAssistant: Failed to migrate sidecar file", filename, ":", err)
+local function findSidecar(document_path, path, filename)
+    if lfs.attributes(path, "mode") == "file" then return path end
+    for _, alternate in ipairs(alternateSidecarPaths(document_path, filename)) do
+        if lfs.attributes(alternate, "mode") == "file" then return alternate end
+    end
+end
+
+local function resolveSidecar(document_path, path, filename)
+    local existing = findSidecar(document_path, path, filename)
+    if not existing or existing == path then return path end
+
+    require("util").makePath(path:match("(.*/)"))
+    local ok, err = os.rename(existing, path)
+    if ok then return path end
+
+    -- Keep using the existing file when a location change cannot be applied.
+    logger.warn("KOAssistant: Failed to migrate sidecar file", filename, ":", err)
+    return existing
+end
+
+local function removeSidecars(document_path, path, filename)
+    local paths = alternateSidecarPaths(document_path, filename)
+    paths[#paths + 1] = path
+    for _, candidate in ipairs(paths) do
+        local ok, err = FileStorage.remove(candidate)
+        if not ok then
+            logger.warn("KOAssistant: Failed to remove sidecar file", filename, ":", err)
+            return false
         end
     end
-    return false
+    return true
 end
 
 -- Cache format version (increment if structure changes)
@@ -142,23 +150,6 @@ local function updateArtifactIndex(document_path, cache)
     end
 end
 
---- Find a safe long string delimiter for content that won't appear in the text
---- Returns number of = signs needed (0 means use [[]], 1 means [=[]=], etc.)
---- @param content string The content to wrap
---- @return number equals Number of = signs needed for safe delimiter
-local function findSafeDelimiter(content)
-    if not content then return 2 end
-    -- Start with 2 equals (standard), check if ]]==] appears
-    -- If so, try 3, 4, etc. until safe
-    for equals = 2, 10 do
-        local closing = "]" .. string.rep("=", equals) .. "]"
-        if not content:find(closing, 1, true) then
-            return equals
-        end
-    end
-    return 10 -- Fallback (extremely unlikely to need more)
-end
-
 --- Get cache file path for a document
 --- @param document_path string The document file path
 --- @return string|nil cache_path The full path to the cache file
@@ -169,7 +160,7 @@ function ActionCache.getPath(document_path)
         return nil
     end
     local sidecar_dir = DocSettings:getSidecarDir(document_path)
-    return sidecar_dir .. "/koassistant_cache.lua"
+    return sidecar_dir .. "/" .. CACHE_FILENAME
 end
 
 --- Load cache from file
@@ -179,13 +170,8 @@ local function loadCache(document_path)
     local path = ActionCache.getPath(document_path)
     if not path then return {} end
 
-    local attr = lfs.attributes(path)
-    if not attr or attr.mode ~= "file" then
-        -- Try alternate storage mode locations (lazy migration on mode switch)
-        if not migrateSidecarIfNeeded(document_path, path, "koassistant_cache.lua") then
-            return {}
-        end
-    end
+    path = resolveSidecar(document_path, path, CACHE_FILENAME)
+    if lfs.attributes(path, "mode") ~= "file" then return {} end
 
     local ok, cache = pcall(dofile, path)
     if ok and type(cache) == "table" then
@@ -204,93 +190,24 @@ local function saveCache(document_path, cache)
     local path = ActionCache.getPath(document_path)
     if not path then return false end
 
-    -- Ensure sidecar directory exists
-    local util = require("util")
-    local dir = path:match("(.*/)")
-    if dir then
-        util.makePath(dir)
-    end
+    if not next(cache) then return ActionCache.clearAll(document_path) end
 
-    local file, err = io.open(path, "w")
-    if not file then
-        logger.err("KOAssistant ActionCache: Failed to open file for writing:", err)
+    path = resolveSidecar(document_path, path, CACHE_FILENAME)
+    require("util").makePath(path:match("(.*/)"))
+    local ok, err = FileStorage.write(path, function(write)
+        write("return {\n")
+        -- Serialize one entry at a time to avoid a second copy of the whole cache.
+        for action_id, entry in pairs(cache) do
+            if type(action_id) == "string" and type(entry) == "table" then
+                write(string.format("    [%q] = ", action_id), dump(entry), ",\n")
+            end
+        end
+        write("}\n")
+    end)
+    if not ok then
+        logger.err("KOAssistant ActionCache: Failed to write cache:", err)
         return false
     end
-
-    -- Write as Lua table
-    file:write("return {\n")
-    for action_id, entry in pairs(cache) do
-        if type(entry) == "table" then
-            file:write(string.format("    [%q] = {\n", action_id))
-            file:write(string.format("        progress_decimal = %s,\n", tostring(entry.progress_decimal or 0)))
-            file:write(string.format("        timestamp = %s,\n", tostring(entry.timestamp or 0)))
-            file:write(string.format("        model = %q,\n", entry.model or ""))
-            file:write(string.format("        version = %s,\n", tostring(entry.version or CACHE_VERSION)))
-            -- Track permission state when cache was built
-            if entry.used_highlights ~= nil then
-                file:write(string.format("        used_highlights = %s,\n", tostring(entry.used_highlights)))
-            end
-            if entry.used_annotations ~= nil then
-                file:write(string.format("        used_annotations = %s,\n", tostring(entry.used_annotations)))
-            end
-            if entry.used_book_text ~= nil then
-                file:write(string.format("        used_book_text = %s,\n", tostring(entry.used_book_text)))
-            end
-            if entry.previous_progress_decimal then
-                file:write(string.format("        previous_progress_decimal = %s,\n", tostring(entry.previous_progress_decimal)))
-            end
-            if entry.flow_visible_pages then
-                file:write(string.format("        flow_visible_pages = %s,\n", tostring(entry.flow_visible_pages)))
-            end
-            if entry.progress_page then
-                file:write(string.format("        progress_page = %s,\n", tostring(entry.progress_page)))
-            end
-            if entry.full_document then
-                file:write(string.format("        full_document = %s,\n", tostring(entry.full_document)))
-            end
-            if entry.used_reasoning then
-                file:write(string.format("        used_reasoning = %s,\n", tostring(entry.used_reasoning)))
-            end
-            if entry.web_search_used then
-                file:write(string.format("        web_search_used = %s,\n", tostring(entry.web_search_used)))
-            end
-            if entry.source_mode then
-                file:write(string.format("        source_mode = %q,\n", entry.source_mode))
-            end
-            if entry.unavailable_data_text then
-                file:write(string.format("        unavailable_data_text = %q,\n", entry.unavailable_data_text))
-            end
-            -- Section X-Ray scope metadata
-            if entry.scope_label then
-                file:write(string.format("        scope_label = %q,\n", entry.scope_label))
-            end
-            if entry.scope_start_page then
-                file:write(string.format("        scope_start_page = %s,\n", tostring(entry.scope_start_page)))
-            end
-            if entry.scope_end_page then
-                file:write(string.format("        scope_end_page = %s,\n", tostring(entry.scope_end_page)))
-            end
-            if entry.scope_start_xpointer then
-                file:write(string.format("        scope_start_xpointer = %q,\n", entry.scope_start_xpointer))
-            end
-            if entry.scope_end_xpointer then
-                file:write(string.format("        scope_end_xpointer = %q,\n", entry.scope_end_xpointer))
-            end
-            if entry.scope_page_summary then
-                file:write(string.format("        scope_page_summary = %q,\n", entry.scope_page_summary))
-            end
-            -- Result may contain special characters, use long string with safe delimiter
-            local result_text = entry.result or ""
-            local eq_count = findSafeDelimiter(result_text)
-            local eq_str = string.rep("=", eq_count)
-            file:write(string.format("        result = [%s[\n", eq_str))
-            file:write(result_text)
-            file:write(string.format("\n]%s],\n", eq_str))
-            file:write("    },\n")
-        end
-    end
-    file:write("}\n")
-    file:close()
 
     logger.info("KOAssistant ActionCache: Saved cache for", document_path)
     updateArtifactIndex(document_path, cache)
@@ -301,8 +218,8 @@ end
 --- @param document_path string The document file path
 --- @param action_id string The action ID (e.g., "xray", "recap")
 --- @return table|nil entry The cached entry, or nil if not found
-function ActionCache.get(document_path, action_id)
-    local cache = loadCache(document_path)
+function ActionCache.get(document_path, action_id, cache)
+    cache = cache or loadCache(document_path)
     local entry = cache[action_id]
     if entry and entry.version == CACHE_VERSION then
         return entry
@@ -380,13 +297,15 @@ function ActionCache.clearAll(document_path)
     local path = ActionCache.getPath(document_path)
     if not path then return false end
 
-    local attr = lfs.attributes(path)
-    if attr and attr.mode == "file" then
-        os.remove(path)
-        logger.info("KOAssistant ActionCache: Cleared all cache for", document_path)
-    end
+    if not removeSidecars(document_path, path, CACHE_FILENAME) then return false end
+    logger.info("KOAssistant ActionCache: Cleared all cache for", document_path)
     updateArtifactIndex(document_path, nil)
     return true
+end
+
+function ActionCache.hasCacheFile(document_path)
+    local path = ActionCache.getPath(document_path)
+    return path and findSidecar(document_path, path, CACHE_FILENAME) ~= nil
 end
 
 --- Check if cache exists for an action
@@ -415,6 +334,31 @@ ActionCache.XRAY_CACHE_KEY = "_xray_cache"
 ActionCache.ANALYZE_CACHE_KEY = "_analyze_cache"
 ActionCache.SUMMARY_CACHE_KEY = "_summary_cache"
 ActionCache.ARTIFACT_KEYS = ARTIFACT_KEYS
+
+-- The artifact viewer exposes the document-level cache, but some actions
+-- also save an action-specific copy and Wiki can derive entries from X-Ray.
+local related_action_keys = {
+    [ActionCache.XRAY_CACHE_KEY] = "xray",
+    [ActionCache.ANALYZE_CACHE_KEY] = "analyze_full_document",
+    [ActionCache.SUMMARY_CACHE_KEY] = "summarize_full_document",
+}
+
+function ActionCache.clearArtifact(document_path, key)
+    local related_key = related_action_keys[key]
+    if not related_key then return ActionCache.clear(document_path, key) end
+    local cache = loadCache(document_path)
+    cache[key] = nil
+    cache[related_key] = nil
+    if key == ActionCache.XRAY_CACHE_KEY then
+        local prefix = ActionCache.WIKI_PREFIX
+        for cache_key in pairs(cache) do
+            if type(cache_key) == "string" and cache_key:sub(1, #prefix) == prefix then
+                cache[cache_key] = nil
+            end
+        end
+    end
+    return saveCache(document_path, cache)
+end
 
 -- Human-readable names for artifact keys
 local ARTIFACT_NAMES = {
@@ -446,10 +390,11 @@ local PER_ACTION_ARTIFACTS = {
 --- @return table Array of { name, key, data, is_per_action } entries
 function ActionCache.getAvailableArtifacts(document_path, exclude_key, doc)
     if not document_path then return {} end
+    local cache = loadCache(document_path)
     local available = {}
     for _idx, key in ipairs(ARTIFACT_KEYS) do
         if key ~= exclude_key then
-            local entry = ActionCache.get(document_path, key)
+            local entry = ActionCache.get(document_path, key, cache)
             if entry and entry.result then
                 table.insert(available, {
                     name = ARTIFACT_NAMES[key] or key,
@@ -462,7 +407,7 @@ function ActionCache.getAvailableArtifacts(document_path, exclude_key, doc)
     end
     -- Add section X-Ray entries as a group (no position-based promotion here;
     -- surfacing is done in the action popups themselves)
-    local sections = ActionCache.getSectionXrays(document_path)
+    local sections = ActionCache.getSections(document_path, ActionCache.SECTION_XRAY_PREFIX, cache)
     if #sections > 0 then
         local count = #sections
         if exclude_key then
@@ -491,7 +436,7 @@ function ActionCache.getAvailableArtifacts(document_path, exclude_key, doc)
     for _idx, sec_type in ipairs(other_section_types) do
         local prefix = ActionCache.SECTION_PREFIXES[sec_type]
         if prefix then
-            local type_sections = ActionCache.getSections(document_path, prefix)
+            local type_sections = ActionCache.getSections(document_path, prefix, cache)
             if #type_sections > 0 then
                 local type_count = #type_sections
                 if exclude_key then
@@ -516,7 +461,7 @@ function ActionCache.getAvailableArtifacts(document_path, exclude_key, doc)
         end
     end
     -- Add wiki entries group if any exist
-    local wikis = ActionCache.getWikiEntries(document_path)
+    local wikis = ActionCache.getWikiEntries(document_path, cache)
     if #wikis > 0 then
         table.insert(available, {
             name = string.format(_("AI Wiki Entries (%d)"), #wikis),
@@ -726,9 +671,9 @@ end
 --- Get all wiki entries for a document, sorted alphabetically by item name.
 --- @param document_path string The document file path
 --- @return table Array of { key, label, category_key, item_name, data }
-function ActionCache.getWikiEntries(document_path)
+function ActionCache.getWikiEntries(document_path, cache)
     if not document_path then return {} end
-    local cache = loadCache(document_path)
+    cache = cache or loadCache(document_path)
     local entries = {}
     local prefix = ActionCache.WIKI_PREFIX
     local prefix_len = #prefix
@@ -763,7 +708,7 @@ function ActionCache.getUserAliasesPath(document_path)
         return nil
     end
     local sidecar_dir = DocSettings:getSidecarDir(document_path)
-    return sidecar_dir .. "/koassistant_user_aliases.lua"
+    return sidecar_dir .. "/" .. ALIASES_FILENAME
 end
 
 --- Load user-defined search term edits for X-Ray items
@@ -775,13 +720,8 @@ function ActionCache.getUserAliases(document_path)
     local path = ActionCache.getUserAliasesPath(document_path)
     if not path then return {} end
 
-    local attr = lfs.attributes(path)
-    if not attr or attr.mode ~= "file" then
-        -- Try alternate storage mode locations (lazy migration on mode switch)
-        if not migrateSidecarIfNeeded(document_path, path, "koassistant_user_aliases.lua") then
-            return {}
-        end
-    end
+    path = resolveSidecar(document_path, path, ALIASES_FILENAME)
+    if lfs.attributes(path, "mode") ~= "file" then return {} end
 
     local ok, data = pcall(dofile, path)
     if not ok or type(data) ~= "table" then
@@ -807,63 +747,21 @@ function ActionCache.setUserAliases(document_path, aliases_table)
     local path = ActionCache.getUserAliasesPath(document_path)
     if not path then return false end
 
-    -- Remove entries with no content
+    local aliases = {}
     for name, entry in pairs(aliases_table) do
-        if type(entry) ~= "table" then
-            aliases_table[name] = nil
-        else
-            local add = entry.add or {}
-            local ignore = entry.ignore or {}
-            if #add == 0 and #ignore == 0 then
-                aliases_table[name] = nil
-            end
+        if type(entry) == "table" and (#(entry.add or {}) > 0 or #(entry.ignore or {}) > 0) then
+            aliases[name] = { add = entry.add or {}, ignore = entry.ignore }
         end
     end
+    if not next(aliases) then return removeSidecars(document_path, path, ALIASES_FILENAME) end
 
-    -- If nothing left, remove the file
-    if not next(aliases_table) then
-        os.remove(path)
-        return true
-    end
-
-    -- Ensure sidecar directory exists
-    local util = require("util")
-    local dir = path:match("(.*/)")
-    if dir then
-        util.makePath(dir)
-    end
-
-    local file, err = io.open(path, "w")
-    if not file then
-        logger.err("KOAssistant ActionCache: Failed to open user aliases file for writing:", err)
+    path = resolveSidecar(document_path, path, ALIASES_FILENAME)
+    require("util").makePath(path:match("(.*/)"))
+    local ok, err = FileStorage.writeTable(path, aliases)
+    if not ok then
+        logger.err("KOAssistant ActionCache: Failed to write user aliases:", err)
         return false
     end
-
-    local function write_array(f, arr)
-        if not arr or #arr == 0 then
-            f:write("{}")
-            return
-        end
-        f:write("{ ")
-        for i, val in ipairs(arr) do
-            f:write(string.format("%q", val))
-            if i < #arr then f:write(", ") end
-        end
-        f:write(" }")
-    end
-
-    file:write("return {\n")
-    for item_name, entry in pairs(aliases_table) do
-        file:write(string.format("    [%q] = { add = ", item_name))
-        write_array(file, entry.add)
-        if entry.ignore and #entry.ignore > 0 then
-            file:write(", ignore = ")
-            write_array(file, entry.ignore)
-        end
-        file:write(" },\n")
-    end
-    file:write("}\n")
-    file:close()
 
     logger.info("KOAssistant ActionCache: Saved user aliases for", document_path)
     return true
@@ -878,9 +776,9 @@ end
 --- @param document_path string The document file path
 --- @param prefix string The section prefix (e.g., ActionCache.SECTION_XRAY_PREFIX)
 --- @return table Array of { key, label, data } sorted by scope_start_page
-function ActionCache.getSections(document_path, prefix)
+function ActionCache.getSections(document_path, prefix, cache)
     if not document_path or not prefix then return {} end
-    local cache = loadCache(document_path)
+    cache = cache or loadCache(document_path)
     local sections = {}
     local prefix_len = #prefix
     for key, entry in pairs(cache) do

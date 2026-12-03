@@ -388,7 +388,13 @@ function ArtifactBrowser:showDocumentOptions(doc, opts)
                             text = _("Delete all artifacts for this document?\n\nThis cannot be undone."),
                             ok_text = _("Delete"),
                             ok_callback = function()
-                                ActionCache.clearAll(doc.path)
+                                if not ActionCache.clearAll(doc.path) then
+                                    UIManager:show(Notification:new{
+                                        text = _("Failed to clear action cache."),
+                                        timeout = 3,
+                                    })
+                                    return
+                                end
                                 -- Invalidate file browser row cache
                                 local AskGPT = self_ref:getAskGPTInstance()
                                 if AskGPT then
@@ -935,9 +941,9 @@ function ArtifactBrowser:_showWikiGroupPopup(wiki_entries, doc_path, AskGPT, doc
                     simple_view = true,
                     cache_type_name = _("AI Wiki"),
                     on_delete = function()
-                        ActionCache.clear(doc_path, captured.key)
+                        local deleted = ActionCache.clear(doc_path, captured.key)
                         UIManager:show(Notification:new{
-                            text = _("AI Wiki deleted"),
+                            text = deleted and _("AI Wiki deleted") or _("Failed to clear action cache."),
                             timeout = 2,
                         })
                     end,
