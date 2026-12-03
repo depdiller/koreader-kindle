@@ -631,6 +631,10 @@ local function run_cycle()
         geometry:write(string.format("%d\t%d\t%d\t%d\t%d\t%d\n", point.x, point.y, box.x, box.y, box.w, box.h))
         geometry:close()
         assert(box:notIntersectWith(selection_bounds), "Highlight menu covers the selected word")
+        local gap = math.max(box.y - selection_bounds.y - selection_bounds.h,
+            selection_bounds.y - box.y - box.h)
+        assert(gap >= 0 and gap <= Size.padding.small,
+            ("Highlight menu is detached from the selected word: %d px"):format(gap))
     end
     tap(point.x, point.y)
     repaint("close")
@@ -689,6 +693,12 @@ local function run_cycle()
         local ai = assert(shown.buttontable:getButtonById("highlight_ai"))
         local ai_box = ai.dimen
         assert(ai.text == "AI…" and ai_box.w <= shown:getContentSize().w, "AI trigger overflows the main bar")
+        assert(ai.text_font_bold and ai.text_font_size == 26 and not ai.did_truncation_tweaks,
+            "The AI label lost its weight or size")
+        if menu == "four-actions" then
+            assert(#grid == 1 and ai_box.y == first.y and ai_box.h == first.h and ai_box.w >= first.w,
+                "The six book actions and AI do not share one row")
+        end
         repaint("ai-menu", function() tapButton(ai_box) end)
         local submenu = checkSubmenu(shown, selection, "AI submenu")
         local menu_box = submenu:getContentSize()
