@@ -12,6 +12,98 @@ local BD = require("ui/bidi")
 local T = require("ffi/util").template
 local _ = require("gettext")
 
+local ButtonDialog = require("ui/widget/buttondialog")
+local ConfirmBox = require("ui/widget/confirmbox")
+local Font = require("ui/font")
+local FrameContainer = require("ui/widget/container/framecontainer")
+local HorizontalGroup = require("ui/widget/horizontalgroup")
+local HorizontalSpan = require("ui/widget/horizontalspan")
+local TextBoxWidget = require("ui/widget/textboxwidget")
+local TextWidget = require("ui/widget/textwidget")
+local VerticalGroup = require("ui/widget/verticalgroup")
+
+local function showBookPassage(passage, editor)
+    local keyboard = editor and editor:isKeyboardVisible()
+    if keyboard then editor:onCloseKeyboard() end
+    UIManager:show(TextViewer:new{
+        title = _("Book passage"),
+        text = passage,
+        alignment = "left",
+        auto_para_direction = true,
+        close_callback = function()
+            if keyboard and UIManager:isWidgetShown(editor) then editor:onShowKeyboard() end
+        end,
+    })
+end
+
+local function noteButtonHeight()
+    return math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4) - 2 * Size.padding.buttontable
+end
+
+local BookNoteViewer = TextViewer:extend{}
+function BookNoteViewer:init(reinit)
+    local vertical = VerticalGroup:new{ align = "left" }
+    local padding = Size.padding.large
+    local width = (self.width or Screen:getWidth() - Screen:scaleBySize(30)) - 2 * padding
+    local face = Font:getFace("x_smallinfofont")
+    local page = TextWidget:new{ text = self.page_label, face = face, max_width = math.floor(width / 3) }
+    local gap = Size.padding.large
+    local book = TextWidget:new{
+        text = self.book_title,
+        face = face,
+        max_width = width - page:getWidth() - gap,
+    }
+    vertical[1] = HorizontalGroup:new{ book, HorizontalSpan:new{ width = gap }, page }
+    local passage = self.book_passage
+    local needs_full_passage
+    if passage and passage ~= "" then
+        local preview = TextBoxWidget:new{
+            text = passage,
+            width = width,
+            height = 2 * math.floor(1.3 * face.size + 0.5),
+            line_height = 0.3,
+            face = face,
+            auto_para_direction = true,
+        }
+        local lines = preview:getAllLineCount()
+        needs_full_passage = lines > 2
+        if lines == 1 then
+            preview:free()
+            preview.height = nil
+            preview:init()
+        end
+        vertical[2] = TextWidget:new{ text = _("Book passage"), face = face, bold = true }
+        vertical[3] = preview
+    end
+    local header = FrameContainer:new{ bordersize = 0, padding = padding, vertical }
+    local full_height = self.height or Screen:getHeight() - Screen:scaleBySize(30)
+    local rows = self._note_buttons or self.buttons_table
+    self._note_buttons = rows
+    self.buttons_table = rows
+    if needs_full_passage then
+        self.buttons_table = {}
+        for i, row in ipairs(rows) do self.buttons_table[i] = row end
+        self.buttons_table[#rows + 1] = { {
+            text = _("Read full passage"),
+            height = noteButtonHeight(),
+            callback = function() showBookPassage(passage) end,
+        } }
+    end
+    self.height = full_height - header:getSize().h
+    TextViewer.init(self, reinit)
+    self.height = full_height
+    table.insert(self.frame[1], 2, header)
+    self.frame[1]:resetLayout()
+end
+
+local function noteMetadata(reader, item)
+    local book = (reader.doc_props or {}).display_title or ""
+    local page = item.mandatory or reader.bookmark:getBookmarkPageString(item.page)
+    return book, T(_("Page %1"), page)
+end
+
+package.loaded.kindle_book_passage = { viewer = BookNoteViewer, show = showBookPassage, metadata = noteMetadata }
+
 local orig_writePdfAnnotation = ReaderHighlight.writePdfAnnotation
 
 function ReaderHighlight:writePdfAnnotation(action, item, content)
@@ -44,7 +136,7 @@ local orig_showHighlightNoteOrDialog = ReaderHighlight.showHighlightNoteOrDialog
 
 function ReaderHighlight:showHighlightNoteOrDialog(index)
     local item = self.ui.annotation.annotations[index]
-    if item.note and item.drawer == "none" then
+    if item.note then
         self:_showNavigableNote({ index }, 1)
         return true
     end
@@ -53,116 +145,111 @@ end
 
 function ReaderHighlight:_showNavigableNote(noted, nav_idx)
     local index = noted[nav_idx]
-    local item = self.ui.annotation.annotations[index]
+    local annotations = self.ui.annotation.annotations
+    local item = annotations[index]
     local total = #noted
-    local target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
-    local button_height = target - 2 * Size.padding.buttontable
-    local rows = total > 1 and 3 or 2
-    -- Reserve some reading space even when the navigation row is present.
-    local min_height = (rows + 2) * target + Screen:scaleBySize(90)
-
-    local prev_text = "◁◁"
-    local next_text = "▷▷"
-    if BD.mirroredUILayout() then
-        prev_text, next_text = next_text, prev_text
-    end
-
+    local button_height = noteButtonHeight()
+    local book, page = noteMetadata(self.ui, item)
     local textviewer
-    textviewer = TextViewer:new{
-        title = total == 1 and _("Note") or T(_("Note %1 / %2"), nav_idx, total),
+    local function currentIndex()
+        if annotations[index] == item then return index end
+        for i, current in ipairs(annotations) do
+            if current == item then return i end
+        end
+    end
+    local function remove(only_text)
+        UIManager:show(ConfirmBox:new{
+            text = only_text and _("Remove the note text and keep the highlight?")
+                or item.drawer == "none" and _("Remove this note?")
+                or _("Remove this annotation and its note?"),
+            ok_text = _("Remove"),
+            ok_callback = function()
+                local current = currentIndex()
+                if not current then return end
+                UIManager:close(textviewer)
+                if not only_text then return self:deleteHighlight(current) end
+                item.note = nil
+                self.ui:handleEvent(Event:new("AnnotationsModified",
+                    { item, nb_highlights_added = 1, nb_notes_added = -1 }))
+                self:writePdfAnnotation("content", item, nil)
+                if self.view.highlight.note_mark then UIManager:setDirty(self.dialog, "ui") end
+            end,
+        })
+    end
+    local function showMore()
+        local dialog
+        local buttons = {}
+        local function add(text, callback)
+            buttons[#buttons + 1] = { {
+                text = text,
+                height = button_height,
+                callback = function()
+                    UIManager:close(dialog)
+                    callback()
+                end,
+            } }
+        end
+        if item.drawer == "none" then
+            add(_("Remove note"), function() remove(false) end)
+        else
+            add(_("Highlight menu"), function()
+                local current = currentIndex()
+                if not current then return end
+                UIManager:close(textviewer)
+                self:showHighlightDialog(current)
+            end)
+            add(_("Remove note text…"), function() remove(true) end)
+            add(_("Remove annotation…"), function() remove(false) end)
+        end
+        dialog = ButtonDialog:new{ title = _("Book note actions"), buttons = buttons }
+        UIManager:show(dialog)
+    end
+    local function edit()
+        local current = currentIndex()
+        if not current then return end
+        UIManager:close(textviewer)
+        if item.drawer == "none" then
+            self.ui.bookmark:setBookmarkNote(current, nil, nil, function()
+                if not item.note then
+                    self:deleteHighlight(current)
+                elseif self.view.highlight.note_mark then
+                    UIManager:setDirty(self.dialog, "ui")
+                end
+            end)
+        else
+            self:editNote(current)
+        end
+    end
+    local buttons = {}
+    if total > 1 then
+        local function go(step)
+            UIManager:close(textviewer)
+            self:_showNavigableNote(noted, (nav_idx - 1 + step) % total + 1)
+        end
+        buttons[#buttons + 1] = {
+            { text = BD.mirroredUILayout() and "▷" or "◁", height = button_height,
+                callback = function() go(-1) end },
+            { text = BD.mirroredUILayout() and "◁" or "▷", height = button_height,
+                callback = function() go(1) end },
+        }
+    end
+    buttons[#buttons + 1] = {
+        { text = _("Edit note"), height = button_height, font_bold = true, callback = edit },
+        { text = _("More…"), height = button_height, callback = showMore },
+    }
+    textviewer = BookNoteViewer:new{
+        title = total == 1 and _("Book note") or T(_("Book note · %1 of %2"), nav_idx, total),
         show_menu = false,
         text = item.note,
+        book_title = book,
+        page_label = page,
+        book_passage = item.text,
+        alignment = "left",
+        auto_para_direction = true,
         width = math.floor(math.min(self.screen_w, self.screen_h) * 0.9),
-        height = math.min(self.screen_h - Size.padding.default * 2,
-            math.max(min_height, math.floor(math.max(self.screen_w, self.screen_h) * 0.4))),
-        anchor = function()
-            return self:_getDialogAnchor(textviewer, index)
-        end,
-        buttons_table = {
-            {
-                {
-                    text = _("Delete note"),
-                    height = button_height,
-                    font_bold = false,
-                    callback = function()
-                        UIManager:close(textviewer)
-                        local annotation = self.ui.annotation.annotations[index]
-                        if annotation.drawer == "none" then
-                            self:deleteHighlight(index)
-                            return
-                        end
-                        annotation.note = nil
-                        self.ui:handleEvent(Event:new("AnnotationsModified",
-                                { annotation, nb_highlights_added = 1, nb_notes_added = -1 }))
-                        self:writePdfAnnotation("content", annotation, nil)
-                        if self.view.highlight.note_mark then
-                            UIManager:setDirty(self.dialog, "ui")
-                        end
-                    end,
-                },
-                {
-                    text = _("Edit note"),
-                    height = button_height,
-                    font_bold = false,
-                    callback = function()
-                        UIManager:close(textviewer)
-                        if item.drawer == "none" then
-                            self.ui.bookmark:setBookmarkNote(index, nil, nil, function()
-                                if not item.note then
-                                    self:deleteHighlight(index)
-                                elseif self.view.highlight.note_mark then
-                                    UIManager:setDirty(self.dialog, "ui")
-                                end
-                            end)
-                        else
-                            self:editNote(index)
-                        end
-                    end,
-                },
-            },
-            {
-                {
-                    text = _("Delete highlight"),
-                    height = button_height,
-                    font_bold = false,
-                    callback = function()
-                        UIManager:close(textviewer)
-                        self:deleteHighlight(index)
-                    end,
-                },
-                {
-                    text = _("Highlight menu"),
-                    height = button_height,
-                    font_bold = false,
-                    callback = function()
-                        UIManager:close(textviewer)
-                        self:showHighlightDialog(index)
-                    end,
-                },
-            },
-            total > 1 and {
-                {
-                    text = prev_text,
-                    height = button_height,
-                    font_bold = false,
-                    callback = function()
-                        UIManager:close(textviewer)
-                        local new_idx = nav_idx > 1 and (nav_idx - 1) or total
-                        self:_showNavigableNote(noted, new_idx)
-                    end,
-                },
-                {
-                    text = next_text,
-                    height = button_height,
-                    font_bold = false,
-                    callback = function()
-                        UIManager:close(textviewer)
-                        local new_idx = nav_idx < total and (nav_idx + 1) or 1
-                        self:_showNavigableNote(noted, new_idx)
-                    end,
-                },
-            } or nil,
-        },
+        height = math.min(self.screen_h - Size.padding.default * 2, button_height * 8 + Screen:scaleBySize(100)),
+        anchor = function() return self:_getDialogAnchor(textviewer, currentIndex()) end,
+        buttons_table = buttons,
     }
     UIManager:show(textviewer)
 end

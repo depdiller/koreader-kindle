@@ -394,7 +394,7 @@ function SystemPrompts.buildUnifiedSystem(config)
     if not config.skip_language_instruction then
         local langs = config.interaction_languages or config.user_languages
         language_instruction = SystemPrompts.buildLanguageInstruction(
-            langs, config.primary_language
+            langs, config.primary_language, config.response_language
         )
     end
 
@@ -641,7 +641,10 @@ end
 -- @param user_languages: Comma-separated string or array of languages
 -- @param primary_override: Optional explicit primary language override
 -- @return string: Language instruction text (uses English names in prompts)
-function SystemPrompts.buildLanguageInstruction(user_languages, primary_override)
+function SystemPrompts.buildLanguageInstruction(user_languages, primary_override, response_language)
+    if response_language and response_language ~= "" then
+        return string.format("Respond in %s. Preserve the original language of quoted passages, names and code where appropriate.", response_language)
+    end
     local primary = SystemPrompts.parseUserLanguages(user_languages, primary_override)
     return string.format(
         "Response language: Follow an explicit request for a response language. Otherwise, " ..

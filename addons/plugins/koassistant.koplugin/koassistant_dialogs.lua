@@ -363,7 +363,7 @@ local function buildUnifiedRequestConfig(config, domain_context, action, plugin)
     local SystemPrompts = require("prompts.system_prompts")
 
     -- Build unified system prompt (works for all providers)
-    local system_config = SystemPrompts.buildUnifiedSystem({
+    local system_options = {
         -- Behavior resolution (priority: action override > action variant > global)
         behavior_variant = action and action.behavior_variant,
         behavior_override = action and action.behavior_override,
@@ -378,15 +378,17 @@ local function buildUnifiedRequestConfig(config, domain_context, action, plugin)
         interaction_languages = features.interaction_languages,
         user_languages = features.user_languages or "",
         primary_language = features.primary_language,
+        response_language = features.response_language,
         skip_language_instruction = action and action.skip_language_instruction,
         skip_format_instruction = action and action.skip_format_instruction,
         -- Research mode: DOI triggers academic nudge in system prompt
         book_metadata = features.book_metadata,
         -- Output format (markdown or plain_text)
         output_format = features.output_format,
-    })
+    }
 
-    config.system = system_config
+    config._system_options = system_options
+    config.system = SystemPrompts.buildUnifiedSystem(system_options)
 
     -- Build api_params (works for all providers, handlers use what they support)
     config.api_params = {}
@@ -1378,8 +1380,14 @@ local function showTagsMenu(document_path, chat_id, chat_history_manager)
 end
 
 local function showResponseDialog(title, history, highlightedText, addMessage, temp_config, document_path, plugin, book_metadata, launch_context, ui_instance)
-    -- For compact view (dictionary lookups), force debug OFF regardless of global setting
-    -- Create a config copy for createResultText with debug disabled
+    local result_features = (temp_config or CONFIGURATION).features or {}
+    if highlightedText and highlightedText ~= "" and not (result_features.is_book_context
+            or result_features.is_multi_book_context or result_features.translate_view
+            or result_features.compact_view or result_features.dictionary_view)
+            and (title == _("Explain") or title == _("Chat")) then
+        result_features._assistant_passage_preview = true
+    end
+    -- Dictionary answers suppress debug output even when chat diagnostics are enabled.
     local config_for_text = temp_config or CONFIGURATION
     if config_for_text and config_for_text.features and (config_for_text.features.compact_view or config_for_text.features.dictionary_view) then
         -- Don't modify the original config, just note that debug should be off
@@ -1396,8 +1404,6 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
         config_for_text.features.show_debug_in_chat = false
     end
     local result_text = history:createResultText(highlightedText, config_for_text)
-    local model_info = history:getModel() or ConfigHelper:getModelInfo(temp_config)
-
     -- Initialize chat history manager
     local chat_history_manager = ChatHistoryManager:new()
 
@@ -1429,6 +1435,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             dictionary_view = state.dictionary_view,
             _vocab_word_added = state._vocab_word_added,
             render_markdown = state.render_markdown,
+            _display_override = state._display_override,
             show_debug_in_chat = state.show_debug_in_chat,
             -- Set BOTH property names for compatibility
             original_history = state.original_history,
@@ -1436,6 +1443,8 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             original_highlighted_text = state.original_highlighted_text,
             hide_highlighted_text = state.hide_highlighted_text,
             reply_draft = state.reply_draft,
+            reply_cursor = state.reply_cursor,
+            include_reply_nearby = state.include_reply_nearby,
             session_web_search_override = state.session_web_search_override,
             selection_data = state.selection_data,  -- Preserve for "Save to Note" feature
             _plugin = state._plugin,  -- For text selection dictionary lookup
@@ -1470,6 +1479,10 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
         -- Restore scroll position
         if state.scroll_ratio and state.scroll_ratio > 0 then
             new_viewer:restoreScrollPosition(state.scroll_ratio)
+        end
+        if state.reply_open then
+            new_viewer._restore_reply_keyboard = state.reply_keyboard
+            new_viewer:askAnotherQuestion()
         end
     end
 
@@ -1569,7 +1582,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
     end
 
     chatgpt_viewer = ChatGPTViewer:new {
-        title = title .. " (" .. model_info .. ")",
+        title = title,
         text = display_text,
         configuration = temp_config or CONFIGURATION,  -- Pass configuration for debug toggle
         show_debug_in_chat = show_debug,
@@ -1636,10 +1649,21 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             -- This is critical for compact→full view transition to work correctly
             local cfg = viewer.configuration or temp_config or CONFIGURATION
 
+            -- Follow-up requests may use a different language from the original action.
+            local request_config = {}
+            for key, value in pairs(cfg) do request_config[key] = value end
+            if cfg._system_options then
+                local options = {}
+                for key, value in pairs(cfg._system_options) do options[key] = value end
+                options.response_language = cfg.features and cfg.features.response_language
+                options.skip_language_instruction = false
+                request_config.system = require("prompts.system_prompts").buildUnifiedSystem(options)
+            end
+
             -- Apply session web search override if set on the viewer
             -- This allows per-query toggling of web search from the Reply dialog
             if viewer.session_web_search_override ~= nil then
-                cfg.enable_web_search = viewer.session_web_search_override
+                request_config.enable_web_search = viewer.session_web_search_override
             end
 
             -- Note: Loading dialog is now handled by handleNonStreamingBackground in gpt_query.lua
@@ -1658,7 +1682,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
 
                     -- Create a new viewer with updated content
                     local new_viewer = ChatGPTViewer:new {
-                        title = title .. " (" .. model_info .. ")",
+                        title = _("Chat"),
                         text = history:createResultText(highlightedText, viewer_cfg),
                         configuration = viewer_cfg,  -- Use viewer's config to maintain state after expand
                         -- Scroll to last question if setting enabled AND this is a follow-up response
@@ -1668,6 +1692,8 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                         scroll_to_bottom = not ((viewer_cfg and viewer_cfg.features and viewer_cfg.features.scroll_to_last_message == true)
                             and history and history.getAssistantTurnCount and history:getAssistantTurnCount() > 1),
                         show_debug_in_chat = viewer.show_debug_in_chat,
+                        _display_override = viewer._display_override,
+                        reply_draft = viewer.reply_draft,
                         -- Set BOTH property names for compatibility:
                         -- original_history: used by toggleDebugDisplay, toggleHighlightVisibility, etc.
                         -- _message_history: used by expandToFullView for text regeneration
@@ -1708,10 +1734,34 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             -- Process the question with callback for streaming support
             -- IMPORTANT: Use viewer's cfg for the query, not the closure-captured temp_config
             -- This ensures expanded views use large_stream_dialog=true
-            history:addUserMessage(question, false)
-            queryChatGPT(history:getMessages(), cfg, function(success, answer, err, reasoning, web_search_used)
+            if history._pending_reply then return end
+            history._pending_reply = true
+            viewer._reply_pending = true
+            local messages = {}
+            for i, message in ipairs(history:getMessages()) do
+                messages[i] = message
+            end
+            local nearby = cfg.features and (cfg.features._compose_nearby_text or cfg.features._original_context)
+            local sent_question = question
+            if viewer.include_reply_nearby and nearby and nearby ~= "" then
+                sent_question = "Nearby text:\n" .. nearby .. "\n\n[User Question]\n" .. question
+            end
+            messages[#messages + 1] = {
+                role = MessageHistory.ROLES.USER,
+                content = sent_question,
+            }
+            queryChatGPT(messages, request_config, function(success, answer, err, reasoning, web_search_used, partial)
+                history._pending_reply = nil
+                viewer._reply_pending = nil
+                local active = _G.ActiveChatViewer
+                if active and active._message_history == history then
+                    active._reply_pending = nil
+                    viewer = active
+                end
                 if success and answer and answer ~= "" then
-                    history:addAssistantMessage(answer, ConfigHelper:getModelInfo(cfg), reasoning, ConfigHelper:buildDebugInfo(cfg), web_search_used)
+                    if viewer.reply_draft == question then viewer.reply_draft = nil end
+                    history:addUserMessage(sent_question, false, sent_question ~= question and question or nil)
+                    history:addAssistantMessage(answer, ConfigHelper:getModelInfo(request_config), reasoning, ConfigHelper:buildDebugInfo(request_config), web_search_used)
 
                     -- Determine if auto-save should apply:
                     -- auto_save_all_chats = always, OR auto_save_chats + chat already saved once
@@ -1879,10 +1929,10 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                     end
                 else
                     closeLoadingDialog()
-                    UIManager:show(InfoMessage:new{
-                        text = _("Failed to get response: ") .. (err or "Unknown error"),
-                        timeout = 2,
-                    })
+                    if UIManager:isWidgetShown(viewer) then
+                        viewer.reply_draft = viewer.reply_draft or question
+                        viewer:showReplyFailure(err, partial)
+                    end
                 end
             end, plugin and plugin.settings)
 
@@ -3415,9 +3465,11 @@ local function formatArtifactDisplayText(cache)
     return cache.name
 end
 
-local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_type, plugin, book_metadata, initial_input)
+local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_type, plugin, book_metadata, initial_input, compose_state)
     -- Use the passed configuration or fall back to the global CONFIGURATION
     local configuration = config or CONFIGURATION
+    local focused = configuration.features and configuration.features._focused_composer
+    compose_state = compose_state or {}
 
     -- Close any existing input dialog to prevent duplicates
     -- This handles the case where a new book chat is opened while one is already open
@@ -4027,17 +4079,26 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
             -- 3. Send (freeform chat with context)
             {
                 text = enable_emoji and (_("Send") .. " ➤") or _("Send"),
+                id = "send",
             callback = function()
                 -- Block empty sends for contexts without highlighted text (nothing useful to send)
-                local typed_text = input_dialog:getInputText()
-                if (not typed_text or typed_text == "") and not highlighted_text then
+                local composer = input_dialog
+                local typed_text = composer:getInputText()
+                if compose_state.pending then return end
+                if (not typed_text or not typed_text:find("%S")) and (focused or not highlighted_text) then
                     UIManager:show(InfoMessage:new{
                         text = _("Type a message first, or tap an action button."),
                         timeout = 2,
                     })
                     return
                 end
-                UIManager:close(input_dialog)
+                compose_state.pending = true
+                local keyboard_visible = composer:isKeyboardVisible()
+                if focused then
+                    composer:onCloseKeyboard()
+                else
+                    UIManager:close(composer)
+                end
                 -- Note: Loading dialog now handled by handleNonStreamingBackground in gpt_query.lua
                 UIManager:scheduleIn(0.1, function()
                     -- NEW ARCHITECTURE (v0.5.2+): Unified request config for all providers
@@ -4108,8 +4169,13 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                         table.insert(parts, "")
                     end
 
-                    -- Get user's typed question
-                    local question = input_dialog:getInputText()
+                    if configuration.features._compose_include_nearby and configuration.features._compose_nearby_text then
+                        table.insert(parts, "Nearby text:")
+                        table.insert(parts, configuration.features._compose_nearby_text)
+                        table.insert(parts, "")
+                    end
+
+                    local question = typed_text
                     local has_user_question = question and question ~= ""
 
                     -- Store user question for title generation
@@ -4125,19 +4191,19 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
 
                     -- Create the consolidated message (sent to AI as context)
                     local consolidated_message = table.concat(parts, "\n")
-                    history:addUserMessage(consolidated_message, true)
+                    history:addUserMessage(consolidated_message, not has_user_question, has_user_question and question or nil)
 
                     -- Build unified request config for ALL providers
                     -- No action specified, uses global behavior setting
                     buildUnifiedRequestConfig(configuration, domain_context, nil, plugin)
 
                     -- Callback to handle response (for both streaming and non-streaming)
-                    local function onResponseReady(success, answer, err, reasoning, web_search_used)
-                        if success and answer then
-                            -- If user typed a question, add it as a visible message before the response
-                            if has_user_question then
-                                history:addUserMessage(question, false)
-                            end
+                    local function onResponseReady(success, answer, err, reasoning, web_search_used, partial)
+                        compose_state.pending = false
+                        local active_composer = compose_state.dialog
+                        if focused and not UIManager:isWidgetShown(active_composer) then return end
+                        if success and answer and answer ~= "" then
+                            if focused then UIManager:close(active_composer) end
                             history:addAssistantMessage(answer, ConfigHelper:getModelInfo(configuration), reasoning, ConfigHelper:buildDebugInfo(configuration), web_search_used)
 
                             local function addMessage(message, is_context, on_complete)
@@ -4158,6 +4224,16 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                             showResponseDialog(_("Chat"), history, highlighted_text, addMessage, configuration, document_path, plugin, book_metadata, launch_context, ui_instance)
                         else
                             closeLoadingDialog()
+                            if focused then
+                                if keyboard_visible then active_composer:onShowKeyboard() end
+                                if partial then
+                                    ChatGPTViewer.showPartialResponse(partial, function()
+                                        local button = active_composer.button_table:getButtonById("send")
+                                        if button then button.callback() end
+                                    end, active_composer)
+                                    return
+                                end
+                            end
                             UIManager:show(InfoMessage:new{
                                 text = _("Error: ") .. (err or "Unknown error"),
                                 timeout = 3
@@ -4422,6 +4498,9 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
     refreshInputDialog = function()
         if not input_dialog then return end
         local current_text = input_dialog:getInputText()
+        local keyboard_visible = input_dialog:isKeyboardVisible()
+        input_dialog._input_widget:resyncPos()
+        local cursor = input_dialog._input_widget.charpos
         UIManager:close(input_dialog)
         if plugin then plugin.current_input_dialog = nil end
         -- Re-set transient flags for the reopen
@@ -4432,7 +4511,12 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
             if xray_context_prefix then configuration.features._xray_context_prefix = xray_context_prefix end
             if show_all_actions then configuration.features._show_all_actions = true end
         end
-        showChatGPTDialog(ui_instance, highlighted_text, configuration, nil, plugin, book_metadata, current_text)
+        local reopened = showChatGPTDialog(ui_instance, highlighted_text, configuration,
+            nil, plugin, book_metadata, current_text, compose_state)
+        if focused then
+            if cursor then reopened._input_widget:moveCursorToCharPos(cursor) end
+            if not keyboard_visible then reopened:onCloseKeyboard() end
+        end
     end
 
     -- Show the dialog with the button rows
@@ -4440,19 +4524,50 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
     local multi_count = is_multi and config.features.books_info and #config.features.books_info or 0
     local dialog_title = is_multi and multi_count > 0
         and T(_("Multi-Book: %1 books"), multi_count)
-        or _("KOAssistant Actions")
+        or (focused and _("Ask AI…") or _("KOAssistant Actions"))
+    local buttons = buildInputDialogButtons()
+    if focused then
+        local send
+        for _, row in ipairs(buttons) do
+            for _, button in ipairs(row) do
+                if button.id == "send" then send = button end
+            end
+        end
+        local height = require("koassistant_ui.action_grid").buttonHeight()
+        assert(send, "KOAssistant Send button unavailable")
+        send.id = "send"
+        send.height = height
+        send.font_bold = true
+        send.is_enter_default = true
+        buttons = {{
+            {
+                text = _("Attached passage…"),
+                id = "attached_passage",
+                height = height,
+                callback = function()
+                    ChatGPTViewer.showRequestOptions(highlighted_text, configuration.features._compose_nearby_text,
+                        configuration.features._compose_include_nearby, function(include)
+                            configuration.features._compose_include_nearby = include
+                        end, input_dialog, book_metadata)
+                end,
+            },
+            send,
+        }}
+    end
     input_dialog = InputDialog:new{
         title = dialog_title,
         input = initial_input or "",
-        input_hint = _("Type your question or additional instructions for any action..."),
+        input_hint = focused and _("Ask a question about this passage")
+            or _("Type your question or additional instructions for any action..."),
         input_type = "text",
-        buttons = buildInputDialogButtons(),
+        buttons = buttons,
+        use_available_height = focused,
         input_height = 6,
         allow_newline = true,
         input_multiline = true,
-        text_height = 300,
+        text_height = not focused and 300 or nil,
         -- Settings icon in title bar — opens anchored gear menu
-        title_bar_left_icon = "appbar.settings",
+        title_bar_left_icon = not focused and "appbar.settings" or nil,
         title_bar_left_icon_tap_callback = function()
             input_dialog:onCloseKeyboard()
             local gear_menu
@@ -4548,11 +4663,14 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
         end)
     else
         UIManager:show(input_dialog)
+        compose_state.dialog = input_dialog
+        if focused and not compose_state.pending then input_dialog:onShowKeyboard() end
         -- Store reference so other entry points can close this dialog if needed
         if plugin then
             plugin.current_input_dialog = input_dialog
         end
     end
+    return input_dialog
 end
 
 -- Calculate current reading progress as a decimal (0.0-1.0) directly from the document
@@ -5019,7 +5137,7 @@ local executeActionForResult
 -- @param highlighted_text string: The highlighted text
 -- @param configuration table: The configuration table
 -- @param plugin table: The plugin instance
-local function executeDirectAction(ui, action, highlighted_text, configuration, plugin)
+local function executeDirectAction(ui, action, highlighted_text, configuration, plugin, previous_viewer)
     local logger = require("logger")
 
     if not action then
@@ -5088,13 +5206,20 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
         return
     end
 
-    -- Callback for when response is ready
+    local prior_history = previous_viewer and previous_viewer._message_history
+    if prior_history and prior_history._regenerating then return end
     local function onComplete(history, temp_config_or_error)
+        if prior_history then prior_history._regenerating = nil end
+        local active = _G.ActiveChatViewer
+        if previous_viewer and active ~= previous_viewer
+                and (not active or not prior_history or active._message_history ~= prior_history) then
+            return
+        end
         if history then
             local temp_config = temp_config_or_error
-            -- Store rerun info for compact/translate view buttons (context toggle, language change)
-            -- NOTE: Only store simple/serializable data in features (deepCopy would overflow on complex objects)
-            if temp_config and temp_config.features and (temp_config.features.minimal_buttons or temp_config.features.translate_view) then
+            -- Keep runtime objects at the top level and serializable options under features.
+            if temp_config and temp_config.features and (temp_config.features.minimal_buttons or temp_config.features.translate_view
+                    or action.id == "explain") then
                 -- Store complex objects at config top level (not in features, to avoid deepCopy)
                 temp_config._rerun_action = action
                 temp_config._rerun_ui = ui
@@ -5275,11 +5400,20 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
             end
             showResponseDialog(action.text, history, highlighted_text, addMessage, temp_config, document_path, plugin, book_metadata, nil, ui)
         else
-            local error_msg = temp_config_or_error or "Unknown error"
-            UIManager:show(InfoMessage:new{
-                text = _("Error: ") .. error_msg,
-                timeout = 3
-            })
+            local error_msg = temp_config_or_error or _("Unknown error")
+            if previous_viewer then
+                local ConfirmBox = require("ui/widget/confirmbox")
+                UIManager:show(ConfirmBox:new{
+                    text = _("Could not regenerate the answer.") .. "\n" .. error_msg,
+                    ok_text = _("Retry"),
+                    cancel_text = _("Keep answer"),
+                    ok_callback = function()
+                        executeDirectAction(ui, action, highlighted_text, configuration, plugin, active)
+                    end,
+                })
+            else
+                UIManager:show(InfoMessage:new{ text = _("Error: ") .. error_msg, timeout = 3 })
+            end
         end
     end
 
@@ -5361,6 +5495,7 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
     -- Call handlePredefinedPrompt with the action object directly
     -- (avoids re-lookup which fails for special actions not in ActionService cache)
     logger.info("KOAssistant: executeDirectAction calling handlePredefinedPrompt with highlighted_text:", highlighted_text and #highlighted_text or "nil/empty")
+    if prior_history then prior_history._regenerating = true end
     handlePredefinedPrompt(action, highlighted_text, ui, configuration, nil, plugin, nil, onComplete, book_metadata)
 end
 

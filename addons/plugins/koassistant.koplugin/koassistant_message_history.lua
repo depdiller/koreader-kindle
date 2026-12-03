@@ -44,11 +44,12 @@ function MessageHistory:new(system_prompt, prompt_action)
     return history
 end
 
-function MessageHistory:addUserMessage(content, is_context)
+function MessageHistory:addUserMessage(content, is_context, display_content)
     table.insert(self.messages, {
         role = self.ROLES.USER,
         content = content,
-        is_context = is_context or false
+        is_context = is_context or false,
+        display_content = display_content,
     })
     return #self.messages
 end
@@ -387,7 +388,7 @@ function MessageHistory:createResultText(highlightedText, config)
 
     -- Check if we should show the highlighted text
     local should_hide = config and config.features and (
-        config.features.hide_highlighted_text or
+        config.features._assistant_passage_preview or config.features.hide_highlighted_text or
         (config.features.hide_long_highlights and highlightedText and
          string.len(highlightedText) > (config.features.long_highlight_threshold or 280))
     )
@@ -665,7 +666,7 @@ function MessageHistory:createResultText(highlightedText, config)
                 table.insert(result, "*[Web search was used]*\n\n")
             end
 
-            table.insert(result, prefix .. msg.content .. "\n\n")
+            table.insert(result, prefix .. (msg.display_content or msg.content) .. "\n\n")
         end
     end
 

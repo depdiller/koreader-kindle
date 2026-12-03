@@ -1,35 +1,32 @@
 local DataStorage = require("datastorage")
+local Event = require("ui/event")
 local SQ3 = require("lua-ljsqlite3/init")
+local JSON = require("json")
 local logger = require("logger")
 local userpatch = require("userpatch")
+local util = require("util")
 
 local db_location = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
-local schema_ready = false
 
-local function withTransaction(write)
-    local opened, conn = pcall(SQ3.open, db_location, "rw")
+local function withDatabase(mode, action)
+    local opened, conn = pcall(SQ3.open, db_location, mode)
     if not opened then return nil, conn end
-
-    local started = false
-    local ok, err = pcall(function()
-        conn:exec("BEGIN IMMEDIATE")
-        started = true
-        write(conn)
-        conn:exec("COMMIT")
-    end)
-    if not ok and started then pcall(conn.exec, conn, "ROLLBACK") end
+    local ok, result, detail = pcall(action, conn)
+    if not ok and mode == "rw" then pcall(conn.exec, conn, "ROLLBACK") end
     local closed, close_err = pcall(conn.close, conn)
     if not closed then logger.warn("Vocab notes: failed to close database", close_err) end
-    if not ok then return nil, err end
-    return true
+    if not ok then return nil, result end
+    return result, detail
 end
 
-local function ensureNoteColumn(conn)
+local function ensureColumns(conn)
     local columns = conn:exec("PRAGMA table_info(vocabulary)")
+    local present = {}
     for _, name in ipairs(columns and columns.name or {}) do
-        if name == "note" then return end
+        present[name] = true
     end
-    conn:exec("ALTER TABLE vocabulary ADD COLUMN note TEXT")
+    if not present.note then conn:exec("ALTER TABLE vocabulary ADD COLUMN note TEXT") end
+    if not present.source then conn:exec("ALTER TABLE vocabulary ADD COLUMN source TEXT") end
 end
 
 local function runStatement(conn, sql, ...)
@@ -40,34 +37,71 @@ local function runStatement(conn, sql, ...)
     return row
 end
 
-local function saveDefinition(entry)
-    local ok, err = withTransaction(function(conn)
-        ensureNoteColumn(conn)
-        if runStatement(conn, "SELECT 1 FROM vocabulary WHERE word = ?", entry.word) then
-            runStatement(conn, "UPDATE vocabulary SET note = ? WHERE word = ?", entry.note, entry.word)
-        else
-            local book_title = entry.book_title or ""
-            local timestamp = entry.time or os.time()
-            runStatement(conn, "INSERT OR IGNORE INTO title (name) VALUES (?)", book_title)
-            runStatement(conn, [[
-                INSERT INTO vocabulary (word, title_id, create_time, due_time, review_time,
-                    prev_context, next_context, highlight, note)
-                VALUES (?, (SELECT id FROM title WHERE name = ?), ?, ?, ?, ?, ?, ?, ?)
-            ]], entry.word, book_title, timestamp, timestamp + 300, timestamp,
-                entry.prev_context, entry.next_context, entry.highlight, entry.note)
-        end
-    end)
-    if ok then schema_ready = true end
-    return ok, err
+local function readCard(conn, word)
+    local row = runStatement(conn, [[
+        SELECT vocabulary.note, vocabulary.source, title.name,
+            vocabulary.prev_context, vocabulary.next_context, vocabulary.highlight, vocabulary.due_time
+        FROM vocabulary LEFT JOIN title ON title_id = title.id WHERE word = ?
+    ]], word)
+    if not row then return false end
+    return {
+        word = word, note = row[1], source = row[2], book_title = row[3],
+        prev_context = row[4], next_context = row[5], highlight = row[6], due_time = tonumber(row[7]),
+    }
 end
 
-local function getDefinition(word)
-    local opened, conn = pcall(SQ3.open, db_location, "ro")
-    if not opened then return end
-    local ok, row = pcall(runStatement, conn, "SELECT note FROM vocabulary WHERE word = ?", word)
-    local closed, close_err = pcall(conn.close, conn)
-    if not closed then logger.warn("Vocab notes: failed to close database", close_err) end
-    if ok and row then return row[1] end
+local function getCard(word)
+    return withDatabase("ro", function(conn) return readCard(conn, word) end)
+end
+
+local function hasWord(word)
+    local result, err = getCard(word)
+    if result == nil then return nil, err end
+    return result ~= false
+end
+
+local function saveDefinition(entry, expected, word_only)
+    return withDatabase("rw", function(conn)
+        conn:exec("BEGIN IMMEDIATE")
+        local current = readCard(conn, entry.word)
+        local outcome = "saved"
+        if current then
+            local source = entry.source or current.source
+            if word_only or (current.note == entry.note and current.source == source) then
+                outcome = "unchanged"
+            elseif (expected and (current.note ~= expected.note or current.source ~= expected.source
+                    or current.book_title ~= expected.book_title or current.prev_context ~= expected.prev_context
+                    or current.next_context ~= expected.next_context or current.highlight ~= expected.highlight))
+                    or (not expected and current.note and current.note ~= "") then
+                conn:exec("ROLLBACK")
+                return false, current
+            elseif entry.source then
+                local title = entry.book_title or ""
+                runStatement(conn, "INSERT OR IGNORE INTO title (name) VALUES (?)", title)
+                runStatement(conn, [[
+                    UPDATE vocabulary SET note = ?, source = ?, title_id = (SELECT id FROM title WHERE name = ?),
+                        prev_context = ?, next_context = ?, highlight = ? WHERE word = ?
+                ]], entry.note, source, title, entry.prev_context, entry.next_context, entry.highlight, entry.word)
+            else
+                runStatement(conn, "UPDATE vocabulary SET note = ? WHERE word = ?", entry.note, entry.word)
+            end
+        elseif expected then
+            conn:exec("ROLLBACK")
+            return nil, "Vocabulary card was removed"
+        else
+            local title = entry.book_title or ""
+            local timestamp = entry.time or os.time()
+            runStatement(conn, "INSERT OR IGNORE INTO title (name) VALUES (?)", title)
+            runStatement(conn, [[
+                INSERT INTO vocabulary (word, title_id, create_time, due_time, review_time,
+                    prev_context, next_context, highlight, note, source)
+                VALUES (?, (SELECT id FROM title WHERE name = ?), ?, ?, ?, ?, ?, ?, ?, ?)
+            ]], entry.word, title, timestamp, timestamp + 300, timestamp,
+                entry.prev_context, entry.next_context, entry.highlight, entry.note, entry.source)
+        end
+        conn:exec("COMMIT")
+        return true, outcome
+    end)
 end
 
 local function getBookTitle(ui)
@@ -84,19 +118,95 @@ local function getBookTitle(ui)
     if name then return name:match("^(.+)%.[^.]+$") or name end
 end
 
-package.loaded["vocab_notes"] = {
+local function canLocate(reader, position)
+    local document = reader and reader.document
+    if not document then return false end
+    if type(position) == "number" and reader.paging then
+        return position >= 1 and position % 1 == 0 and position <= document.info.number_of_pages
+    end
+    if type(position) == "string" and reader.rolling then
+        local ok, valid = pcall(document.isXPointerInDocument, document, position)
+        return ok and valid
+    end
+    return false
+end
+
+local function capture(word, text, reader, selection)
+    local entry = { word = word, note = text, book_title = getBookTitle(reader) }
+    if not selection or not reader or not reader.document then return entry end
+
+    local highlight = reader.highlight
+    local settings = G_reader_settings:readSetting("vocabulary_builder", {})
+    if highlight and settings.with_context ~= false then
+        local previous = highlight.selected_text
+        highlight.selected_text = selection
+        local ok, prev, next_text = pcall(highlight.getSelectedWordContext, highlight, 15)
+        highlight.selected_text = previous
+        if ok then entry.prev_context, entry.next_context = prev, next_text end
+    end
+
+    local quote = selection.text
+    if quote and quote ~= word then entry.highlight = quote end
+    local pos0 = selection.pos0
+    local position = type(pos0) == "table" and pos0.page or pos0
+    if not canLocate(reader, position) then return entry end
+    local file = reader.document.file
+    local fingerprint = file and util.partialMD5(file)
+    if not fingerprint then return entry end
+
+    local props = reader.doc_props or {}
+    -- An array keeps the encoding stable for identical source snapshots.
+    entry.source = JSON.encode({
+        file, fingerprint, position, quote or word,
+        props.title or props.display_title or entry.book_title or "", props.authors or "",
+    })
+    return entry
+end
+
+local function decodeSource(card)
+    if not card.source then return end
+    local ok, source = pcall(JSON.decode, card.source)
+    if ok and type(source) == "table" and type(source[1]) == "string"
+            and type(source[2]) == "string" and type(source[4]) == "string"
+            and type(source[5]) == "string" and type(source[6]) == "string" then
+        return source
+    end
+end
+
+local function resolveSource(card, reader)
+    local source = decodeSource(card)
+    local document = reader and reader.document
+    if source and document and document.file == source[1] and canLocate(reader, source[3])
+            and util.partialMD5(document.file) == source[2] then
+        return source[3]
+    end
+end
+
+package.loaded.vocab_notes = {
+    addWord = function(entry) return saveDefinition(entry, nil, true) end,
     saveDefinition = saveDefinition,
-    getDefinition = getDefinition,
+    getCard = getCard,
+    hasWord = hasWord,
+    openCard = function(word, ui, parent)
+        if ui then return ui:handleEvent(Event:new("OpenVocabularyCard", word, parent)) end
+    end,
+    getDefinition = function(word)
+        local card = getCard(word)
+        return card and card.note or nil
+    end,
     getBookTitle = getBookTitle,
+    capture = capture,
+    decodeSource = decodeSource,
+    resolveSource = resolveSource,
 }
 
 -- The native plugin creates the database while loading its DB module.
 userpatch.registerPatchPluginFunc("vocabbuilder", function()
-    if schema_ready then return end
-    local ok, err = withTransaction(ensureNoteColumn)
-    if ok then
-        schema_ready = true
-    else
-        logger.warn("Vocab notes: failed to migrate database", err)
-    end
+    local ok, err = withDatabase("rw", function(conn)
+        conn:exec("BEGIN IMMEDIATE")
+        ensureColumns(conn)
+        conn:exec("COMMIT")
+        return true
+    end)
+    if not ok then logger.warn("Vocab notes: failed to migrate database", err) end
 end)

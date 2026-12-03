@@ -1768,6 +1768,7 @@ Actions.special = {
         id = "quick_define",
         enable_web_search = false,
         text = _("Quick Define"),
+        in_highlight_menu = 11,
         description = _("A brief, one-line dictionary definition of the selected word in your dictionary language."),
         context = "highlight",  -- Only for highlighted text
         behavior_variant = "dictionary_direct",  -- Use built-in dictionary behavior

@@ -260,9 +260,21 @@ def verify(work, distribution):
         assert all(stat.S_ISREG(entry.external_attr >> 16) for entry in bundle.infolist())
         manifest = bundle.read(MANIFEST).decode()
         menu = json.loads(bundle.read(MENU))["items"][0]["items"]
-        assert all(item["action"] == "./bin/koreader-ext.sh"
-                   and item["params"].startswith("start_koreader --kual") for item in menu[:5])
-        assert [item["params"] for item in menu[-1]["items"]] == ["update_koreader"]
+        start, start_voyage, options, update = menu
+        assert start["name"] == start_voyage["name"] == "Start KOReader"
+        assert start["priority"] < options["priority"] < update["priority"]
+        assert options["name"] == "Startup options…"
+        no_framework, no_delay, no_delay_voyage = options["items"]
+        assert [item["params"] for item in (start, start_voyage, no_framework, no_delay, no_delay_voyage, update)] == [
+            "start_koreader --kual", "start_koreader --kual",
+            "start_koreader --kual --framework_stop",
+            "start_koreader --kual --asap", "start_koreader --kual --asap", "update_koreader",
+        ]
+        for ordinary, voyage in ((start, start_voyage), (no_delay, no_delay_voyage)):
+            assert ordinary["if"] == '"KindleVoyage" -m!'
+            assert voyage["if"] == '"KindleVoyage" -m' and voyage["exitmenu"] is False
+        assert all(item["action"] == "./bin/koreader-ext.sh" for item in (start, start_voyage, *options["items"], update))
+        assert update["name"] == "Update KOReader…" and update["exitmenu"] is False
         assert b"ko_update_check" not in bundle.read(LAUNCHER)
     full.serve(reference=distribution)
     expect(full.run(), 0, "installed. Start KOReader")

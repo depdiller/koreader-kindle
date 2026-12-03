@@ -23,9 +23,13 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local TextWidget = require("ui/widget/textwidget")
 local TextBoxWidget = require("ui/widget/textboxwidget")
+local ScrollTextWidget = require("ui/widget/scrolltextwidget")
+local TextViewer = require("ui/widget/textviewer")
+local InputDialog = require("ui/widget/inputdialog")
+local Event = require("ui/event")
+local Utf8Proc = require("ffi/utf8proc")
 local GestureRange = require("ui/gesturerange")
 local CheckMark = require("ui/widget/checkmark")
-local IconButton = require("ui/widget/iconbutton")
 local Notification = require("ui/widget/notification")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
@@ -39,19 +43,13 @@ local db_location = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3
 local card_word_face = Font:getFace("tfont", 26)
 local card_note_face = Font:getFace("cfont", 20)
 local card_context_face = Font:getFace("cfont", 16)
-local card_hint_face = Font:getFace("cfont", 16)
-local card_book_face = Font:getFace("NotoSans-Italic.ttf", 12)
-local card_info_face = Font:getFace("cfont", 14)
-local empty_title_face = Font:getFace("x_smalltfont")
 local empty_sub_face = Font:getFace("xx_smallinfofont")
 local subtitle_color = Blitbuffer.COLOR_GRAY_6
-local dim_color = Blitbuffer.COLOR_GRAY_3
 
 local list_word_face = Font:getFace("cfont", 18)
 local list_info_face = Font:getFace("cfont", 14)
 
 local FLOAT_MARGIN = Screen:scaleBySize(16)
-local TOP_OFFSET_RATIO = 0.06
 
 local function formatTimeUntil(future_time)
     local diff = future_time - os.time()
@@ -62,88 +60,60 @@ local function formatTimeUntil(future_time)
     return T(_("%1d"), math.ceil(diff / 86400))
 end
 
-local function getTotalCount()
-    local lfs = require("libs/libkoreader-lfs")
-    if lfs.attributes(db_location, "mode") ~= "file" then return 0 end
-    local ok, conn = pcall(SQ3.open, db_location)
-    if not ok then return 0 end
-    local ok2, count = pcall(conn.rowexec, conn,
-        "SELECT count(0) FROM vocabulary INNER JOIN title ON filter=true AND title_id=id")
+local function readVocabulary(action)
+    local opened, conn = pcall(SQ3.open, db_location, "ro")
+    if not opened then return nil, conn end
+    local ok, result = pcall(action, conn)
     pcall(conn.close, conn)
-    if not ok2 then return 0 end
-    return tonumber(count) or 0
+    if not ok then return nil, result end
+    return result
 end
 
-local function getNextDueTime()
-    local lfs = require("libs/libkoreader-lfs")
-    if lfs.attributes(db_location, "mode") ~= "file" then return nil end
-    local ok, conn = pcall(SQ3.open, db_location)
-    if not ok then return nil end
-    local ok2, result = pcall(conn.rowexec, conn,
-        "SELECT MIN(due_time) FROM vocabulary INNER JOIN title ON filter=true AND title_id=id WHERE due_time > " .. os.time())
-    pcall(conn.close, conn)
-    if not ok2 or not result then return nil end
-    return tonumber(result)
+local function getItems(due_only, query)
+    return readVocabulary(function(conn)
+        local sql = [[SELECT vocabulary.*, title.name as book_title FROM vocabulary
+                      LEFT JOIN title ON title_id = title.id
+                      WHERE COALESCE(filter, 1) = 1]]
+        if due_only then
+            sql = sql .. " AND due_time <= " .. os.time() .. " ORDER BY due_time, word"
+        else
+            sql = sql .. " ORDER BY create_time DESC, word"
+        end
+        local results = conn:exec(sql)
+        local items = {}
+        local needle = query and Utf8Proc.lowercase(query, true) or ""
+        for i, word in ipairs(results and results.word or {}) do
+            if needle == "" or Utf8Proc.lowercase(word, true):find(needle, 1, true) then
+                table.insert(items, {
+                    word = word,
+                    book_title = results.book_title[i] or nil,
+                    create_time = tonumber(results.create_time[i]),
+                    review_time = tonumber(results.review_time[i]),
+                    due_time = tonumber(results.due_time[i]),
+                    review_count = tonumber(results.review_count[i]) or 0,
+                    streak_count = tonumber(results.streak_count[i]) or 0,
+                    prev_context = results.prev_context[i] or nil,
+                    next_context = results.next_context[i] or nil,
+                    highlight = results.highlight[i] or nil,
+                    note = results.note and results.note[i],
+                    source = results.source and results.source[i],
+                })
+            end
+        end
+        return items
+    end)
 end
 
-local function getDueItems()
-    local lfs = require("libs/libkoreader-lfs")
-    if lfs.attributes(db_location, "mode") ~= "file" then return {} end
-    local ok, conn = pcall(SQ3.open, db_location)
-    if not ok then return {} end
-    local sql = [[SELECT vocabulary.*, title.name as book_title FROM vocabulary
-                  INNER JOIN title ON title_id = title.id AND filter = true
-                  WHERE due_time <= ]] .. os.time() .. " ORDER BY due_time ASC;"
-    local ok2, results = pcall(conn.exec, conn, sql)
-    pcall(conn.close, conn)
-    if not ok2 or not results or not results.word then return {} end
-    local items = {}
-    for i = 1, #results.word do
-        table.insert(items, {
-            word = results.word[i],
-            book_title = results.book_title[i],
-            create_time = tonumber(results.create_time[i]),
-            review_time = nil,
-            due_time = tonumber(results.due_time[i]),
-            review_count = tonumber(results.review_count[i]),
-            streak_count = tonumber(results.streak_count[i]),
-            prev_context = results.prev_context and results.prev_context[i],
-            next_context = results.next_context and results.next_context[i],
-            highlight = results.highlight and results.highlight[i],
-            note = results.note and results.note[i],
-        })
-    end
-    return items
-end
-
-local function getAllItems()
-    local lfs = require("libs/libkoreader-lfs")
-    if lfs.attributes(db_location, "mode") ~= "file" then return {} end
-    local ok, conn = pcall(SQ3.open, db_location)
-    if not ok then return {} end
-    local sql = [[SELECT vocabulary.*, title.name as book_title FROM vocabulary
-                  INNER JOIN title ON title_id = title.id AND filter = true
-                  ORDER BY create_time DESC;]]
-    local ok2, results = pcall(conn.exec, conn, sql)
-    pcall(conn.close, conn)
-    if not ok2 or not results or not results.word then return {} end
-    local items = {}
-    for i = 1, #results.word do
-        table.insert(items, {
-            word = results.word[i],
-            book_title = results.book_title[i],
-            create_time = tonumber(results.create_time[i]),
-            review_time = nil,
-            due_time = tonumber(results.due_time[i]),
-            review_count = tonumber(results.review_count[i]),
-            streak_count = tonumber(results.streak_count[i]),
-            prev_context = results.prev_context and results.prev_context[i],
-            next_context = results.next_context and results.next_context[i],
-            highlight = results.highlight and results.highlight[i],
-            note = results.note and results.note[i],
-        })
-    end
-    return items
+local function summary()
+    return readVocabulary(function(conn)
+        local count, due, next_due = conn:rowexec([[
+            SELECT count(*),
+                sum(CASE WHEN COALESCE(filter, 1) = 1 AND due_time <= ]] .. os.time() .. [[ THEN 1 ELSE 0 END),
+                min(CASE WHEN COALESCE(filter, 1) = 1 AND due_time > ]] .. os.time() .. [[ THEN due_time END)
+            FROM vocabulary LEFT JOIN title ON title_id = title.id
+        ]])
+        return { count = tonumber(count) or 0, due = tonumber(due) or 0, next_due = tonumber(next_due) }
+    end)
 end
 
 local function writeVocabulary(message, write)
@@ -189,8 +159,15 @@ local function saveReviews(DB, items, is_got)
         ]])
         for _, item in ipairs(items) do
             -- The native scheduling method mutates its argument.
-            local reviewed = {}
-            for key, value in pairs(item) do reviewed[key] = value end
+            local current = conn:prepare("SELECT review_count, streak_count, review_time, due_time FROM vocabulary WHERE word = ?")
+            current:bind(item.word)
+            local row = current:step()
+            current:close()
+            if not row then error("Vocabulary entry is no longer available") end
+            local reviewed = {
+                word = item.word, review_count = tonumber(row[1]) or 0, streak_count = tonumber(row[2]) or 0,
+                review_time = tonumber(row[3]), due_time = tonumber(row[4]),
+            }
             DB:gotOrForgot(reviewed, is_got)
             stmt:bind(reviewed.review_count, reviewed.streak_count, reviewed.review_time, reviewed.due_time, reviewed.word)
             stmt:step()
@@ -209,19 +186,23 @@ local function resetProgress()
     end)
 end
 
-local function buildContextWidget(item, text_width)
-    if not item.prev_context and not item.next_context then return nil end
-    local prev_ctx = (item.prev_context or ""):gsub("\n", " ")
-    local next_ctx = (item.next_context or ""):gsub("\n", " ")
-    local highlighted = item.highlight or item.word
-    local ctx = "..." .. prev_ctx .. "【" .. highlighted .. "】" .. next_ctx .. "..."
-    return TextBoxWidget:new{
-        text = ctx,
-        face = card_context_face,
-        width = text_width,
-        alignment = "center",
-        fgcolor = subtitle_color,
-    }
+local function touchTarget()
+    return math.ceil(9.6 * (Device:getDeviceScreenDPI() or Screen:getDPI()) / 25.4)
+end
+
+local function contextText(item)
+    local source = package.loaded.vocab_notes.decodeSource(item)
+    local quote = source and source[4] or (item.highlight ~= "" and item.highlight) or item.word
+    if (item.prev_context and item.prev_context ~= "") or (item.next_context and item.next_context ~= "") then
+        return (item.prev_context or "") .. " " .. quote .. " " .. (item.next_context or "")
+    end
+    return (source or (item.highlight and item.highlight ~= "")) and quote or nil
+end
+
+local function reviewInterval(DB, item, remembered)
+    local trial = { review_count = item.review_count, streak_count = item.streak_count }
+    DB:gotOrForgot(trial, remembered)
+    return formatTimeUntil(trial.due_time)
 end
 
 local show_installed = false
@@ -273,33 +254,13 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             with_bottom_line = true,
             bottom_line_h_padding = padding,
             left_icon = "appbar.menu",
-            left_icon_tap_callback = function() vbw:onShowMenu() end,
+            left_icon_tap_callback = function()
+                if vbw._view_mode == "list" then vbw:onShowMenu() else vbw:_backToWords() end
+            end,
             title = vbw.title,
             close_callback = function() vbw:onClose() end,
             show_parent = vbw,
         }
-
-        -- Toggle button for switching between card/list view
-        local DGENERIC_ICON_SIZE = G_defaults:readSetting("DGENERIC_ICON_SIZE")
-        local toggle_icon_size = Screen:scaleBySize(DGENERIC_ICON_SIZE * 0.75)
-        local tb_button_padding = Screen:scaleBySize(11)
-        -- Shrink close button's leftward tap zone to avoid overlap
-        if vbw.title_bar.right_button then
-            vbw.title_bar.right_button.padding_left = tb_button_padding
-            vbw.title_bar.right_button:update()
-        end
-        vbw._toggle_button = IconButton:new{
-            icon = "appbar.pageview",
-            width = toggle_icon_size,
-            height = toggle_icon_size,
-            padding = tb_button_padding,
-            padding_right = toggle_icon_size + tb_button_padding * 2,
-            overlap_align = "right",
-            callback = function() vbw:_toggleViewMode() end,
-            show_parent = vbw,
-        }
-        table.insert(vbw.title_bar, vbw._toggle_button)
-        OverlapGroup.init(vbw.title_bar)
 
         -- Rebuild footer (temporarily set dimen to float size for width calculations)
         vbw.page_info = HorizontalGroup:new{}
@@ -342,6 +303,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         vbw._list_selected = {}
         vbw._list_items_per_page = nil
         vbw._list_pages = 1
+        vbw._review_status = nil
 
         -- Override _populateItems (dispatcher)
         function vbw:_populateItems()
@@ -350,54 +312,50 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             self.layout = {}
 
             if self._view_mode == "list" then
+                self.title_bar:setLeftIcon("appbar.menu")
                 local ok, err = pcall(self._populateListView, self)
                 if not ok then
-                    logger.warn("Vocab anki list view error:", err)
-                    self._view_mode = "card"
-                    self._toggle_button:setIcon("appbar.navigation")
-                    self:_populateItems()
+                    logger.warn("Vocab Words: unable to render", err)
+                    self:_showState(_("Couldn’t load your cards"), nil, {
+                        { _("Retry"), function() self:reloadItems() end },
+                    })
                 end
-                return
-            end
-
-            if not self.review_queue then
-                local items = getDueItems()
-                if #items == 0 then
-                    self:_showEmptyState()
-                    return
-                end
-                self.review_queue = items
-                self.review_index = 1
-                self.review_revealed = false
-                self.review_stats = { total = #items, correct = 0 }
-            end
-
-            self:_renderCurrentCard()
-        end
-
-        -- Toggle between card and list view
-        function vbw:_toggleViewMode()
-            if self._view_mode == "list" then
-                self._view_mode = "card"
-                self._toggle_button:setIcon("appbar.navigation")
+            elseif self._review_status == "error" then
+                self:_showReviewStatus(_("Couldn’t load your cards"), nil, { _("Retry"), function() self:_startReview() end })
+            elseif self._review_status == "done" or self._review_status == "empty" then
+                self:_showReviewComplete()
             else
-                self._view_mode = "list"
-                self._list_items = nil
-                self._toggle_button:setIcon("appbar.pageview")
+                self:_renderCurrentCard()
             end
-            local ok, err = pcall(self._populateItems, self)
-            if not ok then logger.warn("Vocab anki: toggle view error:", err) end
         end
 
-        -- Override reloadItems
-        function vbw:reloadItems()
-            self.review_queue = nil
-            self.review_index = 0
+        function vbw:_startReview()
+            local items, err = getItems(true)
+            self._view_mode = "card"
+            self.review_index = 1
             self.review_revealed = false
+            self.review_queue = items
             self.review_stats = { total = 0, correct = 0 }
-            self._list_items = nil
-            self._list_selected = {}
+            self._review_status = not items and "error" or (#items == 0 and "empty" or nil)
+            if err then logger.warn("Vocab Review: unable to load queue", err) end
             self:_populateItems()
+        end
+
+        function vbw:_backToWords()
+            self._view_mode = "list"
+            self._list_items = nil
+            self.review_queue = nil
+            self._review_status = nil
+            self:_populateItems()
+        end
+
+        function vbw:reloadItems()
+            self._list_items = nil
+            if self._view_mode ~= "list" then
+                self:_startReview()
+            else
+                self:_populateItems()
+            end
         end
 
         function vbw:_showOverlayFooter(visible)
@@ -409,306 +367,241 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             end
         end
 
-        function vbw:_renderCurrentCard()
+        function vbw:_appendButtons(specs)
+            local buttons = HorizontalGroup:new{}
+            local layout_row = {}
+            local width = math.floor(self.item_width / #specs)
+            for _, spec in ipairs(specs) do
+                local button = Button:new{
+                    text = spec[1], callback = spec[2], width = width, height = touchTarget(),
+                    hold_callback = spec.hold_callback,
+                    padding_v = 0, padding_h = Size.padding.small, margin = 0, bordersize = 0,
+                    text_font_bold = spec[3] == true,
+                }
+                table.insert(buttons, button)
+                table.insert(layout_row, button)
+            end
+            table.insert(self.layout, layout_row)
+            table.insert(self.main_content, CenterContainer:new{
+                dimen = Geom:new{ w = self._float_w, h = buttons:getSize().h },
+                buttons,
+            })
+            return buttons:getSize().h
+        end
+
+        function vbw:_showText(title, text, buttons)
+            local viewer
+            viewer = TextViewer:new{
+                title = title, text = text, justified = false,
+                buttons_table = buttons or {{{
+                    text = _("Back"), height = touchTarget(), callback = function() UIManager:close(viewer) end,
+                }}},
+            }
+            UIManager:show(viewer)
+            return viewer
+        end
+
+        function vbw:_showSource(item)
+            local notes = package.loaded.vocab_notes
+            local source = notes.decodeSource(item)
+            local reader = self.ui
+            local position = notes.resolveSource(item, reader)
+            local source_title = source and source[5] ~= "" and source[5] or item.book_title
+            local parts = { source_title and source_title ~= "" and source_title or _("No book source") }
+            if source and source[6] ~= "" then table.insert(parts, source[6]) end
+            if source and type(source[3]) == "number" then table.insert(parts, T(_("Page %1"), source[3])) end
+            table.insert(parts, T(_("Word: %1"), item.word))
+            local quote = contextText(item)
+            if quote then table.insert(parts, quote) end
+            local viewer
+            local commands = {{
+                text = _("Back"), height = touchTarget(), callback = function() UIManager:close(viewer) end,
+            }}
+            if position and reader.bookmark then
+                table.insert(commands, {
+                    text = _("Go to passage"), height = touchTarget(), callback = function()
+                        local valid_position = notes.resolveSource(item, reader)
+                        if not valid_position then
+                            UIManager:show(Notification:new{ text = _("This passage is no longer available.") })
+                            return
+                        end
+                        -- Close the overlays belonging to this flow and retain the previous book position.
+                        if reader.link then reader.link:addCurrentLocationToStack() end
+                        UIManager:close(viewer)
+                        if self._card_viewer then UIManager:close(self._card_viewer) end
+                        local parent = self._opened_from_dictionary
+                        if parent and UIManager:isWidgetShown(parent) then
+                            if parent.onClose then parent:onClose() else UIManager:close(parent) end
+                        end
+                        self:onClose()
+                        reader.bookmark:gotoBookmark(valid_position)
+                    end,
+                })
+            end
+            viewer = self:_showText(_("Source details"), table.concat(parts, "\n\n"), { commands })
+        end
+
+        function vbw:_showOriginal(item)
+            local text = contextText(item)
+            if text then self:_showText(_("Original sentence"), text) end
+        end
+
+        function vbw:_editDefinition(item, on_saved)
+            local dialog
+            dialog = InputDialog:new{
+                title = _("Definition"), input = item.note or "", allow_newline = true,
+                use_available_height = true, add_scroll_buttons = true,
+                buttons = {{
+                    { text = _("Cancel"), height = touchTarget(), callback = function() UIManager:close(dialog) end },
+                    { text = _("Save definition"), height = touchTarget(), is_enter_default = true,
+                        callback = function()
+                            local text = dialog:getInputText()
+                            if text == "" then return end
+                            package.loaded.vocab_selection(item.word, text, nil, nil, {
+                                on_saved = function()
+                                    UIManager:close(dialog)
+                                    on_saved()
+                                end,
+                            })
+                        end,
+                    },
+                }},
+            }
+            UIManager:show(dialog)
+            dialog:onShowKeyboard()
+        end
+
+        function vbw:_showState(title, text, buttons)
             self.main_content:clear()
             if self._main_group then self._main_group:resetLayout() end
             self.layout = {}
-            self:_showOverlayFooter(true)
+            self:_showOverlayFooter(false)
+            self.title_bar:setTitle(title, true)
+            local usable_h = self._float_h - self.title_bar:getHeight()
+            if text then
+                table.insert(self.main_content, ScrollTextWidget:new{
+                    text = text, face = empty_sub_face, auto_para_direction = true, dialog = self,
+                    width = self.item_width, height = math.max(touchTarget(), usable_h - touchTarget() * 2),
+                })
+            end
+            self:_appendButtons(buttons)
+            UIManager:setDirty(self, function() return "ui", self.dimen end)
+        end
 
+        function vbw:_showReviewStatus(title, text, extra)
+            self.title_bar:setLeftIcon("chevron.left")
+            local commands = {{ _("Back to Words"), function() self:_backToWords() end }}
+            if extra then table.insert(commands, extra) end
+            self:_showState(title, text, commands)
+        end
+
+        function vbw:_renderCurrentCard()
             local item = self.review_queue and self.review_queue[self.review_index]
-            if not item then
-                self:_showReviewComplete()
-                return
+            if not item then self:_showReviewComplete() return end
+            self.main_content:clear()
+            if self._main_group then self._main_group:resetLayout() end
+            self.layout = {}
+            self:_showOverlayFooter(false)
+            self.title_bar:setLeftIcon("chevron.left")
+            self.title_bar:setTitle(T(_("Review · %1 of %2"), self.review_index, #self.review_queue), true)
+
+            local quote = contextText(item)
+            local has_definition = item.note and item.note ~= ""
+            local revealed = self.review_revealed
+            local body = revealed and (has_definition and item.note or _("No definition saved")) or item.word
+
+            local top_commands = {{ _("Back to Words"), function() self:_backToWords() end }}
+            if quote then
+                table.insert(top_commands, { _("Read original sentence"), function() self:_showOriginal(item) end })
             end
+            table.insert(top_commands, { _("Source details"), function() self:_showSource(item) end })
 
-            local content_h = self._float_h - self.title_bar:getHeight() - self.footer_height
-            local content_w = self.item_width
-
-            local ok, err
-            if self.review_revealed then
-                ok, err = pcall(self._buildCardBack, self, item, content_w, content_h, padding)
-            else
-                ok, err = pcall(self._buildCardFront, self, item, content_w, content_h, padding)
-            end
-            if not ok then
-                logger.warn("Vocab anki: card render error:", err)
-                self:advanceReview()
-                return
-            end
-
-            -- Update footer
-            if self.footer_left then self.footer_left:hide() end
-            if self.footer_right then self.footer_right:hide() end
-            if self.footer_first_up then self.footer_first_up:hide() end
-            if self.footer_last_down then self.footer_last_down:hide() end
-            if self.footer_page then
-                self.footer_page:setText(
-                    T(_("%1 of %2"), self.review_index, #self.review_queue),
-                    self.footer_center_width
-                )
-                self.footer_page:disableWithoutDimming()
-            end
-
-            -- Update title
-            local remaining = #self.review_queue - self.review_index + 1
-            self.title_bar:setTitle(T(_("Review (%1 left)"), remaining), true)
-
-            UIManager:setDirty(self, function()
-                return "ui", self.dimen
-            end)
-        end
-
-        function vbw:_buildCardFront(item, content_w, content_h, pad)
-            local text_width = math.max(content_w - pad * 2, Screen:scaleBySize(100))
-            local top_offset = math.floor(content_h * TOP_OFFSET_RATIO)
-
-            local word_widget = TextWidget:new{
-                text = item.word,
-                face = card_word_face,
-                bold = true,
-                max_width = content_w - pad * 2,
-            }
-            local book_widget = TextWidget:new{
-                text = item.book_title or "",
-                face = card_book_face,
-                fgcolor = subtitle_color,
-                max_width = content_w - pad * 2,
-            }
-
-            local elements = VerticalGroup:new{ align = "center" }
-            table.insert(elements, VerticalSpan:new{ width = top_offset })
-            table.insert(elements, CenterContainer:new{
-                dimen = Geom:new{ w = content_w, h = word_widget:getSize().h },
-                word_widget,
-            })
-            table.insert(elements, VerticalSpan:new{ width = pad })
-
-            -- Context (same position as back card)
-            local ctx_widget = buildContextWidget(item, text_width)
-            if ctx_widget then
-                table.insert(elements, CenterContainer:new{
-                    dimen = Geom:new{ w = content_w, h = ctx_widget:getSize().h },
-                    ctx_widget,
-                })
-                table.insert(elements, VerticalSpan:new{ width = pad })
-            end
-
-            table.insert(elements, CenterContainer:new{
-                dimen = Geom:new{ w = content_w, h = book_widget:getSize().h },
-                book_widget,
-            })
-
-            -- Calculate used height, place hint near bottom
-            local used_h = top_offset + word_widget:getSize().h + pad + book_widget:getSize().h + pad
-            if ctx_widget then
-                used_h = used_h + ctx_widget:getSize().h + pad
-            end
-
-            local hint_widget = TextWidget:new{
-                text = _("Tap to reveal"),
-                face = card_hint_face,
-                fgcolor = dim_color,
-            }
-            local remaining_h = content_h - used_h - hint_widget:getSize().h - pad
-            if remaining_h > pad * 2 then
-                table.insert(elements, VerticalSpan:new{ width = math.floor(remaining_h * 0.6) })
-            else
-                table.insert(elements, VerticalSpan:new{ width = pad * 2 })
-            end
-            table.insert(elements, CenterContainer:new{
-                dimen = Geom:new{ w = content_w, h = hint_widget:getSize().h },
-                hint_widget,
-            })
-
-            local tap_catcher = InputContainer:new{
-                dimen = Geom:new{ w = content_w, h = content_h },
-            }
-            tap_catcher.ges_events = {
-                Tap = { GestureRange:new{ ges = "tap", range = function() return tap_catcher.dimen end } },
-            }
-            tap_catcher.onTap = function()
-                self.review_revealed = true
-                self:_renderCurrentCard()
-                return true
-            end
-            tap_catcher[1] = elements
-
-            table.insert(self.main_content, tap_catcher)
-        end
-
-        function vbw:_buildCardBack(item, content_w, content_h, pad)
-            local text_width = math.max(content_w - pad * 2, Screen:scaleBySize(100))
-            local top_offset = math.floor(content_h * TOP_OFFSET_RATIO)
-
-            -- Bottom buttons
-            local button_width = math.floor(content_w * 0.38)
-            local forgot_btn = Button:new{
-                text = _("Forgot"),
-                width = button_width,
-                radius = Size.radius.button,
-                padding_h = Size.padding.large,
-                callback = function() self:reviewForgot() end,
-            }
-            local got_it_btn = Button:new{
-                text = _("Got it"),
-                width = button_width,
-                radius = Size.radius.button,
-                padding_h = Size.padding.large,
-                callback = function() self:reviewGotIt() end,
-            }
-            local button_row = CenterContainer:new{
-                dimen = Geom:new{ w = content_w, h = forgot_btn:getSize().h },
-                HorizontalGroup:new{
-                    forgot_btn,
-                    HorizontalSpan:new{ width = pad * 2 },
-                    got_it_btn,
-                },
-            }
-
-            local bottom_pad = pad * 3
-            local buttons_h = forgot_btn:getSize().h + bottom_pad
-
-            -- Top section: word + context + book (aligned with front)
-            local word_widget = TextWidget:new{
-                text = item.word,
-                face = card_word_face,
-                bold = true,
-                max_width = content_w - pad * 2,
-            }
-            local book_widget = TextWidget:new{
-                text = item.book_title or "",
-                face = card_book_face,
-                fgcolor = subtitle_color,
-                max_width = content_w - pad * 2,
-            }
-
-            local top_elements = VerticalGroup:new{ align = "center" }
-            table.insert(top_elements, VerticalSpan:new{ width = top_offset })
-            table.insert(top_elements, CenterContainer:new{
-                dimen = Geom:new{ w = content_w, h = word_widget:getSize().h },
-                word_widget,
-            })
-            table.insert(top_elements, VerticalSpan:new{ width = pad })
-
-            local ctx_widget = buildContextWidget(item, text_width)
-            local top_h = top_offset + word_widget:getSize().h + pad
-            if ctx_widget then
-                table.insert(top_elements, CenterContainer:new{
-                    dimen = Geom:new{ w = content_w, h = ctx_widget:getSize().h },
-                    ctx_widget,
-                })
-                table.insert(top_elements, VerticalSpan:new{ width = pad })
-                top_h = top_h + ctx_widget:getSize().h + pad
-            end
-
-            table.insert(top_elements, CenterContainer:new{
-                dimen = Geom:new{ w = content_w, h = book_widget:getSize().h },
-                book_widget,
-            })
-            top_h = top_h + book_widget:getSize().h
-
-            local has_note = item.note and item.note ~= ""
-
-            -- Info line
-            local info_parts = {}
-            if item.create_time then
-                table.insert(info_parts, T(_("Added: %1"), os.date("%Y-%m-%d", item.create_time)))
-            end
-            if item.review_count and item.review_count > 0 then
-                table.insert(info_parts, T(_("Reviews: %1"), item.review_count))
-            end
-            local info_widget
-            local info_h = 0
-            if #info_parts > 0 then
-                info_widget = TextWidget:new{
-                    text = table.concat(info_parts, "  ·  "),
-                    face = card_info_face,
-                    fgcolor = dim_color,
-                }
-                info_h = info_widget:getSize().h + pad
-            end
-
-            if has_note then
-                -- Separator between question and answer
-                table.insert(top_elements, VerticalSpan:new{ width = pad })
-                local sep = LineWidget:new{
-                    dimen = Geom:new{ w = math.floor(content_w * 0.6), h = Size.line.medium },
-                    background = Blitbuffer.COLOR_LIGHT_GRAY,
-                }
-                table.insert(top_elements, CenterContainer:new{
-                    dimen = Geom:new{ w = content_w, h = sep:getSize().h },
-                    sep,
-                })
-                table.insert(top_elements, VerticalSpan:new{ width = pad })
-                top_h = top_h + pad + sep:getSize().h + pad
-
-                -- Note section (limited height)
-                local available_for_note = content_h - top_h - buttons_h - info_h - pad * 3
-                if available_for_note > Screen:scaleBySize(30) then
-                    local note_widget = TextBoxWidget:new{
-                        text = item.note,
-                        face = card_note_face,
-                        width = text_width,
-                        alignment = "center",
-                        height = math.min(available_for_note, Screen:scaleBySize(200)),
-                    }
-                    local actual_h = math.min(note_widget:getSize().h, available_for_note)
-                    table.insert(top_elements, CenterContainer:new{
-                        dimen = Geom:new{ w = content_w, h = actual_h },
-                        note_widget,
-                    })
-                    top_h = top_h + actual_h
+            local function refreshDefinition()
+                if self.review_queue and self.review_queue[self.review_index] == item then
+                    local updated = package.loaded.vocab_notes.getCard(item.word) or item
+                    updated.review_count, updated.streak_count = item.review_count, item.streak_count
+                    self.review_queue[self.review_index] = updated
+                    self:_renderCurrentCard()
                 end
             end
 
-            -- Bottom section: info + buttons (pinned to bottom together)
-            local bottom_elements = VerticalGroup:new{ align = "center" }
-            if info_widget then
-                -- Thin separator before info
-                local info_sep = LineWidget:new{
-                    dimen = Geom:new{ w = math.floor(content_w * 0.3), h = Size.line.medium },
-                    background = Blitbuffer.COLOR_LIGHT_GRAY,
+            local actions
+            if not revealed then
+                actions = {{ _("Show answer"), function()
+                    self.review_revealed = true
+                    self:_renderCurrentCard()
+                end, true }}
+            elseif not has_definition then
+                actions = {
+                    { _("Skip"), function() self:advanceReview() end },
+                    { _("Add definition"), function() self:_editDefinition(item, refreshDefinition) end, true },
                 }
-                table.insert(bottom_elements, CenterContainer:new{
-                    dimen = Geom:new{ w = content_w, h = info_sep:getSize().h },
-                    info_sep,
-                })
-                table.insert(bottom_elements, VerticalSpan:new{ width = pad })
-                table.insert(bottom_elements, CenterContainer:new{
-                    dimen = Geom:new{ w = content_w, h = info_widget:getSize().h },
-                    info_widget,
-                })
-                table.insert(bottom_elements, VerticalSpan:new{ width = pad })
+                if self.ui and self.ui.dictionary then
+                    table.insert(actions, 2, { _("Look up"), function()
+                        self.ui:handleEvent(Event:new("LookupWord", item.word, true, nil, nil, nil, refreshDefinition))
+                    end })
+                end
+            else
+                actions = {
+                    { T(_("Again · %1"), reviewInterval(DB, item, false)), function() self:reviewForgot() end },
+                    { T(_("Remembered · %1"), reviewInterval(DB, item, true)), function() self:reviewGotIt() end, true },
+                }
             end
-            table.insert(bottom_elements, button_row)
-            table.insert(bottom_elements, VerticalSpan:new{ width = bottom_pad })
 
-            table.insert(self.layout, { forgot_btn, got_it_btn })
-
-            local bottom_total_h = buttons_h + info_h
-            -- Compose: top content + spacer + bottom (info + buttons)
-            local spacer_h = math.max(0, content_h - top_h - bottom_total_h)
-            local full = VerticalGroup:new{ align = "center" }
-            table.insert(full, top_elements)
-            if spacer_h > 0 then
-                table.insert(full, VerticalSpan:new{ width = spacer_h })
+            local commands_h = self:_appendButtons(top_commands)
+            local body_h = self._float_h - self.title_bar:getHeight() - commands_h - touchTarget() - Size.padding.default
+            local stack = VerticalGroup:new{ align = "left" }
+            local render_width = self.item_width
+            local heading_h = 0
+            if revealed then
+                local word = TextWidget:new{
+                    text = item.word:gsub("[\r\n]+", " "), face = card_context_face,
+                    bold = true, max_width = render_width,
+                }
+                heading_h = word:getSize().h + Size.padding.default
+                table.insert(stack, word)
+                table.insert(stack, VerticalSpan:new{ width = Size.padding.default })
             end
-            table.insert(full, bottom_elements)
-
-            local tap_catcher = InputContainer:new{
-                dimen = Geom:new{ w = content_w, h = content_h },
-                ges_events = {},
+            local preview
+            if not revealed and quote then
+                preview = TextBoxWidget:new{
+                    text = quote, face = card_context_face, width = render_width,
+                    auto_para_direction = true, height_adjust = true, height_overflow_show_ellipsis = true,
+                    height = 2 * math.floor(card_context_face.size * 1.3 + 0.5),
+                    fgcolor = subtitle_color,
+                }
+            end
+            local remaining = body_h - heading_h
+            local reader_height = remaining
+            if preview then
+                reader_height = math.min(remaining - preview:getSize().h - Size.padding.default,
+                    math.ceil(card_word_face.size * 3))
+            end
+            local words = ScrollTextWidget:new{
+                text = body, face = revealed and card_note_face or card_word_face,
+                width = render_width, height = math.max(touchTarget(), reader_height),
+                auto_para_direction = true, dialog = self,
             }
-            tap_catcher[1] = full
-            table.insert(self.main_content, tap_catcher)
+            table.insert(stack, words)
+            if preview then
+                table.insert(stack, VerticalSpan:new{ width = Size.padding.default })
+                table.insert(stack, preview)
+                local below_quote = remaining - words:getSize().h - Size.padding.default - preview:getSize().h
+                if below_quote > 0 then table.insert(stack, VerticalSpan:new{ width = below_quote }) end
+            end
+            table.insert(self.main_content, CenterContainer:new{
+                dimen = Geom:new{ w = self._float_w, h = stack:getSize().h }, stack,
+            })
+            self:_appendButtons(actions)
+            UIManager:setDirty(self, function() return "ui", self.dimen end)
         end
 
         function vbw:_reviewAnswer(is_got)
             local item = self.review_queue and self.review_queue[self.review_index]
-            if not item or not saveReviews(DB, { item }, is_got) then return end
-            if is_got then
-                self.review_stats.correct = self.review_stats.correct + 1
-            end
+            if not self.review_revealed or not item or not item.note or item.note == "" then return end
+            if not saveReviews(DB, { item }, is_got) then return end
+            self.review_stats.total = self.review_stats.total + 1
+            if is_got then self.review_stats.correct = self.review_stats.correct + 1 end
             self:advanceReview()
         end
 
@@ -724,186 +617,45 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             self.review_index = self.review_index + 1
             self.review_revealed = false
             if self.review_index > #self.review_queue then
+                self._review_status = "done"
                 self:_showReviewComplete()
             else
                 self:_renderCurrentCard()
             end
         end
 
-        function vbw:deleteCurrentCard(expected_word)
-            local item = self.review_queue and self.review_queue[self.review_index]
-            if not item or (expected_word and item.word ~= expected_word) then return end
-            if not deleteWords({ item.word }) then return end
-            table.remove(self.review_queue, self.review_index)
-            self.review_stats.total = math.max(self.review_stats.total - 1, 0)
-            UIManager:show(Notification:new{ text = _("Word deleted.") })
-            self.review_revealed = false
-            local ok, err
-            if #self.review_queue == 0 then
-                self.review_queue = nil
-                ok, err = pcall(self._showEmptyState, self)
-            elseif self.review_index > #self.review_queue then
-                ok, err = pcall(self._showReviewComplete, self)
-            else
-                ok, err = pcall(self._renderCurrentCard, self)
-            end
-            if not ok then logger.warn("Vocab anki: delete card render error:", err) end
-        end
-
-        function vbw:_showEmptyState()
-            self.main_content:clear()
-            if self._main_group then self._main_group:resetLayout() end
-            self.layout = {}
-            self:_showOverlayFooter(true)
-
-            local content_h = self._float_h - self.title_bar:getHeight() - self.footer_height
-            local content_w = self.item_width
-
-            local total = getTotalCount()
-            local title_text
-            local sub_text
-
-            if total == 0 then
-                title_text = _("No vocabulary items")
-                sub_text = _("Words will appear here when you save them\nfrom dictionary or translator.")
-            else
-                title_text = _("No items due for review")
-                local next_due = getNextDueTime()
-                if next_due then
-                    sub_text = T(_("Next review in %1\n%2 total items"), formatTimeUntil(next_due), total)
-                else
-                    sub_text = T(_("%1 total items"), total)
-                end
-            end
-
-            local title_widget = TextWidget:new{
-                text = title_text,
-                face = empty_title_face,
-                bold = true,
-            }
-            local sub_widget = TextBoxWidget:new{
-                text = sub_text,
-                face = empty_sub_face,
-                width = math.max(content_w - padding * 2, Screen:scaleBySize(100)),
-                alignment = "center",
-                fgcolor = subtitle_color,
-            }
-
-            local elements = VerticalGroup:new{
-                align = "center",
-                VerticalSpan:new{ width = math.floor(content_h * 0.3) },
-                CenterContainer:new{
-                    dimen = Geom:new{ w = content_w, h = title_widget:getSize().h },
-                    title_widget,
-                },
-                VerticalSpan:new{ width = padding * 2 },
-                CenterContainer:new{
-                    dimen = Geom:new{ w = content_w, h = sub_widget:getSize().h },
-                    sub_widget,
-                },
-            }
-
-            table.insert(self.main_content, elements)
-
-            self.title_bar:setTitle(_("Vocabulary builder"), true)
-
-            if self.footer_left then self.footer_left:hide() end
-            if self.footer_right then self.footer_right:hide() end
-            if self.footer_first_up then self.footer_first_up:hide() end
-            if self.footer_last_down then self.footer_last_down:hide() end
-            if self.footer_page then
-                self.footer_page:setText("", self.footer_center_width)
-            end
-
-            UIManager:setDirty(self, function()
-                return "ui", self.dimen
-            end)
-        end
-
         function vbw:_showReviewComplete()
-            self.main_content:clear()
-            if self._main_group then self._main_group:resetLayout() end
-            self.layout = {}
-            self:_showOverlayFooter(true)
-
-            self.review_queue = nil
-
-            local content_h = self._float_h - self.title_bar:getHeight() - self.footer_height
-            local content_w = self.item_width
-            local text_width = math.max(content_w - padding * 2, Screen:scaleBySize(100))
-
-            local done_widget = TextWidget:new{
-                text = _("Review complete!"),
-                face = card_word_face,
-                bold = true,
-            }
-
-            local correct_pct = self.review_stats.total > 0
-                and math.floor(self.review_stats.correct / self.review_stats.total * 100) or 0
-            local stats_text = T(_("%1 words reviewed  ·  %2% correct"),
-                self.review_stats.total, correct_pct)
-            local stats_widget = TextWidget:new{
-                text = stats_text,
-                face = card_note_face,
-                fgcolor = subtitle_color,
-                max_width = text_width,
-            }
-
-            local elements = VerticalGroup:new{ align = "center" }
-            table.insert(elements, VerticalSpan:new{ width = math.floor(content_h * 0.3) })
-            table.insert(elements, CenterContainer:new{
-                dimen = Geom:new{ w = content_w, h = done_widget:getSize().h },
-                done_widget,
-            })
-            table.insert(elements, VerticalSpan:new{ width = padding * 2 })
-            table.insert(elements, CenterContainer:new{
-                dimen = Geom:new{ w = content_w, h = stats_widget:getSize().h },
-                stats_widget,
-            })
-
-            local next_due = getNextDueTime()
-            if next_due then
-                table.insert(elements, VerticalSpan:new{ width = padding })
-                local next_widget = TextWidget:new{
-                    text = T(_("Next review in %1"), formatTimeUntil(next_due)),
-                    face = card_info_face,
-                    fgcolor = dim_color,
-                }
-                table.insert(elements, CenterContainer:new{
-                    dimen = Geom:new{ w = content_w, h = next_widget:getSize().h },
-                    next_widget,
-                })
+            local counts, err = summary()
+            if not counts then
+                logger.warn("Vocab Review: unable to read schedule", err)
+                self:_showReviewStatus(_("Couldn’t load the schedule"), nil, { _("Retry"), function() self:_showReviewComplete() end })
+                return
             end
-
-            table.insert(self.main_content, elements)
-
-            self.title_bar:setTitle(_("Review complete"), true)
-
-            if self.footer_left then self.footer_left:hide() end
-            if self.footer_right then self.footer_right:hide() end
-            if self.footer_first_up then self.footer_first_up:hide() end
-            if self.footer_last_down then self.footer_last_down:hide() end
-            if self.footer_page then
-                self.footer_page:setText("", self.footer_center_width)
+            local parts = {}
+            if self._review_status == "done" then
+                table.insert(parts, T(_("Reviewed: %1 · Remembered: %2"), self.review_stats.total, self.review_stats.correct))
             end
-
-            UIManager:setDirty(self, function()
-                return "ui", self.dimen
-            end)
+            if counts.due > 0 then
+                table.insert(parts, T(_("%1 cards due"), counts.due))
+            elseif counts.next_due then
+                table.insert(parts, T(_("Next review in %1"), formatTimeUntil(counts.next_due)))
+            end
+            self:_showReviewStatus(self._review_status == "done" and _("Review complete") or _("No cards due"),
+                table.concat(parts, "\n\n"))
         end
 
         -- ===== LIST VIEW =====
 
         function vbw:_setupListLayout()
-            local total_h = self._float_h - self.title_bar:getHeight()
-            local row_h = Screen:scaleBySize(56)
+            local total_h = self._float_h - self.title_bar:getHeight() - touchTarget() - 2
+            local row_h = math.max(Screen:scaleBySize(68), touchTarget())
             local sep_h = Size.line.medium
             self._list_row_height = row_h
             self._list_sep_height = sep_h
 
             if not self._action_bar_h then
                 local probe = Button:new{ text = "X", bordersize = 0, radius = 0, margin = 0 }
-                self._action_btn_h = probe:getSize().h
+                self._action_btn_h = math.max(probe:getSize().h, touchTarget())
                 probe:free()
                 local nav_probe = Button:new{ icon = "chevron.right", bordersize = 0, radius = 0, width = Screen:scaleBySize(30) }
                 local ppi = Device:getDeviceScreenDPI() or Screen:getDPI()
@@ -929,24 +681,21 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 checked = is_selected,
                 face = Font:getFace("smallinfofont"),
             }
-            local cm_zone_w = Screen:scaleBySize(50)
+            local cm_zone_w = touchTarget()
 
-            local word_max_w = content_w - cm_zone_w - pad * 2
+            local badge = TextWidget:new{
+                text = item.due_time and item.due_time <= os.time() and _("Due") or "",
+                face = list_info_face, bold = true, max_width = touchTarget() * 2,
+            }
+            local word_max_w = content_w - cm_zone_w - badge:getSize().w - pad * 4
             local word_widget = TextWidget:new{
-                text = item.word,
+                text = item.word:gsub("[\r\n]+", " "),
                 face = list_word_face,
                 bold = true,
                 max_width = word_max_w,
             }
 
-            local info_parts = {}
-            if item.book_title and item.book_title ~= "" then
-                table.insert(info_parts, item.book_title)
-            end
-            if item.review_count and item.review_count > 0 then
-                table.insert(info_parts, T(_("%1 reviews"), item.review_count))
-            end
-            local info_text = table.concat(info_parts, "  ·  ")
+            local info_text = (item.book_title or ""):gsub("[\r\n]+", " ")
             local info_widget = TextWidget:new{
                 text = info_text,
                 face = list_info_face,
@@ -985,7 +734,8 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             end
 
             -- Text zone: separate InputContainer for card view
-            local text_zone_w = content_w - cm_zone_w
+            local badge_w = badge:getSize().w + pad * 2
+            local text_zone_w = content_w - cm_zone_w - badge_w
             local text_container = InputContainer:new{
                 dimen = Geom:new{ w = text_zone_w, h = row_h },
             }
@@ -1020,23 +770,72 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 HorizontalGroup:new{
                     cm_container,
                     text_container,
+                    CenterContainer:new{ dimen = Geom:new{ w = badge_w, h = row_h }, badge },
                 },
             }
 
             return row_bg
         end
 
-        function vbw:_populateListView()
-            if not self._list_items then
-                self._list_items = getAllItems()
-            end
+        function vbw:_showWordsSearch()
+            local dialog
+            dialog = InputDialog:new{
+                title = _("Search words"), input = self._search_query or "",
+                buttons = {{
+                    { text = _("Cancel"), callback = function() UIManager:close(dialog) end },
+                    { text = _("Search"), is_enter_default = true, callback = function()
+                        local query = dialog:getInputText()
+                        UIManager:close(dialog)
+                        if query ~= self._search_query then
+                            self._search_query = query
+                            self._list_page = 1
+                            self._list_selected = {}
+                            self:reloadItems()
+                        end
+                    end },
+                }},
+            }
+            UIManager:show(dialog)
+            dialog:onShowKeyboard()
+        end
 
-            if #self._list_items == 0 then
-                self:_showEmptyState()
+        function vbw:_populateListView()
+            local counts = summary()
+            if not self._list_items then
+                self._list_items = getItems(false, self._search_query)
+                if self._list_items then
+                    local visible_selection = {}
+                    for _, item in ipairs(self._list_items) do
+                        if self._list_selected[item.word] then visible_selection[item.word] = true end
+                    end
+                    self._list_selected = visible_selection
+                end
+            end
+            if not counts or not self._list_items then
+                self:_showState(_("Couldn’t load your cards"), nil, {{ _("Retry"), function() self:reloadItems() end }})
                 return
             end
-
+            if #self._list_items == 0 then
+                if counts.count == 0 then
+                    self:_showState(_("No saved words yet"), _("Look up a word while reading and choose Add to Vocabulary."),
+                        {{ _("Return"), function() self:onClose() end }})
+                else
+                    local query = self._search_query and self._search_query ~= ""
+                    self:_showState(query and _("No matching words") or _("No words in these books"), nil, {
+                        { _("Search"), function() self:_showWordsSearch() end },
+                        { _("Filter books"), function() self:onShowFilter() end },
+                    })
+                end
+                return
+            end
             self:_setupListLayout()
+
+            local search = self._search_query
+            local search_label = search and search ~= "" and T(_("Search · %1"), search:gsub("[\r\n]+", " ")) or _("Search words")
+            self:_appendButtons({
+                { search_label, function() self:_showWordsSearch() end },
+                { _("Filter books"), function() self:onShowFilter() end },
+            })
 
             local content_w = self.item_width
             local idx_start = (self._list_page - 1) * self._list_items_per_page + 1
@@ -1064,7 +863,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             -- Filler to push action bar + nav to the bottom
             local n_rows = idx_end - idx_start + 1
             local rows_h = n_rows * self._list_row_height + math.max(0, n_rows - 1) * self._list_sep_height
-            local total_content_h = self._float_h - self.title_bar:getHeight()
+            local total_content_h = self._float_h - self.title_bar:getHeight() - touchTarget() - 2
             local filler_h = math.max(0, total_content_h - rows_h - self._action_bar_h)
             if filler_h > 0 then
                 table.insert(self.main_content, VerticalSpan:new{ width = filler_h })
@@ -1077,32 +876,20 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             local border_w = Size.line.medium
             local vsep_color = Blitbuffer.COLOR_DARK_GRAY
             if selected_count > 0 then
-                local n_btns = 4
+                local n_btns = 2
                 local inner_w = content_w - 2 * border_w
                 local sep_total = (n_btns - 1) * Size.line.medium
                 local btn_w = math.floor((inner_w - sep_total) / n_btns)
                 local btn_h = self._action_btn_h
-                local got_btn = Button:new{
-                    text = _("Got it"),
-                    width = btn_w,
-                    bordersize = 0, radius = 0, margin = 0,
-                    callback = function() self:_batchGotOrForgot(true) end,
-                }
-                local forgot_btn = Button:new{
-                    text = _("Forgot"),
-                    width = btn_w,
-                    bordersize = 0, radius = 0, margin = 0,
-                    callback = function() self:_batchGotOrForgot(false) end,
-                }
                 local delete_btn = Button:new{
                     text = _("Delete"),
-                    width = btn_w,
+                    width = btn_w, height = btn_h, padding_v = 0,
                     bordersize = 0, radius = 0, margin = 0,
                     callback = function() self:_deleteSelectedItems() end,
                 }
                 local desel_btn = Button:new{
-                    text = _("Clear"),
-                    width = btn_w,
+                    text = T(_("Clear · %1 selected"), selected_count),
+                    width = btn_w, height = btn_h, padding_v = 0,
                     bordersize = 0, radius = 0, margin = 0,
                     callback = function()
                         self._list_selected = {}
@@ -1119,28 +906,21 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     width = content_w,
                     padding = 0, margin = 0,
                     bordersize = border_w, radius = 0,
-                    HorizontalGroup:new{ got_btn, vsep(), forgot_btn, vsep(), delete_btn, vsep(), desel_btn },
+                    HorizontalGroup:new{ delete_btn, vsep(), desel_btn },
                 }
                 table.insert(self.main_content, CenterContainer:new{
                     dimen = Geom:new{ w = center_w, h = action_frame:getSize().h },
                     action_frame,
                 })
-                table.insert(self.layout, { got_btn, forgot_btn, delete_btn, desel_btn })
+                table.insert(self.layout, { delete_btn, desel_btn })
             else
                 local sel_btn = Button:new{
-                    text = _("Select all on page"),
+                    text = T(_("Start review · %1 due"), counts.due),
+                    text_font_bold = true,
+                    height = self._action_btn_h, padding_v = 0,
                     width = content_w - 2 * border_w,
                     bordersize = 0, radius = 0, margin = 0,
-                    callback = function()
-                        if self._list_items then
-                            local s = (self._list_page - 1) * self._list_items_per_page + 1
-                            local e = math.min(s + self._list_items_per_page - 1, #self._list_items)
-                            for i = s, e do
-                                self._list_selected[self._list_items[i].word] = true
-                            end
-                            self:_populateItems()
-                        end
-                    end,
+                    callback = function() self:_startReview() end,
                 }
                 local action_frame = FrameContainer:new{
                     width = content_w,
@@ -1247,7 +1027,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
 
             -- Update title
-            self.title_bar:setTitle(T(_("Vocabulary (%1)"), #self._list_items), true)
+            self.title_bar:setTitle(T(_("Words (%1)"), #self._list_items), true)
 
             UIManager:setDirty(self, function()
                 return "ui", self.dimen
@@ -1285,110 +1065,41 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             })
         end
 
-        function vbw:_batchGotOrForgot(isGot)
-            local selected_items = {}
-            if self._list_items then
-                for _, item in ipairs(self._list_items) do
-                    if self._list_selected[item.word] then
-                        table.insert(selected_items, item)
-                    end
-                end
-            end
-            if #selected_items == 0 or not saveReviews(DB, selected_items, isGot) then return end
-            self._list_selected = {}
-            self._list_items = nil
-            self.review_queue = nil
-            local ok, err = pcall(self._populateItems, self)
-            if not ok then logger.warn("Vocab anki: batch update refresh error:", err) end
-            local label = isGot and _("Got it") or _("Forgot")
-            UIManager:show(Notification:new{
-                text = T(_("%1: %2 words"), label, #selected_items),
-            })
-        end
-
         function vbw:_showSingleCard(item)
-            local parts = {}
-
-            -- Context with highlighted word
-            if item.prev_context or item.next_context then
-                local prev_ctx = (item.prev_context or ""):gsub("\n", " ")
-                local next_ctx = (item.next_context or ""):gsub("\n", " ")
-                local highlighted = item.highlight or item.word
-                table.insert(parts, "..." .. prev_ctx .. "\xE3\x80\x90" .. highlighted .. "\xE3\x80\x91" .. next_ctx .. "...")
-            end
-
-            -- Book title (italic style via parentheses)
-            if item.book_title and item.book_title ~= "" then
-                table.insert(parts, "— " .. item.book_title)
-            end
-
-            -- Note separated by blank line + header
-            if item.note and item.note ~= "" then
-                table.insert(parts, "\n━━━\n\n" .. item.note)
-            end
-
-            -- Info line separated by divider
-            local info = {}
-            if item.create_time then
-                table.insert(info, os.date("%Y-%m-%d", item.create_time))
-            end
-            if item.review_count and item.review_count > 0 then
-                table.insert(info, T(_("%1 reviews"), item.review_count))
-            end
-            if item.due_time then
-                local now = os.time()
-                if item.due_time <= now then
-                    table.insert(info, _("due now"))
-                else
-                    table.insert(info, T(_("due in %1"), formatTimeUntil(item.due_time)))
-                end
-            end
-            if #info > 0 then
-                table.insert(parts, "\n───\n" .. table.concat(info, "  ·  "))
-            end
-
-            local body_text = table.concat(parts, "\n")
-
-            local TextViewer = require("ui/widget/textviewer")
-            local list_self = self
             local viewer
-            viewer = TextViewer:new{
-                title = item.word,
-                title_face = card_word_face,
-                text = body_text,
-                width = math.floor(self._float_w * 0.85),
-                height = math.floor(self._float_h * 0.7),
-                justified = false,
-                buttons_table = {
-                    {
-                        {
-                            text = _("Delete"),
-                            callback = function()
-                                UIManager:show(ConfirmBox:new{
-                                    text = T(_("Delete \"%1\" from vocabulary?"), item.word),
-                                    ok_text = _("Delete"),
-                                    ok_callback = function()
-                                        if not deleteWords({ item.word }) then return end
-                                        UIManager:close(viewer)
-                                        list_self._list_items = nil
-                                        list_self._list_selected[item.word] = nil
-                                        list_self.review_queue = nil
-                                        list_self:_populateItems()
-                                        UIManager:show(Notification:new{ text = _("Word deleted.") })
-                                    end,
-                                })
-                            end,
-                        },
-                        {
-                            text = _("Close"),
-                            callback = function()
-                                UIManager:close(viewer)
-                            end,
-                        },
-                    },
-                },
-            }
-            UIManager:show(viewer)
+            local function button(text, callback)
+                return { text = text, height = touchTarget(), callback = callback }
+            end
+            local actions = {{
+                button(_("Source details"), function() self:_showSource(item) end),
+                button(item.note and item.note ~= "" and _("Edit definition") or _("Add definition"), function()
+                    self:_editDefinition(item, function()
+                        local updated = package.loaded.vocab_notes.getCard(item.word)
+                        if updated then
+                            UIManager:close(viewer)
+                            if self._view_mode == "list" then self:reloadItems() end
+                            self:_showSingleCard(updated)
+                        end
+                    end)
+                end),
+            },{
+                button(_("Delete"), function()
+                    UIManager:show(ConfirmBox:new{
+                        text = _("Delete this Vocabulary card?"), ok_text = _("Delete"),
+                        ok_callback = function()
+                            if not deleteWords({ item.word }) then return end
+                            UIManager:close(viewer)
+                            self._list_selected[item.word] = nil
+                            self:reloadItems()
+                        end,
+                    })
+                end),
+                button(_("Back"), function() UIManager:close(viewer) end),
+            }}
+            local parts = { item.word, item.note and item.note ~= "" and item.note or _("No definition saved") }
+            if item.due_time then table.insert(parts, T(_("Due in %1"), formatTimeUntil(item.due_time))) end
+            viewer = self:_showText(_("Word details"), table.concat(parts, "\n\n"), actions)
+            self._card_viewer = viewer
         end
 
         -- Pagination overrides (mode-aware)
@@ -1396,7 +1107,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         function vbw:nextPage()
             if self._view_mode == "list" then
                 if self._list_pages > 1 then
-                    self._list_selected = {}
                     self._list_page = self._list_page >= self._list_pages and 1 or self._list_page + 1
                     self:_populateItems()
                 end
@@ -1409,7 +1119,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         function vbw:prevPage()
             if self._view_mode == "list" then
                 if self._list_pages > 1 then
-                    self._list_selected = {}
                     self._list_page = self._list_page <= 1 and self._list_pages or self._list_page - 1
                     self:_populateItems()
                 end
@@ -1421,7 +1130,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         local orig_goToPage = vbw.goToPage
         function vbw:goToPage(page)
             if self._view_mode == "list" then
-                self._list_selected = {}
                 self._list_page = math.max(1, math.min(page, self._list_pages))
                 self:_populateItems()
             elseif orig_goToPage then
@@ -1456,23 +1164,11 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 end
                 return true
             end
-            if not self.review_queue then
-                if direction == "south" then
-                    self:onClose()
-                    return true
-                end
-                if orig_onSwipe then return orig_onSwipe(self, arg, ges_ev) end
-                return true
-            end
-            if direction == "west" and self.review_revealed then
-                self:reviewGotIt()
-            elseif direction == "east" and self.review_revealed then
-                self:reviewForgot()
-            elseif direction == "south" then
-                self:onClose()
-            elseif not self.review_revealed then
-                self.review_revealed = true
-                self:_renderCurrentCard()
+            if direction == "south" then
+                self:_backToWords()
+            elseif self.review_queue and self.review_revealed then
+                if direction == "west" then self:reviewGotIt() end
+                if direction == "east" then self:reviewForgot() end
             end
             return true
         end
@@ -1539,25 +1235,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                         end,
                     },
                 })
-            else
-                table.insert(buttons, {
-                    {
-                        text = _("Delete current word"),
-                        callback = function()
-                            UIManager:close(dialog)
-                            local item = self.review_queue and self.review_queue[self.review_index]
-                            if item then
-                                UIManager:show(ConfirmBox:new{
-                                    text = T(_("Delete \"%1\" from vocabulary?"), item.word),
-                                    ok_text = _("Delete"),
-                                    ok_callback = function()
-                                        self:deleteCurrentCard(item.word)
-                                    end,
-                                })
-                            end
-                        end,
-                    },
-                })
             end
 
             table.insert(buttons, {
@@ -1617,6 +1294,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         }
 
         vbw.covers_fullscreen = true
+
     end
 
     logger.info("Vocab anki patch applied successfully")

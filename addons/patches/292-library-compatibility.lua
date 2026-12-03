@@ -3,7 +3,7 @@ local UIManager = require("ui/uimanager")
 local _ = require("gettext")
 
 local function isProjectTitle(path)
-    return path:match("/projecttitle%.koplugin$") ~= nil
+    return path and path:match("/projecttitle%.koplugin$") ~= nil
 end
 
 local function activeProjectTitle(plugins)
@@ -77,4 +77,109 @@ function PluginLoader:genPluginManagerSubItem(...)
     end
     if not ok then error(items, 0) end
     return items
+end
+
+local FileManagerMenu = require("apps/filemanager/filemanagermenu")
+local ConfirmBox = require("ui/widget/confirmbox")
+local Device = require("device")
+local T = require("ffi/util").template
+local library_order = require("ui/elements/filemanager_menu_order").filemanager_settings
+table.insert(library_order, 1, "kindle_library_layout")
+
+local layouts = {
+    { key = "simpleui", label = _("Simple UI") },
+    { key = "projecttitle", label = _("Project: Title") },
+    { key = "standard", label = _("Standard KOReader") },
+}
+
+local function makeLibraryMenu(filemanager)
+    local browser = PluginLoader:getPluginInstance("coverbrowser")
+    local active = browser and isProjectTitle(browser.path) and "projecttitle"
+        or filemanager._simpleui_plugin and "simpleui" or "standard"
+    local enabled, disabled = PluginLoader:loadPlugins()
+    local installed = { standard = true }
+    for _, plugins in ipairs({ enabled, disabled }) do
+        for _, plugin in ipairs(plugins) do
+            if isProjectTitle(plugin.path) then
+                installed.projecttitle = true
+            elseif plugin.path and plugin.path:match("/simpleui%.koplugin$") then
+                installed.simpleui = true
+            end
+        end
+    end
+
+    local function selectedLayout()
+        local settings = G_reader_settings:readSetting("plugins_disabled") or {}
+        if installed.projecttitle and not settings.projecttitle then return "projecttitle" end
+        if installed.simpleui and not settings.simpleui
+                and G_reader_settings:nilOrTrue("simpleui_enabled") then return "simpleui" end
+        return "standard"
+    end
+    local function confirmRestart(label)
+        UIManager:show(ConfirmBox:new{
+            text = T(_("%1 will be active after restart."), label),
+            cancel_text = _("Later"),
+            ok_text = _("Restart KOReader"),
+            ok_callback = function() UIManager:restartKOReader() end,
+        })
+    end
+
+    local items = {}
+    for _index, layout in ipairs(layouts) do
+        if installed[layout.key] then
+            items[#items + 1] = {
+                text_func = function()
+                    local selected = selectedLayout() == layout.key
+                    if active == layout.key then
+                        return T(_("%1 · Active now"), layout.label)
+                    elseif selected then
+                        return T(_("%1 · After restart"), layout.label)
+                    end
+                    return layout.label
+                end,
+                radio = true,
+                checked_func = function() return active == layout.key end,
+                callback = function(menu)
+                    local changed = selectedLayout() ~= layout.key
+                    if changed then
+                        local settings = G_reader_settings:readSetting("plugins_disabled") or {}
+                        if installed.simpleui then settings.simpleui = layout.key ~= "simpleui" or nil end
+                        if installed.projecttitle then settings.projecttitle = layout.key ~= "projecttitle" or nil end
+                        if layout.key == "simpleui" then G_reader_settings:makeTrue("simpleui_enabled") end
+                        G_reader_settings:saveSetting("plugins_disabled", settings)
+                        G_reader_settings:flush()
+                        PluginLoader.all_plugins = nil
+                        if menu then menu:updateItems() end
+                    end
+                    if layout.key ~= active and Device:canRestart() then confirmRestart(layout.label) end
+                end,
+            }
+        end
+    end
+    if browser and type(browser.setDisplayMode) == "function" then
+        local manager = require("bookinfomanager")
+        items[#items].separator = true
+        for _, mode in ipairs({ { _("List"), "list_image_meta" }, { _("Grid"), "mosaic_image" } }) do
+            items[#items + 1] = {
+                text = mode[1],
+                radio = true,
+                checked_func = function()
+                    local current = manager:getSetting("filemanager_display_mode") or ""
+                    local grid = current:match("^mosaic_") ~= nil
+                    return grid == (mode[2] == "mosaic_image")
+                end,
+                callback = function(menu)
+                    browser:setDisplayMode(mode[2])
+                    if menu then menu:updateItems() end
+                end,
+            }
+        end
+    end
+    return { text = _("Library layout"), sub_item_table = items }
+end
+
+local setUpdateItemTable = FileManagerMenu.setUpdateItemTable
+function FileManagerMenu:setUpdateItemTable()
+    self.menu_items.kindle_library_layout = makeLibraryMenu(self.ui)
+    return setUpdateItemTable(self)
 end

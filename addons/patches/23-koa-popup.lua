@@ -7,12 +7,13 @@ local ButtonDialog = require("ui/widget/buttondialog")
 local Notification = require("ui/widget/notification")
 local Size = require("ui/size")
 local Event = require("ui/event")
+local util = require("util")
 local saveVocabularySelection = package.loaded.vocab_selection
 local Device = require("device")
 local Screen = Device.screen
 local _ = require("gettext")
 
-local ICON_SIZE = Screen:scaleBySize(30)
+local Layout = require("kindle_action_layout")
 
 userpatch.registerPatchPluginFunc("koassistant", function()
     local ok, ChatGPTViewer = pcall(require, "koassistant_chatgptviewer")
@@ -102,14 +103,11 @@ userpatch.registerPatchPluginFunc("koassistant", function()
         end
 
         local highlight = getBookHighlight(opts)
-        local target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
-        local height = math.max(ICON_SIZE, target - 2 * Size.padding.buttontable)
-        local icon_row = {
-            {
-                icon = "hl.add-note",
-                icon_width = ICON_SIZE,
-                icon_height = ICON_SIZE,
-                enabled = highlight and highlight.saveHighlightFormatted ~= nil or false,
+        local actions = {}
+        if highlight and highlight.saveHighlightFormatted then
+            actions[#actions + 1] = {
+                id = "book_note",
+                text = _("Add to book note…"),
                 callback = function()
                     close_and_clear()
                     local highlight = getBookHighlight(opts)
@@ -125,57 +123,44 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                         UIManager:show(Notification:new{ text = _("Failed to create highlight") })
                     end
                 end,
-            },
-            {
-                icon = "hl.copy",
-                enabled = Device:hasClipboard(),
-                icon_width = ICON_SIZE,
-                icon_height = ICON_SIZE,
+            }
+        end
+        if Device:hasClipboard() then
+            actions[#actions + 1] = {
+                id = "copy_selection",
+                text = _("Copy selection"),
                 callback = function()
                     close_and_clear()
-                    if Device:hasClipboard() then
-                        Device.input.setClipboardText(text)
-                        UIManager:show(Notification:new{
-                            text = _("Copied to clipboard."),
-                        })
-                    end
+                    Device.input.setClipboardText(text)
+                    UIManager:show(Notification:new{ text = _("Copied to clipboard.") })
                 end,
-            },
-            {
-                icon = "hl.dict",
-                enabled = opts.ui ~= nil and opts.ui.dictionary ~= nil,
-                icon_width = ICON_SIZE,
-                icon_height = ICON_SIZE,
+            }
+        end
+        if opts.ui and opts.ui.dictionary then
+            actions[#actions + 1] = {
+                id = "lookup_selection",
+                text = _("Dictionary"),
                 callback = function()
                     close_and_clear()
-                    local ui_ref = opts.ui
-                    if ui_ref and ui_ref.dictionary then
-                        ui_ref.dictionary._koassistant_non_reader_lookup = true
-                        ui_ref:handleEvent(Event:new("LookupWord", text))
-                    end
+                    local ui = opts.ui
+                    ui.dictionary._koassistant_non_reader_lookup = true
+                    ui:handleEvent(Event:new("LookupWord", text))
                 end,
-            },
-            {
-                icon = "hl.vocab",
-                enabled = saveVocabularySelection ~= nil,
-                icon_width = ICON_SIZE,
-                icon_height = ICON_SIZE,
+            }
+        end
+        local word = util.cleanupSelectedText(opts.original_highlighted_text or "")
+        if saveVocabularySelection and word ~= "" and not word:find("%s") and not word:match("^[%p%d]+$") then
+            actions[#actions + 1] = {
+                id = "save_definition",
+                text = _("Save as definition"),
                 callback = function()
-                    close_and_clear()
-                    local word = opts.original_highlighted_text
-                    if not word or word == "" then word = text end
                     local highlight = getBookHighlight(opts)
-                    if saveVocabularySelection then
-                        saveVocabularySelection(word, text, highlight and opts.ui, highlight and opts.selection,
-                            highlight and not highlight.saveHighlightFormatted)
-                    end
+                    saveVocabularySelection(word, text, highlight and opts.ui, highlight and opts.selection, {
+                        on_saved = close_and_clear,
+                    })
                 end,
-            },
-        }
-
-        local buttons = { icon_row }
-
-        local actions = {}
+            }
+        end
         if opts.plugin and opts.ui and opts.configuration then
             actions[#actions + 1] = {
                 text = _("Translate"),
@@ -209,13 +194,12 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                 }
             end
         end
-        if #actions > 0 then buttons[#buttons + 1] = actions end
-        for _, row in ipairs(buttons) do
-            for _, button in ipairs(row) do
-                button.height = height
-                button.font_bold = false
-            end
+        if #actions == 0 then
+            if clear_highlight then clear_highlight() end
+            return
         end
+        local screen_w = Screen:getWidth()
+        local buttons, width = Layout.menu(actions, math.floor(screen_w * 0.8))
 
         local hold_pos = opts.hold_pos
         local anchor_fn
@@ -223,22 +207,25 @@ userpatch.registerPatchPluginFunc("koassistant", function()
             local inner = opts.scroll_text_w and
                 (opts.scroll_text_w.text_widget or opts.scroll_text_w.htmlbox_widget)
             local line_h = inner and inner.line_height_px or Screen:scaleBySize(30)
-            local zone_h = math.floor(line_h * 1.5)
-            local zone_y = hold_pos.y - math.floor(zone_h / 2)
+            local top, bottom
+            for _, rect in ipairs(inner and inner.highlight_rects or {}) do
+                local y = inner.dimen.y + rect.y
+                top = math.min(top or y, y)
+                bottom = math.max(bottom or y + rect.h, y + rect.h)
+            end
+            local gap = Size.margin.small
+            top = math.max(0, (top or hold_pos.y - math.floor(line_h / 2)) - gap)
+            bottom = math.min(Screen:getHeight(), (bottom or top + line_h) + gap)
             anchor_fn = function()
                 local content = dialog_ref.dialog:getContentSize()
-                if not content then return { x = hold_pos.x, y = zone_y, h = zone_h, w = 0 } end
-                local anchor_x = hold_pos.x - math.floor(content.w / 2)
-                anchor_x = math.max(0, math.min(anchor_x, Screen:getWidth() - content.w))
-                return { x = anchor_x, y = zone_y, h = zone_h, w = 0 }
+                local anchor_x = math.floor(hold_pos.x - content.w / 2)
+                anchor_x = math.max(0, math.min(anchor_x, screen_w - content.w))
+                return { x = anchor_x, y = top, h = bottom - top, w = content.w }
             end
         end
 
-        local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
-        local min_width = #icon_row * target + (#icon_row - 1) * Size.line.medium
-            + 2 * (Size.border.window + Size.padding.button)
         dialog_ref.dialog = ButtonDialog:new{
-            width = math.min(screen_w, math.max(math.floor(math.min(screen_w, screen_h) * 0.4), min_width)),
+            width = width,
             buttons = buttons,
             anchor = anchor_fn,
             dismissable = true,

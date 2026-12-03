@@ -15,19 +15,10 @@ local Button = require("ui/widget/button")
 local ffiUtil = require("ffi/util")
 local ButtonDialog = require("ui/widget/buttondialog")
 
-local ICON_SIZE = Screen:scaleBySize(40)
-
 local EXCLUDED_BUTTONS = {
     ["01_select"] = true,
     ["05_wikipedia"] = true,
     ["09_view_html"] = true,
-}
-
-local SHORT_LABELS = {
-    ["Quick Define AI"]  = "QDef AI",
-    ["Chat/Action AI"]   = "Chat AI",
-    ["Translate AI"]      = "Transl AI",
-    ["AI Wiki AI"]        = "AI Wiki",
 }
 
 local orig_init = ReaderHighlight.init
@@ -58,9 +49,7 @@ function ReaderHighlight:init()
 
     self._highlight_buttons["02_highlight"] = function(this)
         return {
-            icon = "hl.lighten",
-            icon_width = ICON_SIZE,
-            icon_height = ICON_SIZE,
+            text = _("Highlight"),
             enabled = this.hold_pos ~= nil,
             callback = function()
                 this:saveHighlightFormatted(true)
@@ -71,9 +60,7 @@ function ReaderHighlight:init()
 
     self._highlight_buttons["03_translate"] = function(this, index)
         return {
-            icon = "hl.translate",
-            icon_width = ICON_SIZE,
-            icon_height = ICON_SIZE,
+            text = _("Translate"),
             callback = function()
                 this:translate(index)
             end,
@@ -82,9 +69,7 @@ function ReaderHighlight:init()
 
     self._highlight_buttons["04_note"] = function(this)
         return {
-            icon = "hl.note",
-            icon_width = ICON_SIZE,
-            icon_height = ICON_SIZE,
+            text = _("Add note…"),
             enabled = this.hold_pos ~= nil,
             callback = function()
                 this:addNote()
@@ -95,9 +80,7 @@ function ReaderHighlight:init()
 
     self._highlight_buttons["05_dict"] = function(this, index)
         return {
-            icon = "hl.dict",
-            icon_width = ICON_SIZE,
-            icon_height = ICON_SIZE,
+            text = _("Dictionary"),
             callback = function()
                 this:lookupDict(index)
                 this:onClose(true) -- Keep the selection until the dictionary closes.
@@ -107,9 +90,7 @@ function ReaderHighlight:init()
 
     self._highlight_buttons["06_search"] = function(this)
         return {
-            icon = "hl.search",
-            icon_width = ICON_SIZE,
-            icon_height = ICON_SIZE,
+            text = _("Find in book"),
             callback = function()
                 this:onHighlightSearch()
             end,
@@ -132,11 +113,11 @@ function ReaderHighlight:init()
     end
 end
 
-local function appendActionRows(rows, actions, width, target)
-    local row = {}
-    local min_cell_width = 0
-    local separator = Size.line.medium
-    for _, action in ipairs(actions) do
+-- ButtonTable takes explicit pixel widths and puts padding outside its height override.
+local function fitActionRow(actions, width, target)
+    local available = width - Size.line.medium * (#actions - 1)
+    local widths, total = {}, 0
+    for i, action in ipairs(actions) do
         local label_w, label_h = action.icon_width or Button.icon_width, action.icon_height or Button.icon_height
         if not action.icon and action.text then
             local label = TextWidget:new{
@@ -150,60 +131,166 @@ local function appendActionRows(rows, actions, width, target)
             label:free()
         end
         local padding = action.align == "left" and Size.padding.large or Size.padding.button
-        local min_width = math.max(target, label_w + 2 * padding, action.width or 0)
-        if #row > 0 and math.max(min_cell_width, min_width) * (#row + 1) + separator * #row > width then
-            table.insert(rows, row)
-            row, min_cell_width = {}, 0
-        end
-        action.height = math.max(action.height or 0, label_h, target - 2 * Size.padding.buttontable)
-        if action.width then
-            action.width = math.min(width, min_width)
-        end
-        min_cell_width = math.max(min_cell_width, min_width)
+        widths[i] = math.max(target, label_w + 2 * padding)
+        total = total + widths[i]
+        action.height = math.max(label_h, target - 2 * Size.padding.buttontable)
+    end
+    if total > available then return end
+    for i, action in ipairs(actions) do
+        local remainder = available - total
+        action.width = widths[i] + math.floor(i * remainder / #actions)
+            - math.floor((i - 1) * remainder / #actions)
+    end
+    return actions
+end
+
+-- Shared by the selection actions attached to reader result windows.
+local action_layout = {}
+
+function action_layout.target()
+    return math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
+end
+
+function action_layout.fit(actions, width)
+    return fitActionRow(actions, width, action_layout.target())
+end
+
+function action_layout.menu(actions, width)
+    local inner = width - 2 * (Size.border.window + Size.padding.button)
+    local rows, row = {}, {}
+    for _, action in ipairs(actions) do
+        action.font_size = action.font_size or 18
+        action.font_bold = false
         table.insert(row, action)
+        if #row > 1 and not action_layout.fit(row, inner) then
+            table.remove(row)
+            action_layout.fit(row, inner)
+            table.insert(rows, row)
+            row = { action }
+        end
     end
     if #row > 0 then
+        action_layout.fit(row, inner)
         table.insert(rows, row)
     end
+    return rows, width
+end
+
+package.loaded.kindle_action_layout = action_layout
+
+local function getAssistantRole(id)
+    if id == "koassistant_dialog" then return "ask" end
+    if id:match("^90_%d+_koassistant_quick_define$") then return "definition" end
+    if id:match("^90_%d+_koassistant_explain$") then return "explain" end
 end
 
 function ReaderHighlight:onShowHighlightMenu(index)
-    if not self.selected_text then
-        return
-    end
-
-    if self.highlight_dialog then
-        UIManager:close(self.highlight_dialog)
-    end
-
-    local icon_buttons = {}
-    local text_buttons = {}
-
-    for idx, fn_button in ffiUtil.orderedPairs(self._highlight_buttons) do
-        if not EXCLUDED_BUTTONS[idx] and not idx:find("eli5") then
-            local button = fn_button(self, index)
-            if button and (not button.show_in_highlight_dialog_func or button.show_in_highlight_dialog_func()) then
-                if button.text then
-                    button.text = button.text:gsub(" %(KOA%)$", " AI")
-                    button.text = SHORT_LABELS[button.text] or button.text
-                end
-                if button.icon then
-                    table.insert(icon_buttons, button)
-                else
-                    button.font_size = button.font_size or 18
-                    button.font_bold = (button.font_bold ~= nil) and button.font_bold or false
-                    table.insert(text_buttons, button)
-                end
-            end
-        end
-    end
+    if not self.selected_text then return end
+    if self.highlight_dialog then UIManager:close(self.highlight_dialog) end
 
     local width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
     local inner_width = width - 2 * (Size.border.window + Size.padding.button)
     local target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
+    local primary, tools, ai, extra_ai, controls = {}, {}, {}, {}, {}
+    local ai_labels = { definition = _("AI Definition"), explain = _("Explain"), ask = _("→ Ask AI…") }
+    for id, factory in ffiUtil.orderedPairs(self._highlight_buttons) do
+        if not EXCLUDED_BUTTONS[id] then
+            local button = factory(self, index)
+            if button and (not button.show_in_highlight_dialog_func or button.show_in_highlight_dialog_func()) then
+                button.font_size = button.font_size or 18
+                button.font_bold = false
+                local role = getAssistantRole(id)
+                if role then
+                    button.text = ai_labels[role]
+                    ai[role] = button
+                elseif id:match("^90_%d+_koassistant_") then
+                    button.text = button.text and button.text:gsub(" %(KOA%)$", "")
+                    table.insert(extra_ai, button)
+                elseif id == "05_dict" or id == "03_translate" or id == "04_note" or id == "80_copy" then
+                    controls[id] = button
+                else
+                    table.insert(tools, button)
+                end
+            end
+        end
+    end
+    for _, id in ipairs({ "05_dict", "03_translate", "04_note", "80_copy" }) do
+        if controls[id] then table.insert(primary, controls[id]) end
+    end
+
+    local function openActions(actions)
+        self:onClose(true)
+        local menu
+        local rows = {}
+        for _, action in ipairs(actions) do
+            local item = {}
+            for key, value in pairs(action) do item[key] = value end
+            item.width = nil
+            fitActionRow({ item }, inner_width, target)
+            item.height = math.max(item.height or 0, target - 2 * Size.padding.buttontable)
+            table.insert(rows, { item })
+        end
+        table.insert(rows, {{ text = _("Back"), height = target - 2 * Size.padding.buttontable,
+            callback = function() self:onShowHighlightMenu(index) end }})
+        menu = ButtonDialog:new{
+            width = width,
+            buttons = rows,
+            onShow = function(shown_dialog)
+                UIManager:setDirty(shown_dialog, function() return "[ui]", shown_dialog:getContentSize() end)
+            end,
+            anchor = function() return self:_getHighlightAnchor(menu, index) end,
+            tap_close_callback = function()
+                if self.highlight_dialog == menu then
+                    self.highlight_dialog = nil
+                    self:onShowHighlightMenu(index)
+                end
+            end,
+            onCloseWidget = function(closing)
+                if self.highlight_dialog == closing then self.highlight_dialog = nil end
+                return ButtonDialog.onCloseWidget(closing)
+            end,
+        }
+        self.highlight_dialog = menu
+        UIManager:show(menu)
+    end
+
+    local ai_row, ai_actions = {}, {}
+    for _, role in ipairs({ "definition", "explain", "ask" }) do
+        if ai[role] then
+            table.insert(ai_row, ai[role])
+            table.insert(ai_actions, ai[role])
+        end
+    end
+    for _, action in ipairs(extra_ai) do table.insert(ai_actions, action) end
+    if #extra_ai > 0 then
+        table.insert(ai_row, { text = _("More AI…"), callback = function() openActions(extra_ai) end })
+    end
+    if #ai_row > 0 and not fitActionRow(ai_row, inner_width, target) then
+        ai_row = { { text = _("AI actions…"), callback = function() openActions(ai_actions) end } }
+        fitActionRow(ai_row, inner_width, target)
+    end
+
+    local more = { text = _("More…"), callback = function() openActions(tools) end }
+    if #tools > 0 then table.insert(primary, more) end
+    if not fitActionRow(primary, inner_width, target) then
+        if primary[#primary] == more then table.remove(primary) end
+        for i = #primary, 3, -1 do table.insert(tools, 1, table.remove(primary, i)) end
+        if #tools > 0 then table.insert(primary, more) end
+    end
     local rows = {}
-    appendActionRows(rows, icon_buttons, inner_width, target)
-    appendActionRows(rows, text_buttons, inner_width, target)
+    if fitActionRow(primary, inner_width, target) then
+        rows[1] = primary
+    else
+        local book = {}
+        for _, action in ipairs(primary) do
+            if action ~= more then table.insert(book, action) end
+        end
+        for _, action in ipairs(tools) do table.insert(book, action) end
+        local row = { { text = _("Book actions…"), callback = function() openActions(book) end } }
+        fitActionRow(row, inner_width, target)
+        rows[1] = row
+    end
+    if #ai_row > 0 then rows[#rows + 1] = ai_row end
 
     local dialog
     dialog = ButtonDialog:new{

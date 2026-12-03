@@ -20,8 +20,8 @@ return function(reader, _, output, finish)
         { response = body .. '\n\n{"error":"provider failed"}', error = "provider failed" },
         { response = body .. '\n\ndata: {"error":{"message":"provider failed"}}\n\n', error = "provider failed" },
         { response = body, cancel = "waiting", error = "Request cancelled by user." },
-        { response = body .. "\n\n", cancel = "content", error = "Request cancelled by user." },
-        { response = body .. "\n\n", cancel = "content", manual_scroll = true, error = "Request cancelled by user." },
+        { response = body .. "\n\n", cancel = "content", partial = "fixture", error = "Request cancelled by user." },
+        { response = body .. "\n\n", cancel = "content", manual_scroll = true, partial = "fixture", error = "Request cancelled by user." },
     }
     local scheduleIn = UIManager.scheduleIn
     local tasks, saw_display_task
@@ -56,12 +56,13 @@ return function(reader, _, output, finish)
             display_interval_ms = 500,
             stream_auto_scroll = not case.manual_scroll,
             large_stream_dialog = not case.manual_scroll,
-        }, function(ok, text, err)
+        }, function(ok, text, err, _, _, partial)
             local success, problem = xpcall(function()
                 assert(not completed, "Stream callback ran twice")
                 completed = true
                 assert(ok == (case.content ~= nil) and text == case.content and err == case.error,
                     ("Stream case %d got %s, %q, %q"):format(index, tostring(ok), text or "", err or ""))
+                assert(partial == case.partial, "Wrong partial response state")
                 assert(not _G.KOAssistantStreaming, "Stream still marked active")
                 assert(UIManager:getTopmostVisibleWidget() == reader, "Stream dialog still open")
                 for _, queued in ipairs(UIManager._task_queue) do
@@ -115,12 +116,12 @@ return function(reader, _, output, finish)
                     if case.manual_scroll then
                         local toggle = dialog.button_table:getButtonById("scroll_control")
                         screen:shot(output .. "/stream-actions-compact.png")
-                        assert(toggle.text == "Autoscroll OFF" and not toggle.did_truncation_tweaks,
+                        assert(toggle.text == "Jump to latest" and not toggle.did_truncation_tweaks,
                             "Auto-scroll label needed font reduction or wrapping")
                         tap(toggle)
                         assert(toggle.text == "Autoscroll ON")
                         dialog._input_widget:scrollUp()
-                        assert(toggle.text == "Autoscroll OFF",
+                        assert(toggle.text == "Jump to latest",
                             "Manual scroll did not pause autoscroll enabled after start")
                         UIManager:forceRePaint()
                     end

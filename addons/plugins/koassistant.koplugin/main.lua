@@ -4,6 +4,7 @@ local NetworkMgr = require("ui/network/manager")
 local Dispatcher = require("dispatcher")
 local _ = require("koassistant_gettext")
 local ActionGrid = require("koassistant_ui.action_grid")
+local Size = require("ui/size")
 local UIManager = require("ui/uimanager")
 local InfoMessage = require("ui/widget/infomessage")
 local Menu = require("ui/widget/menu")
@@ -193,7 +194,7 @@ function AskGPT:init()
     if highlight_features.show_koassistant_in_highlight ~= false then
       self.ui.highlight:addToHighlightDialog("koassistant_dialog", function(reader_highlight_instance)
         return {
-          text = _("Chat/Action") .. " (KOA)",
+          text = _("Ask AI…") .. " (KOA)",
           enabled = Device:hasClipboard(),
           callback = function()
             -- Capture text and close highlight overlay to prevent darkening on saved highlights
@@ -215,22 +216,27 @@ function AskGPT:init()
               }
             end
 
+            local features = self.settings:readSetting("features") or {}
+            local mode = features.dictionary_context_mode or "none"
+            local nearby = Dialogs.extractSurroundingContext(self.ui, selected_text,
+                mode == "none" and "sentence" or mode, features.dictionary_context_chars)
             reader_highlight_instance:onClose()
-            NetworkMgr:runWhenOnline(function()
-              self:ensureInitialized()
-              -- Make sure we're using the latest configuration
-              self:updateConfigFromSettings()
-              -- Clear context flags for highlight context (default context)
-              configuration.features = configuration.features or {}
-              configuration.features.is_general_context = nil
-              configuration.features.is_book_context = nil
-              configuration.features.is_multi_book_context = nil
-              configuration.features.book_metadata = nil
-              configuration.features.books_info = nil
-              -- Store selection data for "Save to Note" feature
-              configuration.features.selection_data = selection_data
-              showChatGPTDialog(self.ui, selected_text, configuration, nil, self)
-            end)
+            self:ensureInitialized()
+            self:updateConfigFromSettings()
+            local compose = {}
+            for key, value in pairs(configuration) do compose[key] = value end
+            compose.features = {}
+            for key, value in pairs(configuration.features or {}) do compose.features[key] = value end
+            compose.features.is_general_context = nil
+            compose.features.is_book_context = nil
+            compose.features.is_multi_book_context = nil
+            compose.features.book_metadata = nil
+            compose.features.books_info = nil
+            compose.features.selection_data = selection_data
+            compose.features._focused_composer = true
+            compose.features._compose_nearby_text = nearby
+            compose.features._compose_include_nearby = false
+            showChatGPTDialog(self.ui, selected_text, compose, nil, self)
           end,
         }
       end)
@@ -7635,6 +7641,47 @@ function AskGPT:showQuickSettingsPopup(title, menu_items, close_on_select, on_cl
   UIManager:show(self._quick_settings_dialog)
 end
 
+function AskGPT:showQuickModelPicker(on_close)
+  local Menu = require("ui/widget/menu")
+  local TextViewer = require("ui/widget/textviewer")
+  local items = self:buildModelMenu(true)
+  local picker
+  picker = Menu:new{
+    title = _("Model"),
+    item_table = items,
+    width = UIConstants.DIALOG_WIDTH(),
+    height = UIConstants.CHAT_HEIGHT(),
+    items_max_lines = 2,
+    onMenuSelect = function(menu, item)
+      local function selectModel()
+        item.callback()
+        menu:onClose()
+      end
+      if ActionGrid.labelWidth(item.text) <= menu.width - 4 * Size.padding.large then
+        selectModel()
+        return
+      end
+      local details
+      details = TextViewer:new{
+        title = _("Model"),
+        text = item.text,
+        width = UIConstants.DIALOG_WIDTH(),
+        height = UIConstants.CHAT_HEIGHT(),
+        buttons_table = {{
+          { text = _("Back"), callback = function() details:onClose() end },
+          { text = _("Use model"), callback = function()
+            details:onClose()
+            selectModel()
+          end },
+        }},
+      }
+      UIManager:show(details)
+    end,
+    close_callback = on_close,
+  }
+  UIManager:show(picker)
+end
+
 --- Build behavior variant menu (for Quick Settings panel)
 --- Loads all behaviors from all sources (builtin, folder, UI-created)
 function AskGPT:buildBehaviorMenu()
@@ -7930,13 +7977,14 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
     end,
   }
 
+  local model_label = enable_emoji and ("\u{1F916} " .. model) or T(_("Model: %1"), model)
   button_defs["model"] = {
-    text = enable_emoji and ("\u{1F916} " .. model) or T(_("Model: %1"), model),
+    text = ActionGrid.labelWidth(model_label) + 2 * Size.padding.large < math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
+      and model_label or _("Model…"),
     callback = function()
       opening_subdialog = true
       UIManager:close(dialog)
-      local menu_items = self_ref:buildModelMenu(true)
-      self_ref:showQuickSettingsPopup(_("Model"), menu_items, true, reopenQuickSettings)
+      self_ref:showQuickModelPicker(reopenQuickSettings)
     end,
   }
 
@@ -8027,17 +8075,17 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
   }
 
   button_defs["language"] = {
-    text = E("\u{1F30D}", T(_("Language: %1"), lang_display)),
+    text = E("\u{1F30D}", T(_("Fallback: %1"), lang_display)),
     callback = function()
       opening_subdialog = true
       UIManager:close(dialog)
       local menu_items = self_ref:buildPrimaryLanguageMenu()
-      self_ref:showQuickSettingsPopup(_("Primary Language"), menu_items, true, reopenQuickSettings)
+      self_ref:showQuickSettingsPopup(_("Fallback answer language"), menu_items, true, reopenQuickSettings)
     end,
   }
 
   button_defs["translation_language"] = {
-    text = E("\u{1F30D}", T(_("Translate: %1"), trans_display)),
+    text = E("\u{1F30D}", T(_("Translation: %1"), trans_display)),
     callback = function()
       opening_subdialog = true
       UIManager:close(dialog)
@@ -8047,12 +8095,12 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
   }
 
   button_defs["dictionary_language"] = {
-    text = E("\u{1F30D}", T(_("Dictionary: %1"), dict_display)),
+    text = E("\u{1F30D}", T(_("Definition: %1"), dict_display)),
     callback = function()
       opening_subdialog = true
       UIManager:close(dialog)
       local menu_items = self_ref:buildDictionaryLanguageMenu()
-      self_ref:showQuickSettingsPopup(_("Dictionary Language"), menu_items, true, reopenQuickSettings)
+      self_ref:showQuickSettingsPopup(_("AI definition language"), menu_items, true, reopenQuickSettings)
     end,
   }
 
@@ -9223,22 +9271,12 @@ function AskGPT:registerHighlightMenuActions()
         callback = function()
           -- Capture text and extract context BEFORE closing highlight overlay
           local selected_text = reader_highlight_instance.selected_text.text
-          local context = ""
-          -- Check if highlight module has the getSelectedWordContext method
-          -- Note: Method is on self.ui.highlight, not reader_highlight_instance
-          if self.ui.highlight and self.ui.highlight.getSelectedWordContext then
-            local context_mode = cur_features.dictionary_context_mode or "none"
-            -- Skip context extraction if mode is "none"
-            if context_mode ~= "none" then
-              local context_chars = cur_features.dictionary_context_chars or 100
-              context = Dialogs.extractSurroundingContext(
-                self.ui,
-                selected_text,
-                context_mode,
-                context_chars
-              )
-            end
-          end
+          local context_mode = cur_features.dictionary_context_mode or "none"
+          local available_mode = context_mode ~= "none" and context_mode or "sentence"
+          local nearby = Dialogs.extractSurroundingContext(
+            self.ui, selected_text, available_mode, cur_features.dictionary_context_chars
+          )
+          local context = context_mode ~= "none" and nearby or ""
 
           -- Capture full selection data for "Save to Note" feature (before onClose clears it)
           local selection_data = nil
@@ -9262,12 +9300,12 @@ function AskGPT:registerHighlightMenuActions()
           if fresh_action.local_handler then
             -- Local actions don't need network
             self:updateConfigFromSettings()
-            self:executeQuickAction(fresh_action, selected_text, context, selection_data)
+            self:executeQuickAction(fresh_action, selected_text, context, selection_data, nearby, available_mode)
           else
             NetworkMgr:runWhenOnline(function()
               self:updateConfigFromSettings()
               -- Pass extracted context and selection data to executeQuickAction
-              self:executeQuickAction(fresh_action, selected_text, context, selection_data)
+              self:executeQuickAction(fresh_action, selected_text, context, selection_data, nearby, available_mode)
             end)
           end
         end,
@@ -9687,23 +9725,21 @@ end
 -- @param highlighted_text: The selected text
 -- @param context: Optional surrounding context (for dictionary actions)
 -- @param selection_data: Optional selection position data (for "Save to Note" feature)
-function AskGPT:executeQuickAction(action, highlighted_text, context, selection_data)
-  -- Clear context flags for highlight context (default context)
-  configuration.features = configuration.features or {}
-  configuration.features.is_general_context = nil
-  configuration.features.is_book_context = nil
-  configuration.features.is_multi_book_context = nil
-  -- Pass surrounding context if provided (for dictionary actions)
-  if context and context ~= "" then
-    configuration.features.dictionary_context = context
-  end
-  -- Store selection data for "Save to Note" feature
-  configuration.features.selection_data = selection_data
-  -- Block actions when declared requirements are unmet
-  if self:_checkRequirements(action) then
-    return
-  end
-  Dialogs.executeDirectAction(self.ui, action, highlighted_text, configuration, self)
+function AskGPT:executeQuickAction(action, highlighted_text, context, selection_data, nearby, nearby_mode)
+  if self:_checkRequirements(action) then return end
+  local request = {}
+  for key, value in pairs(configuration) do request[key] = value end
+  local features = {}
+  for key, value in pairs(configuration.features or {}) do features[key] = value end
+  request.features = features
+  features.is_general_context = nil
+  features.is_book_context = nil
+  features.is_multi_book_context = nil
+  features.dictionary_context = context or ""
+  features._original_context = nearby
+  features._original_context_mode = nearby_mode
+  features.selection_data = selection_data
+  Dialogs.executeDirectAction(self.ui, action, highlighted_text, request, self)
 end
 
 function AskGPT:restoreDefaultPrompts()

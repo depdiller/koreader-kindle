@@ -1,6 +1,8 @@
 local logger = require("logger")
 logger.info("Applying edit-note margins patch")
 
+local ConfirmBox = require("ui/widget/confirmbox")
+local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
 local TextViewer = require("ui/widget/textviewer")
 local Size = require("ui/size")
@@ -10,6 +12,7 @@ local Event = require("ui/event")
 local UIManager = require("ui/uimanager")
 local _ = require("gettext")
 local Screen = Device.screen
+local bookPassage = require("kindle_book_passage")
 
 local NoteInputDialog = InputDialog:extend{}
 
@@ -51,8 +54,21 @@ function NoteInputDialog:_addScrollButtons(nav_bar)
     end
 end
 
+local orig_bookmark_init = ReaderBookmark.init
+function ReaderBookmark:init()
+    if not G_reader_settings:isTrue("bookmarks_preview_default_set") then
+        if not G_reader_settings:has("bookmarks_items_max_lines") then
+            G_reader_settings:saveSetting("bookmarks_items_max_lines", 3)
+        end
+        G_reader_settings:makeTrue("bookmarks_preview_default_set")
+    end
+    return orig_bookmark_init(self)
+end
+
 local orig_showBookmarkDetails = ReaderBookmark.showBookmarkDetails
 function ReaderBookmark:showBookmarkDetails(item_or_index)
+    local bm_menu = self.bookmark_menu and self.bookmark_menu[1]
+    local item = bm_menu and item_or_index or self.ui.annotation.annotations[item_or_index]
     local orig_new = TextViewer.new
     TextViewer.new = function(cls, opts)
         TextViewer.new = orig_new
@@ -63,6 +79,40 @@ function ReaderBookmark:showBookmarkDetails(item_or_index)
                 button.height = button_height
                 button.font_bold = false
             end
+        end
+        if item and (item.drawer or item.note) then
+            opts.book_title, opts.page_label = bookPassage.metadata(self.ui, item)
+            opts.book_passage = item.text_orig or item.text
+            opts.text = item.note or ""
+            opts.show_menu = false
+            opts.alignment = "left"
+            opts.auto_para_direction = true
+            local remove = opts.buttons_table[3][1]
+            if item.note and item.drawer == "none" and remove.enabled then
+                local details
+                local function removeNote()
+                    UIManager:close(details)
+                    self:removeItem(item, not bm_menu and item_or_index)
+                    if bm_menu then
+                        table.remove(bm_menu.item_table, item.idx)
+                        self:updateBookmarkList(bm_menu.item_table, -1)
+                    end
+                end
+                remove.text = _("Remove note…")
+                remove.callback = function(confirmed)
+                    if confirmed == true then return removeNote() end
+                    UIManager:show(ConfirmBox:new{
+                        text = _("Remove this note?"),
+                        ok_text = _("Remove"),
+                        ok_callback = removeNote,
+                    })
+                end
+                details = orig_new(bookPassage.viewer, opts)
+                return details
+            elseif item.note then
+                remove.text = _("Remove annotation…")
+            end
+            return orig_new(bookPassage.viewer, opts)
         end
         return orig_new(cls, opts)
     end
@@ -101,9 +151,10 @@ local function getRemoveBookmarkCallback()
     local details = UIManager:getTopmostVisibleWidget()
     if not details or details.text_type ~= "bookmark" then return end
     local remove_text = _("Remove bookmark")
+    local remove_note = _("Remove note…")
     for _, row in ipairs(details.buttons_table or {}) do
         for _, button in ipairs(row) do
-            if button.text == remove_text and button.enabled then
+            if (button.text == remove_text or button.text == remove_note) and button.enabled then
                 return button.callback
             end
         end
@@ -112,25 +163,52 @@ end
 
 local orig_setBookmarkNote = ReaderBookmark.setBookmarkNote
 function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, caller_callback)
+    local remove_from_details = not is_new_note and getRemoveBookmarkCallback()
     local orig_new = InputDialog.new
-    InputDialog.new = function(_, opts)
+    InputDialog.new = function(_class, opts)
         InputDialog.new = orig_new
         local dialog
         local index = self.bookmark_menu and self:getBookmarkItemIndex(item_or_index) or item_or_index
         local annotation = self.ui.annotation.annotations[index]
-        if annotation and annotation.drawer == "none"
-                and (not self.bookmark_menu or sameBookmarkAnnotation(item_or_index, annotation)) then
-            local remove = not is_new_note and getRemoveBookmarkCallback()
-            if is_new_note or remove then
-                local cancel = opts.buttons[1][1].callback
-                local save_button = opts.buttons[1][3]
-                local save = save_button.callback
-                save_button.callback = function()
-                    if dialog:getInputText() ~= "" then return save() end
-                    if is_new_note then return cancel() end
-                    UIManager:close(dialog)
-                    return remove()
+        if annotation then
+            local row = opts.buttons[1]
+            local cancel = row[1].callback
+            local save_button = row[3]
+            local save = save_button.callback
+            local previous = annotation.note
+            if annotation.text and annotation.text ~= "" then
+                opts.buttons[2] = { {
+                    text = _("Book passage…"),
+                    height = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
+                        - 2 * Size.padding.buttontable,
+                    callback = function() bookPassage.show(annotation.text, dialog) end,
+                } }
+            end
+            save_button.text = _("Save note")
+            save_button.callback = function()
+                local function saveDraft()
+                    local ok, err = pcall(save)
+                    if ok then return end
+                    if not UIManager:isWidgetShown(dialog) then error(err, 0) end
+                    annotation.note = previous
+                    logger.warn("Unable to save book note", err)
+                    UIManager:show(InfoMessage:new{ text = _("Could not save this note. Your draft is still open.") })
                 end
+                if dialog:getInputText() ~= "" then return saveDraft() end
+                if is_new_note and annotation.drawer == "none" then return cancel() end
+                if not previous or previous == "" then return saveDraft() end
+                local note_only = annotation.drawer == "none"
+                UIManager:show(ConfirmBox:new{
+                    text = note_only and _("Remove this note?") or _("Remove the note text and keep the highlight?"),
+                    ok_text = _("Remove"),
+                    ok_callback = function()
+                        if note_only and remove_from_details then
+                            UIManager:close(dialog)
+                            return remove_from_details(true)
+                        end
+                        saveDraft()
+                    end,
+                })
             end
         end
         dialog = orig_new(NoteInputDialog, opts)

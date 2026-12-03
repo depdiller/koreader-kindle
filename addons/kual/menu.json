@@ -24,46 +24,46 @@
                     "internal": "status Start KOReader"
                 },
                 {
-                    "name": "Start KOReader (no framework)",
+                    "name": "Startup options…",
                     "priority": 4,
-                    "action": "./bin/koreader-ext.sh",
-                    "params": "start_koreader --kual --framework_stop",
-                    "status": false,
-                    "internal": "status Kill the framework and start KOReader"
-                },
-                {
-                    "name": "Start KOReader (ASAP)",
-                    "if": "\"KindleVoyage\" -m!",
-                    "priority": 6,
-                    "action": "./bin/koreader-ext.sh",
-                    "params": "start_koreader --kual --asap",
-                    "status": false,
-                    "internal": "status Start KOReader ASAP"
-                },
-                {
-                    "name": "Start KOReader (ASAP)",
-                    "if": "\"KindleVoyage\" -m",
-                    "priority": 6,
-                    "action": "./bin/koreader-ext.sh",
-                    "params": "start_koreader --kual --asap",
-                    "exitmenu": false,
-                    "status": false,
-                    "internal": "status Start KOReader ASAP"
-                },
-                {
-                    "name": "Tools",
-                    "priority": 7,
                     "items": [
                         {
-                            "name": "Update KOReader",
-                            "priority": 1,
+                            "name": "Start without Kindle framework",
+                            "priority": 4,
                             "action": "./bin/koreader-ext.sh",
-                            "params": "update_koreader",
+                            "params": "start_koreader --kual --framework_stop",
+                            "status": false,
+                            "internal": "status Kill the framework and start KOReader"
+                        },
+                        {
+                            "name": "Start without screen delays",
+                            "if": "\"KindleVoyage\" -m!",
+                            "priority": 6,
+                            "action": "./bin/koreader-ext.sh",
+                            "params": "start_koreader --kual --asap",
+                            "status": false,
+                            "internal": "status Start KOReader ASAP"
+                        },
+                        {
+                            "name": "Start without screen delays",
+                            "if": "\"KindleVoyage\" -m",
+                            "priority": 6,
+                            "action": "./bin/koreader-ext.sh",
+                            "params": "start_koreader --kual --asap",
                             "exitmenu": false,
                             "status": false,
-                            "internal": "status Try to update KOReader . . ."
+                            "internal": "status Start KOReader ASAP"
                         }
                     ]
+                },
+                {
+                    "name": "Update KOReader…",
+                    "priority": 7,
+                    "action": "./bin/koreader-ext.sh",
+                    "params": "update_koreader",
+                    "exitmenu": false,
+                    "status": false,
+                    "internal": "status Checking for KOReader updates"
                 }
             ]
         }
