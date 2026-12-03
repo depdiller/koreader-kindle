@@ -56,6 +56,8 @@ def exercise(args, output, core, source, digest):
         "assistant_stream": args.assistant_stream,
         "assistant_chat": args.assistant_chat,
         "notes": args.notes,
+        "library": args.library,
+        "translation": args.translation,
         "legacy_russian_ui": legacy_russian_ui,
     }
     (output / "profile.json").write_text(json.dumps(metadata, indent=2) + "\n")
@@ -103,6 +105,23 @@ def exercise(args, output, core, source, digest):
         plugins = home / "plugins"
         assistant = "koassistant.koplugin"
         shutil.copytree(staged / "plugins" / assistant, plugins / assistant)
+        if args.library:
+            pins = (dependencies.read_lock(build.ROOT) if args.worktree
+                    else json.loads(git("show", f"{source}:{dependencies.LOCK.as_posix()}")))
+            for name in ("simpleui", "projecttitle"):
+                relative = Path(pins[name]["path"])
+                if args.worktree:
+                    shutil.copytree(build.ROOT / relative, plugins / relative.name)
+                else:
+                    archive = subprocess.check_output(["git", "archive", source, relative.as_posix()], cwd=build.ROOT)
+                    subprocess.run(["tar", "-xf", "-", "-C", str(plugins),
+                                    "--strip-components", str(len(relative.parts) - 1)],
+                                   input=archive, check=True)
+            relative = Path("addons/overrides/simpleui-clock.patch")
+            patch = ((build.ROOT / relative).read_bytes() if args.worktree
+                     else git("show", f"{source}:{relative.as_posix()}"))
+            subprocess.run(["patch", "-p1", "--batch"], input=patch, cwd=plugins,
+                           stdout=log, stderr=subprocess.STDOUT, check=True)
         test_patch = home / "patches/299-ui-test.lua"
         if test_patch.exists():
             raise ValueError(f"Test patch would overwrite {test_patch.name}")
@@ -124,6 +143,8 @@ def exercise(args, output, core, source, digest):
         # later native migrations enabled to fill the rest of the test profile.
         migrated_core = "last_migration_date = 20210831, " if args.legacy_russian_ui else ""
         disabled_plugins = "plugins_disabled = { qrclipboard = true }, " if args.menu == "four-actions" else ""
+        if args.library:
+            disabled_plugins = "plugins_disabled = { qrclipboard = true, projecttitle = true }, "
         (home / "settings.reader.lua").write_text(
             f'return {{ language = "{language}", color_rendering = false, '
             'highlight_action_on_single_word = true, default_highlight_action = "ask", '
@@ -180,6 +201,13 @@ def exercise(args, output, core, source, digest):
             env["KINDLE_ASSISTANT_CHAT_LANGUAGE"] = args.assistant_chat
         if args.notes:
             env["KINDLE_NOTES_SCENARIO"] = str(ASSETS / "notes.lua")
+        if args.translation:
+            env["KINDLE_TRANSLATION_SCENARIO"] = str(ASSETS / "translation.lua")
+        if args.library:
+            pdf = workspace / ("Title of an original illustrated edition " * 3 + "of the harbour charts.pdf")
+            shutil.copyfile(ASSETS / "locked.pdf", pdf)
+            env["KINDLE_LOCKED_PDF"] = str(pdf)
+            env["KINDLE_LIBRARY_SCENARIO"] = str(ASSETS / "library.lua")
         env.update(
             HOME=str(workspace), KO_HOME=str(home), LC_ALL="C.UTF-8", TZ="UTC",
             SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
@@ -216,6 +244,8 @@ def main():
                           help="exercise the full KOAssistant chat and reply in this language")
     scenario.add_argument("--assistant-stream", action="store_true", help="exercise the KOAssistant stream with local responses")
     scenario.add_argument("--notes", action="store_true", help="exercise book notes and the virtual keyboard")
+    scenario.add_argument("--library", action="store_true", help="exercise Simple UI and a locked PDF")
+    scenario.add_argument("--translation", action="store_true", help="exercise the Translator with fixed local text")
     scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")
     parser.add_argument("--legacy-russian-ui", action="store_true",
                         help="seed a Russian interface in both legacy settings files")

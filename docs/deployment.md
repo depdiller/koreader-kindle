@@ -55,7 +55,7 @@ python3 tools/compare_install.py "/Volumes/Kindle" \
 
 ## Обновление через KUAL по Wi-Fi
 
-Для первой установки обновлятора выйди из KOReader и KUAL. Из одного совместимого ZIP проекта скопируй два файла в те же места на Kindle: [`extensions/koreader/menu.json`](../addons/kual/menu.json) и [`extensions/koreader/bin/koreader-ext.sh`](../addons/kual/koreader-ext.sh). Затем отключи Kindle от компьютера, включи Wi-Fi и заново открой KUAL. Для последующих обновлений достаточно выйти из KOReader, выбрать **KUAL → KOReader → Tools → Update KOReader** и дождаться сообщения об успехе перед **Start KOReader**.
+Для первой установки обновлятора выйди из KOReader и KUAL. Из одного совместимого ZIP проекта скопируй два файла в те же места на Kindle: [`extensions/koreader/menu.json`](../addons/kual/menu.json) и [`extensions/koreader/bin/koreader-ext.sh`](../addons/kual/koreader-ext.sh). Затем отключи Kindle от компьютера, включи Wi-Fi и заново открой KUAL. Для последующих обновлений достаточно выйти из KOReader, выбрать **KUAL → KOReader → Update KOReader…** и дождаться сообщения об успехе перед **Start KOReader**.
 
 Обновление проверяет SHA-256 архива и сверяет манифест файлов поставки. Книги, заметки, настройки, базы и дополнительные файлы остаются на месте. Если файл по пути из поставки изменён локально, KUAL покажет путь и остановит установку до записи. Для первой установки поверх выпуска `2025.10-3` обновлятор сверяет заменяемые файлы с опубликованным архивом. Если совместимый релиз ещё не опубликован, обновлятор сообщает об этом.
 

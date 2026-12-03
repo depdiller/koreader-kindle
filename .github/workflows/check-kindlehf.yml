@@ -103,19 +103,24 @@ jobs:
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
             --profile "$PROFILE" --vocabulary manual --output builds/ui-ci/vocabulary-manual
-      - name: Verify a legacy automatic setting and the first manual definition
+      - name: Verify a legacy automatic setting
         if: matrix.profile == 'paperwhite12'
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
             --profile paperwhite12 --vocabulary manual-legacy --legacy-russian-ui \
             --output builds/ui-ci/vocabulary-manual-legacy
-          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-            --profile paperwhite12 --vocabulary definition --output builds/ui-ci/vocabulary-definition
-      - name: Verify the KOAssistant stream with offline responses
-        if: matrix.profile == 'paperwhite12'
+      - name: Verify the first manual definition and its source
+        env:
+          PROFILE: ${{ matrix.profile }}
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-            --profile paperwhite12 --assistant-stream --legacy-russian-ui --output builds/ui-ci/assistant-stream
+            --profile "$PROFILE" --vocabulary definition --output builds/ui-ci/vocabulary-definition
+      - name: Verify the KOAssistant stream with offline responses
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --profile "$PROFILE" --assistant-stream --legacy-russian-ui --output builds/ui-ci/assistant-stream
       - name: Verify the full KOAssistant chat with the virtual keyboard
         env:
           PROFILE: ${{ matrix.profile }}
@@ -132,6 +137,18 @@ jobs:
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
             --profile "$PROFILE" --notes --output builds/ui-ci/notes
+      - name: Verify Simple UI and protected PDF entry
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --profile "$PROFILE" --library --output builds/ui-ci/library
+      - name: Verify translation, original passage and selection actions
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --profile "$PROFILE" --translation --output builds/ui-ci/translation
       - name: Save screenshots, logs and measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

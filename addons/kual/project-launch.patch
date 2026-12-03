@@ -101,7 +101,7 @@
 -            NetworkMgr:runWhenOnline(connect_callback)
 +        callback = function()
 +            UIManager:show(InfoMessage:new{
-+                text = _("Exit KOReader and use Tools → Update KOReader in KUAL."),
++                text = _("Exit KOReader and use KOReader → Update KOReader in KUAL."),
 +            })
          end,
 -        sub_item_table = {

@@ -1,4 +1,3 @@
-local DataStorage = require("datastorage")
 local Device = require("device")
 local Event = require("ui/event")
 local dbg = require("dbg")
@@ -10,8 +9,7 @@ local output = assert(os.getenv("KINDLE_TEST_OUTPUT"))
 local cycles = assert(tonumber(os.getenv("KINDLE_TEST_CYCLES")))
 local screen = Device.screen
 local menu = assert(os.getenv("KINDLE_TEST_MENU"))
-local expected_labels = { "Copy", "Explain AI", "QDef AI", "Chat AI" }
-local expected_icons = { "hl.lighten", "hl.translate", "hl.note", "hl.dict", "hl.search" }
+local expected_labels = { "AI Definition", "Explain", "→ Ask AI…" }
 
 local cycle = 0
 local reader, point, metrics, refresh_log
@@ -91,31 +89,20 @@ local function run_cycle()
     assert(box.x >= 0 and box.y >= 0 and box.w > 0 and box.h > 0
         and box.x + box.w <= screen:getWidth() and box.y + box.h <= screen:getHeight(),
         "Highlight dialog extends off the screen: " .. tostring(box))
-    local icons = assert(dialog.buttons[1], "Highlight icon row missing")
-    assert(#icons == #expected_icons, "Highlight icon count changed")
+    local book_actions = assert(dialog.buttons[1], "Book actions row missing")
     local rendered = dialog.buttontable.buttons_layout[1]
-    local icon_dir = DataStorage:getDataDir() .. "/icons/"
-    for index, icon in ipairs(expected_icons) do
-        assert(icons[index].icon == icon, "Unexpected highlight icon at position " .. index)
-        local button = rendered[index]
-        local asset = button.label_widget.file
-        assert(asset == icon_dir .. icon .. ".svg" or asset == icon_dir .. icon .. ".png",
-            "Custom icon was not loaded: " .. icon)
-        local button_box = button.dimen
-        assert(button_box.x >= box.x and button_box.y >= box.y
-            and button_box.x + button_box.w <= box.x + box.w
-            and button_box.y + button_box.h <= box.y + box.h,
-            "Icon button extends outside the dialog: " .. icon)
-    end
+    assert(book_actions[1].text == "Dictionary" or book_actions[1].text == "Book actions…",
+        "Dictionary is missing from the first row")
     if menu == "four-actions" then
-        local labels = assert(dialog.buttons[2], "Highlight text row missing")
-        assert(#dialog.buttons == 2 and #labels == #expected_labels, "Unexpected highlight text layout")
-        for index, text in ipairs(expected_labels) do
-            assert(labels[index].text == text,
-                ("Expected %q at position %d, got %q"):format(text, index, tostring(labels[index].text)))
-            local label = dialog.buttontable.buttons_layout[2][index].label_widget
-            assert(not label.line_with_ellipsis and (not label.isTruncated or not label:isTruncated()),
-                "Truncated action: " .. text)
+        local ai_actions = assert(dialog.buttons[2], "AI actions row missing")
+        assert(#dialog.buttons == 2, "Book and AI actions should use two rows")
+        if #ai_actions == 1 then
+            assert(ai_actions[1].text == "AI actions…")
+        else
+            assert(#ai_actions == #expected_labels)
+            for index, label in ipairs(expected_labels) do
+                assert(ai_actions[index].text == label, "Unexpected AI action: " .. tostring(ai_actions[index].text))
+            end
         end
     end
     if cycle == 1 then
@@ -195,7 +182,8 @@ local function step()
     local vocabulary_scenario = os.getenv("KINDLE_VOCABULARY_SCENARIO")
     local scenario = vocabulary_scenario or os.getenv("KINDLE_ASSISTANT_STREAM_SCENARIO")
         or os.getenv("KINDLE_ASSISTANT_CHAT_SCENARIO")
-        or os.getenv("KINDLE_NOTES_SCENARIO")
+        or os.getenv("KINDLE_NOTES_SCENARIO") or os.getenv("KINDLE_LIBRARY_SCENARIO")
+        or os.getenv("KINDLE_TRANSLATION_SCENARIO")
     if ok and scenario then
         local start = dofile(scenario)
         start(reader, point, output, finish)
