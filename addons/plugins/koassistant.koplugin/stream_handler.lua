@@ -230,7 +230,10 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         local result = table.concat(result_buffer):match("^%s*(.-)%s*$") or "" -- trim
 
         if self.user_interrupted then
-            if on_complete then on_complete(false, nil, _("Request cancelled by user.")) end
+            local partial = table.concat(result_buffer)
+            if on_complete then
+                on_complete(false, nil, _("Request cancelled by user."), nil, nil, partial ~= "" and partial or nil)
+            end
             return
         end
 
@@ -397,7 +400,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     -- Functions to toggle auto-scroll (forward declarations)
     local turnOffAutoScroll, turnOnAutoScroll
     local autoscroll_on = (_("Autoscroll ON ↓"):gsub(" ↓$", ""))
-    local autoscroll_off = (_("Autoscroll OFF ↓"):gsub(" ↓$", ""))
+    local autoscroll_off = _("Jump to latest")
 
     turnOffAutoScroll = function()
         if auto_scroll_active then
@@ -497,9 +500,6 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         buttons = dialog_buttons,
     }
 
-    -- Add close button to title bar
-    streamDialog.title_bar.close_callback = _closeStreamDialog
-    streamDialog.title_bar:init()
     UIManager:show(streamDialog)
 
     -- Install manual-scroll handlers even when auto-scroll starts disabled.

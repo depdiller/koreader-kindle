@@ -465,9 +465,9 @@ local function queryChatGPT(message_history, temp_config, on_complete, settings)
             provider,
             config.model,
             stream_settings,
-            function(stream_success, content, err, reasoning_content, stream_web_search_used)
+            function(stream_success, content, err, reasoning_content, stream_web_search_used, partial)
                 if stream_handler.user_interrupted then
-                    if on_complete then on_complete(false, nil, "Request cancelled by user.") end
+                    if on_complete then on_complete(false, nil, err, nil, nil, partial) end
                     return
                 end
 

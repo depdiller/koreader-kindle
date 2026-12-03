@@ -75,16 +75,22 @@ return function(reader, _, output, finish)
         UIManager:forceRePaint()
         screen:shot(output .. "/chat.png")
         local toolbar = viewer.button_table
-        assert(#toolbar.buttons == 1 and #toolbar.buttons[1] == 5, "Full chat toolbar is not compact")
-        for _, spec in ipairs(toolbar.buttons[1]) do
-            check(spec.id, toolbar:getButtonById(spec.id))
+        assert(toolbar:getButtonById("close") == nil, "Chat has a duplicate Close")
+        for _, row in ipairs(toolbar.buttons) do
+            for _, spec in ipairs(row) do
+                check(spec.id, toolbar:getButtonById(spec.id))
+            end
         end
-        assert(toolbar:getButtonById("copy_chat").icon == "hl.copy")
+        assert(toolbar:getButtonById("copy_chat").text == "Copy")
         local reply = toolbar:getButtonById("ask_another_question")
-        assert(reply.text == "Reply" and reply.text_font_bold)
-        tapButton(toolbar:getButtonById("save_chat"))
-        assert(saved and toolbar:getButtonById("save_chat").text == "Save")
-        assert(toolbar:getButtonById("chat_actions").text == "More" and toolbar:getButtonById("close").text == "Close")
+        assert(reply.text == "Reply…" and reply.text_font_bold
+            and reply.dimen.w > toolbar:getButtonById("chat_actions").dimen.w)
+        tapButton(toolbar:getButtonById("save_destinations"))
+        local destinations = UIManager:getTopmostVisibleWidget()
+        assert(destinations.title == "Save reply")
+        tapButton(destinations:getButtonById("save_chat"))
+        assert(saved and toolbar:getButtonById("save_destinations").text == "Save…")
+        assert(toolbar:getButtonById("chat_actions").text == "More")
         tapButton(toolbar:getButtonById("copy_chat"))
         assert(UIManager:getTopmostVisibleWidget().text == translate("No chat to copy"))
         UIManager:close(UIManager:getTopmostVisibleWidget())
@@ -92,27 +98,14 @@ return function(reader, _, output, finish)
 
         local history = require("koassistant_message_history"):new()
         history:addUserMessage("Question for the clipboard fixture.")
-        history:addAssistantMessage("Reply for the clipboard fixture.")
+        local raw_answer = ("Visible **formatting** and [source] metadata.\n\n"):rep(60)
+            .. "\n```lua\n  a[1] = b ** c\n```\n\nLast authored line."
+        history:addAssistantMessage(raw_answer)
         viewer.original_history = history
         viewer.configuration.features.copy_content = "ask"
         tapButton(toolbar:getButtonById("copy_chat"))
-        local picker = UIManager:getTopmostVisibleWidget()
-        assert(picker.title == "Copy Content")
-        screen:shot(output .. "/content-picker.png")
-        local picker_rows = picker.buttontable.buttons_layout
-        assert(#picker_rows == 3 and #picker_rows[1] == 2 and #picker_rows[2] == 2 and #picker_rows[3] == 1)
-        for _, row in ipairs(picker_rows) do
-            for _, button in ipairs(row) do
-                assert(button.align == "center")
-                check("picker-" .. button.text, button)
-            end
-        end
-        tapButton(picker_rows[3][1])
-        assert(UIManager:getTopmostVisibleWidget() == viewer)
-        tapButton(toolbar:getButtonById("copy_chat"))
-        tapButton(UIManager:getTopmostVisibleWidget().buttontable.buttons_layout[2][1])
         assert(UIManager:getTopmostVisibleWidget().text == "Copied")
-        assert(Device.input.getClipboardText() == "Reply for the clipboard fixture.")
+        assert(Device.input.getClipboardText() == raw_answer)
         UIManager:close(UIManager:getTopmostVisibleWidget())
         viewer.original_history = nil
 
@@ -142,19 +135,16 @@ return function(reader, _, output, finish)
         local more = traceRefresh("open", showMore)
         screen:shot(output .. "/chat-more.png")
         local labels = {
-            { { "save_to_note", "Save to Note" }, { "save_to_notebook", "Notebook" } },
+            { { "view_settings", "View settings…" }, { "request_options", "Request options…" } },
             { { "tag_chat", "Tags" }, { "pin_star", "Pin / Star" } },
-            { { "export_chat", "Export" }, { "toggle_markdown", "Plain Text" } },
+            { { "export_chat", "Export" }, { "toggle_markdown", "View as plain text" } },
             { { "toggle_web_search", "Web Search · ON" }, { "toggle_highlight", "Hide Quote" } },
             { { "top", "Top" }, { "bottom", "Bottom" } },
         }
-        local rows = more.buttontable.buttons_layout
-        assert(#rows == #labels)
-        for ri, row in ipairs(labels) do
-            assert(#rows[ri] == 2 and rows[ri][1].dimen.w == rows[ri][2].dimen.w)
-            for ci, spec in ipairs(row) do
-                local button = more:getButtonById(spec[1])
-                assert(button == rows[ri][ci] and button.text == spec[2] and button.align == "center")
+        for _, row in ipairs(labels) do
+            for _, spec in ipairs(row) do
+                local button = assert(more:getButtonById(spec[1]))
+                assert(button.text == spec[2] and button.align == "center")
                 check(spec[1], button)
             end
         end
@@ -209,7 +199,7 @@ return function(reader, _, output, finish)
         assert(keyboard:getKeyboardLayout() == language)
         local button_table = dialog.button_table
         local close, send = button_table:getButtonById("close"), button_table:getButtonById("send")
-        assert(dialog.title == "Reply" and close.text == "Close" and send.text == "Send")
+        assert(dialog.title == "Reply" and close.text == "Cancel" and send.text == "Send")
         check("reply-close", close)
         check("reply-send", send)
         assert(dialog.dialog_frame.dimen.y + dialog.dialog_frame.dimen.h <= keyboard.dimen.y,
@@ -227,16 +217,16 @@ return function(reader, _, output, finish)
         dialog = assert(viewer._reply_dialog)
         assert(dialog:getInputText() == draft)
         tapButton(dialog.button_table:getButtonById("send"))
-        assert(submitted == draft and not viewer.reply_draft and not viewer._reply_dialog)
+        assert(submitted == draft and viewer.reply_draft == draft and not viewer._reply_dialog)
 
         viewer:markChatSaved(false)
-        assert(toolbar:getButtonById("save_chat").text == "Saved")
+        assert(toolbar:getButtonById("save_destinations").text == "Save…")
         UIManager:forceRePaint()
-        check("saved", toolbar:getButtonById("save_chat"))
+        check("saved", toolbar:getButtonById("save_destinations"))
         viewer:markChatSaved(true)
-        assert(toolbar:getButtonById("save_chat").text == "Autosaved")
+        assert(toolbar:getButtonById("save_destinations").text == "Save…")
         UIManager:forceRePaint()
-        check("saved-auto", toolbar:getButtonById("save_chat"))
+        check("saved-auto", toolbar:getButtonById("save_destinations"))
 
         more = showMore()
         UIManager:close(viewer)
@@ -248,11 +238,93 @@ return function(reader, _, output, finish)
         }
         UIManager:show(autosaved)
         UIManager:forceRePaint()
-        local save_button = autosaved.button_table:getButtonById("save_chat")
-        assert(save_button.text == "Autosaved")
+        local save_button = autosaved.button_table:getButtonById("save_destinations")
+        assert(save_button.text == "Save…")
         check("autosaved", save_button)
         UIManager:close(autosaved)
         local assistant = reader.koassistant
+        local passage = ("A long selected line in two scripts: «слово». "):rep(80)
+            .. "Last selected words."
+        local long_viewer = Viewer:new{
+            title = "Chat", text = raw_answer, original_history = history,
+            original_highlighted_text = passage,
+            configuration = {
+                features = { _assistant_passage_preview = true, render_markdown = true,
+                    _compose_nearby_text = "Nearby evidence. End of surrounding text." },
+            },
+            _plugin = {
+                getCombinedLanguages = function() return { "English", "Russian" } end,
+            },
+        }
+        UIManager:show(long_viewer)
+        UIManager:forceRePaint()
+        screen:shot(output .. "/chat-long-formatted.png")
+        local globe = long_viewer._titlebar.left_button
+        check("answer-language", globe)
+        tapButton(globe)
+        local languages = UIManager:getTopmostVisibleWidget()
+        assert(languages.title == "Language for next reply")
+        languages:onMenuSelect(languages.item_table[3])
+        local confirm = UIManager:getTopmostVisibleWidget()
+        assert(confirm.ok_text == "Use")
+        confirm.ok_callback()
+        UIManager:close(confirm)
+        assert(long_viewer.configuration.features.response_language == "Russian")
+        assert(long_viewer._titlebar.subtitle_widget.text == "Russian")
+        tapButton(long_viewer._passage_button)
+        local context = UIManager:getTopmostVisibleWidget()
+        assert(context.text:find("Last selected words.", 1, true))
+        assert(context.text:find("End of surrounding text.", 1, true))
+        UIManager:close(context)
+        UIManager:forceRePaint()
+        assert(UIManager:getTopmostVisibleWidget() == long_viewer)
+        local html = long_viewer.scroll_text_w.htmlbox_widget
+        assert(html.page_count > 1)
+        local words = {}
+        for number = math.max(1, html.page_count - 1), html.page_count do
+            local page = html.document:openPage(number)
+            for _, line in ipairs(page:getPageText()) do
+                for _, item in ipairs(line) do
+                    if item.word then words[#words + 1] = item.word end
+                end
+            end
+            page:close()
+        end
+        local rendered_tail = table.concat(words, " ")
+        assert(rendered_tail:find("a[1] = b ** c", 1, true), rendered_tail)
+        assert(rendered_tail:find("Last authored line.", 1, true), rendered_tail)
+        long_viewer.scroll_text_w:scrollToRatio(1)
+        long_viewer:toggleMarkdown()
+        UIManager:forceRePaint()
+        assert(long_viewer.scroll_text_w.text_widget.text == raw_answer)
+        assert(long_viewer.scroll_text_w.v_scroll_bar.high == 1, "Format switch left the last line below view")
+        screen:shot(output .. "/chat-long-plain.png")
+        tapButton(long_viewer.button_table:getButtonById("copy_chat"))
+        assert(Device.input.getClipboardText() == raw_answer)
+        UIManager:close(UIManager:getTopmostVisibleWidget())
+        UIManager:close(long_viewer)
+        UIManager:forceRePaint()
+
+        local Dialogs = require("koassistant_dialogs")
+        local compose_config = {
+            features = {
+                _focused_composer = true,
+                _compose_nearby_text = "Neighbouring text.",
+            },
+        }
+        local compose = Dialogs.showChatGPTDialog(reader, passage, compose_config, nil, assistant)
+        UIManager:forceRePaint()
+        assert(compose.title == "Ask AI…" and compose:isKeyboardVisible())
+        compose:setInputText("Draft kept on return.", true)
+        tapButton(compose.button_table:getButtonById("attached_passage"))
+        local options = UIManager:getTopmostVisibleWidget()
+        assert(options.text:find("Last selected words.", 1, true))
+        tapButton(options.button_table:getButtonById("nearby_text"))
+        tapButton(options.button_table:getButtonById("apply"))
+        assert(compose_config.features._compose_include_nearby == true)
+        assert(compose:isKeyboardVisible() and compose:getInputText() == "Draft kept on return.")
+        UIManager:close(compose)
+
         local panel_height = math.ceil(8.5 * (Device.display_dpi or screen:getDPI()) / 25.4)
         for _, spec in ipairs{
             { "Quick Settings", "quick-settings", assistant.onKOAssistantAISettings },
