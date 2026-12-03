@@ -29,7 +29,7 @@ python3 tools/build.py --ref main \
   --addons-only --with-koassistant --output builds/check-addons
 ```
 
-`bash tools/check.sh` проверяет текущий коммит, для прогона нужны LuaJIT, `shasum` и `unzip`. Порядок обновления upstream описан в [инструкции по зависимостям](dependencies.md).
+`bash tools/check.sh` проверяет текущий коммит, для прогона нужны LuaJIT, модуль LPeg для Lua 5.1, `shasum` и `unzip`. Порядок обновления upstream описан в [инструкции по зависимостям](dependencies.md).
 
 Локальные [проверки изменения](testing.md#кандидат-в-релиз) выполни до слияния. GitHub Actions повторяет базовые проверки в PR, на `main` и при выпуске. PNG, координаты, журнал обновлений и показатели памяти доступны в артефактах.
 
