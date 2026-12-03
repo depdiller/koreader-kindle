@@ -82,23 +82,48 @@ function Layout.installWrappedLabels(dialog)
     end
 end
 
+function Layout.compactTrigger(action)
+    action.font_size = action.font_size or 16
+    action.font_bold = false
+    action.compact_trigger = true
+    return action
+end
+
+local function usesCompactSlot(action)
+    return action.icon or action.compact_trigger
+end
+
+function Layout.styleToolbar(row)
+    for i = 1, #row - 1 do
+        if usesCompactSlot(row[i]) or usesCompactSlot(row[i + 1]) then
+            row[i].no_vertical_sep = true
+        end
+    end
+end
+
 -- ButtonTable takes explicit pixel widths and puts padding outside its height override.
 function Layout.fit(actions, width)
     local target = Layout.target()
     local available = width - Size.line.medium * (#actions - 1)
-    local widths, total, row_height = {}, 0, 0
+    local widths, total, row_height, flexible = {}, 0, 0, 0
     for i, action in ipairs(actions) do
         widths[i], action.height = Layout.measure(action, target)
         total = total + widths[i]
         row_height = math.max(row_height, action.height)
+        if not usesCompactSlot(action) then flexible = flexible + 1 end
     end
     if total > available then return end
     local remainder = available - total
+    local shared = 0
     for i, action in ipairs(actions) do
-        action.width = widths[i] + math.floor(i * remainder / #actions)
-            - math.floor((i - 1) * remainder / #actions)
-        action.height = row_height
+        action.width, action.height = widths[i], row_height
+        if not usesCompactSlot(action) then
+            local next_share = math.floor((shared + 1) * remainder / flexible)
+            action.width = action.width + next_share - math.floor(shared * remainder / flexible)
+            shared = shared + 1
+        end
     end
+    Layout.styleToolbar(actions)
     return actions
 end
 
@@ -116,14 +141,14 @@ function Layout.actionOrMenu(actions, menu)
     return menu
 end
 
--- Sizes compensate for the different amounts of whitespace in the SVGs.
+-- These assets share the stock Button icon box and the app bar's SVG canvas.
 local selection_icons = {
-    lookup_selection = { "hl.dict", 45 },
-    translate_selection = { "hl.translate", 43 },
-    save_book_highlight = { "hl.lighten", 50 },
-    book_note = { "hl.note", 50 },
-    search_selection = { "hl.search", 59 },
-    copy_selection = { "hl.copy", 53 },
+    lookup_selection = "hl.dict",
+    translate_selection = "hl.translate",
+    save_book_highlight = "hl.lighten",
+    book_note = "hl.note",
+    search_selection = "hl.search",
+    copy_selection = "hl.copy",
 }
 
 function Layout.selectionIcon(action, role)
@@ -131,9 +156,7 @@ function Layout.selectionIcon(action, role)
     if not icon then return end
     local label = action.text
     action.text = nil
-    action.icon = icon[1]
-    action.icon_width = Screen:scaleBySize(icon[2])
-    action.icon_height = action.icon_width
+    action.icon = icon
     action.hold_callback = action.hold_callback or function()
         UIManager:show(Notification:new{ text = label })
     end
@@ -165,6 +188,29 @@ function Layout.iconRows(actions, width, height, columns)
         action.width = math.floor(column * available / columns) - math.floor((column - 1) * available / columns)
         action.height = height
         table.insert(rows[row_index], action)
+    end
+    for _, row in ipairs(rows) do Layout.styleToolbar(row) end
+    return rows
+end
+
+-- Keep the compact cells at their measured width and wrap long toolbars by action.
+function Layout.toolbarRows(actions, width)
+    local rows, row, used = {}, {}, 0
+    local target = Layout.target()
+    local separator = Size.line.medium
+    for _, action in ipairs(actions) do
+        local minimum = Layout.measure(action, target)
+        if #row > 0 and used + separator + minimum > width then
+            Layout.fit(row, width)
+            rows[#rows + 1] = row
+            row, used = {}, 0
+        end
+        used = used + (#row > 0 and separator or 0) + minimum
+        row[#row + 1] = action
+    end
+    if #row > 0 then
+        Layout.fit(row, width)
+        rows[#rows + 1] = row
     end
     return rows
 end
@@ -202,7 +248,7 @@ function Layout.menu(actions, max_width, icons)
             Layout.wrapLabel(action, 3)
         end
     end
-    local result = icons and Layout.iconRows(icons, inner, icon_height, columns) or {}
+    local result = icons and Layout.iconRows(icons, icon_width, icon_height, columns) or {}
     for _, row in ipairs(rows) do result[#result + 1] = row end
     return result, inner + frame
 end

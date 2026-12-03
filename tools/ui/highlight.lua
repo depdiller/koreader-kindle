@@ -1,3 +1,4 @@
+local Button = require("ui/widget/button")
 local Device = require("device")
 local DataStorage = require("datastorage")
 local Size = require("ui/size")
@@ -443,7 +444,7 @@ local function checkLongSubmenu(highlight)
         checkNextTo(dialog:getContentSize(), trigger, "AI page")
         checkTargets(dialog)
         local arrows = dialog.buttontable.buttons_layout[#dialog.buttons]
-        assert(arrows[1].text == "‹" and arrows[2].text == "›", "Long list did not paginate")
+        assert(arrows[1].icon == "chevron.left" and arrows[2].icon == "chevron.right", "Long list did not paginate")
         return dialog, arrows[1], arrows[2]
     end
     local first, previous, following = page()
@@ -673,6 +674,19 @@ local function run_cycle()
         buttons_geometry:write("action\tx\ty\tw\th\n")
         checkTargets(shown, buttons_geometry)
         buttons_geometry:close()
+        for i, row in ipairs(shown.buttons) do
+            for j, spec in ipairs(row) do
+                if spec.icon and spec.icon:match("^hl%.") then
+                    local button = shown.buttontable.buttons_layout[i][j]
+                    local icon = button.label_widget:getSize()
+                    assert(icon.w == Button.icon_width and icon.h == Button.icon_height,
+                        "Book action differs from the native icon size: " .. spec.icon)
+                    if row[j + 1] and (row[j + 1].icon or row[j + 1].id == "highlight_ai") then
+                        assert(spec.no_vertical_sep, "A compact toolbar control has a visible divider")
+                    end
+                end
+            end
+        end
         local grid = shown.buttontable.buttons_layout
         local first_icon_row = 1
         while not grid[first_icon_row][1].icon do first_icon_row = first_icon_row + 1 end
@@ -693,10 +707,11 @@ local function run_cycle()
         local ai = assert(shown.buttontable:getButtonById("highlight_ai"))
         local ai_box = ai.dimen
         assert(ai.text == "AI…" and ai_box.w <= shown:getContentSize().w, "AI trigger overflows the main bar")
-        assert(ai.text_font_bold and ai.text_font_size == 26 and not ai.did_truncation_tweaks,
-            "The AI label lost its weight or size")
+        local ai_font_size = menu == "defaults" and 18 or 16
+        assert(not ai.text_font_bold and ai.text_font_size == ai_font_size and not ai.did_truncation_tweaks,
+            "The AI label should match the controls in its row")
         if menu == "four-actions" then
-            assert(#grid == 1 and ai_box.y == first.y and ai_box.h == first.h and ai_box.w >= first.w,
+            assert(#grid == 1 and ai_box.y == first.y and ai_box.h == first.h and ai_box.w == first.w,
                 "The six book actions and AI do not share one row")
         end
         repaint("ai-menu", function() tapButton(ai_box) end)
@@ -711,7 +726,7 @@ local function run_cycle()
         local next_label = 1
         for row, actions in ipairs(submenu.buttons) do
             for column, spec in ipairs(actions) do
-                if spec.text == expected_labels[next_label] then
+                if expected_labels[next_label] and spec.text == expected_labels[next_label] then
                     checkActionHit(spec, submenu.buttontable.buttons_layout[row][column])
                     next_label = next_label + 1
                 end

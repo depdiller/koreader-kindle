@@ -339,10 +339,25 @@ local function checkDefinitionVocabulary(reader, point, output)
     local ok, err = xpcall(function()
         local first, add = openDefinition()
         assert(add.enabled and add.icon == "hl.vocab")
+        local copy = first.button_table:getButtonById("copy_chat")
+        local copy_size = copy.label_widget:getSize()
+        local minimum = require("kindle_action_layout").target()
+        assert(copy.dimen.w == minimum and add.dimen.w == minimum,
+            "Icon slots in Quick Define expanded to fill the toolbar")
+        local more = assert(first.button_table:getButtonById("dictionary_actions"))
+        assert(more.text_font_size == 16 and not more.text_font_bold and not more.did_truncation_tweaks)
+        local add_size = add.label_widget:getSize()
+        local button_defaults = require("ui/widget/button")
+        assert(copy_size.w == button_defaults.icon_width and copy_size.h == button_defaults.icon_height)
+        assert(add_size.w == copy_size.w and add_size.h == copy_size.h,
+            "Copy and Vocabulary use different icon boxes")
         screen:shot(output .. "/ai-vocab-add.png")
         tapButton(add)
         local card = assert(notes.getCard(word), "Quick Define Add did not persist the word")
         assert(add.enabled and add.icon == "check", "Saved Quick Define word still does not offer View card")
+        local saved_size = add.label_widget:getSize()
+        assert(saved_size.w == add_size.w and saved_size.h == add_size.h,
+            "Saving a word changed the Vocabulary icon box")
         local source = assert(notes.decodeSource(card), "Quick Define Add lost the source")
         assert(source[1] == reader.document.file and source[3] == position and source[4] == word
             and notes.resolveSource(card, reader) == position and card.book_title == notes.getBookTitle(reader),

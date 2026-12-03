@@ -984,7 +984,7 @@ local function checkDictionaryToolbar(popup, output, scene, saved)
         if item then
             local box = item.dimen
             metrics:write(string.format("%s\t%d\t%d\t%d\t%d\t%d\t%s\n",
-                id, box.x, box.y, box.w, box.h, item.label_widget:getSize().w, item.text))
+                id, box.x, box.y, box.w, box.h, item.label_widget:getSize().w, item.icon or item.text))
             assertOnScreen(box)
             assert(box.w >= minimum and box.h >= minimum, "Dictionary tap target smaller than 9.6 mm")
         end
@@ -992,6 +992,8 @@ local function checkDictionaryToolbar(popup, output, scene, saved)
     metrics:close()
     assert(vocab.dimen.w > ai.dimen.w, "Vocabulary should have more space than the AI trigger")
     assert(ai.text == _(more and "AI…" or "AI Definition") and not ai.did_truncation_tweaks)
+    assert(not ai.text_font_bold and ai.text_font_size == vocab.text_font_size, "Dictionary AI toolbar typography")
+    if more then assert(ai.dimen.w == minimum, "Short Dictionary AI trigger grew past a toolbar slot") end
     assert(ai.dimen.w <= math.max(minimum, ai.label_widget:getSize().w + 2 * (Size.padding.button + Size.margin.default)),
         "The AI trigger takes more than its physical target or label width")
     assert(vocab.text == (saved and _("View card") or _("Add to Vocabulary")) and not vocab.did_truncation_tweaks)
@@ -1117,6 +1119,8 @@ local function checkConfiguredActions(reader, output, finish)
         local prev = assert(toolbar:getButtonById("prev_dict"))
         local next = assert(toolbar:getButtonById("next_dict"))
         assert(#toolbar.buttons == 1 and not prev.enabled and next.enabled)
+        assert(prev.icon == "chevron.left" and next.icon == "chevron.right",
+            "Dictionary does not use native navigation icons")
         next.callback()
         assert(popup.dict_index == 2 and prev.enabled and not next.enabled)
         prev.callback()

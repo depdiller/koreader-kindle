@@ -95,7 +95,7 @@ local function compactDictButtons(dict, buttons, width)
     local function add(button)
         if not button then return end
         button.height = height
-        button.font_size = 18
+        button.font_size = button.font_size or 18
         button.font_bold = button.font_bold == true
         toolbar[#toolbar + 1] = button
     end
@@ -107,13 +107,15 @@ local function compactDictButtons(dict, buttons, width)
         return width
     end
 
-    local assistant = Layout.actionOrMenu(actions, {
+    local assistant = Layout.actionOrMenu(actions, Layout.compactTrigger{
         id = "koa_dictionary_more",
         text = _("AI…"),
+        font_size = 18,
         callback = function() showAssistantActions(dict, actions) end,
     })
     if assistant then
-        assistant.width = math.min(labelWidth(assistant.text), width)
+        assistant.font_size = assistant.font_size or 18
+        assistant.width = math.min(Layout.measure(assistant, target), width)
     end
     local navigation_width = navigable and 2 * (target + Size.line.medium) or 0
     if vocab then
@@ -137,14 +139,18 @@ local function compactDictButtons(dict, buttons, width)
         assistant = nil
     end
     if navigable then
-        prev.width = target
-        next.width = target
+        local mirrored = BD.mirroredUILayout()
+        prev.text, next.text = nil, nil
+        prev.icon = mirrored and "chevron.right" or "chevron.left"
+        next.icon = mirrored and "chevron.left" or "chevron.right"
+        prev.width, next.width = target, target
         add(prev)
     end
     add(vocab)
     add(assistant)
     if navigable then add(next) end
     if #toolbar > 0 then result[#result + 1] = toolbar end
+    for _, row in ipairs(result) do Layout.styleToolbar(row) end
     return result
 end
 

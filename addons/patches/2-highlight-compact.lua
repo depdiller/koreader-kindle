@@ -425,8 +425,8 @@ function ReaderHighlight:onShowHighlightMenu(index)
                 page[#page + 1] = items[i]
             end
             local controls = {
-                { text = mirrored and "›" or "‹", font_size = 18, enabled = previous ~= nil, callback = previous },
-                { text = mirrored and "‹" or "›", font_size = 18, enabled = following ~= nil, callback = following },
+                { icon = mirrored and "chevron.right" or "chevron.left", enabled = previous ~= nil, callback = previous },
+                { icon = mirrored and "chevron.left" or "chevron.right", enabled = following ~= nil, callback = following },
             }
             Layout.fit(controls, inner)
             page[#page + 1] = controls
@@ -473,16 +473,24 @@ function ReaderHighlight:onShowHighlightMenu(index)
         if ai[role] then addAI(ai[role]) end
     end
     for _, action in ipairs(extra_ai) do addAI(action) end
-    local ai_button = Layout.actionOrMenu(ai_actions, {
-        id = "highlight_ai", text = _("AI…"), font_size = 26, font_bold = true,
+    local ai_button = Layout.actionOrMenu(ai_actions, Layout.compactTrigger{
+        id = "highlight_ai", text = _("AI…"),
+        font_size = #tools > 0 and 18 or nil,
         callback = function() openActions(ai_actions, self.highlight_dialog, "highlight_ai") end,
     })
-    if ai_button then table.insert(tools, ai_button) end
+    if ai_button then
+        local width = Layout.measure(ai_button, target)
+        if #tools == 0 and ai_button.compact_trigger and width == target then
+            primary[#primary + 1] = ai_button
+        else
+            tools[#tools + 1] = ai_button
+        end
+    end
 
     if #primary == 0 and #tools == 0 then return end
     local separator = Size.line.medium
     local inner, icon_height, columns = Layout.iconRowSize(primary, max_inner)
-    if ai_button and #tools == 1 and #primary > 0 and columns == #primary then
+    if ai_button and #tools == 1 and tools[1] == ai_button and #primary > 0 and columns == #primary then
         local width, height = Layout.measure(ai_button, target)
         local icon_cell_width = (inner + separator) / columns - separator
         width = math.max(width, icon_cell_width)
@@ -491,16 +499,18 @@ function ReaderHighlight:onShowHighlightMenu(index)
             local rows = Layout.iconRows(primary, inner, math.max(icon_height, height), columns)
             ai_button.width, ai_button.height = width, rows[1][1].height
             rows[1][#primary + 1] = ai_button
+            Layout.styleToolbar(rows[1])
             showHighlightDialog(self, index, rows, toolbar_width + frame)
             return
         end
     end
+    local icon_width = inner
     local text_width = 0
     for _, action in ipairs(tools) do
         text_width = text_width + Layout.measure(action, target) + separator
     end
     inner = math.min(max_inner, math.max(inner, text_width - separator))
-    local rows = Layout.iconRows(primary, inner, icon_height, columns)
+    local rows = Layout.iconRows(primary, icon_width, icon_height, columns)
 
     local row, used = {}, 0
     for _, action in ipairs(tools) do
