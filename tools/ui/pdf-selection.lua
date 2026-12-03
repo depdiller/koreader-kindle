@@ -41,11 +41,12 @@ local function gotoPage(reader, page)
     UIManager:forceRePaint()
 end
 
-local function chooseRange(highlight)
-    local dialog = assert(highlight.highlight_dialog)
-    assert(dialog:getButtonById("highlight_more"), "PDF selection cannot be continued under More")
-    tapButton(dialog, "highlight_more")
-    tapButton(UIManager:getTopmostVisibleWidget(), "extend_book_selection")
+local function startRange(reader)
+    -- The built-in long-press mode still starts a cross-page selection.
+    G_reader_settings:saveSetting("default_highlight_action", "select")
+    local start = select(reader, 1, "Anchorage")
+    G_reader_settings:saveSetting("default_highlight_action", "ask")
+    return start
 end
 
 return function(current_reader, _, output, finish)
@@ -59,8 +60,7 @@ return function(current_reader, _, output, finish)
         local highlight = reader.highlight
         reader.view:onSetScrollMode(false)
 
-        local start = select(reader, 1, "Anchorage")
-        chooseRange(highlight)
+        local start = startRange(reader)
         assert(highlight.select_mode and #reader.annotation.annotations == 1)
         gesture("tap", start)
         assert(not highlight.select_mode and #reader.annotation.annotations == 0,
@@ -69,8 +69,7 @@ return function(current_reader, _, output, finish)
         reader.zooming:setZoomMode("pagewidth", true)
         reader.view:onSetScrollMode(true)
         assert(reader.view.page_scroll)
-        select(reader, 1, "Anchorage")
-        chooseRange(highlight)
+        startRange(reader)
         local end_page = reader.document:getPageCount()
         gotoPage(reader, end_page)
         for _, page in ipairs(reader.view:getCurrentPageList()) do

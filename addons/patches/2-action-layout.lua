@@ -106,25 +106,45 @@ function Layout.buttonHeight()
     return Layout.target() - 2 * Size.padding.buttontable
 end
 
-function Layout.menu(actions, width)
-    local inner = width - 2 * (Size.border.window + Size.padding.button)
-    local rows, row = {}, {}
-    for _, action in ipairs(actions) do
-        action.font_size = action.font_size or 18
-        action.font_bold = false
-        table.insert(row, action)
-        if #row > 1 and not Layout.fit(row, inner) then
-            table.remove(row)
-            Layout.fit(row, inner)
-            table.insert(rows, row)
-            row = { action }
+-- A group of one action keeps the action's own label, state and callback.
+function Layout.actionOrMenu(actions, menu)
+    if #actions <= 1 then return actions[1] end
+    return menu
+end
+
+-- A selection menu uses one or two controls per row and fits its labels.
+function Layout.menu(actions, max_width)
+    local target = Layout.target()
+    local frame = 2 * (Size.border.window + Size.padding.button)
+    local available = max_width - frame
+    local rows, inner = {}, target
+    local i = 1
+    while i <= #actions do
+        local first, second = actions[i], actions[i + 1]
+        first.font_size = first.font_size or 18
+        first.font_bold = first.font_bold == true
+        local width = Layout.measure(first, target)
+        local row = { first }
+        if second then
+            second.font_size = second.font_size or 18
+            second.font_bold = second.font_bold == true
+            local pair_width = width + Size.line.medium + Layout.measure(second, target)
+            if pair_width <= available then
+                row[2], width = second, pair_width
+            end
+        end
+        rows[#rows + 1] = row
+        inner = math.min(available, math.max(inner, width))
+        i = i + #row
+    end
+    for _, row in ipairs(rows) do
+        if not Layout.fit(row, inner) then
+            local action = row[1]
+            action.width = inner
+            Layout.wrapLabel(action, 3)
         end
     end
-    if #row > 0 then
-        Layout.fit(row, inner)
-        table.insert(rows, row)
-    end
-    return rows, width
+    return rows, inner + frame
 end
 
 -- Menus use screen-space anchors and hit regions. A changed viewport invalidates both.

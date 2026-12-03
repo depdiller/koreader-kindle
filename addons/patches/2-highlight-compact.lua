@@ -24,8 +24,14 @@ local EXCLUDED_BUTTONS = {
 
 local orig_init = ReaderHighlight.init
 local orig_clear = ReaderHighlight.clear
+local orig_onHold = ReaderHighlight.onHold
 local orig_onClose = ReaderHighlight.onClose
 local orig_onHighlightSearch = ReaderHighlight.onHighlightSearch
+
+-- Keep the menu and the native position setting on the same default.
+if not G_reader_settings:has("highlight_dialog_position") then
+    G_reader_settings:saveSetting("highlight_dialog_position", "gesture")
+end
 
 local function closeMenuForAction(highlight)
     local dialog = highlight.highlight_dialog
@@ -60,10 +66,17 @@ function ReaderHighlight:clear(clear_id)
         return
     end
     if not clear_id or clear_id == self.clear_id then
+        self.hold_screen_pos = nil
         self.selected_link = nil
         self.selected_text = nil
     end
     return orig_clear(self, clear_id)
+end
+
+function ReaderHighlight:onHold(arg, ges)
+    local handled = orig_onHold(self, arg, ges)
+    if handled and self.selected_text then self.hold_screen_pos = ges.pos:copy() end
+    return handled
 end
 
 function ReaderHighlight:init()
@@ -115,7 +128,6 @@ function ReaderHighlight:init()
             text = _("Dictionary"),
             callback = function()
                 this:lookupDict(index)
-                this:onClose(true) -- Keep the selection until the dictionary closes.
             end,
         }
     end
@@ -175,17 +187,59 @@ local function newHighlightDialog(rows, width)
     return dialog
 end
 
+local function allowNewSelection(highlight, dialog)
+    local onGesture = dialog.onGesture
+    function dialog:onGesture(ges)
+        if ges.ges == "hold" and self.dimen and ges.pos:notIntersectWith(self.dimen) then
+            local panel = highlight.highlight_dialog
+            if panel and (panel == self or ges.pos:notIntersectWith(panel:getContentSize())) then
+                highlight:onClose()
+                return highlight.ui:handleEvent(Event:new("Gesture", ges))
+            end
+        end
+        return onGesture(self, ges)
+    end
+end
+
 local function showHighlightDialog(highlight, index, rows, width)
     local dialog = newHighlightDialog(rows, width)
+    if #rows > 1 and dialog:getButtonById("highlight_ai") then
+        local size = dialog.movable[1]:getSize()
+        local anchor = highlight:_getHighlightAnchor(dialog, index, size)
+        local y = anchor and anchor.y or math.floor((Screen:getHeight() - size.h) / 2)
+        local below = Screen:getHeight() - y - size.h
+        if below < 2 * Layout.target() + 2 * Size.padding.small and y > below then
+            -- Keep the AI trigger on the outside edge when the submenu must open above.
+            table.insert(rows, 1, table.remove(rows))
+            dialog:free()
+            dialog = newHighlightDialog(rows, width)
+        end
+    end
     dialog.movable.anchor = function() return highlight:_getHighlightAnchor(dialog, index) end
     dialog.onCloseWidget = function(closing) return closeMenuWidget(highlight, closing) end
     highlight.highlight_dialog = dialog
+    allowNewSelection(highlight, dialog)
     Layout.dismissOnViewportChange(dialog)
     UIManager:show(dialog)
 end
 
-local function showSubmenu(parent, dialog, position)
+local function showSubmenu(highlight, parent, dialog, position)
+    function dialog:onClose()
+        highlight:onClose()
+        return true
+    end
+    function dialog:onTapClose(arg, ges)
+        if not ges.pos:intersectWith(self:getContentSize()) then
+            if ges.pos:intersectWith(parent:getContentSize()) then
+                Windows.close(self)
+            else
+                self:onClose()
+            end
+            return true
+        end
+    end
     Layout.attachAt(dialog, position)
+    allowNewSelection(highlight, dialog)
     Windows.show(parent, dialog, "highlight_submenu")
 end
 
@@ -222,7 +276,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
     local forward = mirrored and " ←" or " →"
     local ai_labels = { definition = _("AI Definition"), explain = _("Explain"), ask = _("Ask AI…") .. forward }
     for id, factory in ffiUtil.orderedPairs(self._highlight_buttons) do
-        if not EXCLUDED_BUTTONS[id] then
+        if not EXCLUDED_BUTTONS[id] and (id ~= "01_select" or index) then
             local button = factory(self, index)
             if button and (not button.show_in_highlight_dialog_func or button.show_in_highlight_dialog_func()) then
                 if id == "01_select" then button.id = "extend_book_selection" end
@@ -230,11 +284,15 @@ function ReaderHighlight:onShowHighlightMenu(index)
                 button.font_bold = false
                 local role = getAssistantRole(id)
                 if role then
-                    button.text = ai_labels[role]
-                    ai[role] = button
+                    if button.enabled ~= false then
+                        button.text = ai_labels[role]
+                        ai[role] = button
+                    end
                 elseif id:match("^90_%d+_koassistant_") then
-                    button.text = button.text and button.text:gsub(" %(KOA%)$", "")
-                    table.insert(extra_ai, button)
+                    if button.enabled ~= false then
+                        button.text = button.text and button.text:gsub(" %(KOA%)$", "")
+                        table.insert(extra_ai, button)
+                    end
                 else
                     controls[id] = button
                 end
@@ -256,6 +314,14 @@ function ReaderHighlight:onShowHighlightMenu(index)
     end
     for _, button in ffiUtil.orderedPairs(controls) do table.insert(tools, button) end
 
+    local function runAI(callback)
+        local panel = self.highlight_dialog
+        Windows.closeChildren(panel)
+        local ok, err = pcall(callback)
+        if self.highlight_dialog == panel then self:onClose() end
+        if not ok then error(err, 0) end
+    end
+
     local function openActions(actions, parent, id)
         local trigger = parent:getButtonById(id).dimen:copy()
         local inner, row_height = target, 0
@@ -264,12 +330,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
             local item = {}
             for key, value in pairs(spec) do item[key] = value end
             item.align = "left"
-            if not item.opens_submenu then
-                item.callback = function()
-                    Windows.closeChildren(self.highlight_dialog)
-                    spec.callback()
-                end
-            end
+            item.callback = spec.callback
             local width, height = Layout.measure(item, target)
             item.width = width
             inner = math.max(inner, width)
@@ -321,15 +382,15 @@ function ReaderHighlight:onShowHighlightMenu(index)
                 local alternate, anchor, overlap, attached, selected = place(grid, width)
                 if attached and overlap <= blocked and selected <= selection then
                     dialog:free()
-                    showSubmenu(parent, alternate, anchor)
+                    showSubmenu(self, parent, alternate, anchor)
                     return
                 end
                 alternate:free()
             end
         end
-        if (blocked == 0 and connected and not dialog.cropping_widget)
+        if (blocked == 0 and connected and selection == 0 and not dialog.cropping_widget)
                 or #rows == 1 or (#rows == 2 and not has_wrapped_labels) then
-            showSubmenu(parent, dialog, position)
+            showSubmenu(self, parent, dialog, position)
             return
         end
         dialog:free()
@@ -358,8 +419,8 @@ function ReaderHighlight:onShowHighlightMenu(index)
             table.sort(largest_rows, function(a, b) return a[1].height > b[1].height end)
         end
         while page_size > 1 do
-            local probe, _, overlap, attached = place(pageRows(largest_rows, 1, page_size))
-            local fits = overlap == 0 and attached and not probe.cropping_widget
+            local probe, _, overlap, attached, covered = place(pageRows(largest_rows, 1, page_size))
+            local fits = overlap == 0 and attached and covered == 0 and not probe.cropping_widget
             probe:free()
             if fits then break end
             page_size = page_size - 1
@@ -375,60 +436,79 @@ function ReaderHighlight:onShowHighlightMenu(index)
                 first > 1 and changePage(first - page_size) or nil,
                 first + page_size <= #rows and changePage(first + page_size) or nil)
             local page, anchor = place(items)
-            showSubmenu(parent, page, anchor)
+            showSubmenu(self, parent, page, anchor)
         end
         showPage(1)
     end
 
-    if #tools > 0 then
-        table.insert(primary, {
-            id = "highlight_more", text = _("More…"), font_size = 18, font_bold = false,
-            callback = function() openActions(tools, self.highlight_dialog, "highlight_more") end,
-        })
-    end
     local ai_actions = {}
+    local function addAI(action)
+        local callback = action.callback
+        action.callback = function() runAI(callback) end
+        ai_actions[#ai_actions + 1] = action
+    end
     for _, role in ipairs({ "definition", "explain", "ask" }) do
-        if ai[role] then table.insert(ai_actions, ai[role]) end
+        if ai[role] then addAI(ai[role]) end
     end
-    if #ai_actions > 0 or #extra_ai > 0 then
-        local function openAI()
-            local actions = #ai_actions == 0 and extra_ai or { unpack(ai_actions) }
-            if #ai_actions > 0 and #extra_ai > 0 then
-                table.insert(actions, {
-                    id = "highlight_more_ai", text = _("More AI…"), font_size = 18, font_bold = false,
-                    opens_submenu = true,
-                    callback = function()
-                        openActions(extra_ai, self.highlight_dialog.highlight_submenu, "highlight_more_ai")
-                    end,
-                })
-            end
-            openActions(actions, self.highlight_dialog, "highlight_ai")
-        end
-        table.insert(primary, {
-            id = "highlight_ai", text = _("AI…"), font_size = 18, font_bold = false, callback = openAI,
-        })
-    end
+    for _, action in ipairs(extra_ai) do addAI(action) end
+    local ai_button = Layout.actionOrMenu(ai_actions, {
+        id = "highlight_ai", text = _("AI…"), font_size = 18, font_bold = false,
+        callback = function() openActions(ai_actions, self.highlight_dialog, "highlight_ai") end,
+    })
+    if ai_button then table.insert(tools, ai_button) end
 
-    if #primary == 0 then return end
-    local cell_width, cell_height = 0, 0
+    if #primary == 0 and #tools == 0 then return end
     local separator = Size.line.medium
+    local icon_width, icon_height = target, 0
     for _, action in ipairs(primary) do
         local width, height = Layout.measure(action, target)
-        cell_width = math.max(cell_width, width)
-        cell_height = math.max(cell_height, height)
+        icon_width = math.max(icon_width, width)
+        icon_height = math.max(icon_height, height)
     end
-    cell_width = math.min(cell_width, max_inner)
-    local capacity = math.floor((max_inner + separator) / (cell_width + separator))
-    local row_count = math.ceil(#primary / capacity)
-    local columns = math.ceil(#primary / row_count)
+    local capacity = math.max(1, math.floor((max_inner + separator) / (icon_width + separator)))
+    local columns = math.min(#primary, capacity)
+    if #primary > capacity then columns = math.ceil(#primary / math.ceil(#primary / capacity)) end
+    local inner = math.max(target, columns * (icon_width + separator) - separator)
+    local text_width = 0
+    for _, action in ipairs(tools) do
+        text_width = text_width + Layout.measure(action, target) + separator
+    end
+    inner = math.min(max_inner, math.max(inner, text_width - separator))
     local rows = {}
     for i, action in ipairs(primary) do
         local row_index = math.floor((i - 1) / columns) + 1
+        local column = (i - 1) % columns + 1
+        local available = inner - (columns - 1) * separator
         rows[row_index] = rows[row_index] or {}
-        action.width, action.height = cell_width, cell_height
+        action.width = math.floor(column * available / columns) - math.floor((column - 1) * available / columns)
+        action.height = icon_height
         table.insert(rows[row_index], action)
     end
-    local inner = columns * (cell_width + separator) - separator
+
+    local row, used = {}, 0
+    for _, action in ipairs(tools) do
+        local width, height = Layout.measure(action, target)
+        if #row > 0 and used + separator + width > inner then
+            Layout.fit(row, inner)
+            rows[#rows + 1] = row
+            row, used = {}, 0
+        end
+        if width > inner or (action.text and action.text:find("\n", 1, true)) then
+            action.width, action.height = inner, height
+            if Layout.wrapLabel(action, 3) then
+                local run = action.callback
+                action.callback = function() showFullActionName(self.highlight_dialog, action.text, run) end
+            end
+            rows[#rows + 1] = { action }
+        else
+            used = used + (#row > 0 and separator or 0) + width
+            row[#row + 1] = action
+        end
+    end
+    if #row > 0 then
+        Layout.fit(row, inner)
+        rows[#rows + 1] = row
+    end
     showHighlightDialog(self, index, rows, inner + frame)
 end
 
@@ -479,7 +559,7 @@ local function getSelectionBoxes(highlight, index)
                 end
             elseif selection.pos0 and page == selection.pos0.page then
                 local rectangles = index and highlight:getHighlightVisibleBoxes(index)
-                    or selection.pboxes or selection.sboxes
+                    or selection.sboxes or selection.pboxes
                 collect(rectangles, page)
             end
         end
@@ -491,6 +571,9 @@ local function getSelectionBoxes(highlight, index)
 end
 
 function ReaderHighlight:lookupDict(index)
+    -- AI dictionary bypass can clear synchronously during lookup. Release the
+    -- menu first and let the dictionary (native or AI) own the selection.
+    closeMenuForAction(self)
     self:highlightFromHoldPos()
     if self.selected_text then
         self.ui.dictionary:onLookupWord(util.cleanupSelectedText(self.selected_text.text), false,
@@ -498,10 +581,14 @@ function ReaderHighlight:lookupDict(index)
     end
 end
 
-function ReaderHighlight:_getHighlightAnchor(dialog, index)
+function ReaderHighlight:_getHighlightAnchor(dialog, index, size)
     local position = G_reader_settings:readSetting("highlight_dialog_position", "gesture")
     local boxes = getSelectionBoxes(self, index)
-    return Layout.selectionAnchor(dialog:getContentSize(), boxes, position)
+    if #boxes == 0 and self.hold_screen_pos then
+        local pos = self.hold_screen_pos
+        boxes[1] = Geom:new{ x = pos.x, y = pos.y, w = 1, h = 1 }
+    end
+    return Layout.selectionAnchor(size or dialog:getContentSize(), boxes, position)
 end
 
 function ReaderHighlight:_getSubmenuAnchor(index, box, trigger)

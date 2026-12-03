@@ -106,23 +106,20 @@ end
 
 function TranslationView:showActions(actions, anchor)
     local menu
-    local rows = {}
-    local height = Layout.buttonHeight()
+    local items = {}
     for _, action in ipairs(actions) do
-        table.insert(rows, {{ text = action.text or action.label, height = height, font_size = 18,
-            font_bold = false, align = "left",
+        items[#items + 1] = {
+            text = action.text, align = "left",
             callback = function()
                 UIManager:close(menu)
                 action.callback()
             end,
-        }})
+        }
     end
     local gap = Size.margin.default
-    menu = ButtonDialog:new{
-        width = math.min(self.width - 2 * gap, Screen:scaleBySize(340)),
-        shrink_unneeded_width = true,
-        buttons = rows,
-    }
+    local rows, width = Layout.menu(items, math.min(self.width - 2 * gap, Screen:scaleBySize(340)))
+    menu = ButtonDialog:new{ width = width, buttons = rows }
+    Layout.installWrappedLabels(menu)
     local frame = self.frame.dimen
     Layout.attach(menu, anchor, {
         parents = { self.button_table.dimen },
@@ -132,7 +129,7 @@ function TranslationView:showActions(actions, anchor)
     self:showChild(menu)
 end
 
-function TranslationView:makeDockRow()
+function TranslationView:makeDockRows()
     local context = self.context
     local note
     local reader = readSource(context)
@@ -171,7 +168,7 @@ function TranslationView:makeDockRow()
         end
         if reader and reader.dictionary then
             extras[#extras + 1] = {
-                text = _("Dictionary"),
+                id = "lookup_selection", text = _("Look up"),
                 callback = function()
                     self:clearTranslationSelection()
                     local live_reader = readSource(context)
@@ -181,7 +178,7 @@ function TranslationView:makeDockRow()
         end
         if note then extras[#extras + 1] = note end
         extras[#extras + 1] = {
-            text = _("Cancel selection"), callback = function() self:clearTranslationSelection() end,
+            id = "cancel_selection", text = _("Cancel selection"), callback = function() self:clearTranslationSelection() end,
         }
     else
         if Device:hasClipboard() then
@@ -204,12 +201,13 @@ function TranslationView:makeDockRow()
     end
 
     local more = {
-        id = "translation_actions", text = _("More…"),
+        id = "translation_actions", text = self.selected_translation and _("More…") or _("Copy options…"),
         callback = function()
             self:showActions(extras, self.button_table:getButtonById("translation_actions").dimen)
         end,
     }
-    if #extras > 0 then actions[#actions + 1] = more end
+    local overflow = Layout.actionOrMenu(extras, more)
+    if overflow then actions[#actions + 1] = overflow end
     if #actions == 0 then
         actions[1] = { text = _("Close"), callback = function() self:onClose() end }
     end
@@ -218,14 +216,17 @@ function TranslationView:makeDockRow()
         action.font_size = 18
         action.font_bold = false
     end
-    while #actions > 1 and not Layout.fit(actions, width) do
-        if actions[#actions] ~= more then actions[#actions + 1] = more end
-        table.insert(extras, 1, table.remove(actions, #actions - 1))
+    if Layout.fit(actions, width) then return { actions } end
+    local second = { table.remove(actions) }
+    if Layout.fit(actions, width) and Layout.fit(second, width) then return { actions, second } end
+    actions[#actions + 1] = second[1]
+    local rows = {}
+    for _, action in ipairs(actions) do
+        local row = { action }
+        Layout.fit(row, width)
+        rows[#rows + 1] = row
     end
-    Layout.fit(actions, width)
-    local height = Layout.buttonHeight()
-    for _, action in ipairs(actions) do action.height = height end
-    return actions
+    return rows
 end
 
 function TranslationView:updateDock()
@@ -233,7 +234,7 @@ function TranslationView:updateDock()
     local dock = group[#group]
     local buttons = ButtonTable:new{
         width = self.width - 2 * self.button_padding,
-        buttons = { self:makeDockRow() },
+        buttons = self:makeDockRows(),
         zero_sep = true,
         show_parent = self,
     }
@@ -355,7 +356,7 @@ function TranslationView:init(reinit)
     }
     self.original_preview = original
     if reinit and self.frame then self.frame:free() end
-    self.buttons_table = { self:makeDockRow() }
+    self.buttons_table = self:makeDockRows()
     local text = self.text
     self.text = self.display_text or text
     self.height = self:fitHeight(self.text, full_height - source_section:getSize().h)
