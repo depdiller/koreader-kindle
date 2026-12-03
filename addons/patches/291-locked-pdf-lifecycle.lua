@@ -1,6 +1,5 @@
 local Font = require("ui/font")
 local Size = require("ui/size")
-local Layout = require("kindle_action_layout")
 local TextWidget = require("ui/widget/textwidget")
 local InputDialog = require("ui/widget/inputdialog")
 local PdfDocument = require("document/pdfdocument")
@@ -104,45 +103,35 @@ function ReaderUI:unlockDocumentWithPassword(document, ...)
         end
         UIManager:show(details)
     end
-    local actions = {
-        { text = _("Cancel"), id = "close", font_bold = false, callback = cancel },
-        {
-            text = _("Unlock"),
-            id = "unlock_pdf",
-            is_enter_default = true,
-            font_bold = true,
-            callback = function()
-                if finished then return end
-                if self:onVerifyPassword(document) then
-                    finish(true)
-                else
-                    dialog:setInputText("")
-                    dialog.title = T(_("%1 · Incorrect password"), _("Unlock PDF"))
-                    dialog.title_bar:setTitle(dialog.title)
-                end
-            end,
-        },
-    }
-    local rows = { actions }
-    local row_width = width - 2 * InputDialog.button_padding
-    if preview ~= filename then
-        local filename_button = { text = _("Full file name…"), id = "pdf_filename",
-            font_bold = false, callback = showFilename }
-        table.insert(actions, 2, filename_button)
-        if not Layout.fit(actions, row_width) then
-            table.remove(actions, 2)
-            Layout.fit({ filename_button }, row_width)
-            rows[2] = { filename_button }
-        end
-    end
-    Layout.fit(actions, row_width)
     dialog = InputDialog:new{
         title = _("Unlock PDF"),
         width = width,
-        condensed = true,
         description = preview,
         text_type = "password",
-        buttons = rows,
+        buttons = {
+            {
+                {
+                    text = _("Cancel"),
+                    id = "close",
+                    callback = cancel,
+                },
+                {
+                    text = _("Unlock"),
+                    is_enter_default = true,
+                    callback = function()
+                        if finished then return end
+                        if self:onVerifyPassword(document) then
+                            finish(true)
+                        else
+                            dialog:setInputText("")
+                            dialog.title = T(_("%1 · Incorrect password"), _("Unlock PDF"))
+                            dialog.title_bar:setTitle(dialog.title)
+                        end
+                    end,
+                },
+            },
+            preview ~= filename and { { text = _("Read full file name"), callback = showFilename } } or nil,
+        },
     }
     dialog.onCloseWidget = function(widget)
         finish(false, true)

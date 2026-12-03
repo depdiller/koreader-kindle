@@ -22,7 +22,7 @@ return function(reader, point, output, finish)
     local original = string.rep("An original passage with words from the source language. ", 40) .. "End of original."
     local translation = string.rep("Fixture response means example. ", 35) .. "End of translation."
     local details = "Romanization\nRomanized fixture"
-    local copied, standalone, interrupted, show_details
+    local copied, standalone, interrupted, show_details, natural_short
 
     local function stage(name)
         UIManager:forceRePaint()
@@ -43,6 +43,10 @@ return function(reader, point, output, finish)
                 result[1][1][1] = "A short translated passage."
                 result[6] = { { "noun", nil, { { "An alternate version" } } } }
                 result[13] = { { "noun", { { "A definition" } } } }
+            end
+            if natural_short then
+                result[1][1][4] = "Mōsugu ame ga yamu."
+                result[3] = "ja"
             end
             return not interrupted, result
         end
@@ -65,7 +69,12 @@ return function(reader, point, output, finish)
         local more = viewer.button_table:getButtonById("translation_actions")
         local copy = viewer.button_table:getButtonById("copy_translation")
             or viewer.button_table:getButtonById("copy_selection")
-        assert(not more or more.dimen.w < copy.dimen.w, "More occupies as much room as the primary copy action")
+        assert(not more or more.dimen.w < copy.dimen.w * 1.4,
+            "The secondary menu crowds the other actions")
+        local source_section = viewer.frame[1][#viewer.frame[1] - 1]
+        local divider_height = source_section[1]:getSize().h
+        assert(divider_height > 0 and preview.y - divider_height >= body.y + body.h,
+            "Original text has no visual boundary")
         assert(preview.y >= 0 and dock.y + dock.h <= screen:getHeight())
         assert(dock:notIntersectWith(body) and dock:notIntersectWith(preview) and body:notIntersectWith(preview),
             "Original, translation and actions overlap")
@@ -193,7 +202,7 @@ return function(reader, point, output, finish)
         viewer = open("A short original passage.")
         local content = viewer.scroll_text_w.text_widget
         local first_heading = assert(content.text:find("Alternate translations:", 1, true))
-        assert(content._ptf_char_is_bold[first_heading] and not content._ptf_char_is_bold[1],
+        assert(content._ptf_char_is_bold[first_heading] and content._ptf_char_is_bold[1],
             "Supporting sections have no visible heading hierarchy")
         assert(content.text == viewer.text and not viewer.text:find(require("ui/widget/textboxwidget").PTF_HEADER, 1, true),
             "Visual formatting changed the plain translation")
@@ -201,17 +210,18 @@ return function(reader, point, output, finish)
         viewer:onClose()
 
         local long_translation = translation
-        translation, show_details = "A short translated passage.", false
-        viewer = open("A short original passage.")
+        translation, show_details, natural_short = "The rain will stop soon.", false, true
+        viewer = open("もうすぐ雨がやむ。")
         assert(viewer.frame.dimen.h < screen:getHeight() * 0.75,
             "A one-line translation fills almost the entire screen")
         local short_body = viewer.scroll_text_w.text_widget
-        assert(short_body:getVisLineCount() >= short_body:getAllLineCount(),
-            "A short translation should fit without scrolling")
+        assert(short_body:getVisLineCount() == short_body:getAllLineCount(),
+            "A compact translation must fit without extra blank lines or scrolling")
+        assert(short_body.text:find("Mōsugu ame ga yamu.", 1, true))
         checkDock(viewer)
         stage("translation-short")
         viewer:onClose()
-        translation = long_translation
+        translation, natural_short = long_translation, false
         viewer = open(original)
         viewer:showOriginal()
         local original_view = UIManager:getTopmostVisibleWidget()

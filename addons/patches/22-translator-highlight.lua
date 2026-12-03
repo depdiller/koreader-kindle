@@ -2,10 +2,12 @@ local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
 local Translator = require("ui/translator")
 local TextViewer = require("ui/widget/textviewer")
+local TitleBar = require("ui/widget/titlebar")
+local Geom = require("ui/geometry")
+local LineWidget = require("ui/widget/linewidget")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextWidget = require("ui/widget/textwidget")
 local ScrollTextWidget = require("ui/widget/scrolltextwidget")
-local Button = require("ui/widget/button")
 local ButtonTable = require("ui/widget/buttontable")
 local ButtonDialog = require("ui/widget/buttondialog")
 local FrameContainer = require("ui/widget/container/framecontainer")
@@ -234,23 +236,6 @@ function TranslationView:makeDockRow()
         table.insert(extras, 1, table.remove(actions, #actions - 1))
     end
     Layout.fit(actions, width)
-    if #actions > 1 and actions[#actions] == more then
-        local label = TextWidget:new{
-            text = more.text,
-            face = Font:getFace(Button.text_font_face, more.font_size),
-        }
-        local compact_width = math.max(Layout.target(), label:getWidth() + 2 * Size.padding.large)
-        label:free()
-        local extra = more.width - compact_width
-        if extra > 0 then
-            more.width = compact_width
-            local main = #actions - 1
-            for i = 1, main do
-                actions[i].width = actions[i].width + math.floor(i * extra / main)
-                    - math.floor((i - 1) * extra / main)
-            end
-        end
-    end
     local height = Layout.target() - 2 * Size.padding.buttontable
     for _, action in ipairs(actions) do action.height = height end
     return actions
@@ -309,23 +294,37 @@ function TranslationView:fitHeight(text, maximum)
         para_direction_rtl = self.para_direction_rtl,
         for_measurement_only = true,
     }
-    local text_height = math.max(3, measure:getAllLineCount() + 1) * measure:getLineHeight()
+    local text_height = measure:getAllLineCount() * measure:getLineHeight()
     measure:free()
-    -- Leave room for a multiline language title and one row of commands.
-    return math.min(maximum, text_height + padding + 3 * Layout.target())
+    local title = TitleBar:new{
+        width = self.width, align = "left", with_bottom_line = true,
+        title = self.title, title_multilines = self.title_multilines,
+        left_icon = self.show_menu and "appbar.menu",
+        close_callback = function() end,
+    }
+    local dock = ButtonTable:new{
+        width = self.width - 2 * self.button_padding,
+        buttons = self.buttons_table, zero_sep = true,
+    }
+    local height = text_height + padding + title:getHeight() + dock:getSize().h
+    title:free()
+    dock:free()
+    return math.min(maximum, height)
 end
 
 function TranslationView:init(reinit)
     self.width = self.width or Screen:getWidth() - Screen:scaleBySize(30)
     local full_height = self.height
-    local preview_padding = Size.padding.large
+    local preview_padding = self.text_padding + self.text_margin
     local preview_width = self.width - 2 * preview_padding
     local face = Font:getFace("x_smallinfofont", 17)
     local source_color = Blitbuffer.COLOR_GRAY_3
+    local source_bg = Blitbuffer.COLOR_GRAY_E
     local preview = TextBoxWidget:new{
         text = self.context.original,
         face = face,
         fgcolor = source_color,
+        bgcolor = source_bg,
         width = preview_width,
         height = math.floor(face.size * 1.3 + 0.5) * 2,
         height_adjust = true,
@@ -355,20 +354,29 @@ function TranslationView:init(reinit)
     local original = FrameContainer:new{
         bordersize = 0,
         padding = preview_padding,
+        padding_top = Size.padding.default,
         padding_bottom = Size.padding.default,
+        background = source_bg,
         group,
+    }
+    local source_section = VerticalGroup:new{
+        LineWidget:new{
+            dimen = Geom:new{ w = self.width, h = Size.line.medium },
+            background = Blitbuffer.COLOR_GRAY,
+        },
+        original,
     }
     self.original_preview = original
     if reinit and self.frame then self.frame:free() end
     self.buttons_table = { self:makeDockRow() }
     local text = self.text
     self.text = self.display_text or text
-    self.height = self:fitHeight(self.text, full_height - original:getSize().h)
+    self.height = self:fitHeight(self.text, full_height - source_section:getSize().h)
     TextViewer.init(self, reinit)
     self.text = text
     self.height = full_height
     local contents = self.frame[1]
-    table.insert(contents, #contents, original)
+    table.insert(contents, #contents, source_section)
     self.frame[1]:resetLayout()
 
     local hold_start = self.ges_events and self.ges_events.HoldStartText
@@ -478,12 +486,20 @@ local function formatTranslation(result)
     local plain_details = table.concat(details, "\n")
     local display_text
     local plaintext = translation .. plain_details
-    if #headings > 0 and not plaintext:find(TextBoxWidget.PTF_BOLD_START, 1, true)
+    local function bold(text)
+        return TextBoxWidget.PTF_BOLD_START .. text .. TextBoxWidget.PTF_BOLD_END
+    end
+    if not plaintext:find(TextBoxWidget.PTF_BOLD_START, 1, true)
             and not plaintext:find(TextBoxWidget.PTF_BOLD_END, 1, true) then
-        for _, index in ipairs(headings) do
-            details[index] = TextBoxWidget.PTF_BOLD_START .. details[index] .. TextBoxWidget.PTF_BOLD_END
+        local main_text = translation
+        if #translation <= 96 and not translation:find("\n", 1, true) then
+            main_text = bold(translation)
         end
-        display_text = TextBoxWidget.PTF_HEADER .. translation .. "\n\n" .. table.concat(details, "\n")
+        for _, index in ipairs(headings) do
+            details[index] = bold(details[index])
+        end
+        display_text = TextBoxWidget.PTF_HEADER .. main_text
+        if #details > 0 then display_text = display_text .. "\n\n" .. table.concat(details, "\n") end
     end
     return translation, plain_details, display_text
 end

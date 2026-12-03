@@ -12,7 +12,7 @@ local cycles = assert(tonumber(os.getenv("KINDLE_TEST_CYCLES")))
 local screen = Device.screen
 local menu = assert(os.getenv("KINDLE_TEST_MENU"))
 local expected_icons = { "hl.dict", "hl.translate", "hl.lighten", "hl.note", "hl.search", "hl.copy" }
-local expected_labels = { "AI Definition", "Explain", "→ Ask AI…" }
+local expected_labels = { "AI Definition", "Explain", "Ask AI… →" }
 
 local cycle = 0
 local reader, point, metrics, refresh_log
@@ -249,11 +249,13 @@ local function run_cycle()
 
     if cycle == 1 then
         local long_box, long_bounds = checkLongSelection()
-        local actions = assert(dialog.buttons[1], "Book actions row missing")
-        assert(#dialog.buttons == 1, "The primary selection bar needs one row")
-        for index, icon in ipairs(expected_icons) do
-            assert(actions[index].icon == icon, "Missing selection icon " .. icon)
+        local icons = {}
+        for _, row in ipairs(dialog.buttons) do
+            for _, action in ipairs(row) do
+                if action.icon then icons[#icons + 1] = action.icon end
+            end
         end
+        assert(table.concat(icons, ",") == table.concat(expected_icons, ","), "Book actions are out of order")
         assert(long_box:notIntersectWith(long_bounds), "Menu obscures the long selection despite available space")
         assert(long_box.y >= long_bounds.y + long_bounds.h or long_box.y + long_box.h <= long_bounds.y,
             "The long selection menu is not beside the selected rows")
@@ -265,11 +267,19 @@ local function run_cycle()
         checkTargets(shown, buttons_geometry)
         checkAnchorEdges(highlight, shown)
         buttons_geometry:close()
-        for index, icon in ipairs(expected_icons) do
-            local button = shown.buttontable.buttons_layout[1][index]
-            assert(button.label_widget.file == DataStorage:getDataDir() .. "/icons/" .. icon .. ".svg",
-                "Missing custom icon file " .. icon)
-            checkActionHit(shown.buttons[1][index], button)
+        local grid = shown.buttontable.buttons_layout
+        local first = grid[1][1].dimen
+        for row, buttons in ipairs(grid) do
+            for index, button in ipairs(buttons) do
+                local cell = button.dimen
+                assert(cell.w == first.w and cell.h == first.h and cell.x == grid[1][index].dimen.x,
+                    "Selection buttons do not share the same grid")
+                if button.icon then
+                    assert(button.label_widget.file == DataStorage:getDataDir() .. "/icons/" .. button.icon .. ".svg",
+                        "Missing custom icon file " .. button.icon)
+                    checkActionHit(shown.buttons[row][index], button)
+                end
+            end
         end
         local selection = highlight.selected_text
         local ai = assert(shown.buttontable:getButtonById("highlight_ai"))
@@ -285,6 +295,7 @@ local function run_cycle()
         assert(menu_box:notIntersectWith(Geom.boundingBox(selection.sboxes)), "AI submenu covers selected text")
         screen:shot(output .. "/highlight-ai.png")
         checkTargets(submenu)
+        assert(submenu.buttons[#submenu.buttons][1].align == "left", "Back is misaligned with the AI actions")
         for index, label in ipairs(expected_labels) do
             local spec = submenu.buttons[index][1]
             assert(spec.text == label, "Unexpected AI action: " .. tostring(spec.text))

@@ -217,13 +217,14 @@ local function getAssistantRole(id)
     if id:match("^90_%d+_koassistant_explain$") then return "explain" end
 end
 
+-- Sizes compensate for the different amounts of whitespace in the existing SVGs.
 local ICON_ACTIONS = {
-    { "05_dict", "hl.dict" },
-    { "03_translate", "hl.translate" },
-    { "02_highlight", "hl.lighten" },
-    { "04_note", "hl.note" },
-    { "06_search", "hl.search" },
-    { "80_copy", "hl.copy" },
+    { "05_dict", "hl.dict", 36 },
+    { "03_translate", "hl.translate", 34 },
+    { "02_highlight", "hl.lighten", 40 },
+    { "04_note", "hl.note", 40 },
+    { "06_search", "hl.search", 47 },
+    { "80_copy", "hl.copy", 42 },
 }
 
 local function showHighlightDialog(highlight, index, rows, width, trigger, on_back)
@@ -257,8 +258,8 @@ function ReaderHighlight:onShowHighlightMenu(index)
     local frame = 2 * (Size.border.window + Size.padding.button)
     local max_inner = math.floor(Screen:getWidth() * 0.94) - frame
     local primary, tools, ai, extra_ai, controls = {}, {}, {}, {}, {}
-    local forward = Bidi.mirroredUILayout() and "← " or "→ "
-    local ai_labels = { definition = _("AI Definition"), explain = _("Explain"), ask = forward .. _("Ask AI…") }
+    local forward = Bidi.mirroredUILayout() and " ←" or " →"
+    local ai_labels = { definition = _("AI Definition"), explain = _("Explain"), ask = _("Ask AI…") .. forward }
     for id, factory in ffiUtil.orderedPairs(self._highlight_buttons) do
         if not EXCLUDED_BUTTONS[id] then
             local button = factory(self, index)
@@ -279,15 +280,14 @@ function ReaderHighlight:onShowHighlightMenu(index)
         end
     end
 
-    local icon_size = Screen:scaleBySize(40)
     for _, action in ipairs(ICON_ACTIONS) do
-        local id, icon = action[1], action[2]
+        local id, icon, size = unpack(action)
         local button = controls[id]
         if button then
             button.text = nil
             button.icon = icon
-            button.icon_width = icon_size
-            button.icon_height = icon_size
+            button.icon_width = Screen:scaleBySize(size)
+            button.icon_height = button.icon_width
             table.insert(primary, button)
             controls[id] = nil
         end
@@ -307,7 +307,10 @@ function ReaderHighlight:onShowHighlightMenu(index)
             inner = math.max(inner, measureAction(item, target))
             table.insert(rows, { item })
         end
-        table.insert(rows, { { text = _("Back"), font_size = 18, font_bold = false, callback = on_back } })
+        local back = { text = _("Back"), align = "left", font_size = 18,
+            font_bold = false, callback = on_back }
+        inner = math.max(inner, measureAction(back, target))
+        table.insert(rows, { back })
         inner = math.min(max_inner, inner)
         for _, row in ipairs(rows) do fitActionRow(row, inner, target) end
         showHighlightDialog(self, index, rows, inner + frame, trigger, on_back)
@@ -348,22 +351,26 @@ function ReaderHighlight:onShowHighlightMenu(index)
         })
     end
 
-    local rows, row = {}, {}
-    local inner, row_width = 0, 0
+    if #primary == 0 then return end
+    local cell_width, cell_height = 0, 0
+    local separator = Size.line.medium
     for _, action in ipairs(primary) do
-        local width = measureAction(action, target)
-        local sep = #row > 0 and Size.line.medium or 0
-        if row_width > 0 and row_width + sep + width > max_inner then
-            table.insert(rows, row)
-            inner = math.max(inner, row_width)
-            row, row_width, sep = {}, 0, 0
-        end
-        table.insert(row, action)
-        row_width = row_width + sep + width
+        local width, height = measureAction(action, target)
+        cell_width = math.max(cell_width, width)
+        cell_height = math.max(cell_height, height)
     end
-    table.insert(rows, row)
-    inner = math.min(max_inner, math.max(inner, row_width))
-    for _, actions in ipairs(rows) do fitActionRow(actions, inner, target) end
+    cell_width = math.min(cell_width, max_inner)
+    local capacity = math.floor((max_inner + separator) / (cell_width + separator))
+    local row_count = math.ceil(#primary / capacity)
+    local columns = math.ceil(#primary / row_count)
+    local rows = {}
+    for i, action in ipairs(primary) do
+        local row_index = math.floor((i - 1) / columns) + 1
+        rows[row_index] = rows[row_index] or {}
+        action.width, action.height = cell_width, cell_height
+        table.insert(rows[row_index], action)
+    end
+    local inner = columns * (cell_width + separator) - separator
     showHighlightDialog(self, index, rows, inner + frame)
 end
 

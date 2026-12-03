@@ -1,18 +1,27 @@
+local Blitbuffer = require("ffi/blitbuffer")
+local ButtonDialog = require("ui/widget/buttondialog")
 local Device = require("device")
 local Font = require("ui/font")
-local TextWidget = require("ui/widget/textwidget")
+local Geom = require("ui/geometry")
+local LineWidget = require("ui/widget/linewidget")
+local Size = require("ui/size")
+local TextBoxWidget = require("ui/widget/textboxwidget")
+local VerticalGroup = require("ui/widget/verticalgroup")
+local VerticalSpan = require("ui/widget/verticalspan")
 local Notification = require("ui/widget/notification")
 local TextViewer = require("ui/widget/textviewer")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local _ = require("gettext")
-local T = require("ffi/util").template
 
 local function button(text, callback)
     return {
         text = text,
         callback = callback,
-        height = math.ceil(9.6 * (Device:getDeviceScreenDPI() or Device.screen:getDPI()) / 25.4),
+        font_size = 18,
+        font_bold = false,
+        height = math.ceil(9.6 * (Device:getDeviceScreenDPI() or Device.screen:getDPI()) / 25.4)
+            - 2 * Size.padding.buttontable,
     }
 end
 
@@ -43,28 +52,6 @@ local function saveVocabularySelection(word, text, reader, selection, options)
         return card.book_title and card.book_title ~= "" and card.book_title or _("No book source")
     end
 
-    local function excerpt(text, max_lines)
-        local remaining = text:gsub("[\r\n]+", " ")
-        local lines = {}
-        for index = 1, max_lines do
-            local line = TextWidget:new{
-                text = remaining,
-                face = Font:getFace("x_smallinfofont"),
-                max_width = math.floor(Device.screen:getWidth() * 0.75),
-                truncate_with_ellipsis = index == max_lines,
-            }
-            local fitted, ellipsis = line:getFittedText()
-            line:free()
-            if ellipsis ~= nil and fitted:match("%S$") and remaining:sub(#fitted + 1, #fitted + 1):match("%S") then
-                fitted = fitted:match("^(%S.-)%s+%S+$") or fitted
-            end
-            lines[index] = ellipsis and fitted .. "…" or fitted
-            if fitted == remaining or #fitted == 0 then break end
-            remaining = remaining:sub(#fitted + 1):gsub("^ +", "")
-        end
-        return table.concat(lines, "\n")
-    end
-
     local function preview(title, card)
         UIManager:show(TextViewer:new{
             title = title,
@@ -92,19 +79,14 @@ local function saveVocabularySelection(word, text, reader, selection, options)
 
     function compare(current)
         local dialog
-        local body = T(_("Current definition\n%1\n%2\n\nNew definition\n%3\n%4"),
-            excerpt(current.note or "", 2), excerpt(sourceLabel(current), 1),
-            excerpt(entry.note, 2), excerpt(sourceLabel(entry), 1))
         local replace = entry.source and entry.source ~= current.source
             and _("Replace definition + source") or _("Replace definition")
-        if not entry.source and current.source then
-            body = body .. "\n\n" .. _("The current book source will be kept.")
-        end
-        dialog = TextViewer:new{
+        local screen = Device.screen
+        dialog = ButtonDialog:new{
             title = _("Compare definitions"),
-            text = body,
-            justified = false,
-            buttons_table = {
+            use_info_style = false,
+            width = math.floor(math.min(screen:getWidth(), screen:getHeight()) * 0.94),
+            buttons = {
                 {
                     button(_("Read current"), function() preview(_("Current definition"), current) end),
                     button(_("Read new"), function() preview(_("New definition"), entry) end),
@@ -115,6 +97,34 @@ local function saveVocabularySelection(word, text, reader, selection, options)
                 },
             },
         }
+
+        local width = dialog:getAddedWidgetAvailableWidth()
+        local content = VerticalGroup:new{ align = "left", not_focusable = true }
+        local function addText(text, size, lines, bold, color)
+            local face = Font:getFace("x_smallinfofont", size)
+            table.insert(content, TextBoxWidget:new{
+                text = text:gsub("[\r\n]+", " "), width = width, face = face,
+                bold = bold, fgcolor = color, auto_para_direction = true,
+                height = lines * math.floor(1.3 * face.size + 0.5),
+                height_adjust = true, height_overflow_show_ellipsis = true,
+            })
+        end
+        local function addDefinition(label, card, source)
+            addText(label, 17, 1, true)
+            addText(card.note and card.note ~= "" and card.note or _("No definition"), 22, 2)
+            addText(source, 16, 1, false, Blitbuffer.COLOR_GRAY_3)
+        end
+        addDefinition(_("Current definition"), current, sourceLabel(current))
+        table.insert(content, VerticalSpan:new{ width = Size.padding.default })
+        table.insert(content, LineWidget:new{
+            dimen = Geom:new{ w = width, h = Size.line.medium },
+            background = Blitbuffer.COLOR_GRAY,
+        })
+        table.insert(content, VerticalSpan:new{ width = Size.padding.default })
+        local new_source = not entry.source and current.source
+            and _("The current book source will be kept.") or sourceLabel(entry)
+        addDefinition(_("New definition"), entry, new_source)
+        dialog:addWidget(content)
         UIManager:show(dialog)
     end
 

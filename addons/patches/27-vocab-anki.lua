@@ -858,19 +858,60 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             return row_bg
         end
 
+        function vbw:_showNoMatchingWords(query)
+            local dialog
+            local function changeSearch()
+                UIManager:close(dialog)
+                self:_showWordsSearch(query)
+            end
+            dialog = ButtonDialog:new{
+                title = _("No matching words"),
+                use_info_style = false,
+                width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.74),
+                buttons = {{
+                    { id = "clear_search", text = _("Clear search"), font_bold = false,
+                        height = touchTarget(), callback = function()
+                            UIManager:close(dialog)
+                            self:_setWordsSearch(nil)
+                        end },
+                    { id = "edit_search", text = _("Edit search"), font_bold = true,
+                        height = touchTarget(), callback = changeSearch },
+                }},
+            }
+            dialog:addWidget(TextBoxWidget:new{
+                not_focusable = true,
+                text = query:gsub("[\r\n]+", " "), face = list_word_face,
+                width = dialog:getAddedWidgetAvailableWidth(),
+                height = 2 * math.floor(list_word_face.size * 1.3 + 0.5),
+                height_adjust = true, height_overflow_show_ellipsis = true,
+                auto_para_direction = true,
+            })
+            UIManager:show(dialog)
+        end
+
         function vbw:_setWordsSearch(query)
             if query == "" then query = nil end
             if query == self._search_query then return end
+            local items = getWords(query)
+            if not items then
+                UIManager:show(Notification:new{ text = _("Couldn’t load your cards") })
+                return
+            end
+            if query and #items == 0 then
+                self:_showNoMatchingWords(query)
+                return
+            end
             self._search_query = query
+            self._list_items = items
             self._list_page = 1
             self._list_selected = {}
-            self:reloadItems()
+            self:_populateItems()
         end
 
-        function vbw:_showWordsSearch()
+        function vbw:_showWordsSearch(draft)
             local dialog
             dialog = InputDialog:new{
-                title = _("Search words"), input = self._search_query or "",
+                title = _("Search words"), input = draft or self._search_query or "",
                 buttons = {{
                     { text = _("Cancel"), callback = function() UIManager:close(dialog) end },
                     { text = _("Search"), is_enter_default = true, callback = function()
@@ -896,6 +937,13 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     self._list_selected = visible_selection
                 end
             end
+            if self._search_query and self._list_items and #self._list_items == 0 then
+                -- The book filter or the database may remove an applied search's last result.
+                self._search_query = nil
+                self._list_page = 1
+                self._list_selected = {}
+                self._list_items = getWords(nil)
+            end
             if not counts or not self._list_items then
                 self:_showState(_("Couldn’t load your cards"), nil, {{ _("Retry"), function() self:reloadItems() end }})
                 return
@@ -905,16 +953,9 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     self:_showState(_("No saved words yet"), _("Look up a word while reading and choose Add to Vocabulary."),
                         {{ _("Return"), function() self:onClose() end }})
                 else
-                    if self._search_query then
-                        self:_showState(_("No matching words"), nil, {
-                            { _("Search words"), function() self:_showWordsSearch() end },
-                            { _("Clear search"), function() self:_setWordsSearch(nil) end },
-                        })
-                    else
-                        self:_showState(_("No words in these books"), nil, {
-                            { _("Filter books"), function() self:onShowFilter() end },
-                        })
-                    end
+                    self:_showState(_("No words in these books"), nil, {
+                        { _("Filter books"), function() self:onShowFilter() end },
+                    })
                 end
                 return
             end

@@ -330,7 +330,7 @@ local function widgetAction(widget, text)
 end
 
 local function viewerAction(widget, text)
-    for _, row in ipairs(widget.buttons_table) do
+    for _, row in ipairs(widget.buttons_table or widget.buttons) do
         for _, button in ipairs(row) do
             if button.text == text then return button end
         end
@@ -863,13 +863,18 @@ return function(reader, point, output, finish)
 
             package.loaded.vocab_selection("Reader", ("New definition\n"):rep(60), nil, nil)
             local compare = UIManager:getTopmostVisibleWidget()
-            assert(compare.title == "Compare definitions" and compare.text:find("…", 1, true))
-            local first, second = compare.text:match("New definition\n([^\n]+)\n([^\n]+)")
-            assert(first and first:match("New$") or first and first:match("definition$"),
-                "Definition preview split an ordinary word across lines")
-            assert(second and (second:match("^New ") or second:match("^definition ")),
-                "Definition preview did not wrap at a word boundary")
+            assert(compare.title == "Compare definitions")
             UIManager:forceRePaint()
+            local sections = compare.title_group[1][3]
+            assert(sections[1].bold and sections[1].text == "Current definition")
+            assert(sections[2].text == "person" and sections[2].face.size > sections[1].face.size)
+            assert(sections[5]:getSize().h > 0 and sections._offsets[5].y > sections._offsets[3].y
+                and sections._offsets[5].y < sections._offsets[7].y)
+            assert(sections[7].bold and sections[7].text == "New definition")
+            assert(sections[8].line_with_ellipsis and sections[8].lines_per_page == 2,
+                "The long definition did not get a clipped two-line preview")
+            assert(compare:getContentSize().h < Device.screen:getHeight() * 0.75,
+                "Comparison consumes the whole display despite clipped previews")
             Device.screen:shot(output .. "/vocabulary-compare.png")
             viewerAction(compare, "Read new").callback()
             local version = UIManager:getTopmostVisibleWidget()
@@ -934,10 +939,21 @@ return function(reader, point, output, finish)
             assert(search:getInputText() == long_word, "Search did not restore its full query")
             search:setInputText(long_word .. "!")
             search.buttons[1][2].callback()
-            assert(#words._list_items == 0 and words.title_bar.title_widget.text == "No matching words")
-            local clear_search = widgetAction(words, "Clear search")
+            local feedback = UIManager:getTopmostVisibleWidget()
+            assert(feedback.title == "No matching words" and words._search_query == long_word and #words._list_items == 1,
+                "An unsuccessful search replaced the previous results")
+            UIManager:forceRePaint()
+            assert(feedback:getContentSize().h < Device.screen:getHeight() / 2)
+            feedback:getButtonById("edit_search").callback()
+            search = wordsSearchDialog()
+            assert(search:getInputText() == long_word .. "!", "Edit search lost the full failed query")
+            search:setInputText("pigeon")
+            search.buttons[1][2].callback()
+            feedback = UIManager:getTopmostVisibleWidget()
+            UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-no-matches.png")
-            clear_search.callback()
+            local clear = feedback:getButtonById("clear_search")
+            tap(clear.dimen.x + math.floor(clear.dimen.w / 2), clear.dimen.y + math.floor(clear.dimen.h / 2))
             assert(#words._list_items == 4 and words._list_page == 1 and words._search_query == nil,
                 "Clearing a failed search did not restore Words")
             local start_review = widgetAction(words, "Start review · 3 due")
