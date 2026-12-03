@@ -60,10 +60,15 @@ function NoteInputDialog:_addScrollButtons(nav_bar)
         local group = (button.id == "up" or button.id == "down") and arrows or actions
         group[#group + 1] = button
     end
-    for _, button in ipairs(arrows) do button.width = self._note_target end
+    for _, button in ipairs(arrows) do
+        Layout.compactTrigger(button)
+        button.width = self._note_target
+    end
+    Layout.styleToolbar(row)
     if source_row then actions[#actions + 1] = source_row[1] end
     if Layout.fit(actions, row_width - #arrows * (self._note_target + Size.line.medium)) then
         for _, button in ipairs(arrows) do actions[#actions + 1] = button end
+        Layout.styleToolbar(actions)
         self.buttons[1] = actions
         self.buttons[2] = nil
     end

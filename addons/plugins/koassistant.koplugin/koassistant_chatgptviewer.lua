@@ -2726,6 +2726,18 @@ function ChatGPTViewer:init()
     table.insert(dictionary_buttons, 2, save)
   end
 
+  local layout = package.loaded.kindle_action_layout
+  if layout then
+    layout.compactTrigger(chat_toolbar[4])
+    layout.compactTrigger(more)
+    for _, row in ipairs({ chat_toolbar, dictionary_buttons }) do
+      for _, button in ipairs(row) do
+        button.font_size = button.font_size or 18
+        button.font_bold = button.font_bold == true
+      end
+    end
+  end
+
   local buttons = {}
   for _, row in ipairs(self.buttons_table or {}) do
     local copy = {}
@@ -2745,7 +2757,12 @@ function ChatGPTViewer:init()
       for _, button in ipairs(dictionary_buttons) do
         button.height = height
       end
-      if self._language_control then
+      if layout then
+        local width = self.width - 2 * self.button_padding
+        for _, row in ipairs(layout.toolbarRows(dictionary_buttons, width)) do
+          buttons[#buttons + 1] = row
+        end
+      elseif self._language_control then
         local width = self.width - 2 * self.button_padding
         local total = Size.line.medium * (#dictionary_buttons - 1)
         for _, button in ipairs(dictionary_buttons) do
@@ -2783,7 +2800,12 @@ function ChatGPTViewer:init()
       local secondary_width = math.max(ActionGrid.labelWidth(chat_toolbar[4].text), ActionGrid.labelWidth(chat_toolbar[5].text))
       local sep = Size.line.medium
       local spare = toolbar_width - reply_width - save_width - 3 * secondary_width - 4 * sep
-      if self._language_control then
+      if self._language_control and layout then
+        local actions = { chat_toolbar[3], chat_toolbar[2], chat_toolbar[1], chat_toolbar[4] }
+        for _, row in ipairs(layout.toolbarRows(actions, toolbar_width)) do
+          buttons[#buttons + 1] = row
+        end
+      elseif self._language_control then
         local copy_button = chat_toolbar[3]
         local copy_width = ActionGrid.target()
         local extra = toolbar_width - reply_width - save_width - copy_width - secondary_width - 3 * sep
@@ -2798,6 +2820,7 @@ function ChatGPTViewer:init()
           buttons[#buttons + 1] = { chat_toolbar[1] }
         end
       elseif spare >= 0 then
+        if layout then chat_toolbar[3].width = ActionGrid.target() end
         chat_toolbar[1].width = reply_width + math.floor(spare / 5)
         chat_toolbar[2].width = save_width + math.floor(spare / 5)
         buttons[#buttons + 1] = chat_toolbar
@@ -2809,6 +2832,7 @@ function ChatGPTViewer:init()
           buttons[#buttons + 1] = { chat_toolbar[1] }
           buttons[#buttons + 1] = { chat_toolbar[2] }
         end
+        if layout then chat_toolbar[3].width = ActionGrid.target() end
         if toolbar_width >= 3 * secondary_width + 2 * sep then
           buttons[#buttons + 1] = { chat_toolbar[3], chat_toolbar[4], chat_toolbar[5] }
         else
@@ -2819,10 +2843,11 @@ function ChatGPTViewer:init()
     end
   end
   for _, row in ipairs(buttons) do
+    if layout then layout.styleToolbar(row) end
     for i, button in ipairs(row) do
       button.font_bold = button.font_bold == true
       local next_button = row[i + 1]
-      if button.id == "copy_chat" and button.icon and next_button and next_button.id == "vocab_add" then
+      if not layout and button.id == "copy_chat" and button.icon and next_button and next_button.id == "vocab_add" then
         button.no_vertical_sep = true
       end
     end

@@ -56,14 +56,15 @@ return function(reader, point, output, finish)
         for ri = offset + 1, #layout do
             for ci, button in ipairs(layout[ri]) do
                 local box = button.dimen
+                local label = button.text or button.icon
                 assert(box.x >= 0 and box.y >= 0
                     and box.x + box.w <= screen:getWidth() and box.y + box.h <= max_y,
-                    "Button disabled by clipping: " .. button.text .. " " .. tostring(box))
+                    "Button disabled by clipping: " .. label .. " " .. tostring(box))
                 geometry:write(string.format("%s\t%d\t%d\t%s\t%d\t%d\t%d\t%d\t%s\t%d\t%d\n",
-                    name, ri, ci, button.text, box.x, box.y, box.w, box.h,
+                    name, ri, ci, label, box.x, box.y, box.w, box.h,
                     tostring(button.did_truncation_tweaks), keyboard_height, visible_lines))
-                assert(box.w >= threshold and box.h >= threshold, "Small target " .. button.text)
-                assert(not button.did_truncation_tweaks, "Reduced text " .. button.text)
+                assert(box.w >= threshold and box.h >= threshold, "Small target " .. label)
+                assert(not button.did_truncation_tweaks, "Reduced text " .. label)
             end
         end
     end
@@ -207,7 +208,10 @@ return function(reader, point, output, finish)
         full:onClose()
         assert(UIManager:getTopmostVisibleWidget() == nav)
         phase = "note-next-tap"
-        tap(assert(nav.button_table:getButtonById("next_note")))
+        local next_button = assert(nav.button_table:getButtonById("next_note"))
+        local previous_button = assert(nav.button_table:getButtonById("previous_note"))
+        assert(previous_button.icon == "chevron.left" and next_button.icon == "chevron.right")
+        tap(next_button)
         local next_nav = UIManager:getTopmostVisibleWidget()
         assert(next_nav.text == annotations[2].note and not UIManager:isWidgetShown(nav), "Next did not replace viewer")
         inspect(next_nav, "note-viewer-next")

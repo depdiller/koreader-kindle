@@ -202,7 +202,7 @@ function TranslationView:makeDockRows()
         if note then actions[#actions + 1] = note end
     end
 
-    local more = {
+    local more = Layout.compactTrigger{
         id = "translation_actions", text = _("Copy options…"),
         callback = function()
             self:showActions(extras, self.button_table:getButtonById("translation_actions").dimen)
@@ -215,7 +215,7 @@ function TranslationView:makeDockRows()
     end
     local width = self.width - 2 * self.button_padding
     for _, action in ipairs(actions) do
-        action.font_size = 18
+        action.font_size = action.font_size or 18
         action.font_bold = action.id == "save_definition"
     end
     if Layout.fit(actions, width) then return { actions } end

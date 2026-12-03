@@ -444,7 +444,7 @@ local function checkLongSubmenu(highlight)
         checkNextTo(dialog:getContentSize(), trigger, "AI page")
         checkTargets(dialog)
         local arrows = dialog.buttontable.buttons_layout[#dialog.buttons]
-        assert(arrows[1].text == "‹" and arrows[2].text == "›", "Long list did not paginate")
+        assert(arrows[1].icon == "chevron.left" and arrows[2].icon == "chevron.right", "Long list did not paginate")
         return dialog, arrows[1], arrows[2]
     end
     local first, previous, following = page()
@@ -681,8 +681,8 @@ local function run_cycle()
                     local icon = button.label_widget:getSize()
                     assert(icon.w == Button.icon_width and icon.h == Button.icon_height,
                         "Book action differs from the native icon size: " .. spec.icon)
-                    if row[j + 1] and row[j + 1].icon then
-                        assert(spec.no_vertical_sep, "An icon-only run has a visible divider")
+                    if row[j + 1] and (row[j + 1].icon or row[j + 1].id == "highlight_ai") then
+                        assert(spec.no_vertical_sep, "A compact toolbar control has a visible divider")
                     end
                 end
             end
@@ -707,10 +707,10 @@ local function run_cycle()
         local ai = assert(shown.buttontable:getButtonById("highlight_ai"))
         local ai_box = ai.dimen
         assert(ai.text == "AI…" and ai_box.w <= shown:getContentSize().w, "AI trigger overflows the main bar")
-        assert(ai.text_font_bold and ai.text_font_size == 26 and not ai.did_truncation_tweaks,
-            "The AI label lost its weight or size")
+        assert(not ai.text_font_bold and ai.text_font_size == 16 and not ai.did_truncation_tweaks,
+            "The AI trigger should look like the neighboring toolbar controls")
         if menu == "four-actions" then
-            assert(#grid == 1 and ai_box.y == first.y and ai_box.h == first.h and ai_box.w >= first.w,
+            assert(#grid == 1 and ai_box.y == first.y and ai_box.h == first.h and ai_box.w == first.w,
                 "The six book actions and AI do not share one row")
         end
         repaint("ai-menu", function() tapButton(ai_box) end)

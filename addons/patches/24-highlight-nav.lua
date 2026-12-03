@@ -328,7 +328,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
     local dock_width = width - 2 * TextViewer.button_padding
     local secondary = item.drawer == "none"
         and { text = _("Remove note…"), id = "remove_book_note", callback = function() remove(false) end }
-        or { text = _("More…"), id = "book_note_actions", callback = showMore }
+        or Layout.compactTrigger{ text = _("More…"), id = "book_note_actions", callback = showMore }
     secondary.height = button_height
     secondary.font_bold = false
     local actions = {
@@ -342,9 +342,9 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             self:_showNavigableNote(noted, (nav_idx - 1 + step) % total + 1)
         end
         local arrow_width = Layout.target()
-        local previous = { text = BD.mirroredUILayout() and "▷" or "◁", id = "previous_note",
+        local previous = { icon = BD.mirroredUILayout() and "chevron.right" or "chevron.left", id = "previous_note",
             height = button_height, callback = function() go(-1) end }
-        local next_note = { text = BD.mirroredUILayout() and "◁" or "▷", id = "next_note",
+        local next_note = { icon = BD.mirroredUILayout() and "chevron.left" or "chevron.right", id = "next_note",
             height = button_height, callback = function() go(1) end }
         if Layout.fit(actions, dock_width - 2 * (arrow_width + Size.line.medium)) then
             previous.width, next_note.width = arrow_width, arrow_width
@@ -357,6 +357,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
     else
         Layout.fit(actions, dock_width)
     end
+    for _, row in ipairs(rows) do Layout.styleToolbar(row) end
     textviewer = BookNoteViewer:new{
         title = total == 1 and _("Book note") or T(_("Book note · %1 of %2"), nav_idx, total),
         show_menu = false,
