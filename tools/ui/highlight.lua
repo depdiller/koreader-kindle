@@ -70,11 +70,6 @@ local function tapButton(box)
     tap(box.x + math.floor(box.w / 2), box.y + 2)
 end
 
-local function backButton(dialog)
-    local row = dialog.buttontable.buttons_layout[#dialog.buttons]
-    return row[#row]
-end
-
 local function select_word()
     gesture("hold", point)
     local highlight = reader.highlight
@@ -210,8 +205,7 @@ local function checkAnchorEdges(highlight)
         if #rects == 1 then
             assert(coveredSelection(main, rects) == 0, name .. " panel covers the selected text")
         end
-        local back = backButton(popup)
-        repaint(name .. "-back", function() tapButton(back.dimen) end)
+        repaint(name .. "-dismiss", function() tapButton(ai) end)
         assert(UIManager:getTopmostVisibleWidget() == panel and highlight.selected_text == selection)
         UIManager:close(panel)
     end
@@ -249,6 +243,14 @@ local function checkRightWord(highlight)
     local box = measureSelection(selection, popup, "highlight-right-word", ai)
     checkNextTo(box, ai, "Right-edge word submenu")
     assert(coveredSelection(box, selection.sboxes) == 0, "Submenu covers the selected word")
+    local grid = popup.buttontable.buttons_layout
+    if #grid == 2 and #grid[1] == 2 and #grid[2] == 2 then
+        for column = 1, 2 do
+            assert(grid[1][column].dimen.x == grid[2][column].dimen.x
+                and grid[1][column].dimen.w == grid[2][column].dimen.w,
+                "Adaptive AI menu does not share column boundaries")
+        end
+    end
     checkTargets(popup)
     UIManager:close(panel)
     checkClear()
@@ -283,11 +285,10 @@ local function checkLongSelection()
         assert(coveredSelection(menu_box, selection.sboxes) <= coveredSelection(edge, selection.sboxes),
             "AI submenu unnecessarily covers more of the long selection")
     end
-    local back = backButton(submenu)
-    repaint("long-ai-back", function() tapButton(back.dimen) end)
+    repaint("long-ai-dismiss", function() tapButton(trigger) end)
     local returned = assert(highlight.highlight_dialog)
     assert(returned == dialog and UIManager:getTopmostVisibleWidget() == dialog
-        and highlight.selected_text == selection, "Back discarded the long selection")
+        and highlight.selected_text == selection, "Dismissing AI discarded the long selection")
     UIManager:close(returned)
     checkClear()
     repaint("long-close")
@@ -320,7 +321,7 @@ local function checkLongSubmenu(highlight)
         assert(UIManager:isWidgetShown(ai) and dialog:getContentSize():notIntersectWith(ai:getContentSize()))
         checkNextTo(dialog:getContentSize(), trigger, "More AI page")
         checkTargets(dialog)
-        local arrows = dialog.buttontable.buttons_layout[#dialog.buttons - 1]
+        local arrows = dialog.buttontable.buttons_layout[#dialog.buttons]
         assert(arrows[1].text == "‹" and arrows[2].text == "›", "Long list did not paginate")
         return dialog, arrows[1], arrows[2]
     end
@@ -338,7 +339,7 @@ local function checkLongSubmenu(highlight)
     local seen = {}
     for _ = 1, action_count + 10 do
         local current, _, next_page = page()
-        for i = 1, #current.buttons - 2 do
+        for i = 1, #current.buttons - 1 do
             local id = current.buttons[i][1].id
             if id then seen[id] = true end
         end
@@ -380,6 +381,21 @@ local function run_cycle()
     repaint("close")
     assert(not UIManager:isWidgetShown(dialog) and not highlight._popup_visible)
     checkClear()
+
+    if menu == "defaults" then
+        local root = select_word()
+        repaint("repeat-menu")
+        local trigger = root:getButtonById("highlight_ai").dimen
+        repaint("repeat-ai", function() tapButton(trigger) end)
+        local child = checkSubmenu(root, highlight.selected_text, "Repeated AI submenu")
+        local more = child:getButtonById("highlight_more_ai").dimen
+        repaint("repeat-more-ai", function() tapButton(more) end)
+        local extra = checkSubmenu(root, highlight.selected_text, "Repeated More AI submenu")
+        repaint("repeat-close-root", function() UIManager:close(root) end)
+        assert(not UIManager:isWidgetShown(child) and not UIManager:isWidgetShown(extra)
+            and #highlight._highlight_submenus == 0, "Closing the main panel left nested menus")
+        checkClear()
+    end
 
     if cycle == 1 then
         local long_box, long_bounds = checkLongSelection()
@@ -427,8 +443,8 @@ local function run_cycle()
         assert(menu_box:notIntersectWith(Geom.boundingBox(selection.sboxes)), "AI submenu covers selected text")
         screen:shot(output .. "/highlight-ai.png")
         checkTargets(submenu)
-        local footer = submenu.buttons[#submenu.buttons]
-        assert(footer[#footer].align == "left", "Back is misaligned with the AI actions")
+        assert(#submenu.buttons == #expected_labels + (menu == "defaults" and 1 or 0),
+            "AI submenu includes a redundant navigation row")
         for index, label in ipairs(expected_labels) do
             local spec = submenu.buttons[index][1]
             assert(spec.text == label, "Unexpected AI action: " .. tostring(spec.text))
@@ -445,12 +461,10 @@ local function run_cycle()
                 "More AI covers or replaces its parent")
             checkNextTo(extras:getContentSize(), more_box, "More AI submenu")
             checkActionHit(extras.buttons[1][1], extras.buttontable.buttons_layout[1][1])
-            local back = backButton(extras)
-            repaint("more-ai-back", function() tapButton(back.dimen) end)
+            repaint("more-ai-dismiss", function() tapButton(more_box) end)
             assert(UIManager:getTopmostVisibleWidget() == submenu and not UIManager:isWidgetShown(extras))
         end
-        local back = backButton(submenu)
-        repaint("ai-back", function() tapButton(back.dimen) end)
+        repaint("ai-dismiss", function() tapButton(ai_box) end)
         local returned = assert(highlight.highlight_dialog)
         assert(returned == shown and UIManager:getTopmostVisibleWidget() == shown and highlight.selected_text == selection,
             "Returning from the submenu discarded the selected word")
