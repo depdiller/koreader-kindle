@@ -32,6 +32,7 @@ function ReaderUI:unlockDocumentWithPassword(document, ...)
     if not document.file:lower():match("%.pdf$") then
         unlockDocumentWithPassword(self, document, ...)
         local button = self.password_dialog.buttons[1][1]
+        if button.id ~= "close" then return end
         local cancel = button.callback
         local cancelled = false
         button.callback = function()
