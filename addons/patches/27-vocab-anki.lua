@@ -11,6 +11,7 @@ local Size = require("ui/size")
 local Geom = require("ui/geometry")
 local Blitbuffer = require("ffi/blitbuffer")
 local Button = require("ui/widget/button")
+local ButtonTable = require("ui/widget/buttontable")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
@@ -19,6 +20,7 @@ local InputContainer = require("ui/widget/container/inputcontainer")
 local LineWidget = require("ui/widget/linewidget")
 local OverlapGroup = require("ui/widget/overlapgroup")
 local BottomContainer = require("ui/widget/container/bottomcontainer")
+local RightContainer = require("ui/widget/container/rightcontainer")
 local TitleBar = require("ui/widget/titlebar")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
@@ -39,6 +41,8 @@ local DataStorage = require("datastorage")
 local _ = require("gettext")
 local T = require("ffi/util").template
 local Windows = require("vocab_windows")
+local Ownership = require("kindle_dialog_ownership")
+local Layout = require("kindle_action_layout")
 
 local db_location = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
 
@@ -217,11 +221,246 @@ local function contextText(item)
     return (source or (item.highlight and item.highlight ~= "")) and quote or nil
 end
 
-local function refreshLookup(lookup)
-    if lookup and lookup.refreshVocabularyAction and UIManager:isWidgetShown(lookup) then
-        lookup:refreshVocabularyAction()
-    end
+local function showText(owner, title, text, buttons)
+    local viewer
+    viewer = TextViewer:new{
+        title = title, text = text, text_type = "lookup",
+        buttons_table = buttons or {{{
+            text = _("Back"), height = touchTarget(), font_bold = false, callback = function() viewer:onClose() end,
+        }}},
+    }
+    Windows.attachTextMenu(viewer)
+    Windows.show(owner, viewer)
+    return viewer
 end
+
+local function showSource(owner, item, reader, on_navigate)
+    local notes = package.loaded.vocab_notes
+    local source = notes.decodeSource(item)
+    local position = notes.resolveSource(item, reader)
+    local source_title = source and source[5] ~= "" and source[5] or item.book_title
+    local parts = { source_title and source_title ~= "" and source_title or _("No book source") }
+    if source and source[6] ~= "" then table.insert(parts, source[6]) end
+    if source and type(source[3]) == "number" then table.insert(parts, T(_("Page %1"), source[3])) end
+    table.insert(parts, T(_("Word: %1"), item.word))
+    local quote = contextText(item)
+    if quote then table.insert(parts, quote) end
+    local viewer
+    local commands = {{
+        text = _("Back"), height = touchTarget(), font_bold = false, callback = function() viewer:onClose() end,
+    }}
+    if position and reader.bookmark then
+        table.insert(commands, {
+            text = _("Go to passage"), height = touchTarget(), font_bold = true, callback = function()
+                local valid_position = notes.resolveSource(item, reader)
+                if not valid_position then
+                    UIManager:show(Notification:new{ text = _("This passage is no longer available.") })
+                    return
+                end
+                if reader.link then reader.link:addCurrentLocationToStack() end
+                on_navigate()
+                reader.bookmark:gotoBookmark(valid_position)
+            end,
+        })
+    end
+    viewer = showText(owner, _("Source details"), table.concat(parts, "\n\n"), { commands })
+end
+
+local function editDefinition(owner, item, on_saved)
+    local dialog
+    dialog = InputDialog:new{
+        title = _("Definition"), input = item.note or "", allow_newline = true,
+        use_available_height = true, add_scroll_buttons = true,
+        buttons = {{
+            { id = "close", text = _("Cancel"), height = touchTarget(), callback = function() UIManager:close(dialog) end },
+            { text = _("Save definition"), height = touchTarget(), is_enter_default = true,
+                callback = function()
+                    local text = dialog:getInputText()
+                    if text == "" then return end
+                    package.loaded.vocab_selection(item.word, text, nil, nil, {
+                        owner = dialog,
+                        expected = item,
+                        on_saved = function()
+                            UIManager:close(dialog)
+                            on_saved()
+                        end,
+                    })
+                end,
+            },
+        }},
+    }
+    Windows.show(owner, dialog)
+    dialog:onShowKeyboard()
+end
+
+local CardView = TextViewer:extend{}
+
+function CardView:fitHeight(maximum, inset)
+    if #self.text > 2048 then return maximum end
+    local settings = G_reader_settings:readSetting("textviewer_text_types", {})
+    local lookup = settings[self.text_type] or self.text_types[self.text_type]
+    local face = Font:getFace(lookup.monospace_font and "smallinfont" or "x_smallinfofont", lookup.font_size)
+    local measure = TextBoxWidget:new{
+        text = self.text, face = face, auto_para_direction = true, for_measurement_only = true,
+        width = self.width - 2 * inset - ScrollTextWidget.scroll_bar_width - ScrollTextWidget.text_scroll_span,
+    }
+    local body_h = math.max(3, measure:getAllLineCount()) * measure:getLineHeight() + 2 * inset
+    measure:free()
+    local dock = ButtonTable:new{
+        width = self.width - 2 * self.button_padding, buttons = self.buttons_table, zero_sep = true,
+    }
+    local height = self.title_height + body_h + dock:getSize().h
+    dock:free()
+    return math.min(maximum, height)
+end
+
+function CardView:init(reinit)
+    local inset = self.text_padding + self.text_margin
+    local schedule = FrameContainer:new{
+        padding = 0, padding_left = inset, padding_right = inset, padding_top = Size.padding.default,
+        bordersize = 0,
+        TextBoxWidget:new{
+            text = self.schedule, face = list_info_face, fgcolor = subtitle_color,
+            width = self.width - 2 * inset, auto_para_direction = true,
+        },
+    }
+    local available_h = self.max_frame_height - 2 * Size.border.window - schedule:getSize().h
+    self.height = self:fitHeight(available_h, inset)
+    local previous_frame = reinit and self.frame.dimen
+    if reinit then self.frame:free() end
+    TextViewer.init(self, reinit)
+    -- Keep the glyph size and expand its touch target.
+    for _, button in ipairs({ self.titlebar.left_button, self.titlebar.right_button }) do
+        local extra_height = touchTarget() - button:getSize().h
+        if extra_height > 0 then
+            button.padding_bottom = button.padding_bottom + extra_height
+            button:update()
+        end
+    end
+    local group = self.frame[1]
+    table.insert(group, 2, schedule)
+    group:resetLayout()
+    self.schedule_widget = schedule[1]
+    if self.owner_frame then
+        local size = self.frame:getSize()
+        local owner = self.owner_frame
+        local offset = function(origin, length, frame_length, screen_length)
+            local centered = origin + math.floor((length - frame_length) / 2)
+            return math.max(0, math.min(centered, screen_length - frame_length))
+                - math.floor((screen_length - frame_length) / 2)
+        end
+        self.movable:setMovedOffset(Geom:new{
+            x = offset(owner.x, owner.w, size.w, Screen:getWidth()),
+            y = offset(owner.y, owner.h, size.h, Screen:getHeight()),
+        })
+    end
+    if previous_frame then UIManager:setDirty("all", "partial", previous_frame) end
+end
+
+local function openCard(word, owner, reader, words)
+    local notes = package.loaded.vocab_notes
+    if not notes or (owner and (not UIManager:isWidgetShown(owner)
+            or Ownership.isClosing(owner))) then return end
+
+    local item, err = notes.getCard(word)
+    if item == false then
+        if owner and owner.refreshVocabularyAction then owner:refreshVocabularyAction() end
+        if words and UIManager:isWidgetShown(words) then words:vocabularyCardChanged(word) end
+        return
+    elseif not item then
+        logger.warn("Vocab: unable to read card", err)
+        UIManager:show(Notification:new{ text = _("Unable to read Vocabulary.") })
+        return
+    end
+
+    local viewer
+    local function refreshWords()
+        if words and UIManager:isWidgetShown(words) then words:vocabularyCardChanged(word) end
+    end
+    local function goToPassage()
+        viewer:onClose()
+        if words and UIManager:isWidgetShown(words) then words:onClose() end
+        if owner and UIManager:isWidgetShown(owner) then
+            if owner.onHoldClose then
+                owner:onHoldClose()
+            elseif owner.onClose then
+                owner:onClose()
+            else
+                UIManager:close(owner)
+            end
+        end
+    end
+    local function confirmDelete()
+        Windows.show(viewer, ConfirmBox:new{
+            text = _("Delete this Vocabulary card?"), ok_text = _("Delete"),
+            keep_dialog_open = true,
+            ok_callback = function()
+                if not deleteWords({ word }) then return end
+                viewer:onClose()
+                refreshWords()
+                if owner and owner.refreshVocabularyAction then owner:refreshVocabularyAction() end
+            end,
+        })
+    end
+
+    local title = word:gsub("[\r\n]+", " ")
+    local text = item.note and item.note ~= "" and item.note or _("No definition saved")
+    local width = Screen:getWidth() - Screen:scaleBySize(30)
+    local max_frame_height = Screen:getHeight() - Screen:scaleBySize(30)
+    local owner_frame = owner and (owner.dict_frame and owner.dict_frame.dimen
+        or owner.getContentSize and owner:getContentSize())
+    if owner_frame and owner_frame.w > 0 and owner_frame.h > 0 then
+        local inset = Size.padding.large + Size.border.window
+        width = math.min(width, owner_frame.w - 2 * inset)
+        if owner_frame.h >= 5 * touchTarget() then
+            max_frame_height = math.min(max_frame_height, owner_frame.h - 2 * inset)
+        end
+    else
+        owner_frame = nil
+    end
+    -- Use TitleBar's own truncation check so long headwords stay fully readable.
+    local probe = TitleBar:new{
+        title = title, width = width, align = "left", with_bottom_line = true,
+        left_icon = "appbar.menu", close_callback = function() end,
+    }
+    if probe.title_widget:isTruncated() then
+        title = _("Word details")
+        text = word .. "\n\n" .. text
+    end
+    local title_height = probe:getHeight()
+    probe:free()
+    local actions = {
+        { text = _("Source details"), callback = function() showSource(viewer, item, reader, goToPassage) end },
+        {
+            text = item.note and item.note ~= "" and _("Edit definition") or _("Add definition"),
+            font_bold = true, callback = function()
+                editDefinition(viewer, item, function()
+                    refreshWords()
+                    if not owner then viewer:onClose() end
+                    openCard(word, owner, reader, words)
+                end)
+            end,
+        },
+    }
+    for _, action in ipairs(actions) do
+        action.font_size = 18
+        if action.font_bold == nil then action.font_bold = false end
+    end
+    local dock_width = width - 2 * TextViewer.button_padding
+    local rows = Layout.toolbarRows(actions, dock_width)
+    local schedule = item.due_time and (item.due_time <= os.time() and _("Due now")
+        or T(_("Due in %1"), formatTimeUntil(item.due_time))) or _("No review scheduled")
+    viewer = CardView:new{
+        title = title, text = text, text_type = "lookup", schedule = schedule,
+        width = width, title_height = title_height, buttons_table = rows,
+        max_frame_height = max_frame_height, owner_frame = owner_frame,
+    }
+    Windows.attachTextMenu(viewer, { text = _("Delete"), align = "left", callback = confirmDelete })
+    Windows.show(owner, viewer, "_vocab_card")
+    return true
+end
+
+package.loaded.vocab_card = openCard
 
 local function reviewInterval(DB, item, remembered)
     local trial = { review_count = item.review_count, streak_count = item.streak_count }
@@ -385,6 +624,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             self._list_items = nil
             self.review_queue = nil
             self.review_item = nil
+            self._review_lookup_callback = nil
             self._review_status = nil
             self:_populateItems()
         end
@@ -407,17 +647,23 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             end
         end
 
-        function vbw:_appendButtons(specs)
+        function vbw:_appendButtons(specs, font_size, outlined)
             local buttons = HorizontalGroup:new{}
             local layout_row = {}
-            local width = math.floor(self.item_width / #specs)
-            for _, spec in ipairs(specs) do
+            local gap = outlined and Size.padding.default or 0
+            local width = math.floor((self.item_width - gap * (#specs - 1)) / #specs)
+            for index, spec in ipairs(specs) do
+                local border = outlined and (spec[3] and Size.border.thick or Size.border.default) or 0
                 local button = Button:new{
-                    text = spec[1], callback = spec[2], width = width, height = touchTarget(),
+                    text = spec[1], callback = spec[2], width = width, height = touchTarget() - 2 * border,
                     hold_callback = spec.hold_callback,
-                    padding_v = 0, padding_h = Size.padding.small, margin = 0, bordersize = 0,
+                    padding_v = 0, padding_h = Size.padding.small, margin = 0, bordersize = border,
                     text_font_bold = spec[3] == true,
+                    text_font_size = font_size,
                 }
+                if index > 1 and gap > 0 then
+                    table.insert(buttons, HorizontalSpan:new{ width = gap })
+                end
                 table.insert(buttons, button)
                 table.insert(layout_row, button)
             end
@@ -429,106 +675,24 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             return buttons:getSize().h
         end
 
-        function vbw:_showText(title, text, buttons, owner)
-            local viewer
-            viewer = TextViewer:new{
-                title = title, text = text, justified = false,
-                onCloseWidget = function(closing)
-                    if self._card_viewer == closing then self._card_viewer = nil end
-                    return TextViewer.onCloseWidget(closing)
-                end,
-                buttons_table = buttons or {{{
-                    text = _("Back"), height = touchTarget(), font_bold = false, callback = function() UIManager:close(viewer) end,
-                }}},
-            }
-            Windows.attachTextMenu(viewer)
-            Windows.show(owner or self, viewer)
-            return viewer
-        end
-
-        function vbw:_showSource(item, owner, lookup)
-            local notes = package.loaded.vocab_notes
-            local source = notes.decodeSource(item)
-            local reader = self.ui
-            local position = notes.resolveSource(item, reader)
-            local source_title = source and source[5] ~= "" and source[5] or item.book_title
-            local parts = { source_title and source_title ~= "" and source_title or _("No book source") }
-            if source and source[6] ~= "" then table.insert(parts, source[6]) end
-            if source and type(source[3]) == "number" then table.insert(parts, T(_("Page %1"), source[3])) end
-            table.insert(parts, T(_("Word: %1"), item.word))
-            local quote = contextText(item)
-            if quote then table.insert(parts, quote) end
-            local viewer
-            local commands = {{
-                text = _("Back"), height = touchTarget(), font_bold = false, callback = function() UIManager:close(viewer) end,
-            }}
-            if position and reader.bookmark then
-                table.insert(commands, {
-                    text = _("Go to passage"), height = touchTarget(), font_bold = true, callback = function()
-                        local valid_position = notes.resolveSource(item, reader)
-                        if not valid_position then
-                            UIManager:show(Notification:new{ text = _("This passage is no longer available.") })
-                            return
-                        end
-                        -- Close the overlays belonging to this flow and retain the previous book position.
-                        if reader.link then reader.link:addCurrentLocationToStack() end
-                        local parent = lookup and UIManager:isWidgetShown(lookup) and lookup or self._opened_from_dictionary
-                        self:onClose()
-                        if parent and UIManager:isWidgetShown(parent) then
-                            if parent.onHoldClose then parent:onHoldClose() else UIManager:close(parent) end
-                        end
-                        reader.bookmark:gotoBookmark(valid_position)
-                    end,
-                })
-            end
-            viewer = self:_showText(_("Source details"), table.concat(parts, "\n\n"), { commands }, owner)
-        end
-
-        function vbw:_showOriginal(item)
-            local text = contextText(item)
-            if text then self:_showText(_("Source excerpt"), text) end
-        end
-
-        function vbw:_editDefinition(item, on_saved, owner)
-            local dialog
-            dialog = InputDialog:new{
-                title = _("Definition"), input = item.note or "", allow_newline = true,
-                use_available_height = true, add_scroll_buttons = true,
-                buttons = {{
-                    { id = "close", text = _("Cancel"), height = touchTarget(), callback = function() UIManager:close(dialog) end },
-                    { text = _("Save definition"), height = touchTarget(), is_enter_default = true,
-                        callback = function()
-                            local text = dialog:getInputText()
-                            if text == "" then return end
-                            package.loaded.vocab_selection(item.word, text, nil, nil, {
-                                owner = dialog,
-                                on_saved = function()
-                                    UIManager:close(dialog)
-                                    on_saved()
-                                end,
-                            })
-                        end,
-                    },
-                }},
-            }
-            Windows.show(owner or self, dialog)
-            dialog:onShowKeyboard()
-        end
-
         function vbw:_showState(title, text, buttons)
             self.main_content:clear()
             if self._main_group then self._main_group:resetLayout() end
             self.layout = {}
             self:_showOverlayFooter(false)
             self.title_bar:setTitle(title, true)
-            local usable_h = self._float_h - self.title_bar:getHeight()
-            if text then
-                table.insert(self.main_content, ScrollTextWidget:new{
-                    text = text, face = empty_sub_face, auto_para_direction = true, dialog = self,
-                    width = self.item_width, height = math.max(touchTarget(), usable_h - touchTarget() * 2),
-                })
-            end
-            self:_appendButtons(buttons)
+            local usable_h = self._float_h - self.title_bar:getHeight() - touchTarget() - 2 * Size.padding.default
+            local body = text and text ~= "" and ScrollTextWidget:new{
+                text = text, face = empty_sub_face, auto_para_direction = true, dialog = self,
+                width = self.item_width, height = usable_h,
+            } or VerticalSpan:new{ width = usable_h }
+            table.insert(self.main_content, CenterContainer:new{
+                dimen = Geom:new{ w = self._float_w, h = usable_h },
+                body,
+            })
+            table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
+            self:_appendButtons(buttons, nil, true)
+            table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
             UIManager:setDirty(self, function() return "ui", self.dimen end)
         end
 
@@ -577,11 +741,13 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             local revealed = self.review_revealed
             local body = revealed and (has_definition and item.note or _("No definition saved")) or item.word
 
-            local top_commands = {}
+            local source_actions = {}
             if quote then
-                table.insert(top_commands, { _("Read source excerpt"), function() self:_showOriginal(item) end })
+                table.insert(source_actions, { _("Read source excerpt"), function() showText(self, _("Source excerpt"), quote) end })
             end
-            table.insert(top_commands, { _("Source details"), function() self:_showSource(item) end })
+            table.insert(source_actions, { _("Source details"), function()
+                showSource(self, item, self.ui, function() self:onClose() end)
+            end })
 
             local function refreshDefinition()
                 if self.review_item == item then
@@ -599,34 +765,26 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             elseif not has_definition then
                 actions = {
                     { _("Skip"), function() self:advanceReview() end },
-                    { _("Add definition"), function() self:_editDefinition(item, refreshDefinition) end, true },
+                    { _("Add definition"), function() editDefinition(self, item, refreshDefinition) end, true },
                 }
                 if self.ui and self.ui.dictionary then
                     table.insert(actions, 2, { _("Look up"), function()
+                        self._review_lookup_callback = refreshDefinition
                         self.ui:handleEvent(Event:new("LookupWord", item.word, true, nil, nil, nil, refreshDefinition))
                     end })
                 end
             else
                 actions = {
-                    { T(_("Again · %1"), reviewInterval(DB, item, false)), function() self:_reviewAnswer(false, item) end },
-                    { T(_("Remembered · %1"), reviewInterval(DB, item, true)), function() self:_reviewAnswer(true, item) end },
+                    { T(_("Again · %1"), reviewInterval(DB, item, false)), function() self:_reviewAnswer(false, item) end, true },
+                    { T(_("Remembered · %1"), reviewInterval(DB, item, true)), function() self:_reviewAnswer(true, item) end, true },
                 }
             end
 
-            local commands_h = self:_appendButtons(top_commands)
-            local body_h = self._float_h - self.title_bar:getHeight() - commands_h - touchTarget() - Size.padding.default
+            local body_h = self._float_h - self.title_bar:getHeight() - 2 * (touchTarget() + Size.padding.default)
             local stack = VerticalGroup:new{ align = "left" }
             local render_width = self.item_width
-            local heading_h = 0
-            if revealed then
-                local word = TextWidget:new{
-                    text = item.word:gsub("[\r\n]+", " "), face = card_context_face,
-                    bold = true, max_width = render_width,
-                }
-                heading_h = word:getSize().h + Size.padding.default
-                table.insert(stack, word)
-                table.insert(stack, VerticalSpan:new{ width = Size.padding.default })
-            end
+            table.insert(stack, VerticalSpan:new{ width = Size.padding.default })
+            local heading_h = Size.padding.default
             local preview
             if not revealed and quote then
                 preview = TextBoxWidget:new{
@@ -636,28 +794,49 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     fgcolor = subtitle_color,
                 }
             end
-            local remaining = body_h - heading_h
+            if revealed then
+                local word = TextBoxWidget:new{
+                    text = item.word, face = card_word_face, width = render_width, auto_para_direction = true,
+                    height = math.floor(card_word_face.size * 2.6 + 0.5), height_adjust = true,
+                    height_overflow_show_ellipsis = true,
+                }
+                heading_h = heading_h + word:getSize().h + Size.padding.default
+                table.insert(stack, word)
+                table.insert(stack, VerticalSpan:new{ width = Size.padding.default })
+            end
+            local remaining = body_h - heading_h - Size.padding.default
             local reader_height = remaining
-            if preview then
-                reader_height = math.min(remaining - preview:getSize().h - Size.padding.default,
-                    math.ceil(card_word_face.size * 3))
+            if not revealed and preview then
+                local heading = TextBoxWidget:new{
+                    text = body, face = card_word_face, width = render_width, auto_para_direction = true,
+                    for_measurement_only = true,
+                }
+                local natural_height = heading:getAllLineCount() * heading:getLineHeight()
+                heading:free()
+                reader_height = math.min(remaining - preview:getSize().h - Size.padding.default, natural_height)
             end
             local words = ScrollTextWidget:new{
                 text = body, face = revealed and card_note_face or card_word_face,
-                width = render_width, height = math.max(touchTarget(), reader_height),
+                width = render_width, height = math.max(card_word_face.size * 1.4, reader_height),
                 auto_para_direction = true, dialog = self,
             }
             table.insert(stack, words)
             if preview then
                 table.insert(stack, VerticalSpan:new{ width = Size.padding.default })
                 table.insert(stack, preview)
-                local below_quote = remaining - words:getSize().h - Size.padding.default - preview:getSize().h
-                if below_quote > 0 then table.insert(stack, VerticalSpan:new{ width = below_quote }) end
+            end
+            local spare_height = body_h - stack:getSize().h
+            if spare_height > 0 then
+                table.insert(stack, VerticalSpan:new{ width = spare_height })
+                stack:resetLayout()
             end
             table.insert(self.main_content, CenterContainer:new{
-                dimen = Geom:new{ w = self._float_w, h = stack:getSize().h }, stack,
+                dimen = Geom:new{ w = self._float_w, h = body_h }, stack,
             })
-            self:_appendButtons(actions)
+            self:_appendButtons(source_actions, 18, true)
+            table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
+            self:_appendButtons(actions, nil, true)
+            table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
             UIManager:setDirty(self, function() return "ui", self.dimen end)
         end
 
@@ -745,11 +924,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             }
             local cm_zone_w = touchTarget()
 
-            local badge = TextWidget:new{
-                text = item.due_time and item.due_time <= os.time() and _("Due") or "",
-                face = list_info_face, bold = true, max_width = touchTarget() * 2,
-            }
-            local word_max_w = content_w - cm_zone_w - badge:getSize().w - pad * 4
+            local word_max_w = content_w - cm_zone_w - 2 * pad
             local word_widget = TextWidget:new{
                 text = item.word:gsub("[\r\n]+", " "),
                 face = list_word_face,
@@ -758,6 +933,9 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             }
 
             local info_text = (item.book_title or ""):gsub("[\r\n]+", " ")
+            if item.due_time and item.due_time <= os.time() then
+                info_text = info_text == "" and _("Due") or T(_("Due · %1"), info_text)
+            end
             local info_widget = TextWidget:new{
                 text = info_text,
                 face = list_info_face,
@@ -795,22 +973,17 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 return true
             end
 
-            -- Both the text and Due label open the card.
-            local badge_w = badge:getSize().w + pad * 2
             local text_zone_w = content_w - cm_zone_w
             local text_container = InputContainer:new{
                 dimen = Geom:new{ w = text_zone_w, h = row_h },
-                HorizontalGroup:new{
-                    FrameContainer:new{
-                        width = text_zone_w - badge_w,
-                        height = row_h,
-                        padding = 0,
-                        padding_left = pad,
-                        padding_top = math.max(text_y, 0),
-                        bordersize = 0,
-                        text_group,
-                    },
-                    CenterContainer:new{ dimen = Geom:new{ w = badge_w, h = row_h }, badge },
+                FrameContainer:new{
+                    width = text_zone_w,
+                    height = row_h,
+                    padding = 0,
+                    padding_left = pad,
+                    padding_top = math.max(text_y, 0),
+                    bordersize = 0,
+                    text_group,
                 },
             }
             text_container.ges_events = {
@@ -818,15 +991,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 Hold = { GestureRange:new{ ges = "hold", range = function() return text_container.dimen end } },
             }
             text_container.onTap = function()
-                local card, err = package.loaded.vocab_notes.getCard(item.word)
-                if card then
-                    list_self:_showSingleCard(card)
-                elseif card == false then
-                    list_self:reloadItems()
-                else
-                    logger.warn("Vocab Words: unable to read card", err)
-                    UIManager:show(Notification:new{ text = _("Unable to read Vocabulary.") })
-                end
+                openCard(item.word, list_self, list_self.ui, list_self)
                 return true
             end
             text_container.onHold = function()
@@ -984,20 +1149,22 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 end
             end
 
-            -- Filler to push action bar + nav to the bottom
-            local n_rows = idx_end - idx_start + 1
-            local rows_h = n_rows * self._list_row_height + math.max(0, n_rows - 1) * self._list_sep_height
-            local total_content_h = self._float_h - self.title_bar:getHeight() - touchTarget() - 2
-            local filler_h = math.max(0, total_content_h - rows_h - self._action_bar_h)
-            if filler_h > 0 then
-                table.insert(self.main_content, VerticalSpan:new{ width = filler_h })
-            end
-
-            -- Action bar
             local selected_count = 0
             for _ in pairs(self._list_selected) do selected_count = selected_count + 1 end
 
             local border_w = Size.line.medium
+            local footer_h = self._action_btn_h + Size.padding.default
+            if selected_count > 0 then footer_h = footer_h + 2 * border_w end
+            if self._list_pages > 1 then footer_h = footer_h + Size.padding.default + self._nav_row_h end
+
+            local n_rows = idx_end - idx_start + 1
+            local rows_h = n_rows * self._list_row_height + math.max(0, n_rows - 1) * self._list_sep_height
+            local total_content_h = self._float_h - self.title_bar:getHeight() - touchTarget() - 2
+            local filler_h = math.max(0, total_content_h - rows_h - footer_h)
+            if filler_h > 0 then
+                table.insert(self.main_content, VerticalSpan:new{ width = filler_h })
+            end
+
             local vsep_color = Blitbuffer.COLOR_DARK_GRAY
             if selected_count > 0 then
                 local n_btns = 2
@@ -1038,28 +1205,23 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 })
                 table.insert(self.layout, { delete_btn, desel_btn })
             else
-                local sel_btn = Button:new{
+                local review_border = Size.border.thick
+                local review_btn = Button:new{
                     text = T(_("Start review · %1 due"), counts.due),
                     text_font_bold = true,
-                    height = self._action_btn_h, padding_v = 0,
-                    width = content_w - 2 * border_w,
-                    bordersize = 0, radius = 0, margin = 0,
+                    height = self._action_btn_h - 2 * review_border,
+                    padding_v = 0, padding_h = Size.padding.large,
+                    max_width = content_w, bordersize = review_border,
                     callback = function() self:_startReview() end,
                 }
-                local action_frame = FrameContainer:new{
-                    width = content_w,
-                    padding = 0, margin = 0,
-                    bordersize = border_w, radius = 0,
-                    CenterContainer:new{
-                        dimen = Geom:new{ w = content_w - 2 * border_w, h = sel_btn:getSize().h },
-                        sel_btn,
-                    },
-                }
                 table.insert(self.main_content, CenterContainer:new{
-                    dimen = Geom:new{ w = center_w, h = action_frame:getSize().h },
-                    action_frame,
+                    dimen = Geom:new{ w = center_w, h = self._action_btn_h },
+                    RightContainer:new{
+                        dimen = Geom:new{ w = content_w, h = self._action_btn_h },
+                        review_btn,
+                    },
                 })
-                table.insert(self.layout, { sel_btn })
+                table.insert(self.layout, { review_btn })
             end
 
             -- Hide overlay footer entirely (line + buttons) so it doesn't overlap inline nav
@@ -1068,13 +1230,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             self.pages = self._list_pages
             self.show_page = self._list_page
 
-            local nav_content
-            if self._list_pages == 1 then
-                nav_content = TextWidget:new{
-                    text = T(_.ngettext("%1 word", "%1 words", #self._list_items), #self._list_items),
-                    face = Font:getFace("pgfont"),
-                }
-            else
+            if self._list_pages > 1 then
                 local nav_btn_w, nav_btn_h = self._nav_button_w, self._nav_row_h
                 local nav_page_btn = Button:new{
                     text = T(_("Page %1 of %2"), self._list_page, self._list_pages),
@@ -1137,16 +1293,12 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     enabled = self._list_page < self._list_pages,
                     callback = function() self:goToPage(self._list_pages) end,
                 }
-                nav_content = HorizontalGroup:new{ nav_first, nav_prev, nav_page_btn, nav_next, nav_last }
+                table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
+                table.insert(self.main_content, CenterContainer:new{
+                    dimen = Geom:new{ w = center_w, h = self._nav_row_h },
+                    HorizontalGroup:new{ nav_first, nav_prev, nav_page_btn, nav_next, nav_last },
+                })
             end
-            local nav_row = CenterContainer:new{
-                dimen = Geom:new{ w = center_w, h = self._nav_row_h },
-                nav_content,
-            }
-            -- Spacing between action bar and page nav
-            table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
-            table.insert(self.main_content, nav_row)
-            -- Bottom padding from frame border
             table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
 
             -- Update title
@@ -1188,53 +1340,25 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             })
         end
 
-        function vbw:_showSingleCard(item, lookup)
-            if self._card_viewer then UIManager:close(self._card_viewer) end
-            local viewer
-            local function button(text, callback, primary)
-                return { text = text, height = touchTarget(), callback = callback, font_bold = primary == true }
+        function vbw:ownsLookup(owner)
+            if not (owner and self._review_lookup_callback) then return false end
+            local windows = require("ui/widget/dictquicklookup").window_list
+            local in_chain = false
+            for i = #windows, 1, -1 do
+                local lookup = windows[i]
+                if lookup == owner then in_chain = true end
+                if in_chain and lookup.dict_close_callback == self._review_lookup_callback then return true end
             end
-            local actions = {{
-                button(_("Source details"), function() self:_showSource(item, viewer, lookup) end),
-                button(item.note and item.note ~= "" and _("Edit definition") or _("Add definition"), function()
-                    self:_editDefinition(item, function()
-                        local updated = package.loaded.vocab_notes.getCard(item.word)
-                        if updated then
-                            if self._view_mode == "list" then self:reloadItems() end
-                            self:_showSingleCard(updated, lookup)
-                        end
-                    end, viewer)
-                end, true),
-            },{
-                button(_("Delete"), function()
-                    Windows.show(viewer, ConfirmBox:new{
-                        text = _("Delete this Vocabulary card?"), ok_text = _("Delete"),
-                        keep_dialog_open = true,
-                        ok_callback = function()
-                            if not deleteWords({ item.word }) then return end
-                            UIManager:close(viewer)
-                            self._list_selected[item.word] = nil
-                            if self._view_mode == "list" then
-                                self:reloadItems()
-                            elseif self.review_item and self.review_item.word == item.word then
-                                self.review_item = nil
-                                self:_renderCurrentCard()
-                            end
-                            refreshLookup(lookup or self._opened_from_dictionary)
-                        end,
-                    })
-                end),
-                button(_("Back"), function() UIManager:close(viewer) end),
-            }}
-            local parts = { item.word, item.note and item.note ~= "" and item.note or _("No definition saved") }
-            if item.due_time then
-                local due = item.due_time <= os.time() and _("Due now") or T(_("Due in %1"), formatTimeUntil(item.due_time))
-                table.insert(parts, due)
+            return false
+        end
+
+        function vbw:vocabularyCardChanged(word)
+            if self._view_mode == "list" then
+                self:reloadItems()
+            elseif self.review_item and self.review_item.word == word then
+                self.review_item = nil
+                self:_renderCurrentCard()
             end
-            local owner = lookup and lookup ~= self._opened_from_dictionary
-                and UIManager:isWidgetShown(lookup) and lookup or self
-            viewer = self:_showText(_("Word details"), table.concat(parts, "\n\n"), actions, owner)
-            self._card_viewer = viewer
         end
 
         -- Pagination overrides (mode-aware)
@@ -1318,6 +1442,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         function vbw:onClose()
             self.review_queue = nil
             self.review_item = nil
+            self._review_lookup_callback = nil
             if orig_onClose then
                 local ok, err = pcall(orig_onClose, self)
                 if not ok then
@@ -1325,7 +1450,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     pcall(UIManager.close, UIManager, self)
                 end
             end
-            refreshLookup(self._opened_from_dictionary)
             UIManager:setDirty("all", function()
                 return "ui", Geom:new{ w = Screen:getWidth(), h = Screen:getHeight(), x = 0, y = 0 }
             end)

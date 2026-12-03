@@ -132,6 +132,16 @@ function TranslationView:showActions(actions, anchor)
     self:showChild(menu)
 end
 
+function TranslationView:refreshVocabularyAction()
+    local notes = package.loaded.vocab_notes
+    local saved = notes and self.context.word and notes.hasWord(self.context.word)
+    if saved == nil then return end
+    if saved ~= self.vocabulary_saved then
+        self.vocabulary_saved = saved
+        if self.button_table then self:updateDock() end
+    end
+end
+
 function TranslationView:makeDockRows()
     local context = self.context
     local note
@@ -163,7 +173,10 @@ function TranslationView:makeDockRows()
                         or (sourceAnnotation(context, live_reader) and context.annotation)
                     saveVocabularySelection(context.word, selected, live_reader, source, {
                         owner = self,
-                        on_saved = function() self:clearTranslationSelection() end,
+                        on_saved = function()
+                            self.vocabulary_saved = true
+                            self:clearTranslationSelection()
+                        end,
                     })
                 end,
             }
@@ -208,12 +221,28 @@ function TranslationView:makeDockRows()
             self:showActions(extras, self.button_table:getButtonById("translation_actions").dimen)
         end,
     }
+    local width = self.width - 2 * self.button_padding
+    local openCard = package.loaded.vocab_card
+    if not self.selected_translation and self.vocabulary_saved and openCard then
+        local view = {
+            id = "view_card", text = _("View card"), font_size = 18, font_bold = true,
+            callback = function()
+                openCard(context.word, self, readSource(context))
+            end,
+        }
+        local candidate = { view }
+        for _, action in ipairs(actions) do candidate[#candidate + 1] = action end
+        local overflow = Layout.actionOrMenu(extras, more)
+        if overflow then candidate[#candidate + 1] = overflow end
+        if Layout.fit(candidate, width) then return { candidate } end
+        table.insert(extras, 1, view)
+        more.text = _("Actions…")
+    end
     local overflow = Layout.actionOrMenu(extras, more)
     if overflow then actions[#actions + 1] = overflow end
     if #actions == 0 then
         actions[1] = { text = _("Close"), callback = function() self:onClose() end }
     end
-    local width = self.width - 2 * self.button_padding
     for _, action in ipairs(actions) do
         action.font_size = action.font_size or 18
         action.font_bold = action.id == "save_definition"
@@ -303,6 +332,9 @@ function TranslationView:fitHeight(text, maximum)
 end
 
 function TranslationView:init(reinit)
+    if not reinit and self.context.word then
+        self:refreshVocabularyAction()
+    end
     self.width = self.width or Screen:getWidth() - Screen:scaleBySize(30)
     local full_height = self.height
     local preview_padding = self.text_padding + self.text_margin

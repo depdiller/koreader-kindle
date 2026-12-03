@@ -805,34 +805,19 @@
      }})
  end
 
-@@ -2092,58 +2049,51 @@
-         {category="none", event="ShowVocabBuilder", title=_("Open vocabulary builder"), general=true, separator=true})
+@@ -2093,57 +2050,44 @@
  end
 
--function VocabBuilder:onShowVocabBuilder()
-+function VocabBuilder:onShowVocabBuilder(word, dict_popup)
-+    local card
-+    if word then
-+        local notes = package.loaded.vocab_notes
-+        card = notes and notes.getCard(word)
-+        if not card then return end
-+    end
-+    if self.widget and UIManager:isWidgetShown(self.widget) then
-+        if card and self.widget._showSingleCard then self.widget:_showSingleCard(card, dict_popup) end
-+        return true
-+    end
+ function VocabBuilder:onShowVocabBuilder()
++    if self.widget and UIManager:isWidgetShown(self.widget) then return true end
      self.widget = VocabularyBuilderWidget:new{
 -        title = _("Vocabulary builder"),
 +        title = _("Vocabulary"),
          vocabbuilder = self,
 -        ui = self.ui
 +        ui = self.ui,
-+        _opened_from_dictionary = dict_popup,
      }
--    UIManager:show(self.widget)
-+    local windows = package.loaded.vocab_windows
-+    if windows then windows.show(dict_popup, self.widget) else UIManager:show(self.widget) end
-+    if card and self.widget._showSingleCard then self.widget:_showSingleCard(card, dict_popup) end
+     UIManager:show(self.widget)
 +    return true
  end
 
@@ -848,11 +833,14 @@
 -        if self.ui.highlight.selected_text and self.ui.highlight.selected_text.text then
 -            highlight = util.cleanupSelectedText(self.ui.highlight.selected_text.text)
 -        end
--    end
-+function VocabBuilder:onOpenVocabularyCard(word, dict_popup)
-+    return self:onShowVocabBuilder(word, dict_popup)
-+end
-
++function VocabBuilder:onOpenVocabularyCard(word, owner)
++    local openCard = package.loaded.vocab_card
++    if not openCard then return end
++    local words
++    if self.widget and self.widget.ownsLookup and UIManager:isWidgetShown(self.widget) and self.widget:ownsLookup(owner) then
++        words = self.widget
+     end
+-
 -    local update = function() DB:insertOrUpdate({
 -        book_title = title,
 -        time = os.time(),
@@ -879,6 +867,9 @@
 -        UIManager:show(dialog)
 -    else
 -        update()
++    return openCard(word, owner, self.ui, words)
++end
++
 +-- Preserve the manual WordLookedUp event for integrations.
 +function VocabBuilder:onWordLookedUp(word, title, is_manual, origin)
 +    if not is_manual or not word or word == "" then return end

@@ -380,6 +380,12 @@ local function viewerAction(widget, text)
     error("Missing reader action: " .. text)
 end
 
+local function deleteCard(card)
+    card:onShowMenu()
+    local menu = UIManager:getTopmostVisibleWidget()
+    viewerAction(menu, "Delete").callback()
+end
+
 local function tap(x, y)
     UIManager:sendEvent(Event:new("Gesture", {
         ges = "tap", pos = Geom:new{ x = x, y = y }, time = time.now(),
@@ -579,7 +585,7 @@ local function checkReviewLookupOwner(reader, position, finish)
         db:close()
         assert(reader:handleEvent(Event:new("ShowVocabBuilder")))
         local words = UIManager:getTopmostVisibleWidget()
-        assert(words._view_mode == "list" and not words._opened_from_dictionary)
+        assert(words._view_mode == "list")
         widgetAction(words, "Start review · 2 due").callback()
         assert(words.review_item.word == "person")
         widgetAction(words, "Show answer").callback()
@@ -595,34 +601,43 @@ local function checkReviewLookupOwner(reader, position, finish)
             assert(lookup.lookupword == "Reader" and view_card.text == "View card")
             view_card.callback()
             local card = UIManager:getTopmostVisibleWidget()
-            assert(card.title == "Word details" and UIManager:isWidgetShown(words))
+            assert(card.title == "Reader" and UIManager:isWidgetShown(words))
             on_ready(words, lookup, card, view_card)
         end, finish)
     end
     openReviewLookup(function(words, lookup, card)
-        viewerAction(card, "Source details").callback()
-        local source = UIManager:getTopmostVisibleWidget()
-        viewerAction(source, "Go to passage").callback()
-        assert(not UIManager:isWidgetShown(source) and not UIManager:isWidgetShown(card)
-            and not UIManager:isWidgetShown(lookup) and not UIManager:isWidgetShown(words)
-            and #DictQuickLookup.window_list == 0 and reader.rolling.xpointer == position,
-            "The review lookup still covers the book after Go to passage")
+        card:handleEvent(Event:new("Close"))
+        assert(UIManager:getTopmostVisibleWidget() == lookup)
+        selectDefinition(lookup):getButtonById("lookup_selection").callback()
+        waitForLookup(reader, lookup, function(child)
+            local action = assert(child.button_table:getButtonById("vocabulary"))
+            assert(child.lookupword == "person" and action.text == "View card")
+            action.callback()
+            local nested_card = UIManager:getTopmostVisibleWidget()
+            viewerAction(nested_card, "Source details").callback()
+            local source = UIManager:getTopmostVisibleWidget()
+            viewerAction(source, "Go to passage").callback()
+            assert(not UIManager:isWidgetShown(source) and not UIManager:isWidgetShown(nested_card)
+                and not UIManager:isWidgetShown(child) and not UIManager:isWidgetShown(lookup)
+                and not UIManager:isWidgetShown(words) and #DictQuickLookup.window_list == 0
+                and reader.rolling.xpointer == position, "A nested Review lookup still covers the book after Go to passage")
 
-        openReviewLookup(function(review, current_lookup, current_card, view_card)
-            viewerAction(current_card, "Delete").callback()
-            local confirmation = UIManager:getTopmostVisibleWidget()
-            assert(confirmation.text == "Delete this Vocabulary card?")
-            confirmation.ok_callback()
-            assert(not vocabularyRow("Reader") and not UIManager:isWidgetShown(confirmation)
-                and UIManager:getTopmostVisibleWidget() == current_lookup
-                and view_card.text == "Add to Vocabulary" and not current_lookup._vocabulary_saved,
-                "Deleting a card did not update the lookup it was opened from")
-            assert(review._review_status == "done" and review.review_stats.total == 1 and review.review_stats.correct == 1,
-                "Deleting the current card reset the review session")
-            current_lookup:onClose()
-            review:onClose()
-            finish(true)
-        end)
+            openReviewLookup(function(review, current_lookup, current_card, view_card)
+                deleteCard(current_card)
+                local confirmation = UIManager:getTopmostVisibleWidget()
+                assert(confirmation.text == "Delete this Vocabulary card?")
+                confirmation.ok_callback()
+                assert(not vocabularyRow("Reader") and not UIManager:isWidgetShown(confirmation)
+                    and UIManager:getTopmostVisibleWidget() == current_lookup
+                    and view_card.text == "Add to Vocabulary" and not current_lookup._vocabulary_saved,
+                    "Deleting a card did not update the lookup it was opened from")
+                assert(review._review_status == "done" and review.review_stats.total == 1 and review.review_stats.correct == 1,
+                    "Deleting the current card reset the review session")
+                current_lookup:onClose()
+                review:onClose()
+                finish(true)
+            end)
+        end, finish)
     end)
 end
 
@@ -697,8 +712,8 @@ local function checkVocabularyMenu(reader, output)
         UIManager:forceRePaint()
         return widget.main_content[#widget.main_content - 1][1]
     end
+    assert(widget.title_bar.title_widget.text == "Words (1)", "The title should show the list count")
     local initial_footer = listFooter()
-    assert(initial_footer.text == "1 word", "Singular count rendered as plural")
     Device.screen:shot(output .. "/vocabulary-list.png")
     local hamburger = widget.title_bar.left_button
     local trigger = hamburger.dimen
@@ -740,11 +755,25 @@ local function checkVocabularyMenu(reader, output)
     assert(not UIManager:isWidgetShown(menu) and not widget._actions_menu and cloud.title == "Cloud sync settings",
         "Cloud sync settings did not replace the Vocabulary menu")
     cloud:onClose()
-    widgetAction(widget, "Start review · 1 due").callback()
+    UIManager:forceRePaint()
+    local start = widgetAction(widget, "Start review · 1 due")
+    assert(start.dimen.w < widget.item_width and start.dimen.h >= minimum
+        and start.frame.bordersize > 0 and not start.did_truncation_tweaks
+        and widget.main_content[#widget.main_content - 1][1][1] == start,
+        "Single-page Words should end with a compact review button")
+    start.callback()
     assert(widget._view_mode == "card" and widget.review_queue, "Vocabulary did not enter Review")
     UIManager:forceRePaint()
     Device.screen:shot(output .. "/vocabulary-review-front.png")
     widgetAction(widget, "Source details")
+    local source_left, source_right = unpack(widget.layout[1])
+    local answer = widgetAction(widget, "Show answer")
+    assert(source_left.dimen.x + source_left.dimen.w < source_right.dimen.x
+        and source_left.frame.bordersize > 0 and source_right.frame.bordersize > 0
+        and answer.frame.bordersize > source_left.frame.bordersize
+        and answer.dimen.y > source_left.dimen.y + source_left.dimen.h
+        and answer.dimen.h >= minimum and source_left.dimen.h >= minimum,
+        "Review needs separate, touch-sized source and answer buttons")
     for _, button in ipairs(widget.layout[1]) do
         assert(button.text ~= "Back to Words", "Active Review duplicates the Back control")
     end
@@ -822,13 +851,17 @@ local function checkVocabularyMenu(reader, output)
     assert(widget._list_items[1].note == nil and widget._list_items[1].source == nil,
         "Words loaded the full definition or source into its list rows")
     UIManager:forceRePaint()
-    local check = widget.main_content[2][1][1][1].dimen
+    local first_row = widget.main_content[2][1][1]
+    local check = first_row[1].dimen
+    local row_text = first_row[2][1][1]
+    assert(row_text[3].text:find("^Due") and row_text._offsets[3].y > row_text._offsets[1].y,
+        "Due should be displayed with the word's metadata")
     local x = check.x + widget.item_width - Size.padding.default - 1
     local y = check.y + math.floor(check.h / 2)
     tap(x, y)
     local card = UIManager:getTopmostVisibleWidget()
-    assert(card.title == "Word details" and card.text:find(answer, 1, true),
-        "The Due edge of the Words row did not open the complete definition")
+    assert(card.title == "Reader" and card.text:find(answer, 1, true),
+        "The far edge of the Words row did not open the complete definition")
     UIManager:forceRePaint()
     Device.screen:shot(output .. "/vocabulary-card-details.png")
     local details_actions = {}
@@ -838,8 +871,10 @@ local function checkVocabularyMenu(reader, output)
         end
     end
     assert(details_actions["Edit definition"].text_font_bold and not details_actions["Source details"].text_font_bold
-        and not details_actions.Delete.text_font_bold)
-    assert(card.text:find("Due now", 1, true))
+        and not details_actions.Delete and not details_actions.Back)
+    assert(card.schedule_widget.text == "Due now")
+    assert(card.schedule_widget.dimen.y < card.scroll_text_w.dimen.y
+        and card.titlebar.right_button.dimen.h >= minimum, "Card schedule or close control is hard to reach")
     local text_menu_trigger = card.titlebar.left_button
     local target = text_menu_trigger.dimen
     local function openFormatMenu()
@@ -861,7 +896,7 @@ local function checkVocabularyMenu(reader, output)
     end
     Device.screen:shot(output .. "/vocabulary-card-format-menu.png")
     UIManager:close(card)
-    assert(not UIManager:isWidgetShown(text_menu) and not widget._card_viewer,
+    assert(not UIManager:isWidgetShown(text_menu) and not widget._vocab_card,
         "Words kept the closed definition or its format menu")
     tap(x, y)
     card = UIManager:getTopmostVisibleWidget()
@@ -957,7 +992,9 @@ local function checkVocabularyMenu(reader, output)
     Device.screen:shot(output .. "/vocabulary-list-after-delete.png")
     assert(not vocabularyRow(word) and widget._list_pages == 1 and widget._list_page == 1,
         "Deleting the last item did not return to the last valid page")
-    assert(initial_footer.text and final_footer.text, "A one-page List has navigation controls")
+    assert(initial_footer[1].text == "Start review · 1 due"
+        and final_footer[1] == widgetAction(widget, "Start review · 0 due"),
+        "A one-page List has separate pagination or count")
     assert(not first[1].enabled and first[2].enabled and first[4].enabled and first[5].enabled,
         "First page disabled wraparound or offered a jump to itself")
     assert(last[1].enabled and last[2].enabled and last[4].enabled and not last[5].enabled,
@@ -1409,7 +1446,13 @@ return function(reader, point, output, finish)
 
             button.callback()
             local card = UIManager:getTopmostVisibleWidget()
-            assert(card.title == "Word details" and card.text:find("Replacement", 1, true))
+            assert(card.title == "Reader" and card.text:find("Replacement", 1, true))
+            UIManager:forceRePaint()
+            local outer, inner = popup.dict_frame.dimen, card.frame.dimen
+            assert(inner.x >= outer.x + Size.padding.large
+                and inner.x + inner.w <= outer.x + outer.w - Size.padding.large,
+                "The dictionary and card frames share a side")
+            Device.screen:shot(output .. "/vocabulary-dictionary-card.png")
             viewerAction(card, "Source details").callback()
             local source = UIManager:getTopmostVisibleWidget()
             assert(source.title == "Source details" and source.text:find("Test author", 1, true))
@@ -1420,9 +1463,9 @@ return function(reader, point, output, finish)
             assert(UIManager:getTopmostVisibleWidget() == card, "Closing Source details did not return to its card")
             viewerAction(card, "Source details").callback()
             source = UIManager:getTopmostVisibleWidget()
-            assert(reader:handleEvent(Event:new("ShowVocabBuilder", "Reader", popup)))
+            assert(reader:handleEvent(Event:new("OpenVocabularyCard", "Reader", popup)))
             local reopened_card = UIManager:getTopmostVisibleWidget()
-            assert(reopened_card ~= card and reopened_card.title == "Word details"
+            assert(reopened_card ~= card and reopened_card.title == "Reader"
                 and not UIManager:isWidgetShown(card) and not UIManager:isWidgetShown(source),
                 "Opening the card again left the previous card or its source on screen")
 
@@ -1440,14 +1483,16 @@ return function(reader, point, output, finish)
             assert(not UIManager:isWidgetShown(editor) and not editor:isKeyboardVisible()
                 and vocabularyRow("Reader")[3] == "Replacement", "Closing a card left its editor, keyboard, or draft")
 
-            assert(reader:handleEvent(Event:new("ShowVocabBuilder", "Reader", popup)))
+            assert(reader:handleEvent(Event:new("OpenVocabularyCard", "Reader", popup)))
             reopened_card = UIManager:getTopmostVisibleWidget()
-            viewerAction(reopened_card, "Delete").callback()
+            deleteCard(reopened_card)
             local confirmation = UIManager:getTopmostVisibleWidget()
             assert(confirmation.text == "Delete this Vocabulary card?")
             UIManager:close(reopened_card)
             assert(not UIManager:isWidgetShown(confirmation) and vocabularyRow("Reader"),
                 "Closing a card left its confirmation or deleted the card")
+            assert(UIManager:getTopmostVisibleWidget() == popup)
+            assert(reader:handleEvent(Event:new("ShowVocabBuilder")))
             local words = UIManager:getTopmostVisibleWidget()
             assert(words._view_mode == "list" and words._list_items[1].word == "Reader")
             UIManager:forceRePaint()
@@ -1486,6 +1531,16 @@ return function(reader, point, output, finish)
             search.buttons[1][2].callback()
             assert(#words._list_items == 1 and words._list_items[1].word == long_word,
                 "Words did not keep or match the complete Cyrillic search")
+            UIManager:forceRePaint()
+            local word_row = words.main_content[2][1][1][1].dimen
+            tap(word_row.x + words.item_width - Size.padding.default - 1, word_row.y + math.floor(word_row.h / 2))
+            local long_card = UIManager:getTopmostVisibleWidget()
+            assert(long_card.title == "Word details", "Missing long headword card, got " .. tostring(long_card.title))
+            assert(long_card.text:find(long_word, 1, true), "Card hid the full headword")
+            assert(long_card.schedule_widget.text:find("^Due in "), "Card hid the future review time")
+            UIManager:forceRePaint()
+            Device.screen:shot(output .. "/vocabulary-long-headword-card.png")
+            long_card:onClose()
             local search_action = widgetAction(words, "Search active")
             assert(not search_action.did_truncation_tweaks, "Search reduced its action font for a long query")
             Device.screen:shot(output .. "/vocabulary-long-search.png")
@@ -1556,7 +1611,7 @@ return function(reader, point, output, finish)
             assert(current.note == long_answer and current.source == updated[7])
             widgetAction(words, "Show answer").callback()
             assert(words.review_item == current, "Showing the answer discarded the current card")
-            local review = words.main_content[2][1][3]
+            local review = words.main_content[1][1][4]
             assert(review.text == long_answer, "The answer scroll area must start with the definition and keep the full text")
             UIManager:forceRePaint()
             local start_line = review.text_widget.virtual_line_num
@@ -1582,6 +1637,10 @@ return function(reader, point, output, finish)
             UIManager:close(UIManager:getTopmostVisibleWidget())
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-back.png")
+            assert(original_action.dimen.y >= review.dimen.y + review.dimen.h,
+                "Source actions intrude into the Review answer")
+            assert(words.layout[2][1].dimen.y > original_action.dimen.y,
+                "The grading row is not below the source actions")
             local metrics = assert(io.open(output .. "/vocabulary-review-controls.tsv", "w"))
             metrics:write("label\tx\ty\tw\th\n")
             for _, row in ipairs(words.layout) do
@@ -1689,14 +1748,23 @@ return function(reader, point, output, finish)
         assert(button.dimen.w == vocab_width and ai.dimen.x == ai_x, "Saving moved the Dictionary actions")
         button.callback()
         local card = UIManager:getTopmostVisibleWidget()
-        assert(card.title == "Word details" and vocabularyRow("Reader"), "View card should open the saved word")
-        viewerAction(card, "Delete").callback()
+        assert(card.title == "Reader" and vocabularyRow("Reader"), "View card should open the saved word")
+        UIManager:forceRePaint()
+        tapCenter(card.titlebar.right_button.dimen)
+        assert(UIManager:getTopmostVisibleWidget() == popup, "Closing View card did not return to Dictionary")
+        button.callback()
+        card = UIManager:getTopmostVisibleWidget()
+        card:handleEvent(Event:new("Close"))
+        assert(UIManager:getTopmostVisibleWidget() == popup, "Back from View card did not return to Dictionary")
+        button.callback()
+        card = UIManager:getTopmostVisibleWidget()
+        deleteCard(card)
         local confirmation = UIManager:getTopmostVisibleWidget()
         assert(confirmation.text == "Delete this Vocabulary card?")
         confirmation.ok_callback()
         assert(not UIManager:isWidgetShown(confirmation) and not UIManager:isWidgetShown(card),
             "Deleting the card left its confirmation open")
-        UIManager:getTopmostVisibleWidget():onClose()
+        assert(UIManager:getTopmostVisibleWidget() == popup, "Deleting the card did not return to Dictionary")
         assert(not vocabularyRow("Reader") and button.text == "Add to Vocabulary" and not popup._vocabulary_saved,
             "Dictionary retained the View card action after deleting that card")
         button.callback()
