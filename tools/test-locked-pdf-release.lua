@@ -27,6 +27,7 @@ package.loaded["document/documentregistry"] = registry
 package.loaded["apps/reader/readerui"] = ReaderUI
 package.loaded["ui/widget/inputdialog"] = InputDialog
 package.loaded["ui/uimanager"] = UIManager
+package.loaded["logger"] = { err = error }
 package.loaded["ui/widget/textviewer"] = {}
 package.loaded["device"] = { screen = {
     getWidth = function() return 600 end,
@@ -69,8 +70,10 @@ function InputDialog:new(dialog)
     return dialog
 end
 InputDialog.onShowKeyboard = noop
+InputDialog.onCloseWidget = noop
 function InputDialog:setInputText(text) self.password = text end
 UIManager.show = noop
+function UIManager:close(widget) return widget:onCloseWidget() end
 ReaderUI.closeDialog = noop
 function ReaderUI:onVerifyPassword(doc)
     assert(doc == document)
@@ -102,10 +105,11 @@ local function new_document(other_refs)
 end
 
 local reader, outcome = new_document(1)
-assert(reader.password_dialog:onCloseDialog())
+local cancelled_dialog = reader.password_dialog
+assert(cancelled_dialog:onCloseDialog())
 assert(outcome.finished and not outcome.success and refs == 1 and native_closes == 0,
     "Cancel must release exactly the pending open's reference")
-assert(reader.password_dialog:onCloseDialog())
+assert(cancelled_dialog:onCloseDialog())
 assert(refs == 1 and native_closes == 0, "Cancel was allowed to release the other reference")
 
 reader, outcome = new_document(0)
@@ -117,6 +121,11 @@ assert(first_dialog.password == "")
 reader.password_dialog:_backupRestoreButtons()
 assert(reader.password_dialog:onCloseDialog())
 assert(outcome.finished and refs == 0 and native_closes == 1, "wrong password then Cancel leaked the document")
+
+reader, outcome = new_document(0)
+UIManager:close(reader.password_dialog)
+assert(outcome.finished and not outcome.success and refs == 0 and native_closes == 1,
+    "Closing the dialog directly must settle the request and release the document")
 
 reader, outcome = new_document(0)
 reader.password_dialog.password = "valid"

@@ -147,8 +147,22 @@ return function(reader, point, output, finish)
         assert(viewer.button_table:getButtonById("save_definition")).callback()
         assert(not viewer.selected_translation and require("vocab_notes").getDefinition("Reader") == "Fixture")
         assert(#reader.annotation.annotations == 0, "Saving a definition created a book note")
+        local saved_notification = UIManager:getTopmostVisibleWidget()
+        if saved_notification ~= viewer then UIManager:close(saved_notification) end
         viewer:onClose()
         assert(not highlight.highlight_dialog and not highlight.selected_text)
+
+        standalone = true
+        viewer = open(original)
+        viewer:showOriginal()
+        local original_view = UIManager:getTopmostVisibleWidget()
+        UIManager:close(viewer)
+        assert(not UIManager:isWidgetShown(original_view), "Closing Translator left the original viewer on screen")
+        viewer = open(original)
+        viewer.button_table:getButtonById("translation_actions").callback()
+        local copy_menu = UIManager:getTopmostVisibleWidget()
+        UIManager:close(viewer)
+        assert(not UIManager:isWidgetShown(copy_menu), "Closing Translator left its copy menu on screen")
         print("KINDLE_TRANSLATION_DOCK_OK")
     end, debug.traceback)
     Trapper.dismissableRunInSubprocess = native_query

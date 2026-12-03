@@ -16,6 +16,11 @@ local bookPassage = require("kindle_book_passage")
 
 local NoteInputDialog = InputDialog:extend{}
 
+function NoteInputDialog:onCloseWidget()
+    bookPassage.close(self)
+    return InputDialog.onCloseWidget(self)
+end
+
 function NoteInputDialog:init()
     self.screen_margin = Screen:scaleBySize(15)
     local width = math.floor(Screen:getWidth() * 0.9)

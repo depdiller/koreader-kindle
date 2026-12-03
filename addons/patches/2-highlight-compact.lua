@@ -23,6 +23,33 @@ local EXCLUDED_BUTTONS = {
 
 local orig_init = ReaderHighlight.init
 local orig_clear = ReaderHighlight.clear
+local orig_onClose = ReaderHighlight.onClose
+local orig_onHighlightSearch = ReaderHighlight.onHighlightSearch
+
+local function closeMenuForAction(highlight)
+    local dialog = highlight.highlight_dialog
+    highlight.highlight_dialog = nil
+    if dialog then UIManager:close(dialog) end
+end
+
+local function closeMenuWidget(highlight, dialog)
+    if highlight.highlight_dialog == dialog then
+        highlight.highlight_dialog = nil
+        highlight:clear()
+        highlight.selected_text = nil
+    end
+    return ButtonDialog.onCloseWidget(dialog)
+end
+
+function ReaderHighlight:onClose(keep_highlight)
+    closeMenuForAction(self)
+    return orig_onClose(self, keep_highlight)
+end
+
+function ReaderHighlight:onHighlightSearch()
+    closeMenuForAction(self)
+    return orig_onHighlightSearch(self)
+end
 
 function ReaderHighlight:clear(clear_id)
     if self.highlight_dialog then
@@ -186,7 +213,7 @@ end
 
 function ReaderHighlight:onShowHighlightMenu(index)
     if not self.selected_text then return end
-    if self.highlight_dialog then UIManager:close(self.highlight_dialog) end
+    closeMenuForAction(self)
 
     local width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
     local inner_width = width - 2 * (Size.border.window + Size.padding.button)
@@ -246,8 +273,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
                 end
             end,
             onCloseWidget = function(closing)
-                if self.highlight_dialog == closing then self.highlight_dialog = nil end
-                return ButtonDialog.onCloseWidget(closing)
+                return closeMenuWidget(self, closing)
             end,
         }
         self.highlight_dialog = menu
@@ -305,21 +331,8 @@ function ReaderHighlight:onShowHighlightMenu(index)
         anchor = function()
             return self:_getHighlightAnchor(dialog, index)
         end,
-        tap_close_callback = function()
-            if self.highlight_dialog == dialog then
-                self.highlight_dialog = nil
-                if self.hold_pos then
-                    self:clear()
-                else
-                    self.selected_text = nil
-                end
-            end
-        end,
         onCloseWidget = function(closing_dialog)
-            if self.highlight_dialog == closing_dialog then
-                self.highlight_dialog = nil
-            end
-            return ButtonDialog.onCloseWidget(closing_dialog)
+            return closeMenuWidget(self, closing_dialog)
         end,
     }
     self.highlight_dialog = dialog

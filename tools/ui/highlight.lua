@@ -136,6 +136,28 @@ local function run_cycle()
     assert(not UIManager:isWidgetShown(dialog) and not highlight._popup_visible
         and not highlight.selected_text, "Highlight dialog or selection survived dismissal")
 
+    if cycle == 1 then
+        highlight:onHold(nil, { pos = point })
+        highlight:onHoldRelease()
+        local reopened = assert(highlight.highlight_dialog)
+        local menu_action
+        for _, spec in ipairs(reopened.buttons[1]) do
+            if spec.text == "More…" or spec.text == "Book actions…" then menu_action = spec end
+        end
+        local selection = highlight.selected_text
+        assert(menu_action, "Expected a submenu for the remaining book actions").callback()
+        local submenu = assert(highlight.highlight_dialog)
+        assert(submenu ~= reopened and highlight.selected_text == selection)
+        submenu.buttons[#submenu.buttons][1].callback()
+        local shown = assert(highlight.highlight_dialog)
+        assert(shown ~= submenu and highlight.selected_text == selection,
+            "Returning from the submenu discarded the selected word")
+        UIManager:close(shown)
+        assert(not highlight.highlight_dialog and not highlight.selected_text and not highlight.hold_pos,
+            "Closing the selection menu directly left the selection active")
+        repaint("direct-close")
+    end
+
     local proc = assert(io.open("/proc/self/status", "r"))
     local rss = assert(proc:read("*a"):match("VmRSS:%s+(%d+)"), "VmRSS unavailable")
     proc:close()

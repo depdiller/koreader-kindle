@@ -7,11 +7,25 @@ local ReaderUI = require("apps/reader/readerui")
 local Screen = require("device").screen
 local TextViewer = require("ui/widget/textviewer")
 local UIManager = require("ui/uimanager")
+local logger = require("logger")
 local util = require("util")
 local _ = require("gettext")
 local T = require("ffi/util").template
 
+local doShowReader = ReaderUI.doShowReader
 local unlockDocumentWithPassword = ReaderUI.unlockDocumentWithPassword
+
+function ReaderUI:doShowReader(file, ...)
+    if self._cancel_locked_pdf then self._cancel_locked_pdf() end
+    -- Direct desktop and Android open calls need the same wait as showReader.
+    if not coroutine.running() and type(file) == "string" and file:lower():match("%.pdf$") then
+        local pending = coroutine.create(doShowReader)
+        local ok, err = coroutine.resume(pending, self, file, ...)
+        if not ok then error(debug.traceback(pending, err), 0) end
+        return
+    end
+    return doShowReader(self, file, ...)
+end
 
 local function filenamePreview(filename, width)
     local stem, extension = filename:match("^(.*)(%.[Pp][Dd][Ff])$")
@@ -47,25 +61,47 @@ function ReaderUI:unlockDocumentWithPassword(document, ...)
     local filename = select(2, util.splitFilePathName(document.file))
     local width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.8)
     local preview = filenamePreview(filename, width)
-    local dialog
+    local pending = coroutine.running() or self._coroutine
+    local dialog, details, cancel
     local finished = false
-    local function finish(success)
+    local function finish(success, closing)
         if finished then return end
         finished = true
-        self:closeDialog()
+        if self._cancel_locked_pdf == cancel then self._cancel_locked_pdf = nil end
+        if self.password_dialog == dialog then self.password_dialog = nil end
+        if self._coroutine == pending then self._coroutine = nil end
+        if details then
+            local child = details
+            details = nil
+            UIManager:close(child)
+        end
         if not success then document:close() end
-        coroutine.resume(self._coroutine, success)
+        if not closing then UIManager:close(dialog) end
+        if pending and coroutine.status(pending) == "suspended" then
+            local ok, err = coroutine.resume(pending, success)
+            if not ok then logger.err(debug.traceback(pending, err)) end
+        end
     end
+    cancel = function() finish(false) end
+
     local function showFilename()
+        if finished or details then return end
         local keyboard_visible = dialog:isKeyboardVisible()
         if keyboard_visible then dialog:onCloseKeyboard() end
-        UIManager:show(TextViewer:new{
+        details = TextViewer:new{
             title = _("Full file name"),
             text = filename,
-            close_callback = function()
-                if keyboard_visible then dialog:onShowKeyboard() end
-            end,
-        })
+        }
+        details.onCloseWidget = function(child)
+            if details == child then
+                details = nil
+                if keyboard_visible and UIManager:isWidgetShown(dialog) then
+                    dialog:onShowKeyboard()
+                end
+            end
+            return TextViewer.onCloseWidget(child)
+        end
+        UIManager:show(details)
     end
     dialog = InputDialog:new{
         title = _("Unlock PDF"),
@@ -77,7 +113,7 @@ function ReaderUI:unlockDocumentWithPassword(document, ...)
                 {
                     text = _("Cancel"),
                     id = "close",
-                    callback = function() finish() end,
+                    callback = cancel,
                 },
                 {
                     text = _("Unlock"),
@@ -97,6 +133,11 @@ function ReaderUI:unlockDocumentWithPassword(document, ...)
             preview ~= filename and { { text = _("Read full file name"), callback = showFilename } } or nil,
         },
     }
+    dialog.onCloseWidget = function(widget)
+        finish(false, true)
+        return InputDialog.onCloseWidget(widget)
+    end
+    self._cancel_locked_pdf = cancel
     self.password_dialog = dialog
     UIManager:show(dialog)
     dialog:onShowKeyboard()

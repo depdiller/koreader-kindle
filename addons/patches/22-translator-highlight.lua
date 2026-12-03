@@ -56,13 +56,30 @@ end
 
 local TranslationView = TextViewer:extend{}
 
+function TranslationView:closeChild()
+    local child = self.child
+    self.child = nil
+    if child then UIManager:close(child) end
+end
+
+function TranslationView:showChild(child)
+    self:closeChild()
+    self.child = child
+    local onCloseWidget = child.onCloseWidget
+    child.onCloseWidget = function(widget)
+        if self.child == widget then self.child = nil end
+        return onCloseWidget(widget)
+    end
+    UIManager:show(child)
+end
+
 function TranslationView:showOriginal()
     local browser = TextViewer:new{
         title = _("Original text"),
         text = self.context.original,
         text_type = "lookup",
     }
-    UIManager:show(browser)
+    self:showChild(browser)
 end
 
 function TranslationView:addBookNote(text)
@@ -100,7 +117,7 @@ function TranslationView:showActions(actions)
         width = math.floor(self.width * 0.9),
         buttons = rows,
     }
-    UIManager:show(menu)
+    self:showChild(menu)
 end
 
 function TranslationView:makeDockRow()
@@ -301,6 +318,7 @@ function TranslationView:reinit()
 end
 
 function TranslationView:onCloseWidget()
+    self:closeChild()
     local live_reader = readSource(self.context)
     local highlight = sourceSelection(self.context, live_reader)
     if highlight and not highlight.highlight_dialog then highlight:clear() end

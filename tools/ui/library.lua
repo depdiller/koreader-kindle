@@ -39,6 +39,22 @@ return function(reader, _, output, finish)
         assert(modes[4].checked_func() and not modes[5].checked_func())
         assert(checkSimpleUI() == fm)
         shot("simple-ui-active")
+        local chooser_before_reinit = fm.file_chooser
+        fm:reinit(directory, filename)
+        assert(fm.file_chooser ~= chooser_before_reinit, "Reinit fixture did not build a new chooser")
+        local library_uses_live_chooser = util.arrayReferences(fm[1], fm.file_chooser)
+        local bottombar = require("sui_bottombar")
+        local replaceBar = bottombar.replaceBar
+        local replacements = 0
+        bottombar.replaceBar = function(...)
+            replacements = replacements + 1
+            return replaceBar(...)
+        end
+        local closed, close_error = pcall(fm.onCloseAllMenus, fm)
+        bottombar.replaceBar = replaceBar
+        assert(closed, close_error)
+        assert(replacements == 1, "Simple UI replaced its bar " .. replacements
+            .. " times for one menu close after reinit")
 
         modes[2].callback()
         assert(modes[2].text_func() == "Project: Title · After restart")
@@ -74,7 +90,7 @@ return function(reader, _, output, finish)
         local name_view = UIManager:getTopmostVisibleWidget()
         assert(name_view.text == basename and not dialog:isKeyboardVisible())
         shot("pdf-full-name")
-        name_view:onClose()
+        UIManager:close(name_view)
         assert(dialog:isKeyboardVisible(), "File details hid the password keyboard")
         dialog:setInputText("wrong")
         dialog.buttons[1][2].callback()
@@ -82,16 +98,37 @@ return function(reader, _, output, finish)
         assert(dialog.title:find("Incorrect password", 1, true))
         shot("pdf-error")
         dialog.buttons[1][1].callback()
-        assert(coroutine.status(co) == "dead")
+        assert(coroutine.status(co) == "dead" and not ReaderUI._coroutine)
         assert(not DocumentRegistry:getReferenceCount(filename))
         checkSimpleUI()
         shot("simple-ui-return")
 
+        local previous, previous_coroutine = open()
+        previous.buttons[2][1].callback()
+        local previous_name = UIManager:getTopmostVisibleWidget()
         dialog, co = open()
+        assert(coroutine.status(previous_coroutine) == "dead" and not UIManager:isWidgetShown(previous)
+            and not UIManager:isWidgetShown(previous_name) and DocumentRegistry:getReferenceCount(filename) == 1
+            and ReaderUI._coroutine == co,
+            "Opening the same locked PDF again left the previous request and its reference live"
+                .. (library_uses_live_chooser and "" or "; Simple UI displays the old chooser after reinit"))
+        previous.buttons[1][1].callback()
+        assert(UIManager:isWidgetShown(dialog) and coroutine.status(co) == "suspended",
+            "A stale Cancel closed the current password dialog")
+        UIManager:close(dialog)
+        assert(coroutine.status(co) == "dead" and not ReaderUI._coroutine
+            and not DocumentRegistry:getReferenceCount(filename),
+            "Closing the password dialog directly left its request or reference live")
+
+        ReaderUI:doShowReader(filename)
+        dialog = assert(ReaderUI.password_dialog)
+        assert(not ReaderUI.instance and UIManager:isWidgetShown(dialog),
+            "A direct desktop or Android open must wait for the password")
         dialog:setInputText("valid")
         dialog.buttons[1][2].callback()
-        assert(coroutine.status(co) == "dead" and ReaderUI.instance.document.file == filename)
+        assert(ReaderUI.instance.document.file == filename and not ReaderUI._coroutine)
         shot("pdf-unlocked")
+        assert(library_uses_live_chooser, "Simple UI displays the old chooser after reinit")
     end, debug.traceback)
     finish(ok, err)
 end

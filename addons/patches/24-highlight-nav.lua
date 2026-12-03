@@ -22,18 +22,31 @@ local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextWidget = require("ui/widget/textwidget")
 local VerticalGroup = require("ui/widget/verticalgroup")
 
-local function showBookPassage(passage, editor)
-    local keyboard = editor and editor:isKeyboardVisible()
-    if keyboard then editor:onCloseKeyboard() end
-    UIManager:show(TextViewer:new{
+local function closeBookPassage(owner)
+    local passage = owner._book_passage_view
+    owner._book_passage_view = nil
+    if passage then UIManager:close(passage) end
+end
+
+local function showBookPassage(passage, owner)
+    if owner._book_passage_view then return end
+    local keyboard = owner.isKeyboardVisible and owner:isKeyboardVisible()
+    if keyboard then owner:onCloseKeyboard() end
+    local viewer = TextViewer:new{
         title = _("Book passage"),
         text = passage,
         alignment = "left",
         auto_para_direction = true,
-        close_callback = function()
-            if keyboard and UIManager:isWidgetShown(editor) then editor:onShowKeyboard() end
-        end,
-    })
+    }
+    function viewer:onCloseWidget()
+        if owner._book_passage_view == self then
+            owner._book_passage_view = nil
+            if keyboard and UIManager:isWidgetShown(owner) then owner:onShowKeyboard() end
+        end
+        return TextViewer.onCloseWidget(self)
+    end
+    owner._book_passage_view = viewer
+    UIManager:show(viewer)
 end
 
 local function noteButtonHeight()
@@ -41,6 +54,12 @@ local function noteButtonHeight()
 end
 
 local BookNoteViewer = TextViewer:extend{}
+
+function BookNoteViewer:onCloseWidget()
+    closeBookPassage(self)
+    return TextViewer.onCloseWidget(self)
+end
+
 function BookNoteViewer:init(reinit)
     local vertical = VerticalGroup:new{ align = "left" }
     local padding = Size.padding.large
@@ -86,7 +105,7 @@ function BookNoteViewer:init(reinit)
         self.buttons_table[#rows + 1] = { {
             text = _("Read full passage"),
             height = noteButtonHeight(),
-            callback = function() showBookPassage(passage) end,
+            callback = function() showBookPassage(passage, self) end,
         } }
     end
     self.height = full_height - header:getSize().h
@@ -102,7 +121,9 @@ local function noteMetadata(reader, item)
     return book, T(_("Page %1"), page)
 end
 
-package.loaded.kindle_book_passage = { viewer = BookNoteViewer, show = showBookPassage, metadata = noteMetadata }
+package.loaded.kindle_book_passage = {
+    viewer = BookNoteViewer, show = showBookPassage, close = closeBookPassage, metadata = noteMetadata,
+}
 
 local orig_writePdfAnnotation = ReaderHighlight.writePdfAnnotation
 
