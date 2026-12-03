@@ -2,6 +2,7 @@ local Device = require("device")
 local dbg = require("dbg")
 local Event = require("ui/event")
 local Geom = require("ui/geometry")
+local Size = require("ui/size")
 local UIManager = require("ui/uimanager")
 local time = require("ui/time")
 
@@ -345,7 +346,11 @@ local function checkDefinitionVocabulary(reader, point, output)
         assert(copy.dimen.w == minimum and add.dimen.w == minimum,
             "Icon slots in Quick Define expanded to fill the toolbar")
         local more = assert(first.button_table:getButtonById("dictionary_actions"))
-        assert(more.text_font_size == 16 and not more.text_font_bold and not more.did_truncation_tweaks)
+        local chat = assert(first.button_table:getButtonById("open_in_chat"))
+        assert(more.text_font_size == chat.text_font_size and not more.text_font_bold
+            and not more.did_truncation_tweaks and not more.label_widget:isTruncated())
+        assert(more.dimen.w - more.label_widget:getSize().w >= 2 * Size.padding.large,
+            "Quick Define More lacks horizontal whitespace")
         local add_size = add.label_widget:getSize()
         local button_defaults = require("ui/widget/button")
         assert(copy_size.w == button_defaults.icon_width and copy_size.h == button_defaults.icon_height)
@@ -1761,6 +1766,13 @@ return function(reader, point, output, finish)
         assert(reply.text == "Reply…" and reply.text_font_bold
             and reply.dimen.w > toolbar:getButtonById("chat_actions").dimen.w)
         local save = toolbar:getButtonById("save_destinations")
+        local more = toolbar:getButtonById("chat_actions")
+        assert(more.text_font_size == save.text_font_size and more.text_font_size == reply.text_font_size
+            and not more.text_font_bold and not more.label_widget:isTruncated(), "Chat More typography")
+        assert(more.dimen.w - more.label_widget:getSize().w >= 2 * Size.padding.large,
+            "Chat More lacks horizontal whitespace")
+        assert(more.dimen.y == save.dimen.y and more.dimen.y == reply.dimen.y,
+            "Compact chat toolbar no longer fits on one row")
         tapButton(save)
         local destinations = UIManager:getTopmostVisibleWidget()
         screen:shot(output .. "/chat-save-menu.png")

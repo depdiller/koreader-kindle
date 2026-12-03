@@ -14,7 +14,7 @@ local UIManager = require("ui/uimanager")
 local Layout = {}
 
 local function labelPadding(action)
-    return action.align == "left" and Size.padding.large or Size.padding.button
+    return action.label_padding or (action.align == "left" and Size.padding.large or Size.padding.button)
 end
 
 function Layout.measure(action, target)
