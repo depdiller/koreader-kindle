@@ -1,0 +1,157 @@
+local Device = require("device")
+local Event = require("ui/event")
+local Geom = require("ui/geometry")
+local Translator = require("ui/translator")
+local Trapper = require("ui/trapper")
+local UIManager = require("ui/uimanager")
+
+local function findButton(table, label)
+    for _, row in ipairs(table.buttons_layout) do
+        for _, button in ipairs(row) do
+            if button.text == label then return button end
+        end
+    end
+end
+
+return function(reader, point, output, finish)
+    local screen = Device.screen
+    local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
+    local highlight = reader.highlight
+    local native_query = Trapper.dismissableRunInSubprocess
+    local native_copy = Device.input.setClipboardText
+    local original = string.rep("An original passage with words from the source language. ", 40) .. "End of original."
+    local translation = string.rep("Fixture response means example. ", 35) .. "End of translation."
+    local details = "Romanized fixture"
+    local copied, standalone, interrupted
+
+    local function stage(name)
+        UIManager:forceRePaint()
+        screen:shot(output .. "/" .. name .. ".png")
+    end
+
+    local function open(source)
+        local menu
+        if not standalone then
+            highlight:onHold(nil, {pos = point})
+            assert(highlight.selected_text and highlight.selected_text.text == source)
+            highlight:onHoldRelease()
+            menu = assert(highlight.highlight_dialog)
+        end
+        Trapper.dismissableRunInSubprocess = function()
+            return not interrupted, { { {translation, source, nil, details} }, nil, "en" }
+        end
+        Translator:_showTranslation(source, true, "en", "en", not standalone)
+        assert(not menu or not UIManager:isWidgetShown(menu), "Book menu remained open")
+        UIManager:forceRePaint()
+        return UIManager:getTopmostVisibleWidget()
+    end
+
+    local function checkDock(viewer)
+        local preview = viewer.frame[1][2].dimen
+        local body = viewer.textw.dimen
+        local dock = viewer.button_table.dimen
+        assert(preview.y >= 0 and dock.y + dock.h <= screen:getHeight())
+        assert(dock:notIntersectWith(body) and dock:notIntersectWith(preview) and body:notIntersectWith(preview),
+            "Original, translation and actions overlap")
+        for _, button in ipairs(viewer.button_table.buttons_layout[1]) do
+            if button.text then
+                local box = button.dimen
+                assert(box.w >= minimum and box.h >= minimum and not button.did_truncation_tweaks,
+                    "Invalid Translator action target: " .. button.text)
+            end
+        end
+    end
+
+    local function checkCopy(action, value)
+        copied = nil
+        action.callback()
+        assert(copied == value, "Wrong clipboard content for " .. action.text)
+        local notification = UIManager:getTopmostVisibleWidget()
+        assert(notification.text == "Copied to clipboard.")
+        UIManager:close(notification)
+    end
+
+    local function selectWord(viewer)
+        local inner = viewer.scroll_text_w.text_widget
+        local position = Geom:new{
+            x = inner.dimen.x + inner.line_height_px,
+            y = inner.dimen.y + math.floor(inner.line_height_px / 2),
+        }
+        UIManager:sendEvent(Event:new("Gesture", {ges = "hold", pos = position}))
+        UIManager:sendEvent(Event:new("Gesture", {ges = "hold_release", pos = position}))
+        assert(viewer.selected_translation == "Fixture", "Could not select the fixture word")
+        UIManager:forceRePaint()
+        checkDock(viewer)
+    end
+
+    local ok, err = xpcall(function()
+        Device.input.setClipboardText = function(text) copied = text end
+        interrupted = true
+        UIManager:close(open("Reader"))
+        assert(highlight.highlight_dialog and UIManager:isWidgetShown(highlight.highlight_dialog),
+            "Interrupted translation did not restore book menu")
+        highlight.highlight_dialog:onClose()
+        interrupted, standalone = false, true
+
+        local viewer = open(original)
+        stage("translation")
+        checkDock(viewer)
+        assert(not viewer.button_table:getButtonById("book_note"), "Detached translation offers a book note")
+        local preview = viewer.frame[1][2][1]
+        assert(preview[2].line_with_ellipsis and preview[2].lines_per_page == 2)
+        local open_original = assert(findButton(preview[3], "Read full original…"))
+        open_original.callback()
+        local child = UIManager:getTopmostVisibleWidget()
+        assert(child ~= viewer and child.title == "Original text" and child.text == original)
+        child.scroll_text_w:scrollToBottom()
+        stage("translation-original")
+        child:onClose()
+        assert(UIManager:getTopmostVisibleWidget() == viewer)
+
+        checkCopy(assert(viewer.button_table:getButtonById("copy_translation")), translation)
+        local function checkMore(label, value)
+            viewer.button_table:getButtonById("translation_actions").callback()
+            local menu = UIManager:getTopmostVisibleWidget()
+            checkCopy(assert(findButton(menu.buttontable, label)), value)
+            assert(UIManager:getTopmostVisibleWidget() == viewer)
+        end
+        checkMore("Copy original", original)
+        checkMore("Copy original and translation", original .. "\n\n" .. translation)
+        checkMore("Copy all details", original .. "\n\n" .. translation .. "\n\n" .. details)
+        selectWord(viewer)
+        stage("translation-selection")
+        assert(not viewer.button_table:getButtonById("save_definition"), "Long source was offered as a headword")
+        checkCopy(assert(viewer.button_table:getButtonById("copy_selection")), "Fixture")
+        assert(not viewer.selected_translation and viewer.button_table:getButtonById("copy_translation"))
+        viewer:onClose()
+
+        standalone = false
+        viewer = open("Reader")
+        assert(viewer.context.selection == highlight.selected_text)
+        assert(viewer.frame[1][2][1][3] == nil, "Short original displays an unnecessary full-view command")
+        local note = assert(viewer.button_table:getButtonById("book_note"), "Verified source cannot be added to a book note")
+        note.callback()
+        local editor
+        for widget in UIManager:topdown_widgets_iter() do
+            if widget._input_widget then editor = widget; break end
+        end
+        assert(editor and editor:getInputText() == translation, "Book note did not receive the exact translation")
+        assert(#reader.annotation.annotations == 1 and reader.annotation.annotations[1].text:find("Reader", 1, true),
+            "Book note is missing its source range")
+        assert(editor.button_table:getButtonById("close")).callback()
+        assert(#reader.annotation.annotations == 0, "Closing the editor left a temporary note")
+        viewer:onClose()
+
+        viewer = open("Reader")
+        selectWord(viewer)
+        assert(viewer.button_table:getButtonById("save_definition")).callback()
+        assert(not viewer.selected_translation and require("vocab_notes").getDefinition("Reader") == "Fixture")
+        assert(#reader.annotation.annotations == 0, "Saving a definition created a book note")
+        viewer:onClose()
+        assert(not highlight.highlight_dialog and not highlight.selected_text)
+        print("KINDLE_TRANSLATION_DOCK_OK")
+    end, debug.traceback)
+    Trapper.dismissableRunInSubprocess = native_query
+    Device.input.setClipboardText = native_copy
+    finish(ok, err)
+end
