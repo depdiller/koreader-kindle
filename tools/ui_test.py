@@ -209,6 +209,8 @@ def exercise(args, output, core, source, digest):
             env["KINDLE_NOTES_SCENARIO"] = str(ASSETS / "notes.lua")
         if args.translation:
             env["KINDLE_TRANSLATION_SCENARIO"] = str(ASSETS / "translation.lua")
+        if args.xray:
+            env["KINDLE_XRAY_SCENARIO"] = str(ASSETS / "xray.lua")
         if args.library:
             pdf = workspace / ("Title of an original illustrated edition " * 3 + "of the harbour charts.pdf")
             shutil.copyfile(ASSETS / "locked.pdf", pdf)
@@ -252,6 +254,7 @@ def main():
     scenario.add_argument("--notes", action="store_true", help="exercise book notes and the virtual keyboard")
     scenario.add_argument("--library", action="store_true", help="exercise Simple UI and a locked PDF")
     scenario.add_argument("--translation", action="store_true", help="exercise the Translator with fixed local text")
+    scenario.add_argument("--xray", action="store_true", help="exercise the X-Ray Details selection menu")
     scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")
     parser.add_argument("--legacy-russian-ui", action="store_true",
                         help="seed a Russian interface in both legacy settings files")

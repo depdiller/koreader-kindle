@@ -358,6 +358,62 @@ local function wordsSearchDialog()
     error("Vocabulary search dialog did not open")
 end
 
+local function checkReviewLookupOwner(reader, position, finish)
+    local function openReviewLookup(on_ready)
+        local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
+        db:exec("UPDATE vocabulary SET due_time = " .. (os.time() + 7200))
+        db:exec("UPDATE vocabulary SET due_time = -1 WHERE word = 'person'")
+        db:exec("UPDATE vocabulary SET due_time = 0, note = NULL WHERE word = 'Reader'")
+        db:close()
+        assert(reader:handleEvent(Event:new("ShowVocabBuilder")))
+        local words = UIManager:getTopmostVisibleWidget()
+        assert(words._view_mode == "list" and not words._opened_from_dictionary)
+        widgetAction(words, "Start review · 2 due").callback()
+        assert(words.review_item.word == "person")
+        widgetAction(words, "Show answer").callback()
+        local grade = words.layout[#words.layout][2]
+        assert(grade.text:find("^Remembered"))
+        grade.callback()
+        assert(words.review_item.word == "Reader" and words.review_stats.total == 1)
+        widgetAction(words, "Show answer").callback()
+        local previous = reader.dictionary.dict_window
+        widgetAction(words, "Look up").callback()
+        waitForLookup(reader, previous, function(lookup)
+            local view_card = assert(lookup.button_table:getButtonById("vocabulary"))
+            assert(lookup.lookupword == "Reader" and view_card.text == "View card")
+            view_card.callback()
+            local card = UIManager:getTopmostVisibleWidget()
+            assert(card.title == "Word details" and UIManager:isWidgetShown(words))
+            on_ready(words, lookup, card, view_card)
+        end, finish)
+    end
+    openReviewLookup(function(words, lookup, card)
+        viewerAction(card, "Source details").callback()
+        local source = UIManager:getTopmostVisibleWidget()
+        viewerAction(source, "Go to passage").callback()
+        assert(not UIManager:isWidgetShown(source) and not UIManager:isWidgetShown(card)
+            and not UIManager:isWidgetShown(lookup) and not UIManager:isWidgetShown(words)
+            and #DictQuickLookup.window_list == 0 and reader.rolling.xpointer == position,
+            "The review lookup still covers the book after Go to passage")
+
+        openReviewLookup(function(review, current_lookup, current_card, view_card)
+            viewerAction(current_card, "Delete").callback()
+            local confirmation = UIManager:getTopmostVisibleWidget()
+            assert(confirmation.text == "Delete this Vocabulary card?")
+            confirmation.ok_callback()
+            assert(not vocabularyRow("Reader") and not UIManager:isWidgetShown(confirmation)
+                and UIManager:getTopmostVisibleWidget() == current_lookup
+                and view_card.text == "Add to Vocabulary" and not current_lookup._vocabulary_saved,
+                "Deleting a card did not update the lookup it was opened from")
+            assert(review._review_status == "done" and review.review_stats.total == 1 and review.review_stats.correct == 1,
+                "Deleting the current card reset the review session")
+            current_lookup:onClose()
+            review:onClose()
+            finish(true)
+        end)
+    end)
+end
+
 local function checkVocabularyMenu(reader, output)
     local db_path = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
     local db = SQ3.open(db_path)
@@ -1237,7 +1293,7 @@ return function(reader, point, output, finish)
                     and not UIManager:isWidgetShown(child) and not UIManager:isWidgetShown(popup)
                     and #DictQuickLookup.window_list == 0,
                     "Go to passage from a nested dictionary left a dictionary over the book")
-                finish(true)
+                checkReviewLookupOwner(reader, original.pos0, finish)
             end, finish)
             return
         end

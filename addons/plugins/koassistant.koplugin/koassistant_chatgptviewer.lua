@@ -1939,41 +1939,12 @@ function ChatGPTViewer:init()
     callback = function() self:expandToFullView() end,
   })
 
-  local rerun_features = self.configuration and self.configuration.features
   local has_rerun = self.configuration and self.configuration._rerun_action
   table.insert(dictionary_actions, {
     text = _("Request options…"),
     id = "toggle_context",
     enabled = has_rerun and self.original_highlighted_text and self.original_highlighted_text ~= "",
-    callback = function()
-      local nearby = rerun_features._original_context
-      local pending = self._pending_request_options
-      local active_features = pending and pending.features or rerun_features
-      local included = active_features.dictionary_context and active_features.dictionary_context ~= ""
-      ChatGPTViewer.showRequestOptions(self.original_highlighted_text, nearby, included, function(enabled)
-        if enabled == included then return end
-        local new_config = {}
-        for key, value in pairs(self.configuration) do
-          if type(key) ~= "string" or not key:match("^_rerun_") then new_config[key] = value end
-        end
-        local features = {}
-        for key, value in pairs(rerun_features) do features[key] = value end
-        new_config.features = features
-        local mode = rerun_features._original_context_mode
-        features.dictionary_context_mode = enabled and (mode ~= "none" and mode or "sentence") or "none"
-        features.dictionary_context = enabled and nearby or ""
-        self._pending_request_options = new_config
-      end, nil, rerun_features.book_metadata, function()
-        if not self._pending_request_options then return end
-        local new_config = self._pending_request_options
-        self._pending_request_options = nil
-        local Dialogs = require("koassistant_dialogs")
-        Dialogs.executeDirectAction(
-          self.configuration._rerun_ui, self.configuration._rerun_action,
-          self.original_highlighted_text, new_config, self.configuration._rerun_plugin, self
-        )
-      end, self)
-    end,
+    callback = function() self:showDefinitionRequestOptions() end,
   })
 
   -- Action switcher (re-run with another dictionary action)
@@ -3026,14 +2997,18 @@ function ChatGPTViewer.closeComposerOverlay(composer)
   if overlay then UIManager:close(overlay) end
 end
 
+local function setOverlayReopen(viewer, reopen)
+  viewer._assistant_reopen = function(new_owner)
+    local low, high = viewer.scroll_text_w.text_widget:getVisibleHeightRatios()
+    local reopened = reopen(new_owner)
+    if low > 0 then reopened.scroll_text_w:scrollToRatio(high == 1 and 1 or (low + high) / 2) end
+  end
+end
+
 local function setComposerOverlay(viewer, composer, keyboard_visible, reopen)
   if not composer then return end
   composer._assistant_overlay = viewer
-  viewer._assistant_reopen = function(new_composer)
-    local low, high = viewer.scroll_text_w.text_widget:getVisibleHeightRatios()
-    local reopened = reopen(new_composer)
-    if low > 0 then reopened.scroll_text_w:scrollToRatio(high == 1 and 1 or (low + high) / 2) end
-  end
+  setOverlayReopen(viewer, reopen)
   viewer._assistant_keyboard_visible = keyboard_visible
   viewer.onCloseWidget = function(dialog)
     TextViewer.onCloseWidget(dialog)
@@ -3044,11 +3019,13 @@ local function setComposerOverlay(viewer, composer, keyboard_visible, reopen)
   end
 end
 
-function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, composer, book, regenerate, owner)
+function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
+  local composer = options.composer
   local keyboard_visible = composer and composer:isKeyboardVisible()
   if keyboard_visible then composer:onCloseKeyboard() end
   local rows = {}
   local sections = {}
+  local book = options.book
   if book and book.title then
     sections[#sections + 1] = _("Book") .. "\n" .. book.title
     if book.author and book.author ~= "" then sections[#sections + 1] = book.author end
@@ -3057,6 +3034,8 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, co
     sections[#sections + 1] = _("Selected passage") .. "\n" .. selection
   end
   local has_nearby = nearby and nearby ~= ""
+  local apply = has_nearby and options.apply
+  local regenerate = has_nearby and options.regenerate
   if has_nearby then
     sections[#sections + 1] = _("Nearby text") .. "\n" .. nearby
   end
@@ -3064,7 +3043,7 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, co
   local function nearbyLabel()
     return included and _("Nearby text: included") or _("Nearby text: excluded")
   end
-  if apply and has_nearby then
+  if apply then
     rows[#rows + 1] = {{
       text = nearbyLabel(),
       id = "nearby_text",
@@ -3079,6 +3058,7 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, co
   end
   rows[#rows + 1] = {{
     text = apply and _("Cancel") or _("Close"),
+    id = "close",
     height = ActionGrid.buttonHeight(),
     callback = function() viewer:onClose() end,
   }}
@@ -3093,9 +3073,10 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, co
       end,
     }
   end
-  if regenerate and has_nearby then
+  if regenerate then
     rows[#rows + 1] = {{
       text = _("Regenerate"),
+      id = "regenerate",
       height = ActionGrid.buttonHeight(),
       callback = function()
         apply(included, composer)
@@ -3111,15 +3092,47 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, co
     height = UIConstants.CHAT_HEIGHT(),
     buttons_table = rows,
   }
-  setComposerOverlay(viewer, composer, keyboard_visible, function(new_composer)
-    return ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, new_composer, book, regenerate)
-  end)
-  if owner then
-    owner:showOwnedMenu(viewer)
+  if options.owner then
+    setOverlayReopen(viewer, function(new_owner) return options.reopen(new_owner, included) end)
+    options.owner:showOwnedMenu(viewer)
   else
+    setComposerOverlay(viewer, composer, keyboard_visible, function(new_composer)
+      return ChatGPTViewer.showRequestOptions(selection, nearby, included, {
+        apply = options.apply, composer = new_composer, book = book,
+      })
+    end)
     UIManager:show(viewer)
   end
   return viewer
+end
+
+function ChatGPTViewer:showDefinitionRequestOptions(draft)
+  local config = self.configuration
+  local features = config.features
+  local nearby = features._original_context
+  local included = draft
+  if included == nil then included = self._pending_request_nearby end
+  if included == nil then included = features.dictionary_context and features.dictionary_context ~= "" end
+  return ChatGPTViewer.showRequestOptions(self.original_highlighted_text, nearby, included, {
+    book = features.book_metadata,
+    owner = self,
+    reopen = ChatGPTViewer.showDefinitionRequestOptions,
+    apply = function(enabled) self._pending_request_nearby = enabled end,
+    regenerate = function()
+      local request = {}
+      for key, value in pairs(config) do
+        if type(key) ~= "string" or not key:match("^_rerun_") then request[key] = value end
+      end
+      request.features = {}
+      for key, value in pairs(features) do request.features[key] = value end
+      local mode = features._original_context_mode or features.dictionary_context_mode
+      request.features.dictionary_context_mode = self._pending_request_nearby and (mode ~= "none" and mode or "sentence") or "none"
+      request.features.dictionary_context = self._pending_request_nearby and nearby or ""
+      local Dialogs = require("koassistant_dialogs")
+      Dialogs.executeDirectAction(config._rerun_ui, config._rerun_action, self.original_highlighted_text,
+        request, config._rerun_plugin, self)
+    end,
+  })
 end
 
 function ChatGPTViewer.showPartialResponse(partial, options)
@@ -3249,9 +3262,12 @@ function ChatGPTViewer:showAttachedPassage(composer, can_apply)
   if can_apply then
     apply = function(enabled, dialog) dialog._assistant_reply_owner.include_reply_nearby = enabled end
   end
-  ChatGPTViewer.showRequestOptions(self.original_highlighted_text, features._compose_nearby_text
-    or features._original_context, self.include_reply_nearby, apply, composer, features.book_metadata,
-    nil, not composer and self or nil)
+  return ChatGPTViewer.showRequestOptions(self.original_highlighted_text, features._compose_nearby_text
+    or features._original_context, self.include_reply_nearby, {
+      apply = apply, composer = composer, book = features.book_metadata,
+      owner = not composer and self or nil,
+      reopen = function(owner) return owner:showAttachedPassage() end,
+    })
 end
 
 function ChatGPTViewer:askAnotherQuestion()
@@ -5050,7 +5066,9 @@ function ChatGPTViewer:captureState()
     reply_open = reply ~= nil,
     reply_keyboard = keyboard_visible,
     reply_overlay = overlay,
+    reopen_owned_window = self._actions_menu and self._actions_menu._assistant_reopen,
     request_failure = failure,
+    pending_request_nearby = self._pending_request_nearby,
     include_reply_nearby = self.include_reply_nearby,
     _display_override = self._display_override,
     session_web_search_override = self.session_web_search_override,
@@ -5095,6 +5113,7 @@ function ChatGPTViewer:showViewerSettings(anchor, parent)
   local actions = {
     {
       text = _("Font Size") .. ": " .. self.markdown_font_size,
+      id = "font_size",
       callback = function()
         self:showFontSizeSpinner()
       end,
@@ -5151,7 +5170,7 @@ function ChatGPTViewer:showViewerSettings(anchor, parent)
 end
 
 -- Show font size spinner
-function ChatGPTViewer:showFontSizeSpinner()
+function ChatGPTViewer:showFontSizeSpinner(draft)
   local spin_widget = SpinWidget:new{
     title_text = _("Font Size"),
     value = self.markdown_font_size,
@@ -5180,7 +5199,11 @@ function ChatGPTViewer:showFontSizeSpinner()
       })
     end,
   }
-  UIManager:show(spin_widget)
+  if draft and draft ~= self.markdown_font_size then spin_widget:update(draft) end
+  spin_widget._assistant_reopen = function(owner)
+    owner:showFontSizeSpinner(spin_widget.value_widget:getValue())
+  end
+  self:showOwnedMenu(spin_widget)
 end
 
 -- Reset viewer settings to defaults

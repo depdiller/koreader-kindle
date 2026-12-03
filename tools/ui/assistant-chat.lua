@@ -5,6 +5,30 @@ local Geom = require("ui/geometry")
 local UIManager = require("ui/uimanager")
 local time = require("ui/time")
 
+local function tap(x, y)
+    UIManager:sendEvent(Event:new("Gesture", {
+        ges = "tap", pos = Geom:new{ x = x, y = y }, time = time.now(),
+    }))
+    UIManager:forceRePaint()
+end
+
+local function tapButton(button)
+    local box = button.dimen
+    tap(box.x + math.floor(box.w / 2), box.y + 2)
+end
+
+local function replaceQuery(query)
+    local scope = require("koassistant_dialogs").launchArtifactChat
+    for index = 1, debug.getinfo(scope, "u").nups do
+        local name, original = debug.getupvalue(scope, index)
+        if name == "queryChatGPT" then
+            debug.setupvalue(scope, index, query)
+            return function() debug.setupvalue(scope, index, original) end
+        end
+    end
+    error("Could not install the local KOAssistant request fixture")
+end
+
 local function checkDelayedSelection(reader)
     local ReaderUI = require("apps/reader/readerui")
     local NetworkMgr = require("ui/network/manager")
@@ -268,6 +292,240 @@ local function checkLiveReplyRotation(reader, output, finish)
     end)
 end
 
+local function checkDefinitionRequestOptions(reader, output, finish)
+    local Dialogs = require("koassistant_dialogs")
+    local action = assert(require("prompts.actions").special.quick_define)
+    local screen = Device.screen
+    local rotation = screen:getRotationMode()
+    local other_rotation = (rotation + 1) % 4
+    local nearby = "Unique adjacent paragraph for definition."
+    local quote = "Definition headword"
+    local initial_answer = "Initial definition with the original context."
+    local restored_answer = "Regenerated definition from the restored option."
+    local calls, complete = {}, nil
+    local restore_query
+
+    local function done(ok, problem)
+        if restore_query then restore_query() end
+        finish(ok, problem)
+    end
+    local function run(step)
+        local ok, err = xpcall(step, debug.traceback)
+        if not ok then done(false, err) end
+    end
+    local function getOptions(owner)
+        tapButton(assert(owner.button_table:getButtonById("dictionary_actions")))
+        tapButton(assert(owner._actions_menu:getButtonById("toggle_context")))
+        local options = assert(owner._actions_menu)
+        assert(options.title == "Request options" and UIManager:getTopmostVisibleWidget() == options)
+        return options
+    end
+    local function response(...)
+        local callback = assert(complete, "Regenerate did not submit a request")
+        complete = nil
+        callback(...)
+        UIManager:forceRePaint()
+    end
+    local function assertRequest(index, expected_nearby, expected_mode)
+        assert(#calls == index, "Unexpected number of requests after changing definition options")
+        local request = calls[index]
+        assert(request.text:find(quote, 1, true), "Regenerate lost the original selection")
+        assert((request.text:find(nearby, 1, true) ~= nil) == expected_nearby,
+            "Regenerate sent the wrong nearby text")
+        assert(request.mode == expected_mode, "Regenerate sent the wrong context mode")
+    end
+    local function changeRotation(mode, step)
+        UIManager:broadcastEvent(Event:new("SetRotationMode", mode))
+        UIManager:scheduleIn(0.3, function()
+            run(function()
+                UIManager:forceRePaint()
+                step(assert(_G.ActiveChatViewer))
+            end)
+        end)
+    end
+
+    run(function()
+        restore_query = replaceQuery(function(messages, config, callback)
+            assert(not complete, "Multiple definition requests are in progress")
+            calls[#calls + 1] = { text = messages[#messages].content, mode = config.features.dictionary_context_mode }
+            complete = callback
+            return { _streaming = true }
+        end)
+        Dialogs.executeDirectAction(reader, action, quote, { features = {
+            dictionary_context = nearby, dictionary_context_mode = "paragraph", auto_save_all_chats = false,
+        } }, reader.koassistant)
+        assertRequest(1, true, "paragraph")
+        response(true, initial_answer)
+        local original = assert(_G.ActiveChatViewer)
+        local options = getOptions(original)
+        assert(options.button_table:getButtonById("nearby_text").text == "Nearby text: included")
+        tapButton(options.button_table:getButtonById("nearby_text"))
+        tapButton(options.button_table:getButtonById("apply"))
+        assert(#calls == 1 and UIManager:getTopmostVisibleWidget() == original,
+            "Apply sent a request or replaced the current answer")
+        changeRotation(other_rotation, function(rotated)
+            assert(rotated ~= original and rotated.text:find(initial_answer, 1, true))
+            local rotated_options = getOptions(rotated)
+            assert(rotated_options.button_table:getButtonById("nearby_text").text == "Nearby text: excluded",
+                "Rotation discarded the applied definition setting")
+            tapButton(rotated_options.button_table:getButtonById("nearby_text"))
+            changeRotation(rotation, function(restored)
+                local reopened = assert(restored._actions_menu)
+                assert(reopened ~= rotated_options and not UIManager:isWidgetShown(rotated_options)
+                    and reopened.button_table:getButtonById("nearby_text").text == "Nearby text: included",
+                    "Rotation discarded the unconfirmed definition setting")
+                screen:shot(output .. "/ai-definition-request-options-rotated.png")
+                tapButton(reopened.button_table:getButtonById("close"))
+                local after_cancel = getOptions(restored)
+                assert(after_cancel.button_table:getButtonById("nearby_text").text == "Nearby text: excluded",
+                    "Cancel replaced the last applied definition setting")
+                tapButton(after_cancel.button_table:getButtonById("regenerate"))
+                assertRequest(2, false, "none")
+                assert(UIManager:isWidgetShown(restored), "Regenerate hid the current answer before completion")
+                response(false, nil, "Simulated connection error", nil, nil, "Unfinished definition", false)
+                local failure = UIManager:getTopmostVisibleWidget()
+                assert(failure.text == "Simulated connection error\n\nUnfinished definition"
+                    and _G.ActiveChatViewer == restored, "A failed regeneration lost the original or partial answer")
+                UIManager:close(failure)
+
+                local available = getOptions(restored)
+                assert(available.button_table:getButtonById("nearby_text").text == "Nearby text: excluded")
+                tapButton(available.button_table:getButtonById("nearby_text"))
+                tapButton(available.button_table:getButtonById("regenerate"))
+                assertRequest(3, true, "paragraph")
+                response(true, restored_answer)
+                local replacement = assert(_G.ActiveChatViewer)
+                assert(replacement ~= restored and replacement.text:find(restored_answer, 1, true)
+                    and not UIManager:isWidgetShown(restored), "Successful regeneration did not replace the old answer")
+                local unchanged = getOptions(replacement)
+                tapButton(unchanged.button_table:getButtonById("regenerate"))
+                assertRequest(4, true, "paragraph")
+                response(true, restored_answer)
+
+                Dialogs.executeDirectAction(reader, action, quote, { features = {
+                    dictionary_context = "", dictionary_context_mode = "none", auto_save_all_chats = false,
+                } }, reader.koassistant)
+                assertRequest(5, false, "none")
+                response(true, initial_answer)
+                local without_nearby = assert(_G.ActiveChatViewer)
+                local read_only = getOptions(without_nearby)
+                assert(read_only.text:find(quote, 1, true) and not read_only.button_table:getButtonById("nearby_text")
+                    and not read_only.button_table:getButtonById("apply")
+                    and not read_only.button_table:getButtonById("regenerate"),
+                    "Request options offered to change unavailable nearby text")
+                UIManager:close(without_nearby)
+                assert(not UIManager:isWidgetShown(read_only), "Closed Quick Define left request options open")
+                done(true)
+            end)
+        end)
+    end)
+end
+
+local function checkFontSizeOwnership(reader, output, finish)
+    local Dialogs = require("koassistant_dialogs")
+    local SpinWidget = require("ui/widget/spinwidget")
+    local screen = Device.screen
+    local original_rotation = screen:getRotationMode()
+    local restore_query
+    local function run(step)
+        local ok, err = xpcall(step, debug.traceback)
+        if not ok then
+            if restore_query then restore_query() end
+            finish(false, err)
+        end
+    end
+    local function openFontSize(viewer)
+        if viewer._language_control then
+            tapButton(assert(viewer.button_table:getButtonById("chat_actions")))
+            tapButton(assert(viewer._actions_menu:getButtonById("view_settings")))
+        else
+            tapButton(viewer._titlebar.left_button)
+        end
+        local settings = assert(viewer._actions_menu)
+        tapButton(assert(settings:getButtonById("font_size")))
+        local spin = assert(viewer._actions_menu)
+        assert(getmetatable(spin) == SpinWidget and not UIManager:isWidgetShown(settings)
+            and UIManager:getTopmostVisibleWidget() == spin, "Font Size is not owned by its answer")
+        return spin
+    end
+    local function checkViewer()
+        UIManager:forceRePaint()
+        local owner = assert(_G.ActiveChatViewer)
+        assert(owner.title == "Chat")
+        local saves = 0
+        owner.settings_callback = function(path, value)
+            assert(path == "features.markdown_font_size" and value == 21)
+            saves = saves + 1
+        end
+        local spin = openFontSize(owner)
+        spin:onSpinButtonPressed{ 1, false }
+        assert(spin.value_widget:getValue() == 21 and owner.markdown_font_size == 20 and saves == 0)
+        UIManager:broadcastEvent(Event:new("SetRotationMode", (original_rotation + 1) % 4))
+        UIManager:scheduleIn(0.3, function()
+            run(function()
+                UIManager:forceRePaint()
+                local current = assert(_G.ActiveChatViewer)
+                local resized = assert(current._actions_menu)
+                assert(current ~= owner and resized ~= spin and not UIManager:isWidgetShown(spin)
+                    and resized.screen_width == screen:getWidth() and resized.screen_height == screen:getHeight()
+                    and resized.value_widget:getValue() == 21 and current.markdown_font_size == 20,
+                    "Font Size did not preserve the unconfirmed value on its recreated owner")
+                screen:shot(output .. "/chat-font-size-rotated.png")
+                local content = current.scroll_text_w
+                local set = resized.layout[#resized.layout][2]
+                assert(set.text == resized.ok_text and set.enabled)
+                tapButton(set)
+                assert(current.markdown_font_size == 21 and current.scroll_text_w ~= content
+                    and owner.markdown_font_size == 20 and saves == 1 and not UIManager:isWidgetShown(resized),
+                    "Set did not update only the visible answer")
+                local top = UIManager:getTopmostVisibleWidget()
+                if top ~= current then UIManager:close(top) end
+                local cancelling = openFontSize(current)
+                cancelling:onSpinButtonPressed{ 1, false }
+                UIManager:forceRePaint()
+                local cancel = cancelling.layout[#cancelling.layout][1]
+                tapButton(cancel)
+                assert(saves == 1 and current.markdown_font_size == 21 and not UIManager:isWidgetShown(cancelling),
+                    "Closing Font Size applied an unconfirmed value")
+                local closing = openFontSize(current)
+                UIManager:close(current)
+                assert(not UIManager:isWidgetShown(closing) and not current._actions_menu,
+                    "Font Size outlived its answer")
+                UIManager:broadcastEvent(Event:new("SetRotationMode", original_rotation))
+                restore_query = replaceQuery(function(_, _, callback)
+                    callback(true, "Artifact answer for the titlebar settings.")
+                end)
+                Dialogs.launchArtifactChat("Question", "Fixture artifact", "Fixture", reader,
+                    { features = { auto_save_all_chats = false } }, reader.koassistant)
+                restore_query()
+                restore_query = nil
+                UIManager:forceRePaint()
+                local artifact = assert(_G.ActiveChatViewer)
+                assert(not artifact._language_control)
+                local artifact_spin = openFontSize(artifact)
+                UIManager:close(artifact)
+                assert(not UIManager:isWidgetShown(artifact_spin), "Artifact left its size picker open")
+                finish(true)
+            end)
+        end)
+    end
+    run(function()
+        restore_query = replaceQuery(function(_, _, callback)
+            callback(true, ("A **readable** answer for the font editor.\n\n"):rep(15))
+        end)
+        local composer = Dialogs.showChatGPTDialog(reader, "Selected sentence", { features = {
+            _focused_composer = true, auto_save_all_chats = false, markdown_font_size = 20, render_markdown = true,
+        } }, nil, reader.koassistant)
+        composer:setInputText("Question", true)
+        composer.button_table:getButtonById("send").callback()
+        UIManager:scheduleIn(0.3, function()
+            restore_query()
+            restore_query = nil
+            run(checkViewer)
+        end)
+    end)
+end
+
 return function(reader, point, output, finish)
     local ok, err = xpcall(function()
         checkDelayedSelection(reader)
@@ -312,16 +570,6 @@ return function(reader, point, output, finish)
             save_callback = function() saved = true end,
             pin_callback = function() pinned = true end,
         }
-        local function tap(x, y)
-            UIManager:sendEvent(Event:new("Gesture", {
-                ges = "tap", pos = Geom:new{ x = x, y = y }, time = time.now(),
-            }))
-            UIManager:forceRePaint()
-        end
-        local function tapButton(button)
-            local box = button.dimen
-            tap(box.x + math.floor(box.w / 2), box.y + 2)
-        end
         local function swipeUp(box)
             UIManager:sendEvent(Event:new("Gesture", {
                 ges = "swipe", direction = "north", distance = math.floor(box.h * 0.8),
@@ -993,7 +1241,19 @@ return function(reader, point, output, finish)
     if ok then
         checkLiveComposerRotation(reader, output, function(success, failure)
             if success then
-                checkLiveReplyRotation(reader, output, finish)
+                checkLiveReplyRotation(reader, output, function(reply_success, reply_failure)
+                    if not reply_success then
+                        finish(false, reply_failure)
+                        return
+                    end
+                    checkDefinitionRequestOptions(reader, output, function(options_success, options_failure)
+                        if options_success then
+                            checkFontSizeOwnership(reader, output, finish)
+                        else
+                            finish(false, options_failure)
+                        end
+                    end)
+                end)
             else
                 finish(false, failure)
             end

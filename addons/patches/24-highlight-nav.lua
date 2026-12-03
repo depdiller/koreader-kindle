@@ -74,7 +74,7 @@ local function showNoteConfirmation(owner, opts)
 end
 
 local function noteButtonHeight()
-    return math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4) - 2 * Size.padding.buttontable
+    return Layout.buttonHeight()
 end
 
 local BookNoteViewer = TextViewer:extend{}

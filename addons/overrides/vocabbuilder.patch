@@ -725,7 +725,7 @@
 +    if self.widget and UIManager:isWidgetShown(self.widget) then
 +        if word and self.widget._showSingleCard then
 +            local card = package.loaded.vocab_notes.getCard(word)
-+            if card then self.widget:_showSingleCard(card) end
++            if card then self.widget:_showSingleCard(card, dict_popup) end
 +        end
 +        return true
 +    end
@@ -740,7 +740,7 @@
      UIManager:show(self.widget)
 +    if word and self.widget._showSingleCard then
 +        local card = package.loaded.vocab_notes.getCard(word)
-+        if card then self.widget:_showSingleCard(card) end
++        if card then self.widget:_showSingleCard(card, dict_popup) end
 +    end
 +    return true
  end

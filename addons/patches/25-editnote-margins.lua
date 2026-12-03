@@ -28,7 +28,7 @@ function NoteInputDialog:init()
         self.width = width
         self.text_width = nil
     end
-    self._note_target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
+    self._note_target = Layout.target()
 
     local real_getHeight = Screen.getHeight
     Screen.getHeight = function(s) return real_getHeight(s) - 2 * self.screen_margin end
@@ -87,7 +87,7 @@ function ReaderBookmark:showBookmarkDetails(item_or_index)
     local orig_new = TextViewer.new
     TextViewer.new = function(cls, opts)
         TextViewer.new = orig_new
-        local target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
+        local target = Layout.target()
         local button_height = target - 2 * Size.padding.buttontable
         for _, row in ipairs(opts.buttons_table) do
             for _, button in ipairs(row) do
@@ -203,8 +203,7 @@ function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, ca
                     text = _("Book passage…"),
                     id = "book_passage",
                     font_bold = false,
-                    height = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
-                        - 2 * Size.padding.buttontable,
+                    height = Layout.buttonHeight(),
                     callback = function() bookPassage.show(annotation.text, dialog) end,
                 } }
             end

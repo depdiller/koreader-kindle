@@ -216,7 +216,7 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                 return ButtonDialog.onCloseWidget(closing)
             end,
         }
-        if trigger then Layout.attach(dialog, trigger, { selection = selection }) end
+        if trigger then Layout.attach(dialog, trigger, { selection = selection, protected = opts.protected }) end
         if owner then owner._text_selection_popup = dialog end
         UIManager:show(dialog)
         return dialog

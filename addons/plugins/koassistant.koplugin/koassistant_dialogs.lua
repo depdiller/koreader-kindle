@@ -1456,6 +1456,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             reply_draft = state.reply_draft,
             reply_cursor = state.reply_cursor,
             include_reply_nearby = state.include_reply_nearby,
+            _pending_request_nearby = state.pending_request_nearby,
             session_web_search_override = state.session_web_search_override,
             selection_data = state.selection_data,  -- Preserve for "Save to Note" feature
             _plugin = state._plugin,  -- For text selection dictionary lookup
@@ -1499,6 +1500,8 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             if state.reply_overlay and new_viewer._reply_dialog then
                 state.reply_overlay._assistant_reopen(new_viewer._reply_dialog)
             end
+        elseif state.reopen_owned_window then
+            state.reopen_owned_window(new_viewer)
         end
     end
 
@@ -4576,9 +4579,11 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                 font_bold = false,
                 callback = function()
                     ChatGPTViewer.showRequestOptions(highlighted_text, configuration.features._compose_nearby_text,
-                        configuration.features._compose_include_nearby, function(include)
-                            configuration.features._compose_include_nearby = include
-                        end, input_dialog, book_metadata)
+                        configuration.features._compose_include_nearby, {
+                            composer = input_dialog,
+                            book = book_metadata,
+                            apply = function(include) configuration.features._compose_include_nearby = include end,
+                        })
                 end,
             },
             send,

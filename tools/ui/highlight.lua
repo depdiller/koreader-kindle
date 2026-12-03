@@ -527,6 +527,31 @@ local function finish(ok, err)
     end
 end
 
+local function checkRotatedCascade()
+    local original_rotation, original_width = screen:getRotationMode(), screen:getWidth()
+    local root = select_word()
+    UIManager:forceRePaint()
+    tapButton(root:getButtonById("highlight_ai").dimen)
+    UIManager:forceRePaint()
+    local ai = assert(UIManager:getTopmostVisibleWidget())
+    tapButton(ai:getButtonById("highlight_more_ai").dimen)
+    UIManager:forceRePaint()
+    local more = assert(UIManager:getTopmostVisibleWidget())
+    assert(more ~= ai and ai ~= root)
+    UIManager:broadcastEvent(Event:new("SetRotationMode", (original_rotation + 1) % 4))
+    UIManager:tickAfterNext(function()
+        local ok, err = xpcall(function()
+            assert(screen:getWidth() ~= original_width, "Selection cascade prevented viewport rotation")
+            assert(not UIManager:isWidgetShown(root) and not UIManager:isWidgetShown(ai)
+                and not UIManager:isWidgetShown(more), "Viewport change left a stale selection menu")
+            checkClear()
+            UIManager:forceRePaint()
+            screen:shot(output .. "/highlight-after-live-rotation.png")
+        end, debug.traceback)
+        finish(ok, err)
+    end)
+end
+
 local function step()
     local ok, err = xpcall(function()
         if cycle == 0 then
@@ -554,10 +579,13 @@ local function step()
     local scenario = vocabulary_scenario or os.getenv("KINDLE_ASSISTANT_STREAM_SCENARIO")
         or os.getenv("KINDLE_ASSISTANT_CHAT_SCENARIO")
         or os.getenv("KINDLE_NOTES_SCENARIO") or os.getenv("KINDLE_LIBRARY_SCENARIO")
-        or os.getenv("KINDLE_TRANSLATION_SCENARIO")
+        or os.getenv("KINDLE_TRANSLATION_SCENARIO") or os.getenv("KINDLE_XRAY_SCENARIO")
     if ok and scenario then
         local start = dofile(scenario)
         start(reader, point, output, finish)
+    elseif ok and menu == "defaults" then
+        ok, err = xpcall(checkRotatedCascade, debug.traceback)
+        if not ok then finish(ok, err) end
     else
         finish(ok, err)
     end

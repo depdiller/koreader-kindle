@@ -8,6 +8,8 @@ local Screen = Device.screen
 local ActionGrid = {}
 
 function ActionGrid.target(touch_mm)
+    local layout = package.loaded.kindle_action_layout
+    if layout and (not touch_mm or layout.buttonHeight) then return layout.target(touch_mm) end
     return math.ceil((touch_mm or 9.6) * (Device.display_dpi or Screen:getDPI()) / 25.4)
 end
 

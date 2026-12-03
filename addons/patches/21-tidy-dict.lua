@@ -84,7 +84,7 @@ local function compactDictButtons(dict, buttons, width)
         if #remaining > 0 then result[#result + 1] = remaining end
     end
 
-    local target = math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4)
+    local target = Layout.target()
     local height = target - 2 * Size.padding.buttontable
     local navigable = #dict.results > 1 and prev and next
     local label_padding = Size.padding.button + Size.margin.default

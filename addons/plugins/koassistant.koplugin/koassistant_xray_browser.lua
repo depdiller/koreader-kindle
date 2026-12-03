@@ -735,12 +735,17 @@ local function handleTextSelection(text, opts)
 
     -- 2+ words or no dictionary: show selection popup via shared builder
     local ChatGPTViewer = require("koassistant_chatgptviewer")
+    local viewer = opts.viewer
+    local titlebar = viewer.titlebar
+    local protected = { titlebar.dimen, viewer.button_table.dimen, titlebar.right_button.dimen }
+    if titlebar.left_button then protected[#protected + 1] = titlebar.left_button.dimen end
     ChatGPTViewer.buildTextSelectionPopup(text, {
-        owner = opts.viewer,
+        owner = viewer,
         ui = ui,
         plugin = opts.plugin,
         configuration = opts.plugin and opts.plugin.configuration,
         clear_highlight = clear_highlight,
+        protected = protected,
     })
 end
 

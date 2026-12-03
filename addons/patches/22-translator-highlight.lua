@@ -115,7 +115,7 @@ end
 function TranslationView:showActions(actions, anchor)
     local menu
     local rows = {}
-    local height = Layout.target() - 2 * Size.padding.buttontable
+    local height = Layout.buttonHeight()
     for _, action in ipairs(actions) do
         table.insert(rows, {{ text = action.text or action.label, height = height, font_size = 18,
             font_bold = false, align = "left",
@@ -231,7 +231,7 @@ function TranslationView:makeDockRow()
         table.insert(extras, 1, table.remove(actions, #actions - 1))
     end
     Layout.fit(actions, width)
-    local height = Layout.target() - 2 * Size.padding.buttontable
+    local height = Layout.buttonHeight()
     for _, action in ipairs(actions) do action.height = height end
     return actions
 end
@@ -341,7 +341,7 @@ function TranslationView:init(reinit)
             width = preview_width,
             buttons = {{
                 { text = _("Read full original…"), align = "left", font_size = 18, font_bold = false,
-                    height = Layout.target() - 2 * Size.padding.buttontable,
+                    height = Layout.buttonHeight(),
                     callback = function() self:showOriginal() end },
             }},
         }

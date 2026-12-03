@@ -217,6 +217,12 @@ local function contextText(item)
     return (source or (item.highlight and item.highlight ~= "")) and quote or nil
 end
 
+local function refreshLookup(lookup)
+    if lookup and lookup.refreshVocabularyAction and UIManager:isWidgetShown(lookup) then
+        lookup:refreshVocabularyAction()
+    end
+end
+
 local function reviewInterval(DB, item, remembered)
     local trial = { review_count = item.review_count, streak_count = item.streak_count }
     DB:gotOrForgot(trial, remembered)
@@ -440,7 +446,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             return viewer
         end
 
-        function vbw:_showSource(item, owner)
+        function vbw:_showSource(item, owner, lookup)
             local notes = package.loaded.vocab_notes
             local source = notes.decodeSource(item)
             local reader = self.ui
@@ -466,7 +472,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                         end
                         -- Close the overlays belonging to this flow and retain the previous book position.
                         if reader.link then reader.link:addCurrentLocationToStack() end
-                        local parent = self._opened_from_dictionary
+                        local parent = lookup and UIManager:isWidgetShown(lookup) and lookup or self._opened_from_dictionary
                         self:onClose()
                         if parent and UIManager:isWidgetShown(parent) then
                             if parent.onHoldClose then parent:onHoldClose() else UIManager:close(parent) end
@@ -1187,20 +1193,20 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             })
         end
 
-        function vbw:_showSingleCard(item)
+        function vbw:_showSingleCard(item, lookup)
             if self._card_viewer then UIManager:close(self._card_viewer) end
             local viewer
             local function button(text, callback, primary)
                 return { text = text, height = touchTarget(), callback = callback, font_bold = primary == true }
             end
             local actions = {{
-                button(_("Source details"), function() self:_showSource(item, viewer) end),
+                button(_("Source details"), function() self:_showSource(item, viewer, lookup) end),
                 button(item.note and item.note ~= "" and _("Edit definition") or _("Add definition"), function()
                     self:_editDefinition(item, function()
                         local updated = package.loaded.vocab_notes.getCard(item.word)
                         if updated then
                             if self._view_mode == "list" then self:reloadItems() end
-                            self:_showSingleCard(updated)
+                            self:_showSingleCard(updated, lookup)
                         end
                     end, viewer)
                 end, true),
@@ -1213,7 +1219,13 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                             if not deleteWords({ item.word }) then return end
                             UIManager:close(viewer)
                             self._list_selected[item.word] = nil
-                            self:reloadItems()
+                            if self._view_mode == "list" then
+                                self:reloadItems()
+                            elseif self.review_item and self.review_item.word == item.word then
+                                self.review_item = nil
+                                self:_renderCurrentCard()
+                            end
+                            refreshLookup(lookup or self._opened_from_dictionary)
                         end,
                     })
                 end),
@@ -1319,10 +1331,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     pcall(UIManager.close, UIManager, self)
                 end
             end
-            local parent = self._opened_from_dictionary
-            if parent and UIManager:isWidgetShown(parent) and parent.refreshVocabularyAction then
-                parent:refreshVocabularyAction()
-            end
+            refreshLookup(self._opened_from_dictionary)
             UIManager:setDirty("all", function()
                 return "ui", Geom:new{ w = Screen:getWidth(), h = Screen:getHeight(), x = 0, y = 0 }
             end)
