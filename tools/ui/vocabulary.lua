@@ -244,7 +244,8 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     assert(UIManager:getTopmostVisibleWidget() == selected_viewer)
 
     tapBox(selected_viewer.button_table:getButtonById("dictionary_actions").dimen)
-    local switch = assert(selected_viewer._actions_menu:getButtonById("switch_action")).dimen:copy()
+    local action_parent = assert(selected_viewer._actions_menu)
+    local switch = assert(action_parent:getButtonById("switch_action")).dimen:copy()
     tapBox(switch)
     local actions = UIManager:getTopmostVisibleWidget()
     assert(actions.title == "Dictionary Action")
@@ -252,10 +253,16 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     assert(options[1][1].text == "Dictionary" and options[2][1].text == "AI Wiki"
         and #options[1] == 1 and #options[2] == 1)
     local action_box = actions.movable.dimen
-    assert(action_box.x < switch.x + switch.w and action_box.x + action_box.w > switch.x
-        and action_box:notIntersectWith(switch), "Switch Action opened away from its trigger")
-    actions:onClose()
-    assert(UIManager:getTopmostVisibleWidget() == selected_viewer)
+    local dx = math.max(switch.x - action_box.x - action_box.w, action_box.x - switch.x - switch.w)
+    local dy = math.max(switch.y - action_box.y - action_box.h, action_box.y - switch.y - switch.h)
+    local gap = Size.padding.small + Size.border.window + Size.padding.button
+    assert(math.max(dx, dy) <= gap and math.min(dx, dy) < 0
+        and action_box:notIntersectWith(action_parent:getContentSize()),
+        ("Switch Action opened away from its trigger (%d, %d)"):format(dx, dy))
+    tapBox(switch)
+    assert(not UIManager:isWidgetShown(actions) and UIManager:getTopmostVisibleWidget() == action_parent
+        and UIManager:isWidgetShown(selected_viewer), "Closing Switch Action did not keep its parent panel")
+    action_parent:onClose()
 
     local text_box = selected_viewer.scroll_text_w.dimen
     selected_viewer:showTextSelectionPopup("definition", Geom:new{
@@ -379,8 +386,9 @@ local function checkVocabularyMenu(reader, output)
     local area = menu.movable.dimen
     local button = assert(menu.buttontable:getButtonById("cloud_sync"), "Vocabulary List has no Cloud sync action")
     assertOnScreen(area)
-    assert(not menu.title and area.x == trigger.x and area.y == trigger.y + trigger.h + Size.margin.default
-        and area.w < widget._float_w / 2, "Vocabulary menu should be compact and attached to its titlebar button")
+    assert(not menu.title and area.x < trigger.x + trigger.w and area.x + area.w > trigger.x
+        and area.y >= trigger.y + trigger.h and area.w < widget._float_w / 2
+        and not next(menu.movable.ges_events), "Vocabulary menu should remain attached to its titlebar button")
     for _, row in ipairs(menu.buttontable.buttons_layout) do
         assert(#row == 1 and row[1].align == "left" and row[1].dimen.h >= minimum
             and not row[1].did_truncation_tweaks, "Vocabulary menu items must fit at normal size")
@@ -393,6 +401,13 @@ local function checkVocabularyMenu(reader, output)
     end
     metrics:close()
     Device.screen:shot(output .. "/vocabulary-menu.png")
+    tap(close.x + math.floor(close.w / 2), close.y + math.floor(close.h / 2))
+    assert(not UIManager:isWidgetShown(menu) and UIManager:getTopmostVisibleWidget() == widget,
+        "An outside tap passed through to the Vocabulary close button")
+    tap(trigger.x + hamburger.padding_left + math.floor(hamburger.width / 2),
+        trigger.y + hamburger.padding_top + math.floor(hamburger.height / 2))
+    menu = UIManager:getTopmostVisibleWidget()
+    button = assert(menu:getButtonById("cloud_sync"))
     button.callback()
     local cloud = UIManager:getTopmostVisibleWidget()
     assert(not UIManager:isWidgetShown(menu) and not widget._actions_menu and cloud.title == "Cloud sync settings",
@@ -417,6 +432,58 @@ local function checkVocabularyMenu(reader, output)
         "Skipping an undefined card changed review progress")
     widgetAction(widget, "Back to Words").callback()
     assert(widget._view_mode == "list" and widget._list_page == 1)
+
+    local filter = widgetAction(widget, "Filter books").dimen
+    tap(filter.x + math.floor(filter.w / 2), filter.y + math.floor(filter.h / 2))
+    local books = UIManager:getTopmostVisibleWidget()
+    assert(books.title == "Filter words from books")
+    UIManager:forceRePaint()
+    local row = assert(books.main_content[2][1].dimen)
+    local function openBookActions()
+        UIManager:sendEvent(Event:new("Gesture", {
+            ges = "hold", pos = Geom:new{ x = row.x + math.floor(row.w / 2), y = row.y + math.floor(row.h / 2) },
+            time = time.now(),
+        }))
+        UIManager:forceRePaint()
+        return UIManager:getTopmostVisibleWidget()
+    end
+    local book_actions = openBookActions()
+    assert(book_actions ~= books and not book_actions.covers_fullscreen and book_actions.getButtonById,
+        "The book row opened a centered modal instead of an attached actions menu")
+    local bounds = book_actions:getContentSize()
+    assertOnScreen(bounds)
+    assert(bounds.y >= row.y + row.h or bounds.y + bounds.h <= row.y,
+        "Book actions hid their own row")
+    assert(book_actions:getButtonById("select_only") and not book_actions:getButtonById("back"))
+    local book_metrics = assert(io.open(output .. "/vocabulary-book-menu-anchor.tsv", "w"))
+    book_metrics:write("box\tx\ty\tw\th\n")
+    for _, item in ipairs({ { "book row", row }, { "popup", bounds } }) do
+        local box = item[2]
+        book_metrics:write(string.format("%s\t%d\t%d\t%d\t%d\n", item[1], box.x, box.y, box.w, box.h))
+    end
+    book_metrics:close()
+    Device.screen:shot(output .. "/vocabulary-book-menu.png")
+    tap(0, 0)
+    assert(not UIManager:isWidgetShown(book_actions) and UIManager:getTopmostVisibleWidget() == books)
+    local function tapBookAction(id, checked)
+        local actions = openBookActions()
+        local box = assert(actions:getButtonById(id)).dimen
+        tap(box.x + math.floor(box.w / 2), box.y + math.floor(box.h / 2))
+        assert(not UIManager:isWidgetShown(actions) and UIManager:getTopmostVisibleWidget() == books,
+            "Book action did not return to the same book page")
+        assert(books.main_content[2].item.checked_func() == checked, "Book action did not update its row")
+    end
+    tapBookAction("deselect_page", false)
+    tapBookAction("select_only", true)
+    tapBookAction("deselect_page", false)
+    tapBookAction("select_page", true)
+    book_actions = openBookActions()
+    UIManager:close(widget)
+    assert(not UIManager:isWidgetShown(books) and not UIManager:isWidgetShown(book_actions),
+        "The book menu or book filter outlived Vocabulary")
+    reader:handleEvent(Event:new("ShowVocabBuilder"))
+    widget = UIManager:getTopmostVisibleWidget()
+    assert(widget._view_mode == "list")
 
     db = SQ3.open(db_path)
     local answer = ("A long complete definition.\n"):rep(150) .. "The final sentence."
@@ -446,8 +513,39 @@ local function checkVocabularyMenu(reader, output)
     assert(details_actions["Edit definition"].text_font_bold and not details_actions["Source details"].text_font_bold
         and not details_actions.Delete.text_font_bold)
     assert(card.text:find("Due now", 1, true))
-    viewerAction(card, "Back").callback()
-    assert(not widget._card_viewer, "Words kept the full closed definition in memory")
+    local text_menu_trigger = card.titlebar.left_button
+    local target = text_menu_trigger.dimen
+    local function openFormatMenu()
+        UIManager:forceRePaint()
+        local trigger = card.titlebar.left_button
+        local box = trigger.dimen
+        tap(box.x + trigger.padding_left + math.floor(trigger.width / 2),
+            box.y + trigger.padding_top + math.floor(trigger.height / 2))
+        UIManager:forceRePaint()
+        return UIManager:getTopmostVisibleWidget()
+    end
+    local text_menu = openFormatMenu()
+    assert(text_menu ~= card and not next(text_menu.movable.ges_events)
+        and text_menu:getContentSize().y >= target.y + target.h, "Text settings detached from the title bar")
+    for _, row in ipairs(text_menu.buttontable.buttons_layout) do
+        local action = row[1]
+        assert(action.dimen.h >= minimum and not action.text_font_bold and not action.did_truncation_tweaks,
+            "Text settings menu has a small or truncated action")
+    end
+    Device.screen:shot(output .. "/vocabulary-card-format-menu.png")
+    UIManager:close(card)
+    assert(not UIManager:isWidgetShown(text_menu) and not widget._card_viewer,
+        "Words kept the closed definition or its format menu")
+    tap(x, y)
+    card = UIManager:getTopmostVisibleWidget()
+    text_menu = openFormatMenu()
+    local font_box = assert(text_menu:getButtonById("font_size")).dimen
+    tap(font_box.x + math.floor(font_box.w / 2), font_box.y + math.floor(font_box.h / 2))
+    local font_editor = UIManager:getTopmostVisibleWidget()
+    assert(getmetatable(font_editor) == require("ui/widget/spinwidget") and not UIManager:isWidgetShown(text_menu),
+        "Font size did not replace the format menu with its editor")
+    UIManager:close(card)
+    assert(not UIManager:isWidgetShown(font_editor), "Font size editor outlived its text viewer")
     tap(x, y)
     card = UIManager:getTopmostVisibleWidget()
     viewerAction(card, "Source details").callback()
@@ -586,7 +684,7 @@ local function checkActionsMenu(popup, trigger, expected_ids, placement)
     assertOnScreen(area)
     assert(area.x >= box.x and area.x + area.w <= box.x + box.w and area.w < box.w,
         "AI actions should fit inside the dictionary's horizontal bounds")
-    local gap = Size.margin.default
+    local gap = Size.padding.small
     local expected_x = trigger.x + math.floor((trigger.w - area.w) / 2)
     expected_x = math.max(box.x + gap, math.min(expected_x, box.x + box.w - gap - area.w))
     assert(area.x == expected_x, "AI actions must center on the actual trigger where space permits")
@@ -704,6 +802,15 @@ local function checkConfiguredActions(reader, output, finish)
         Device.screen:shot(output .. "/dictionary-navigation.png")
         local _, real_more = checkDictionaryToolbar(popup, output, "multiple")
         assert(real_more == more)
+        local selection_menu = selectDefinition(popup)
+        local inner = popup.stw_widget.text_widget
+        assert(inner.highlight_rects, "Fixture has no dictionary selection to clear")
+        popup:changeDictionary(2)
+        assert(not UIManager:isWidgetShown(selection_menu) and not popup._definition_popup
+            and not inner.highlight_rects and not inner.hold_start_pos,
+            "The next definition retained the old result's selection")
+        popup:changeDictionary(1)
+        UIManager:forceRePaint()
         local updates = {}
         local original_log = dbg.v
         dbg.v = function(self, message, update, ...)
@@ -746,6 +853,12 @@ local function checkConfiguredActions(reader, output, finish)
             UIManager:close(menu)
             assert(not popup.menu_opened[menu] and UIManager:isWidgetShown(popup),
                 "Programmatic dismissal retained the AI menu in its dictionary")
+            menu = checkActionsMenu(popup, more.dimen, actions, placement)
+            popup:changeDictionary(2)
+            assert(not UIManager:isWidgetShown(menu) and not popup.menu_opened[menu]
+                and UIManager:isWidgetShown(popup), "AI menu survived a dictionary result change")
+            popup:changeDictionary(1)
+            UIManager:forceRePaint()
         end)
         dbg.v = original_log
         assert(ok, err)
@@ -880,7 +993,22 @@ return function(reader, point, output, finish)
             local version = UIManager:getTopmostVisibleWidget()
             assert(version.title == "New definition" and version.text:find("New definition", 1, true))
             UIManager:close(version)
-            viewerAction(compare, "Keep current").callback()
+            assert(UIManager:getTopmostVisibleWidget() == compare)
+            local comparison_box = compare:getContentSize()
+            assert(comparison_box.x > 0 and comparison_box.y > 0)
+            tap(0, 0)
+            assert(not UIManager:isWidgetShown(compare) and UIManager:getTopmostVisibleWidget() == popup
+                and vocabularyRow("Reader")[3] == row[3] and reader.highlight.selected_text == original,
+                "Dismissing comparison changed the selection, owner, or saved definition")
+            local owner = require("ui/widget/buttondialog"):new{ buttons = {{{ text = "Owner", callback = function() end }}} }
+            UIManager:show(owner)
+            package.loaded.vocab_selection("Reader", "Definition to cancel", nil, nil, { owner = owner })
+            compare = UIManager:getTopmostVisibleWidget()
+            viewerAction(compare, "Read current").callback()
+            version = UIManager:getTopmostVisibleWidget()
+            UIManager:close(owner)
+            assert(not UIManager:isWidgetShown(compare) and not UIManager:isWidgetShown(version),
+                "Compare or its full-text reader outlived its owner")
             assert(vocabularyRow("Reader")[3] == row[3] and reader.highlight.selected_text == original)
             package.loaded.vocab_selection("Reader", "Replacement", nil, nil)
             compare = UIManager:getTopmostVisibleWidget()
@@ -944,6 +1072,15 @@ return function(reader, point, output, finish)
                 "An unsuccessful search replaced the previous results")
             UIManager:forceRePaint()
             assert(feedback:getContentSize().h < Device.screen:getHeight() / 2)
+            tap(0, 0)
+            assert(not UIManager:isWidgetShown(feedback) and UIManager:getTopmostVisibleWidget() == words
+                and words._search_query == long_word, "Outside tap lost the prior Words search")
+            local search_again = widgetAction(words, "Search active")
+            search_again.callback()
+            search = wordsSearchDialog()
+            search:setInputText(long_word .. "!")
+            search.buttons[1][2].callback()
+            feedback = UIManager:getTopmostVisibleWidget()
             feedback:getButtonById("edit_search").callback()
             search = wordsSearchDialog()
             assert(search:getInputText() == long_word .. "!", "Edit search lost the full failed query")
@@ -1104,6 +1241,11 @@ return function(reader, point, output, finish)
             cleared = cleared + 1
             return clear(self)
         end
+        UIManager:close(menu)
+        assert(cleared == 1 and UIManager:isWidgetShown(popup) and not popup._definition_popup,
+            "Closing the definition menu directly retained the selection")
+        cleared = 0
+        menu = selectDefinition(popup)
         menu:getButtonById("lookup_selection").callback()
         waitForLookup(reader, popup, function(child)
             assert(child.lookupword == "person")

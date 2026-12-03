@@ -38,6 +38,7 @@ local SQ3 = require("lua-ljsqlite3/init")
 local DataStorage = require("datastorage")
 local _ = require("gettext")
 local T = require("ffi/util").template
+local Windows = require("vocab_windows")
 
 local db_location = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
 
@@ -291,7 +292,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             vbw.key_events.Back = vbw.key_events.Close
             vbw.key_events.Close = nil
         end
-        vbw._text_viewers = {}
 
         -- Rebuild footer (temporarily set dimen to float size for width calculations)
         vbw.page_info = HorizontalGroup:new{}
@@ -428,12 +428,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             viewer = TextViewer:new{
                 title = title, text = text, justified = false,
                 onCloseWidget = function(closing)
-                    for index, child in ipairs(self._text_viewers) do
-                        if child == closing then
-                            table.remove(self._text_viewers, index)
-                            break
-                        end
-                    end
                     if self._card_viewer == closing then self._card_viewer = nil end
                     return TextViewer.onCloseWidget(closing)
                 end,
@@ -441,8 +435,8 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     text = _("Back"), height = touchTarget(), font_bold = false, callback = function() UIManager:close(viewer) end,
                 }}},
             }
-            table.insert(self._text_viewers, viewer)
-            UIManager:show(viewer)
+            Windows.attachTextMenu(viewer)
+            Windows.show(self, viewer)
             return viewer
         end
 
@@ -503,6 +497,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                             local text = dialog:getInputText()
                             if text == "" then return end
                             package.loaded.vocab_selection(item.word, text, nil, nil, {
+                                owner = dialog,
                                 on_saved = function()
                                     UIManager:close(dialog)
                                     on_saved()
@@ -512,7 +507,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     },
                 }},
             }
-            UIManager:show(dialog)
+            Windows.show(self, dialog)
             dialog:onShowKeyboard()
         end
 
@@ -886,7 +881,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 height_adjust = true, height_overflow_show_ellipsis = true,
                 auto_para_direction = true,
             })
-            UIManager:show(dialog)
+            Windows.show(self, dialog)
         end
 
         function vbw:_setWordsSearch(query)
@@ -921,7 +916,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     end },
                 }},
             }
-            UIManager:show(dialog)
+            Windows.show(self, dialog)
             dialog:onShowKeyboard()
         end
 
@@ -1177,7 +1172,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             local words = {}
             for word in pairs(self._list_selected) do table.insert(words, word) end
             if #words == 0 then return end
-            UIManager:show(ConfirmBox:new{
+            Windows.show(self, ConfirmBox:new{
                 text = T(_.ngettext("Delete %1 selected word?", "Delete %1 selected words?", #words), #words),
                 ok_text = _("Delete"),
                 ok_callback = function()
@@ -1213,7 +1208,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 end, true),
             },{
                 button(_("Delete"), function()
-                    UIManager:show(ConfirmBox:new{
+                    Windows.show(self, ConfirmBox:new{
                         text = _("Delete this Vocabulary card?"), ok_text = _("Delete"),
                         ok_callback = function()
                             if not deleteWords({ item.word }) then return end
@@ -1334,13 +1329,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             end)
         end
 
-        local orig_onCloseWidget = vbw.onCloseWidget
-        function vbw:onCloseWidget()
-            if self._actions_menu then UIManager:close(self._actions_menu) end
-            for index = #self._text_viewers, 1, -1 do UIManager:close(self._text_viewers[index]) end
-            if orig_onCloseWidget then return orig_onCloseWidget(self) end
-        end
-
         -- Menu (mode-aware)
         function vbw:onShowMenu()
             if self._actions_menu then return end
@@ -1395,7 +1383,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     text = _("Reset all progress"),
                     callback = function()
                         UIManager:close(dialog)
-                        UIManager:show(ConfirmBox:new{
+                        Windows.show(self, ConfirmBox:new{
                             text = _("Reset progress of all words?"),
                             ok_text = _("Reset"),
                             ok_callback = function()
@@ -1429,17 +1417,19 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 width = width,
                 buttons = buttons,
                 dismissable = true,
-                anchor = function()
-                    local trigger = self.title_bar.left_button.dimen
-                    return { x = trigger.x, y = trigger.y, w = trigger.w, h = trigger.h + gap }, true
-                end,
                 onCloseWidget = function(closing)
-                    self._actions_menu = nil
+                    if self._actions_menu == closing then self._actions_menu = nil end
                     return ButtonDialog.onCloseWidget(closing)
                 end,
             }
+            local layout = package.loaded.kindle_action_layout
+            if layout then
+                layout.attach(dialog, self.title_bar.left_button.dimen, {
+                    prefer_down = true, parents = { self.title_bar.dimen },
+                })
+            end
             self._actions_menu = dialog
-            UIManager:show(dialog)
+            Windows.show(self, dialog)
         end
 
         -- Build floating window frame
