@@ -117,6 +117,11 @@ local function run(reader, output)
         local selection = assert(inner.highlight_rects, "X-Ray selection is no longer visible")
         assert(box.x >= 0 and box.y >= 0 and box.x + box.w <= screen:getWidth()
             and box.y + box.h <= screen:getHeight(), "X-Ray selection menu is offscreen at " .. position)
+        local frame = viewer.frame.dimen
+        local clearance = require("kindle_action_layout").frameClearance()
+        assert(box.x >= frame.x + clearance and box.x + box.w <= frame.x + frame.w - clearance
+            and box.y >= frame.y + clearance and box.y + box.h <= frame.y + frame.h - clearance,
+            "X-Ray selection menu crosses the viewer border")
         screen:shot(output .. "/xray-" .. position .. ".png")
         record(position, "menu", box)
         record(position, "title", title)

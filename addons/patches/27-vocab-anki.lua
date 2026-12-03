@@ -1428,6 +1428,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             if layout then
                 layout.attach(dialog, self.title_bar.left_button.dimen, {
                     prefer_down = true, parents = { self.title_bar.dimen },
+                    frames = { self[1][1].dimen },
                 })
             end
             self._actions_menu = dialog

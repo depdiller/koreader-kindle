@@ -219,7 +219,7 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                 selection = selection,
                 keep_selection_visible = true,
                 protected = opts.protected,
-            })
+            }, owner)
         end
         Windows.show(owner, dialog, "_text_selection_popup")
         return dialog

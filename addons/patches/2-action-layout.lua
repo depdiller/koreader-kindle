@@ -1,3 +1,4 @@
+local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
 local Screen = Device.screen
 local Size = require("ui/size")
@@ -246,7 +247,27 @@ function Layout.dismissOnViewportChange(dialog)
     watch("onScreenResize")
 end
 
-function Layout.attachAt(dialog, position)
+local function useOpaqueBackdrop(dialog)
+    -- A viewport with no clear placement can show the menu on its own surface.
+    local paint, show, close = dialog.paintTo, dialog.onShow, dialog.onCloseWidget
+    dialog.covers_fullscreen = true
+    function dialog:paintTo(bb, x, y)
+        bb:fill(Blitbuffer.COLOR_WHITE)
+        paint(self, bb, x, y)
+    end
+    function dialog:onShow()
+        if show then show(self) end
+        UIManager:setDirty(self, "ui")
+    end
+    function dialog:onCloseWidget()
+        if close then close(self) end
+        UIManager:setDirty(nil, "ui")
+    end
+    if UIManager:isWidgetShown(dialog) then UIManager:setDirty(dialog, "ui") end
+end
+
+function Layout.attachAt(dialog, position, use_backdrop)
+    if use_backdrop then useOpaqueBackdrop(dialog) end
     -- Matching the popup width keeps this screen position in both layout directions.
     dialog.movable.anchor = function() return position, true end
     -- Keep it attached to the trigger while allowing its own buttons to receive taps.
@@ -299,12 +320,32 @@ function Layout.selectionAnchor(box, boxes, position)
     return at(x, y_max)
 end
 
+function Layout.frameClearance()
+    return Size.border.window + math.max(Size.padding.button, Screen:scaleBySize(3))
+end
+
+local function frameBands(frames)
+    local bands = {}
+    local gap = Layout.frameClearance()
+    for _, frame in ipairs(frames) do
+        local x, y = frame.x - gap, frame.y - gap
+        local w, h = frame.w + 2 * gap, frame.h + 2 * gap
+        local thickness = 2 * gap
+        bands[#bands + 1] = { x = x, y = y, w = w, h = thickness }
+        bands[#bands + 1] = { x = x, y = y + h - thickness, w = w, h = thickness }
+        bands[#bands + 1] = { x = x, y = y, w = thickness, h = h }
+        bands[#bands + 1] = { x = x + w - thickness, y = y, w = thickness, h = h }
+    end
+    return bands
+end
+
 function Layout.anchor(box, trigger, options)
     options = options or {}
     local viewport = options.viewport or { x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
     local gap = Size.padding.small
     local parents, selection = options.parents or {}, options.selection or {}
     local protected = options.protected or {}
+    local borders = frameBands(options.frames or {})
     local parent = parents[#parents] or trigger
     local xmin, ymin = viewport.x + gap, viewport.y + gap
     local xmax = math.max(xmin, viewport.x + viewport.w - box.w - gap)
@@ -350,12 +391,15 @@ function Layout.anchor(box, trigger, options)
     for _, rect in ipairs(parents) do addEdges(rect, gap) end
     for _, rect in ipairs(selection) do addEdges(rect, 0) end
     for _, rect in ipairs(protected) do addEdges(rect, gap) end
+    for _, rect in ipairs(borders) do addEdges(rect, 0) end
 
     local trigger_gap = gap + Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)
-    local best, obscured, blocked, covered, detached, distance, side, alignment
+    if #borders > 0 then trigger_gap = trigger_gap + Layout.frameClearance() end
+    local best, frame_overlap, obscured, blocked, covered, detached, distance, side, alignment
     local trigger_rects = { trigger }
-    local function improves(p, b, d, c, g, lateral, align)
+    local function improves(f, p, b, d, c, g, lateral, align)
         if not best then return true end
+        if f ~= frame_overlap then return f < frame_overlap end
         if p ~= obscured then return p < obscured end
         if b ~= blocked then return b < blocked end
         if options.keep_selection_visible and c ~= covered then return c < covered end
@@ -366,10 +410,12 @@ function Layout.anchor(box, trigger, options)
         return align < alignment
     end
     local function consider(x, y)
+        local f = Layout.overlapArea(x, y, box, borders)
+        if frame_overlap and f > frame_overlap then return end
         local p = Layout.overlapArea(x, y, box, protected)
-        if obscured and p > obscured then return end
+        if f == frame_overlap and p > obscured then return end
         local b = Layout.overlapArea(x, y, box, parents) + Layout.overlapArea(x, y, box, trigger_rects)
-        if p == obscured and b > blocked then return end
+        if f == frame_overlap and p == obscured and b > blocked then return end
         local c = Layout.overlapArea(x, y, box, selection)
         local dx = math.max(trigger.x - x - box.w, x - trigger.x - trigger.w, 0)
         local dy = math.max(trigger.y - y - box.h, y - trigger.y - trigger.h, 0)
@@ -379,9 +425,9 @@ function Layout.anchor(box, trigger, options)
         local d = g <= trigger_gap and (dx == 0 and dy > 0 and align <= box.w / 2
             or dy == 0 and dx > 0 and align <= box.h / 2) and 0 or 1
         local lateral = dy == 0 and 1 or 0
-        if improves(p, b, d, c, g, lateral, align) then
-            best, obscured, blocked, covered, detached, distance, side, alignment =
-                { x = x, y = y, w = box.w, h = 0 }, p, b, c, d, g, lateral, align
+        if improves(f, p, b, d, c, g, lateral, align) then
+            best, frame_overlap, obscured, blocked, covered, detached, distance, side, alignment =
+                { x = x, y = y, w = box.w, h = 0 }, f, p, b, c, d, g, lateral, align
         end
     end
     local x, y = clamp(xc, xmin, xmax), clamp(yc, ymin, ymax)
@@ -394,15 +440,15 @@ function Layout.anchor(box, trigger, options)
     for _, cx in ipairs(xs) do
         for _, cy in ipairs(ys) do consider(cx, cy) end
     end
-    if detached ~= 0 or covered > 0 or obscured > 0 then
-        -- In tight spaces, allow the gap between frames to shrink to a pixel.
+    if detached ~= 0 or covered > 0 or obscured > 0 or frame_overlap > 0 then
+        -- Try tighter positions around the controls while preserving frame clearance.
         for _, rect in ipairs(parents) do addEdges(rect, 1) end
         for _, rect in ipairs(protected) do addEdges(rect, 0) end
         for _, cx in ipairs(xs) do
             for _, cy in ipairs(ys) do consider(cx, cy) end
         end
     end
-    return best, blocked, detached == 0, covered
+    return best, blocked + frame_overlap, detached == 0, covered, frame_overlap > 0
 end
 
 function Layout.textSelection(widget)
@@ -415,9 +461,20 @@ function Layout.textSelection(widget)
     return rects
 end
 
-function Layout.attach(dialog, trigger, options)
-    local position, blocked = Layout.anchor(dialog.movable[1]:getSize(), trigger, options)
-    Layout.attachAt(dialog, position)
+function Layout.attach(dialog, trigger, options, owner)
+    local frame = owner and (owner.frame or owner.dict_frame or owner.dialog_frame
+        or (owner.movable and owner.movable[1]))
+    if frame and frame.dimen then
+        local placement = {}
+        for key, value in pairs(options or {}) do placement[key] = value end
+        placement.frames = { frame.dimen }
+        for _, ancestor in ipairs(options and options.frames or {}) do
+            placement.frames[#placement.frames + 1] = ancestor
+        end
+        options = placement
+    end
+    local position, blocked, _, _, use_backdrop = Layout.anchor(dialog.movable[1]:getSize(), trigger, options)
+    Layout.attachAt(dialog, position, use_backdrop)
     return position, blocked
 end
 

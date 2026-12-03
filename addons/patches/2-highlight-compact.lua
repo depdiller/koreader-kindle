@@ -222,14 +222,18 @@ local function showHighlightDialog(highlight, index, rows, width)
     UIManager:show(dialog)
 end
 
-local function showSubmenu(highlight, parent, dialog, position)
+local function showSubmenu(highlight, parent, dialog, position, use_backdrop)
     function dialog:onClose()
-        highlight:onClose()
+        if use_backdrop then
+            Windows.close(self)
+        else
+            highlight:onClose()
+        end
         return true
     end
     function dialog:onTapClose(arg, ges)
         if not ges.pos:intersectWith(self:getContentSize()) then
-            if ges.pos:intersectWith(parent:getContentSize()) then
+            if not use_backdrop and ges.pos:intersectWith(parent:getContentSize()) then
                 Windows.close(self)
             else
                 self:onClose()
@@ -237,8 +241,8 @@ local function showSubmenu(highlight, parent, dialog, position)
             return true
         end
     end
-    Layout.attachAt(dialog, position)
-    allowNewSelection(highlight, dialog)
+    Layout.attachAt(dialog, position, use_backdrop)
+    if not use_backdrop then allowNewSelection(highlight, dialog) end
     Windows.show(parent, dialog, "highlight_submenu")
 end
 
@@ -351,11 +355,11 @@ function ReaderHighlight:onShowHighlightMenu(index)
 
         local function place(items, width)
             local dialog = newHighlightDialog(items, (width or inner) + frame)
-            local position, blocked, connected, selection = self:_getSubmenuAnchor(
+            local position, blocked, connected, selection, use_backdrop = self:_getSubmenuAnchor(
                 index, dialog.movable[1]:getSize(), trigger)
-            return dialog, position, blocked, connected, selection
+            return dialog, position, blocked, connected, selection, use_backdrop
         end
-        local dialog, position, blocked, connected, selection = place(rows)
+        local dialog, position, blocked, connected, selection, use_backdrop = place(rows)
         if not has_wrapped_labels and (blocked > 0 or selection > 0 or not connected) and #rows >= 2 and #rows <= 4 then
             -- A clipped vertical space can fit the same commands in two columns.
             local widths = { 0, 0 }
@@ -374,10 +378,10 @@ function ReaderHighlight:onShowHighlightMenu(index)
                     grid[line] = grid[line] or {}
                     grid[line][column] = item
                 end
-                local alternate, anchor, overlap, attached, selected = place(grid, width)
+                local alternate, anchor, overlap, attached, selected, alternate_backdrop = place(grid, width)
                 if attached and overlap <= blocked and selected <= selection then
                     dialog:free()
-                    showSubmenu(self, parent, alternate, anchor)
+                    showSubmenu(self, parent, alternate, anchor, alternate_backdrop)
                     return
                 end
                 alternate:free()
@@ -385,7 +389,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
         end
         if (blocked == 0 and connected and selection == 0 and not dialog.cropping_widget)
                 or #rows == 1 or (#rows == 2 and not has_wrapped_labels) then
-            showSubmenu(self, parent, dialog, position)
+            showSubmenu(self, parent, dialog, position, use_backdrop)
             return
         end
         dialog:free()
@@ -430,8 +434,8 @@ function ReaderHighlight:onShowHighlightMenu(index)
             local items = pageRows(rows, first, page_size,
                 first > 1 and changePage(first - page_size) or nil,
                 first + page_size <= #rows and changePage(first + page_size) or nil)
-            local page, anchor = place(items)
-            showSubmenu(self, parent, page, anchor)
+            local page, anchor, _, _, _, page_backdrop = place(items)
+            showSubmenu(self, parent, page, anchor, page_backdrop)
         end
         showPage(1)
     end
@@ -576,6 +580,7 @@ function ReaderHighlight:_getSubmenuAnchor(index, box, trigger)
     end
     return Layout.anchor(box, trigger, {
         parents = parents,
+        frames = parents,
         selection = getSelectionBoxes(self, index),
         prefer_down = true,
     })

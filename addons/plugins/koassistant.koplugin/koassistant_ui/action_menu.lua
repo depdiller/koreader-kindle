@@ -15,7 +15,7 @@ end
 function ActionMenu.show(owner, menu, trigger, options)
     local layout = package.loaded.kindle_action_layout
     if trigger and layout and layout.attach then
-        layout.attach(menu, trigger, options)
+        layout.attach(menu, trigger, options, owner)
     elseif trigger then
         menu.movable.anchor = function() return trigger, options and options.prefer_down end
         menu.movable.ges_events = {}

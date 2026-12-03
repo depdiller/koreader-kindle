@@ -1050,10 +1050,11 @@ function ChatGPTViewer:showActionsMenu(trigger, actions, menu_width, title, pref
   self:showOwnedMenu(menu, trigger, {
     prefer_down = prefer_down,
     parents = protected,
+    frames = parent and { frame },
   }, parent)
 end
 
-function ChatGPTViewer:showShortMenu(trigger, title, buttons, prefer_down, parent, rows_per_page)
+local function shortMenuLayout(title, buttons)
   local rows = {}
   local border = 2 * (Size.border.window + Size.padding.button + Size.margin.default)
   local heading = TextWidget:new{ text = title, face = ButtonDialog.info_face }
@@ -1062,11 +1063,33 @@ function ChatGPTViewer:showShortMenu(trigger, title, buttons, prefer_down, paren
   heading:free()
   local width = math.max(Screen:scaleBySize(180), title_width)
   for _, button in ipairs(buttons) do
-    button.align = "left"
-    width = math.max(width, ActionGrid.labelWidth(button.text, false, button.align) + border)
-    rows[#rows + 1] = { button }
+    local item = {}
+    for key, value in pairs(button) do item[key] = value end
+    item.align = "left"
+    width = math.max(width, ActionGrid.labelWidth(item.text, false, item.align) + border)
+    rows[#rows + 1] = { item }
   end
+  return rows, width
+end
+
+function ChatGPTViewer:showShortMenu(trigger, title, buttons, prefer_down, parent, rows_per_page)
+  local rows, width = shortMenuLayout(title, buttons)
   self:showActionsMenu(trigger, rows, width, title, prefer_down, parent, rows_per_page)
+end
+
+function ChatGPTViewer:showAdaptiveSubmenu(trigger, title, buttons, parent, rows_per_page)
+  local frame = self.frame.dimen
+  local layout = package.loaded.kindle_action_layout
+  local rows, width = shortMenuLayout(title, buttons)
+  if layout then
+    local box = parent:getContentSize()
+    local side_width = math.max(box.x - frame.x, frame.x + frame.w - box.x - box.w)
+    if side_width < width + 2 * layout.frameClearance() then
+      local max_width = math.min(frame.w - 2 * layout.frameClearance(), Screen:scaleBySize(440))
+      rows, width = ActionGrid.layout(buttons, max_width)
+    end
+  end
+  self:showActionsMenu(trigger, rows, width, title, false, parent, rows_per_page)
 end
 
 function ChatGPTViewer:isDefinitionView()
@@ -1250,7 +1273,7 @@ function ChatGPTViewer:showResponseLanguage()
       text = _("More languages…"),
       opens_submenu = true,
       callback = function(anchor, parent)
-        self:showShortMenu(anchor, _("More languages"), more_choices, false, parent, 3)
+        self:showAdaptiveSubmenu(anchor, _("More languages"), more_choices, parent, 3)
       end,
     }
   end
@@ -5119,9 +5142,14 @@ function ChatGPTViewer:showViewerSettings(anchor, parent)
       end,
     },
   }
+  local title = _("View settings")
+  if parent then
+    self:showAdaptiveSubmenu(trigger, title, actions, parent)
+    return
+  end
   local max_width = math.min(self.frame.dimen.w - 2 * Size.margin.default, Screen:scaleBySize(440))
   local rows, width = ActionGrid.layout(actions, max_width)
-  self:showActionsMenu(trigger, rows, width, _("View settings"), not anchor, parent)
+  self:showActionsMenu(trigger, rows, width, title, not anchor)
 end
 
 -- Show font size spinner

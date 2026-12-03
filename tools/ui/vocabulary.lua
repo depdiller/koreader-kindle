@@ -50,6 +50,15 @@ local function assertOnScreen(box)
         "Dictionary action extends off screen")
 end
 
+local function checkMenuFrame(box, frame)
+    local gap = require("kindle_action_layout").frameClearance()
+    assert(box.x >= frame.x + gap and box.x + box.w <= frame.x + frame.w - gap,
+        "Menu frame merges with the Dictionary's side border")
+    local inside = box.y >= frame.y + gap and box.y + box.h <= frame.y + frame.h - gap
+    assert(inside or box.y + box.h <= frame.y - gap or box.y >= frame.y + frame.h + gap,
+        "Menu crosses the Dictionary's top or bottom border")
+end
+
 local function selectDefinition(popup)
     local inner = assert(popup.stw_widget.text_widget)
     -- Character 5 of "A person who reads." is inside the word "person".
@@ -63,6 +72,7 @@ local function selectDefinition(popup)
     UIManager:forceRePaint()
     local box = menu.movable.dimen
     assertOnScreen(box)
+    checkMenuFrame(box, popup.dict_frame.dimen)
     local layout = require("kindle_action_layout")
     for id, icon in pairs({ lookup_selection = "hl.dict", copy_selection = "hl.copy", book_note = "hl.note" }) do
         local button = menu:getButtonById(id)
@@ -996,11 +1006,11 @@ local function checkActionsMenu(popup, trigger, expected_ids, placement)
     UIManager:forceRePaint()
     local area = menu.movable.dimen
     assertOnScreen(area)
-    assert(area.x >= box.x and area.x + area.w <= box.x + box.w and area.w < box.w,
-        "AI actions should fit inside the dictionary's horizontal bounds")
+    checkMenuFrame(area, box)
     local gap = Size.padding.small
     local expected_x = trigger.x + math.floor((trigger.w - area.w) / 2)
-    expected_x = math.max(box.x + gap, math.min(expected_x, box.x + box.w - gap - area.w))
+    local frame_gap = require("kindle_action_layout").frameClearance()
+    expected_x = math.max(box.x + frame_gap, math.min(expected_x, box.x + box.w - frame_gap - area.w))
     assert(area.x == expected_x, "AI actions must center on the actual trigger where space permits")
     local distance = placement == "below" and area.y - trigger.y - trigger.h or trigger.y - area.y - area.h
     local max_gap = gap + Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)

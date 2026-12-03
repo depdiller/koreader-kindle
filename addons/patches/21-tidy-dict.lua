@@ -56,7 +56,7 @@ local function showAssistantActions(dict, actions)
         prefer_down = true,
         parents = { dict.button_table.dimen },
         viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
-    })
+    }, dict)
     dict.menu_opened[menu] = true
     Windows.show(dict, menu, "_assistant_actions_menu")
 end
@@ -319,7 +319,7 @@ function DictQuickLookup:init()
             keep_selection_visible = true,
             protected = { dict_self.dict_title.dimen, dict_self.lookup_word_text.dimen, dict_self.button_table.dimen },
             viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
-        })
+        }, dict_self)
         Windows.show(dict_self, popup, "_definition_popup")
     end
 end

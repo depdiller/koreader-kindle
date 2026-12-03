@@ -1649,13 +1649,26 @@ return function(reader, point, output, finish)
             geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", id, box.x, box.y, box.w, box.h))
         end
 
-        local function checkAttached(id, menu, trigger, parent)
+        local function checkFrameGap(id, box, frame)
+            local gap = require("kindle_action_layout").frameClearance()
+            local outside = math.max(frame.x - box.x - box.w, box.x - frame.x - frame.w,
+                frame.y - box.y - box.h, box.y - frame.y - frame.h) >= gap
+            local inside = box.x >= frame.x + gap and box.x + box.w <= frame.x + frame.w - gap
+                and box.y >= frame.y + gap and box.y + box.h <= frame.y + frame.h - gap
+            assert(inside or outside, ("%s crosses a window border: %s vs %s"):format(id, box, frame))
+        end
+
+        local function checkAttached(id, menu, trigger, parent, frame)
             local box = menu:getContentSize()
             local anchor = trigger.dimen
             assert(box.x >= 0 and box.y >= 0 and box.x + box.w <= screen:getWidth()
                 and box.y + box.h <= screen:getHeight(), "Offscreen menu: " .. id)
-            assert(box:notIntersectWith(anchor), id .. " covers its trigger")
-            if parent then assert(UIManager:isWidgetShown(parent), id .. " replaced its parent") end
+            assert(box:notIntersectWith(anchor), ("%s covers its trigger: %s vs %s"):format(id, box, anchor))
+            if frame then checkFrameGap(id, box, frame) end
+            if parent then
+                assert(UIManager:isWidgetShown(parent), id .. " replaced its parent")
+                if parent.getContentSize then checkFrameGap(id, box, parent:getContentSize()) end
+            end
             geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", id, box.x, box.y, box.w, box.h))
         end
 
@@ -1702,11 +1715,11 @@ return function(reader, point, output, finish)
         tapButton(mid_globe)
         local mid_picker = assert(mid_viewer._actions_menu)
         local mid_more = assert(mid_picker:getButtonById("more_languages"))
-        checkAttached("language-menu-mid-picker", mid_picker, mid_globe)
+        checkAttached("language-menu-mid-picker", mid_picker, mid_globe, nil, mid_viewer.frame.dimen)
         tapButton(mid_more)
         local mid_choices = assert(mid_viewer._actions_menu)
         screen:shot(output .. "/chat-language-mid.png")
-        checkAttached("language-menu-mid", mid_choices, mid_more, mid_picker)
+        checkAttached("language-menu-mid", mid_choices, mid_more, mid_picker, mid_viewer.frame.dimen)
         assert(mid_choices:getContentSize():notIntersectWith(mid_picker:getContentSize()),
             "More languages covers the first language menu")
         assert(not mid_choices.cropping_widget and not mid_choices:getButtonById("language_auto"))
@@ -1743,7 +1756,7 @@ return function(reader, point, output, finish)
         tapButton(notebook_button)
         local notebook_menu = assert(viewer._actions_menu)
         assert(notebook_menu.title == "Notebook" and notebook_menu:getButtonById("append_chat"))
-        checkAttached("notebook-menu", notebook_menu, notebook_button, destinations)
+        checkAttached("notebook-menu", notebook_menu, notebook_button, destinations, viewer.frame.dimen)
         screen:shot(output .. "/chat-notebook-menu.png")
         tap(screen:getWidth() - 1, 0)
         assert(UIManager:isWidgetShown(destinations) and not UIManager:isWidgetShown(notebook_menu)
@@ -1874,7 +1887,7 @@ return function(reader, point, output, finish)
         assert(pin_box.x + pin_box.w <= parent_box.x or pin_box.y + pin_box.h <= parent_box.y
             or parent_box.x + parent_box.w <= pin_box.x or parent_box.y + parent_box.h <= pin_box.y,
             "The short Pin menu hides the More panel")
-        checkAttached("pin-menu", pin_menu, pin_star, more)
+        checkAttached("pin-menu", pin_menu, pin_star, more, viewer.frame.dimen)
         tap(viewer.frame.dimen.x + 1, viewer.frame.dimen.y + 1)
         assert(viewer._actions_menu == more and UIManager:isWidgetShown(more)
             and not UIManager:isWidgetShown(pin_menu), "An outside tap did not dismiss exactly one menu")
@@ -1893,7 +1906,7 @@ return function(reader, point, output, finish)
         tapButton(export)
         local export_menu = assert(viewer._actions_menu)
         assert(export_menu.title == "Export Content")
-        checkAttached("export-menu", export_menu, export, more)
+        checkAttached("export-menu", export_menu, export, more, viewer.frame.dimen)
         screen:shot(output .. "/chat-export-menu.png")
         tap(viewer.frame.dimen.x + 1, viewer.frame.dimen.y + 1)
         assert(viewer._actions_menu == more and not UIManager:isWidgetShown(export_menu))
@@ -1902,7 +1915,7 @@ return function(reader, point, output, finish)
         tapButton(view_settings)
         local settings_menu = assert(viewer._actions_menu)
         assert(settings_menu.title == "View settings")
-        checkAttached("view-settings-menu", settings_menu, view_settings, more)
+        checkAttached("view-settings-menu", settings_menu, view_settings, more, viewer.frame.dimen)
         screen:shot(output .. "/chat-view-settings-menu.png")
         UIManager:close(settings_menu)
         assert(viewer._actions_menu == more)

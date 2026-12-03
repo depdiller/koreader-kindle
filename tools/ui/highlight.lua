@@ -89,6 +89,7 @@ local function checkNextTo(box, trigger, label)
     local dx = math.max(box.x - trigger.x - trigger.w, trigger.x - box.x - box.w, 0)
     local dy = math.max(box.y - trigger.y - trigger.h, trigger.y - box.y - box.h, 0)
     local gap = Size.padding.small + Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)
+    gap = gap + require("kindle_action_layout").frameClearance()
     local cx, cy = trigger.x + trigger.w / 2, trigger.y + trigger.h / 2
     local aligned_x = box.x <= cx and cx <= box.x + box.w
     local aligned_y = box.y <= cy and cy <= box.y + box.h
@@ -162,7 +163,10 @@ local function checkSubmenu(parent, selection, name)
         and reader.highlight.selected_text == selection, name .. " replaced the panel or cleared the selection")
     local box = submenu:getContentSize()
     checkBounds(box, name)
-    assert(box:notIntersectWith(parent:getContentSize()), name .. " covers the main panel")
+    local root = parent:getContentSize()
+    local separation = math.max(root.x - box.x - box.w, box.x - root.x - root.w,
+        root.y - box.y - box.h, box.y - root.y - root.h)
+    assert(separation >= require("kindle_action_layout").frameClearance(), name .. " merges with the main panel")
     return submenu
 end
 
@@ -171,12 +175,46 @@ local function checkTightAnchor()
     local padding = Size.padding.small
     local allowance = Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)
     local box = { w = 54, h = 47 }
-    local parent = { x = 0, y = box.h + padding + 10, w = 94, h = allowance + 45 }
+    local clearance = layout.frameClearance()
+    local parent = { x = 0, y = box.h + padding + math.max(10, clearance), w = 94, h = allowance + 45 }
     local trigger = { x = 18, y = parent.y + allowance + 1, w = 22, h = 25 }
     local viewport = { x = 0, y = 0, w = parent.w, h = parent.y + parent.h + padding + 3 }
     local position, overlap, attached = layout.anchor(box, trigger, { parents = { parent }, viewport = viewport })
     assert(attached and overlap == 0 and position.y + box.h < parent.y,
         "Popup lost its trigger when the normal gap above the parent was too wide")
+    position, overlap, attached = layout.anchor(box, trigger, {
+        parents = { parent }, viewport = viewport, frames = { parent },
+    })
+    assert(attached and overlap == 0 and position.y + box.h <= parent.y - clearance,
+        ("A tight anchor must leave a %d px gap between frames (got %d, overlap %d)")
+            :format(clearance, parent.y - position.y - box.h, overlap))
+end
+
+local function checkAnchoredBackdrop()
+    local Blitbuffer = require("ffi/blitbuffer")
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local Widget = require("ui/widget/widget")
+    local layout = require("kindle_action_layout")
+    local frame = Geom:new{ x = 20, y = 20, w = 100, h = 75 }
+    local parent = Widget:new{
+        paintTo = function(_, bb)
+            bb:fill(Blitbuffer.COLOR_BLACK)
+        end,
+    }
+    local menu = ButtonDialog:new{ buttons = { { { text = "Dismiss" } } }, width = frame.w + 10 }
+    layout.attach(menu, frame, { frames = { frame }, viewport = frame })
+    assert(menu.covers_fullscreen, "An impossible anchor must use a separate surface")
+    UIManager:show(parent)
+    UIManager:forceRePaint()
+    local function corner()
+        return screen.bb:getPixel(0, 0):getColor8().a
+    end
+    local before = corner()
+    repaint("anchor-backdrop-open", function() UIManager:show(menu) end)
+    assert(corner() ~= before and UIManager:isWidgetShown(parent), "The menu did not cover existing frames")
+    repaint("anchor-backdrop-close", function() tap(1, 1) end)
+    assert(not UIManager:isWidgetShown(menu) and corner() == before, "Closing the menu did not restore its owner")
+    UIManager:close(parent)
 end
 
 local function checkAnchorEdges(highlight)
@@ -682,6 +720,7 @@ local function run_cycle()
         checkClear()
         repaint("direct-close")
         checkTightAnchor()
+        checkAnchoredBackdrop()
         checkAnchorEdges(highlight)
         if menu == "defaults" then
             checkRightWord(highlight)

@@ -156,8 +156,10 @@ return function(reader, point, output, finish)
             assert(popup.x < button.x + button.w and popup.x + popup.w > button.x,
                 "Translate More did not align with its button")
             local frame = viewer.frame.dimen
-            assert(popup.x > frame.x and popup.x + popup.w < frame.x + frame.w,
-                "Translate More extends past the result window")
+            local clearance = require("kindle_action_layout").frameClearance()
+            assert(popup.x >= frame.x + clearance and popup.x + popup.w <= frame.x + frame.w - clearance
+                and popup.y >= frame.y + clearance and popup.y + popup.h <= frame.y + frame.h - clearance,
+                "Translate menu crosses the result window border")
             stage("translation-more")
             assert(not findButton(menu.buttontable, "Copy translation"),
                 "More repeats the primary Copy translation command")

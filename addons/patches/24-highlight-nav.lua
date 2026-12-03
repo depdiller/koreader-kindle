@@ -294,7 +294,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
         Layout.attach(dialog, trigger.dimen, {
             parents = { textviewer.button_table.dimen },
             viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
-        })
+        }, textviewer)
         Windows.show(textviewer, dialog, "_note_actions")
     end
     local function edit()
