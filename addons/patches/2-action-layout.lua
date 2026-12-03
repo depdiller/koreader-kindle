@@ -83,7 +83,7 @@ function Layout.installWrappedLabels(dialog)
 end
 
 function Layout.compactTrigger(action)
-    action.font_size = 16
+    action.font_size = action.font_size or 16
     action.font_bold = false
     action.compact_trigger = true
     return action

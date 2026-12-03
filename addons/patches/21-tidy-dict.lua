@@ -110,6 +110,7 @@ local function compactDictButtons(dict, buttons, width)
     local assistant = Layout.actionOrMenu(actions, Layout.compactTrigger{
         id = "koa_dictionary_more",
         text = _("AI…"),
+        font_size = 18,
         callback = function() showAssistantActions(dict, actions) end,
     })
     if assistant then

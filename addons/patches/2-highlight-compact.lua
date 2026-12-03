@@ -475,6 +475,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
     for _, action in ipairs(extra_ai) do addAI(action) end
     local ai_button = Layout.actionOrMenu(ai_actions, Layout.compactTrigger{
         id = "highlight_ai", text = _("AI…"),
+        font_size = #tools > 0 and 18 or nil,
         callback = function() openActions(ai_actions, self.highlight_dialog, "highlight_ai") end,
     })
     if ai_button then

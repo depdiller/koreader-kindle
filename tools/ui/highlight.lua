@@ -707,8 +707,9 @@ local function run_cycle()
         local ai = assert(shown.buttontable:getButtonById("highlight_ai"))
         local ai_box = ai.dimen
         assert(ai.text == "AI…" and ai_box.w <= shown:getContentSize().w, "AI trigger overflows the main bar")
-        assert(not ai.text_font_bold and ai.text_font_size == 16 and not ai.did_truncation_tweaks,
-            "The AI trigger should look like the neighboring toolbar controls")
+        local ai_font_size = menu == "defaults" and 18 or 16
+        assert(not ai.text_font_bold and ai.text_font_size == ai_font_size and not ai.did_truncation_tweaks,
+            "The AI label should match the controls in its row")
         if menu == "four-actions" then
             assert(#grid == 1 and ai_box.y == first.y and ai_box.h == first.h and ai_box.w == first.w,
                 "The six book actions and AI do not share one row")
