@@ -262,12 +262,15 @@ def verify(work, distribution):
         assert all(stat.S_ISREG(entry.external_attr >> 16) for entry in bundle.infolist())
         manifest = bundle.read(MANIFEST).decode()
         menu = json.loads(bundle.read(MENU))["items"][0]["items"]
-        start, start_voyage, update = menu
+        assert len(menu) == 4, "KUAL must offer both launch modes and the updater"
+        start, start_voyage, start_without_framework, update = menu
         assert start["name"] == start_voyage["name"] == "Start KOReader"
-        assert start["priority"] < update["priority"]
-        assert [item["params"] for item in menu] == [
-            "start_koreader --kual", "start_koreader --kual", "update_koreader",
-        ]
+        assert start_without_framework["name"] == "Start without Kindle framework"
+        assert "if" not in start_without_framework
+        assert start["priority"] == start_voyage["priority"]
+        assert start["priority"] < start_without_framework["priority"] < update["priority"]
+        assert update["params"] == "update_koreader"
+        assert start_without_framework.get("exitmenu", True) is True
         assert start["if"] == '"KindleVoyage" -m!'
         assert start_voyage["if"] == '"KindleVoyage" -m' and start_voyage["exitmenu"] is False
         assert all(item["action"] == "./bin/koreader-ext.sh" for item in menu)
@@ -286,6 +289,15 @@ def verify(work, distribution):
     expect(success.run(), 0, "installed. Start KOReader")
     assert not (success.storage / RETIRED).exists()
     assert not (success.storage / "koreader/update_once.marker").exists()
+    for item, expected_args in (
+        (start, ["--kual"]),
+        (start_voyage, ["--kual"]),
+        (start_without_framework, ["--kual", "--framework_stop"]),
+    ):
+        action, *args = item["params"].split()
+        assert action == "start_koreader"
+        expect(success.run("", action, *args), 0, "")
+        assert (success.base / "args").read_text().splitlines() == expected_args
     expect(success.run("", "start_koreader", "--kual", "--asap"), 0, "")
     assert (success.base / "args").read_text() == "--kual\n--asap\n"
     write(success.storage / FIRST, b"manually changed after update")
