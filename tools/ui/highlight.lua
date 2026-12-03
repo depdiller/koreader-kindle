@@ -93,17 +93,17 @@ local function run_cycle()
     local rendered = dialog.buttontable.buttons_layout[1]
     assert(book_actions[1].text == "Dictionary" or book_actions[1].text == "Book actions…",
         "Dictionary is missing from the first row")
-    if menu == "four-actions" then
-        local ai_actions = assert(dialog.buttons[2], "AI actions row missing")
-        assert(#dialog.buttons == 2, "Book and AI actions should use two rows")
-        if #ai_actions == 1 then
-            assert(ai_actions[1].text == "AI actions…")
-        else
-            assert(#ai_actions == #expected_labels)
-            for index, label in ipairs(expected_labels) do
-                assert(ai_actions[index].text == label, "Unexpected AI action: " .. tostring(ai_actions[index].text))
-            end
+    local ai_actions = assert(dialog.buttons[2], "AI actions row missing")
+    assert(#dialog.buttons == 2, "Book and AI actions should use two rows")
+    if #ai_actions == 1 then
+        assert(ai_actions[1].text == "AI actions…")
+    else
+        local expected_count = #expected_labels + (menu == "defaults" and 1 or 0)
+        assert(#ai_actions == expected_count)
+        for index, label in ipairs(expected_labels) do
+            assert(ai_actions[index].text == label, "Unexpected AI action: " .. tostring(ai_actions[index].text))
         end
+        if menu == "defaults" then assert(ai_actions[expected_count].text == "More AI…") end
     end
     if cycle == 1 then
         for _, selection in ipairs(highlight.selected_text.sboxes or {}) do
