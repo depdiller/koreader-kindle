@@ -28,7 +28,15 @@ local orig_clear = ReaderHighlight.clear
 local orig_onClose = ReaderHighlight.onClose
 local orig_onHighlightSearch = ReaderHighlight.onHighlightSearch
 
+local function closeSubmenus(highlight, keep)
+    local menus = highlight._highlight_submenus
+    while menus and #menus > (keep or 0) do
+        UIManager:close(table.remove(menus))
+    end
+end
+
 local function closeMenuForAction(highlight)
+    closeSubmenus(highlight)
     local dialog = highlight.highlight_dialog
     highlight.highlight_dialog = nil
     if dialog then UIManager:close(dialog) end
@@ -36,6 +44,7 @@ end
 
 local function closeMenuWidget(highlight, dialog)
     if highlight.highlight_dialog == dialog then
+        closeSubmenus(highlight)
         highlight.highlight_dialog = nil
         highlight:clear()
         highlight.selected_text = nil
@@ -227,9 +236,8 @@ local ICON_ACTIONS = {
     { "80_copy", "hl.copy", 42 },
 }
 
-local function showHighlightDialog(highlight, index, rows, width, trigger, on_back)
-    local dialog
-    dialog = ButtonDialog:new{
+local function newHighlightDialog(rows, width)
+    return ButtonDialog:new{
         width = width,
         buttons = rows,
         onShow = function(shown)
@@ -237,16 +245,35 @@ local function showHighlightDialog(highlight, index, rows, width, trigger, on_ba
                 return "[ui]", shown:getContentSize()
             end)
         end,
-        anchor = function() return highlight:_getHighlightAnchor(dialog, index, trigger) end,
-        onCloseWidget = function(closing) return closeMenuWidget(highlight, closing) end,
     }
-    if on_back then
-        function dialog:onClose()
-            if highlight.highlight_dialog == self then on_back() end
-            return true
-        end
-    end
+end
+
+local function showHighlightDialog(highlight, index, rows, width)
+    local dialog = newHighlightDialog(rows, width)
+    dialog.movable.anchor = function() return highlight:_getHighlightAnchor(dialog, index) end
+    dialog.onCloseWidget = function(closing) return closeMenuWidget(highlight, closing) end
     highlight.highlight_dialog = dialog
+    UIManager:show(dialog)
+end
+
+local function showSubmenu(highlight, dialog, anchor)
+    local menus = highlight._highlight_submenus or {}
+    highlight._highlight_submenus = menus
+    table.insert(menus, dialog)
+    dialog.movable.anchor = anchor
+    -- Keep the popover attached to its trigger, while allowing its own buttons to receive taps.
+    dialog.movable.ges_events = {}
+    dialog.movable.key_events = {}
+    function dialog:onCloseWidget()
+        for i = #menus, 1, -1 do
+            if menus[i] == self then
+                closeSubmenus(highlight, i)
+                table.remove(menus)
+                break
+            end
+        end
+        return ButtonDialog.onCloseWidget(self)
+    end
     UIManager:show(dialog)
 end
 
@@ -258,7 +285,8 @@ function ReaderHighlight:onShowHighlightMenu(index)
     local frame = 2 * (Size.border.window + Size.padding.button)
     local max_inner = math.floor(Screen:getWidth() * 0.94) - frame
     local primary, tools, ai, extra_ai, controls = {}, {}, {}, {}, {}
-    local forward = Bidi.mirroredUILayout() and " ←" or " →"
+    local mirrored = Bidi.mirroredUILayout()
+    local forward = mirrored and " ←" or " →"
     local ai_labels = { definition = _("AI Definition"), explain = _("Explain"), ask = _("Ask AI…") .. forward }
     for id, factory in ffiUtil.orderedPairs(self._highlight_buttons) do
         if not EXCLUDED_BUTTONS[id] then
@@ -294,35 +322,96 @@ function ReaderHighlight:onShowHighlightMenu(index)
     end
     for _, button in ffiUtil.orderedPairs(controls) do table.insert(tools, button) end
 
-    local function openMain() self:onShowHighlightMenu(index) end
-    local function openActions(actions, trigger, on_back)
-        closeMenuForAction(self)
+    local function openActions(actions, parent, id)
+        local trigger = parent:getButtonById(id).dimen:copy()
+        local back = { text = _("Back"), align = "left", font_size = 18, font_bold = false,
+            callback = function()
+                local menus = self._highlight_submenus
+                closeSubmenus(self, #menus - 1)
+            end }
+        local inner, row_height = measureAction(back, target)
         local rows = {}
-        local inner = target
         for _, spec in ipairs(actions) do
             local item = {}
             for key, value in pairs(spec) do item[key] = value end
-            item.width = nil
             item.align = "left"
-            inner = math.max(inner, measureAction(item, target))
-            table.insert(rows, { item })
+            if not item.opens_submenu then
+                item.callback = function()
+                    closeSubmenus(self)
+                    spec.callback()
+                end
+            end
+            local width, height = measureAction(item, target)
+            inner = math.max(inner, width)
+            row_height = math.max(row_height, height)
+            rows[#rows + 1] = { item }
         end
-        local back = { text = _("Back"), align = "left", font_size = 18,
-            font_bold = false, callback = on_back }
-        inner = math.max(inner, measureAction(back, target))
-        table.insert(rows, { back })
         inner = math.min(max_inner, inner)
-        for _, row in ipairs(rows) do fitActionRow(row, inner, target) end
-        showHighlightDialog(self, index, rows, inner + frame, trigger, on_back)
+        local function setRowWidths()
+            for _, row in ipairs(rows) do
+                row[1].width, row[1].height = inner, row_height
+            end
+            back.width, back.height = inner, row_height
+        end
+        setRowWidths()
+
+        local complete = { unpack(rows) }
+        complete[#complete + 1] = { back }
+        local function place(items)
+            local dialog = newHighlightDialog(items, inner + frame)
+            local position, covered = self:_getSubmenuAnchor(index, dialog.movable[1]:getSize(), trigger)
+            return dialog, position, covered
+        end
+        local dialog, position, covered = place(complete)
+        if covered == 0 or #rows <= 2 then
+            showSubmenu(self, dialog, function() return position, true end)
+            return
+        end
+        dialog:free()
+
+        -- Keep the parent visible even when the enabled actions exceed the free space.
+        local page_size = math.max(1, math.min(#rows - 1, math.floor(Screen:getHeight() / target) - 2))
+        local function pageRows(first, count, previous, following)
+            local page = {}
+            for i = first, math.min(first + count - 1, #rows) do
+                page[#page + 1] = rows[i]
+            end
+            local controls = {
+                { text = mirrored and "›" or "‹", font_size = 18, enabled = previous ~= nil, callback = previous },
+                { text = mirrored and "‹" or "›", font_size = 18, enabled = following ~= nil, callback = following },
+            }
+            fitActionRow(controls, inner, target)
+            page[#page + 1], page[#page + 2] = controls, { back }
+            return page
+        end
+        inner = math.max(2 * target + Size.line.medium, inner)
+        setRowWidths()
+        while page_size > 1 do
+            local probe, _, overlap = place(pageRows(1, page_size))
+            probe:free()
+            if overlap == 0 then break end
+            page_size = page_size - 1
+        end
+        local function showPage(first)
+            local function changePage(next_first)
+                return function()
+                    back.callback()
+                    showPage(next_first)
+                end
+            end
+            local items = pageRows(first, page_size,
+                first > 1 and changePage(first - page_size) or nil,
+                first + page_size <= #rows and changePage(first + page_size) or nil)
+            local page, anchor = place(items)
+            showSubmenu(self, page, function() return anchor, true end)
+        end
+        showPage(1)
     end
 
-    local function triggerBounds(id)
-        return self.highlight_dialog.buttontable:getButtonById(id).dimen
-    end
     if #tools > 0 then
         table.insert(primary, {
             id = "highlight_more", text = _("More…"), font_size = 18, font_bold = false,
-            callback = function() openActions(tools, triggerBounds("highlight_more"), openMain) end,
+            callback = function() openActions(tools, self.highlight_dialog, "highlight_more") end,
         })
     end
     local ai_actions = {}
@@ -331,20 +420,18 @@ function ReaderHighlight:onShowHighlightMenu(index)
     end
     if #ai_actions > 0 or #extra_ai > 0 then
         local function openAI()
-            local trigger = triggerBounds("highlight_ai")
-            if #ai_actions == 0 then
-                openActions(extra_ai, trigger, openMain)
-                return
-            end
-            local actions = { unpack(ai_actions) }
-            local function showAI() openActions(actions, trigger, openMain) end
-            if #extra_ai > 0 then
+            local actions = #ai_actions == 0 and extra_ai or { unpack(ai_actions) }
+            if #ai_actions > 0 and #extra_ai > 0 then
                 table.insert(actions, {
                     id = "highlight_more_ai", text = _("More AI…"), font_size = 18, font_bold = false,
-                    callback = function() openActions(extra_ai, triggerBounds("highlight_more_ai"), showAI) end,
+                    opens_submenu = true,
+                    callback = function()
+                        local menus = self._highlight_submenus
+                        openActions(extra_ai, menus[#menus], "highlight_more_ai")
+                    end,
                 })
             end
-            showAI()
+            openActions(actions, self.highlight_dialog, "highlight_ai")
         end
         table.insert(primary, {
             id = "highlight_ai", text = _("AI…"), font_size = 18, font_bold = false, callback = openAI,
@@ -411,7 +498,17 @@ local function getSelectionBoxes(highlight, index, screen_w, screen_h)
     return boxes
 end
 
-function ReaderHighlight:_getHighlightAnchor(dialog, index, trigger)
+local function overlapArea(x, y, box, rectangles)
+    local area = 0
+    for _, rect in ipairs(rectangles) do
+        local w = math.min(rect.x + rect.w, x + box.w) - math.max(rect.x, x)
+        local h = math.min(rect.y + rect.h, y + box.h) - math.max(rect.y, y)
+        area = area + math.max(0, w) * math.max(0, h)
+    end
+    return area
+end
+
+function ReaderHighlight:_getHighlightAnchor(dialog, index)
     local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
     local position = G_reader_settings:readSetting("highlight_dialog_position", "gesture")
     local box = dialog:getContentSize()
@@ -424,46 +521,16 @@ function ReaderHighlight:_getHighlightAnchor(dialog, index, trigger)
         return { x = x, y = y, w = box.w, h = 0 }, true
     end
 
-    if not trigger then
-        if position == "center" then return end
-        if position == "top" then return at(center, y_min) end
-        if position == "bottom" then return at(center, y_max) end
-    end
+    if position == "center" then return end
+    if position == "top" then return at(center, y_min) end
+    if position == "bottom" then return at(center, y_max) end
 
     local boxes = getSelectionBoxes(self, index, screen_w, screen_h)
-    if #boxes == 0 and not trigger then return end
-    local bounds = #boxes > 0 and Geom.boundingBox(boxes) or trigger
-    local near = trigger or bounds
-    local x = math.max(x_min, math.min(x_max, math.floor(near.x + (near.w - box.w) / 2)))
-    local top, bottom = bounds.y, bounds.y + bounds.h
-    local above, below = top - padding - box.h, bottom + padding
-    local y = math.max(y_min, math.min(y_max, math.floor(near.y + (near.h - box.h) / 2)))
-
-    local function overlapAt(cx, cy)
-        local area = 0
-        for _, rect in ipairs(boxes) do
-            local w = math.min(rect.x + rect.w, cx + box.w) - math.max(rect.x, cx)
-            local h = math.min(rect.y + rect.h, cy + box.h) - math.max(rect.y, cy)
-            area = area + math.max(0, w) * math.max(0, h)
-        end
-        return area
-    end
-
-    if trigger then
-        local function available(cx, cy)
-            return cx >= x_min and cx <= x_max and cy >= y_min and cy <= y_max
-                and overlapAt(cx, cy) == 0
-        end
-        local trigger_above = trigger.y - padding - box.h
-        local trigger_below = trigger.y + trigger.h + padding
-        if trigger.y + trigger.h <= top and available(x, trigger_above) then return at(x, trigger_above) end
-        if available(x, trigger_below) then return at(x, trigger_below) end
-        if available(x, trigger_above) then return at(x, trigger_above) end
-        local trigger_left = trigger.x - padding - box.w
-        local trigger_right = trigger.x + trigger.w + padding
-        if available(trigger_left, y) then return at(trigger_left, y) end
-        if available(trigger_right, y) then return at(trigger_right, y) end
-    end
+    if #boxes == 0 then return end
+    local bounds = Geom.boundingBox(boxes)
+    local x = math.max(x_min, math.min(x_max, math.floor(bounds.x + (bounds.w - box.w) / 2)))
+    local y = math.max(y_min, math.min(y_max, math.floor(bounds.y + (bounds.h - box.h) / 2)))
+    local above, below = bounds.y - padding - box.h, bounds.y + bounds.h + padding
     if below <= y_max then return at(x, below) end
     if above >= y_min then return at(x, above) end
 
@@ -472,24 +539,78 @@ function ReaderHighlight:_getHighlightAnchor(dialog, index, trigger)
     if left >= x_min and (right > x_max or x - left <= right - x) then return at(left, y) end
     if right <= x_max then return at(right, y) end
 
-    -- At an edge, minimize obscured text while keeping the submenu aligned with its trigger.
-    local best_x, best_y = x, y_max
-    local best_area = overlapAt(x, y_max)
-    local function consider(cx, cy)
-        local area = overlapAt(cx, cy)
-        if area < best_area then best_x, best_y, best_area = cx, cy, area end
+    if overlapArea(x, y_min, box, boxes) < overlapArea(x, y_max, box, boxes) then
+        return at(x, y_min)
     end
-    consider(x, y_min)
-    if trigger then
-        local overlap = math.ceil(math.min(trigger.w, box.w) / 2)
-        local left = math.max(x_min, trigger.x - box.w + overlap)
-        local right = math.min(x_max, trigger.x + trigger.w - overlap)
-        for _, cx in ipairs({ left, right }) do
-            consider(cx, y_min)
-            consider(cx, y_max)
+    return at(x, y_max)
+end
+
+function ReaderHighlight:_getSubmenuAnchor(index, box, trigger)
+    local w, h = Screen:getWidth(), Screen:getHeight()
+    local padding = Size.padding.small
+    local selection = getSelectionBoxes(self, index, w, h)
+    local parents = { self.highlight_dialog:getContentSize() }
+    for _, menu in ipairs(self._highlight_submenus or {}) do
+        parents[#parents + 1] = menu:getContentSize()
+    end
+    local parent = parents[#parents]
+    local xmin, xmax = padding, math.max(padding, w - box.w - padding)
+    local ymin, ymax = padding, math.max(padding, h - box.h - padding)
+    local xc = math.floor(trigger.x + (trigger.w - box.w) / 2)
+    local yc = math.floor(trigger.y + (trigger.h - box.h) / 2)
+    local function clamp(value, lo, hi)
+        return math.max(lo, math.min(hi, value))
+    end
+    local xs, ys = {}, {}
+    local function addX(x) xs[clamp(x, xmin, xmax)] = true end
+    local function addY(y) ys[clamp(y, ymin, ymax)] = true end
+
+    -- At an optimum at least one edge or the trigger center determines each coordinate.
+    addX(xc)
+    addY(yc)
+    addX(xmin)
+    addX(xmax)
+    addY(ymin)
+    addY(ymax)
+    local function addEdges(rect, gap)
+        local right, bottom = rect.x + rect.w, rect.y + rect.h
+        addX(rect.x - box.w - gap)
+        addX(right + gap)
+        addY(rect.y - box.h - gap)
+        addY(bottom + gap)
+        if gap == 0 then
+            addX(rect.x)
+            addX(right - box.w)
+            addY(rect.y)
+            addY(bottom - box.h)
         end
     end
-    return at(best_x, best_y)
+    for _, rect in ipairs(parents) do addEdges(rect, padding) end
+    for _, rect in ipairs(selection) do addEdges(rect, 0) end
+
+    local best, blocked, covered, gap, alignment
+    local function consider(x, y)
+        local b = overlapArea(x, y, box, parents)
+        if blocked and b > blocked then return end
+        local c = overlapArea(x, y, box, selection)
+        local dx = math.max(trigger.x - x - box.w, x - trigger.x - trigger.w, 0)
+        local dy = math.max(trigger.y - y - box.h, y - trigger.y - trigger.h, 0)
+        local g = dx + dy
+        local align = dy > 0 and math.abs(x - xc) or math.abs(y - yc)
+        if not best or b < blocked or (b == blocked and (c < covered
+                or (c == covered and (g < gap or (g == gap and align < alignment))))) then
+            best, blocked, covered, gap, alignment = { x = x, y = y, w = box.w, h = 0 }, b, c, g, align
+        end
+    end
+    local x, y = clamp(xc, xmin, xmax), clamp(yc, ymin, ymax)
+    consider(x, clamp(parent.y + parent.h + padding, ymin, ymax))
+    consider(x, clamp(parent.y - box.h - padding, ymin, ymax))
+    consider(clamp(parent.x - box.w - padding, xmin, xmax), y)
+    consider(clamp(parent.x + parent.w + padding, xmin, xmax), y)
+    for cx in pairs(xs) do
+        for cy in pairs(ys) do consider(cx, cy) end
+    end
+    return best, blocked
 end
 
 function ReaderHighlight:saveHighlightFormatted(extend_to_sentence, hlStyle, hlColor)
