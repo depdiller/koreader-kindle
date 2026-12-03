@@ -2,6 +2,7 @@ local Device = require("device")
 local InputDialog = require("ui/widget/inputdialog")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ActionMenu = require("koassistant_ui.action_menu")
+local ChatActions = require("koassistant_ui.chat_actions")
 local ChatGPTViewer = require("koassistant_chatgptviewer")
 local UIManager = require("ui/uimanager")
 local InfoMessage = require("ui/widget/infomessage")
@@ -915,37 +916,6 @@ local function getAllPrompts(configuration, plugin)
     return prompts, prompt_keys
 end
 
-local function showSaveChatDialog(owner, save, draft)
-    local save_dialog
-    save_dialog = InputDialog:new{
-        title = _("Save Chat"),
-        input = draft.text,
-        keyboard_visible = draft.keyboard,
-        _charpos = draft.cursor,
-        buttons = { {
-            {
-                text = _("Close"),
-                id = "close",
-                callback = function() UIManager:close(save_dialog) end,
-            },
-            {
-                text = _("Save"),
-                id = "save",
-                callback = function()
-                    local title = save_dialog:getInputText()
-                    UIManager:close(save_dialog)
-                    save(owner, title)
-                end,
-            },
-        } },
-    }
-    ActionMenu.keepInputState(save_dialog, function(new_owner, state)
-        showSaveChatDialog(new_owner, save, state)
-    end)
-    owner:showOwnedMenu(save_dialog)
-    if draft.keyboard then save_dialog:onShowKeyboard() end
-end
-
 -- Helper function to create exportable text from history
 local function createExportText(history, format)
     local result = {}
@@ -980,227 +950,6 @@ local function createExportText(history, format)
     end
 
     return table.concat(result, "\n")
-end
-
--- Track current tags dialog for proper closing
-local current_tags_dialog = nil
-
--- Show tags management menu for a chat
-local function showTagsMenu(document_path, chat_id, chat_history_manager)
-    local function refreshMenu()
-        -- Close current dialog first
-        if current_tags_dialog then
-            UIManager:close(current_tags_dialog)
-            current_tags_dialog = nil
-        end
-        showTagsMenu(document_path, chat_id, chat_history_manager)
-    end
-
-    -- Get fresh chat data
-    local chat = chat_history_manager:getChatById(document_path, chat_id)
-    if not chat then
-        UIManager:show(InfoMessage:new{
-            text = _("Chat not found"),
-            timeout = 2,
-        })
-        return
-    end
-
-    local current_tags = chat.tags or {}
-    local all_tags = chat_history_manager:getAllTags()
-
-    local buttons = {}
-
-    -- Show current tags with remove option
-    if #current_tags > 0 then
-        table.insert(buttons, {
-            {
-                text = _("Current tags:"),
-                enabled = false,
-            },
-        })
-
-        for _idx, tag in ipairs(current_tags) do
-            table.insert(buttons, {
-                {
-                    text = "#" .. tag .. " ✕",
-                    callback = function()
-                        chat_history_manager:removeTagFromChat(document_path, chat_id, tag)
-                        UIManager:show(InfoMessage:new{
-                            text = T(_("Removed tag: %1"), tag),
-                            timeout = 1,
-                        })
-                        UIManager:scheduleIn(0.3, refreshMenu)
-                    end,
-                },
-            })
-        end
-
-        table.insert(buttons, {
-            {
-                text = "────────────────────",
-                enabled = false,
-            },
-        })
-    end
-
-    -- Show existing tags that aren't on this chat (for quick add)
-    local available_tags = {}
-    for _idx, tag in ipairs(all_tags) do
-        local already_has = false
-        for _idx2, current in ipairs(current_tags) do
-            if current == tag then
-                already_has = true
-                break
-            end
-        end
-        if not already_has then
-            table.insert(available_tags, tag)
-        end
-    end
-
-    if #available_tags > 0 then
-        table.insert(buttons, {
-            {
-                text = _("Add existing tag:"),
-                enabled = false,
-            },
-        })
-
-        -- Show up to 5 existing tags for quick add
-        local shown_tags = 0
-        for _idx, tag in ipairs(available_tags) do
-            if shown_tags >= 5 then break end
-            table.insert(buttons, {
-                {
-                    text = "#" .. tag,
-                    callback = function()
-                        chat_history_manager:addTagToChat(document_path, chat_id, tag)
-                        UIManager:show(InfoMessage:new{
-                            text = T(_("Added tag: %1"), tag),
-                            timeout = 1,
-                        })
-                        UIManager:scheduleIn(0.3, refreshMenu)
-                    end,
-                },
-            })
-            shown_tags = shown_tags + 1
-        end
-
-        table.insert(buttons, {
-            {
-                text = "────────────────────",
-                enabled = false,
-            },
-        })
-    end
-
-    -- Add new tag button
-    table.insert(buttons, {
-        {
-            text = _("+ Add new tag"),
-            callback = function()
-                local tag_input
-                tag_input = InputDialog:new{
-                    title = _("New Tag"),
-                    input_hint = _("Enter tag name"),
-                    buttons = {
-                        {
-                            {
-                                text = _("Cancel"),
-                                id = "close",
-                                callback = function()
-                                    UIManager:close(tag_input)
-                                    refreshMenu()
-                                end,
-                            },
-                            {
-                                text = _("Add"),
-                                is_enter_default = true,
-                                callback = function()
-                                    local new_tag = tag_input:getInputText()
-                                    UIManager:close(tag_input)
-                                    if new_tag and new_tag ~= "" then
-                                        -- Remove # if user typed it
-                                        new_tag = new_tag:gsub("^#", "")
-                                        new_tag = new_tag:match("^%s*(.-)%s*$")  -- trim
-                                        if new_tag ~= "" then
-                                            chat_history_manager:addTagToChat(document_path, chat_id, new_tag)
-                                            UIManager:show(InfoMessage:new{
-                                                text = T(_("Added tag: %1"), new_tag),
-                                                timeout = 1,
-                                            })
-                                        end
-                                    end
-                                    UIManager:scheduleIn(0.3, refreshMenu)
-                                end,
-                            },
-                        },
-                    },
-                }
-
-                -- Add rotation support to tag input dialog
-                local recreate_tag_dialog
-                recreate_tag_dialog = function(input_text)
-                    local new_tag_dialog
-                    new_tag_dialog = InputDialog:new{
-                        title = _("New Tag"),
-                        input = input_text or "",
-                        input_hint = _("Enter tag name"),
-                        buttons = tag_input.buttons,
-                    }
-                    new_tag_dialog.onScreenResize = function(self, dimen)
-                        local current = self:getInputText()
-                        UIManager:close(self)
-                        UIManager:scheduleIn(0.2, function()
-                            recreate_tag_dialog(current)
-                        end)
-                        return true
-                    end
-                    new_tag_dialog.onSetRotationMode = function(self, rotation)
-                        return self:onScreenResize(nil)
-                    end
-                    UIManager:show(new_tag_dialog)
-                    new_tag_dialog:onShowKeyboard()
-                end
-
-                tag_input.onScreenResize = function(self, dimen)
-                    local current_input = self:getInputText()
-                    UIManager:close(self)
-                    UIManager:scheduleIn(0.2, function()
-                        recreate_tag_dialog(current_input)
-                    end)
-                    return true
-                end
-
-                tag_input.onSetRotationMode = function(self, rotation)
-                    return self:onScreenResize(nil)
-                end
-
-                UIManager:show(tag_input)
-                tag_input:onShowKeyboard()
-            end,
-        },
-    })
-
-    -- Done button
-    table.insert(buttons, {
-        {
-            text = _("Done"),
-            callback = function()
-                if current_tags_dialog then
-                    UIManager:close(current_tags_dialog)
-                    current_tags_dialog = nil
-                end
-            end,
-        },
-    })
-
-    current_tags_dialog = ButtonDialog:new{
-        title = _("Manage Tags"),
-        buttons = buttons,
-    }
-    UIManager:show(current_tags_dialog)
 end
 
 local function showResponseDialog(title, history, highlightedText, addMessage, temp_config, document_path,
@@ -1368,60 +1117,23 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
 
     -- Cache notice is now handled in MessageHistory:createResultText() so it persists through debug toggle
 
-    -- Pin/Star helpers (closures shared by callbacks and state checkers)
-    local pin_star_path = (function()
-        local is_multi = temp_config and temp_config.features and temp_config.features.is_multi_book_context
-        if is_multi then return "__MULTI_BOOK_CHATS__"
-        elseif not document_path then return "__GENERAL_CHATS__"
-        else return document_path end
-    end)()
-
-    -- Get last (most recent) AI response and the user prompt that preceded it
-    local function getLastResponseAndPrompt()
-        local msgs = history:getMessages()
-        if not msgs then return "", "" end
-        local last_response, last_prompt = "", ""
-        for i = #msgs, 1, -1 do
-            if msgs[i].role == "assistant" and msgs[i].content and last_response == "" then
-                last_response = msgs[i].content
-                -- Find the user prompt that preceded this response
-                for j = i - 1, 1, -1 do
-                    if msgs[j].role == "user" and not msgs[j].is_context then
-                        last_prompt = msgs[j].content or ""
-                        break
-                    end
-                end
-                break
-            end
-        end
-        return last_response, last_prompt
+    local book_context = result_features.is_multi_book_context and "__MULTI_BOOK_CHATS__"
+        or document_path or "__GENERAL_CHATS__"
+    local function getSavedPath()
+        local override = result_features.storage_key
+        return history.saved_document_path or (override ~= "__SKIP__" and override) or book_context
     end
 
-    -- Check if last AI response is already pinned; returns (is_pinned, pin_id)
-    local function getPinState()
-        local last_response = getLastResponseAndPrompt()
-        if last_response == "" then return false, nil end
-        local ok_pm, PinnedManager = pcall(require, "koassistant_pinned_manager")
-        if not ok_pm or not PinnedManager then return false, nil end
-        local pinned = PinnedManager.getPinnedForDocument(pin_star_path)
-        for _idx, pin in ipairs(pinned) do
-            -- Strip trailing newline from loaded content (writeLongString legacy)
-            local pin_result = pin.result or ""
-            if pin_result:sub(-1) == "\n" then
-                pin_result = pin_result:sub(1, -2)
-            end
-            if pin_result == last_response then
-                return true, pin.id
-            end
-        end
-        return false, nil
-    end
-
-    -- Check if chat is starred; returns is_starred
-    local function getStarState()
-        if not history.chat_id then return false end
-        local chat = chat_history_manager:getChatById(pin_star_path, history.chat_id)
-        return chat and chat.starred == true or false
+    local function buildSaveMetadata(features)
+        return {
+            id = history.chat_id,
+            book_title = book_metadata and book_metadata.title,
+            book_author = book_metadata and book_metadata.author,
+            launch_context = launch_context,
+            domain = history.domain,
+            original_highlighted_text = highlightedText ~= "" and highlightedText or nil,
+            books_info = features and features.is_multi_book_context and features.books_info or nil,
+        }
     end
 
     chatgpt_viewer = ChatGPTViewer:new {
@@ -1642,28 +1354,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                         local is_general_context = cfg.features.is_general_context or false
                         local suggested_title = history:getSuggestedTitle()
 
-                        local metadata = {}
-                        if history.chat_id then
-                            metadata.id = history.chat_id
-                        end
-                        if book_metadata then
-                            metadata.book_title = book_metadata.title
-                            metadata.book_author = book_metadata.author
-                        end
-                        if launch_context then
-                            metadata.launch_context = launch_context
-                        end
-                        if history.domain then
-                            metadata.domain = history.domain
-                        end
-                        -- Store highlighted text for display toggle in continued chats
-                        if highlightedText and highlightedText ~= "" then
-                            metadata.original_highlighted_text = highlightedText
-                        end
-                        -- Store books_info for multi-book context
-                        if cfg.features.is_multi_book_context and cfg.features.books_info then
-                            metadata.books_info = cfg.features.books_info
-                        end
+                        local metadata = buildSaveMetadata(cfg.features)
 
                         -- Determine save path: check for action storage_key override
                         local storage_key = cfg.features and cfg.features.storage_key
@@ -1762,6 +1453,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                                 if not history.chat_id then
                                     history.chat_id = save_result
                                 end
+                                history.saved_document_path = save_path
                                 -- Mark chat as saved so auto_save_chats applies to future replies
                                 if cfg.features then
                                     cfg.features.chat_saved = true
@@ -1781,30 +1473,14 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
 
             -- For non-streaming, the callback was already called, viewer will be updated
         end,
-        save_callback = function(owner)
+        save_callback = function(owner, on_saved)
             local suggested_title = history:getSuggestedTitle()
             local owner_features = owner.configuration and owner.configuration.features
 
             local function save(viewer, chat_title)
                 local viewer_features = viewer.configuration and viewer.configuration.features
-                local metadata = {}
-                if history.chat_id then
-                    metadata.id = history.chat_id
-                end
-                if book_metadata then
-                    metadata.book_title = book_metadata.title
-                    metadata.book_author = book_metadata.author
-                end
-                if launch_context then
-                    metadata.launch_context = launch_context
-                end
-                if history.domain then
-                    metadata.domain = history.domain
-                end
-                if highlightedText and highlightedText ~= "" then
-                    metadata.original_highlighted_text = highlightedText
-                end
-                local save_path = document_path or "__GENERAL_CHATS__"
+                local metadata = buildSaveMetadata(viewer_features)
+                local save_path = getSavedPath()
                 local viewer_config = viewer.configuration
                 local success, save_result = pcall(function()
                     -- Check storage version and route to appropriate method
@@ -1858,6 +1534,8 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
 
                         if save_path == "__GENERAL_CHATS__" then
                             return chat_history_manager:saveGeneralChat(chat_data)
+                        elseif save_path == "__MULTI_BOOK_CHATS__" then
+                            return chat_history_manager:saveMultiBookChat(chat_data)
                         else
                             return chat_history_manager:saveChatToDocSettings(ui_instance, chat_data)
                         end
@@ -1877,7 +1555,10 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                     viewer:markChatSaved(viewer_features and viewer_features.storage_key ~= "__SKIP__" and (
                         viewer_features.auto_save_all_chats or viewer_features.auto_save_chats ~= false
                     ))
-                    if chat_title then
+                    history.saved_document_path = save_path
+                    if on_saved then
+                        on_saved(viewer)
+                    elseif chat_title then
                         UIManager:show(InfoMessage:new{
                             text = _("Chat saved successfully"),
                             timeout = 2,
@@ -1893,8 +1574,15 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
 
             if history.chat_id or (owner_features and owner_features.expanded_from_skip) then
                 save(owner)
-            elseif document_path or (owner_features and owner_features.is_general_context) then
-                showSaveChatDialog(owner, save, { text = suggested_title, keyboard = true })
+            elseif document_path or (owner_features and (
+                    owner_features.is_general_context or owner_features.is_multi_book_context)) then
+                ActionMenu.showTextPrompt(owner, {
+                    title = _("Save Chat"),
+                    text = suggested_title,
+                    cancel_text = _("Close"),
+                    confirm_text = _("Save"),
+                    confirm = save,
+                })
             else
                 UIManager:show(InfoMessage:new{
                     text = _("Cannot save: no document context"),
@@ -1967,167 +1655,24 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                 doCopy(content)
             end
         end,
-        tag_callback = function()
-            local Notification = require("ui/widget/notification")
-            -- If chat not saved yet, force-save first
-            if not history.chat_id then
-                local viewer = _G.ActiveChatViewer
-                if viewer and viewer.save_callback then
-                    viewer.save_callback(viewer)
-                end
-                if not history.chat_id then
-                    UIManager:show(Notification:new{
-                        text = _("Save the chat first to add tags"),
-                        timeout = 2,
-                    })
-                    return
-                end
+        tag_callback = function(owner)
+            local function showTags(viewer)
+                ChatActions.showTags(viewer, getSavedPath(), history.chat_id, chat_history_manager)
             end
-
-            -- Show tag management dialog for this chat
-            local chat_id = history.chat_id
-
-            -- Get effective document path
-            local effective_path = document_path
-            if not effective_path then
-                local is_general = temp_config and temp_config.features and temp_config.features.is_general_context
-                if is_general then
-                    effective_path = "__GENERAL_CHATS__"
-                else
-                    UIManager:show(InfoMessage:new{
-                        text = _("Cannot tag: no document context"),
-                        timeout = 2,
-                    })
-                    return
-                end
-            end
-
-            showTagsMenu(effective_path, chat_id, chat_history_manager)
+            if history.chat_id then showTags(owner) else owner.save_callback(owner, showTags) end
         end,
-        get_pin_state = getPinState,
-        get_star_state = getStarState,
-        pin_callback = function()
-            local Notification = require("ui/widget/notification")
-            local last_response, last_prompt = getLastResponseAndPrompt()
-            if last_response == "" then
-                UIManager:show(Notification:new{
-                    text = _("No response to pin"),
-                    timeout = 2,
-                })
-                return
-            end
-
-            local PinnedManager = require("koassistant_pinned_manager")
-            local is_pinned, existing_pin_id = getPinState()
-
-            if is_pinned then
-                -- Unpin
-                if PinnedManager.removePin(pin_star_path, existing_pin_id) then
-                    UIManager:show(Notification:new{
-                        text = _("Unpinned from Artifacts"),
-                        timeout = 2,
-                    })
-                end
-            else
-                -- Pin last AI response — show naming dialog
-                local default_name = history:getPinTitle() or ""
-
-                local pin_name_dialog
-                pin_name_dialog = InputDialog:new{
-                    title = _("Pin as Artifact"),
-                    input = default_name,
-                    input_hint = _("Enter a name for this artifact"),
-                    buttons = {
-                        {
-                            {
-                                text = _("Cancel"),
-                                id = "close",
-                                callback = function()
-                                    UIManager:close(pin_name_dialog)
-                                end,
-                            },
-                            {
-                                text = _("Pin"),
-                                is_enter_default = true,
-                                callback = function()
-                                    local pin_name = pin_name_dialog:getInputText()
-                                    if not pin_name or pin_name == "" then
-                                        UIManager:show(require("ui/widget/infomessage"):new{
-                                            text = _("Please enter a name."),
-                                            timeout = 2,
-                                        })
-                                        return
-                                    end
-                                    if #pin_name > 80 then pin_name = pin_name:sub(1, 80) end
-                                    UIManager:close(pin_name_dialog)
-
-                                    local is_multi = temp_config and temp_config.features and temp_config.features.is_multi_book_context
-                                    local pin_entry = {
-                                        id = PinnedManager.generateId(),
-                                        name = pin_name,
-                                        action_id = history.prompt_action or "chat",
-                                        action_text = history.prompt_action or _("Chat"),
-                                        result = last_response,
-                                        user_prompt = last_prompt,
-                                        timestamp = os.time(),
-                                        model = history:getModel() or "",
-                                        context_type = is_multi and "multi_book" or (document_path and "book" or "general"),
-                                        book_title = book_metadata and book_metadata.title,
-                                        book_author = book_metadata and book_metadata.author,
-                                        document_path = pin_star_path,
-                                    }
-
-                                    if PinnedManager.addPin(pin_star_path, pin_entry) then
-                                        UIManager:show(Notification:new{
-                                            text = _("Pinned to Artifacts"),
-                                            timeout = 2,
-                                        })
-                                    else
-                                        UIManager:show(Notification:new{
-                                            text = _("Failed to pin"),
-                                            timeout = 2,
-                                        })
-                                    end
-                                end,
-                            },
-                        },
-                    },
-                }
-                UIManager:show(pin_name_dialog)
-                pin_name_dialog:onShowKeyboard()
-            end
+        get_pin_state = function() return ChatActions.getPinState(book_context, history) end,
+        get_star_state = function()
+            return ChatActions.getStarState(getSavedPath(), history.chat_id, chat_history_manager)
         end,
-        star_callback = function()
-            local Notification = require("ui/widget/notification")
-            -- If chat not saved yet, force-save first
-            if not history.chat_id then
-                local viewer = _G.ActiveChatViewer
-                if viewer and viewer.save_callback then
-                    viewer.save_callback(viewer)
-                end
-                if not history.chat_id then
-                    UIManager:show(Notification:new{
-                        text = _("Save the chat first to star it"),
-                        timeout = 2,
-                    })
-                    return
-                end
+        pin_callback = function(owner)
+            ChatActions.togglePin(owner, book_context, history, book_metadata)
+        end,
+        star_callback = function(owner)
+            local function toggleStar()
+                ChatActions.toggleStar(getSavedPath(), history.chat_id, chat_history_manager)
             end
-
-            local is_starred = getStarState()
-            if is_starred then
-                chat_history_manager:unstarChat(pin_star_path, history.chat_id)
-                UIManager:show(Notification:new{
-                    text = _("Chat unstarred"),
-                    timeout = 2,
-                })
-            else
-                chat_history_manager:starChat(pin_star_path, history.chat_id)
-                UIManager:show(Notification:new{
-                    text = _("Chat starred"),
-                    timeout = 2,
-                })
-            end
+            if history.chat_id then toggleStar() else owner.save_callback(owner, toggleStar) end
         end,
         close_callback = function()
             if _G.ActiveChatViewer == chatgpt_viewer then
@@ -2149,29 +1694,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             local is_general_context = temp_config.features.is_general_context or false
             local suggested_title = history:getSuggestedTitle()
 
-            -- Create metadata for saving
-            local metadata = {}
-            if history.chat_id then
-                metadata.id = history.chat_id
-            end
-            if book_metadata then
-                metadata.book_title = book_metadata.title
-                metadata.book_author = book_metadata.author
-            end
-            if launch_context then
-                metadata.launch_context = launch_context
-            end
-            if history.domain then
-                metadata.domain = history.domain
-            end
-            -- Store highlighted text for display toggle in continued chats
-            if highlightedText and highlightedText ~= "" then
-                metadata.original_highlighted_text = highlightedText
-            end
-            -- Store books_info for multi-book context
-            if temp_config.features.is_multi_book_context and temp_config.features.books_info then
-                metadata.books_info = temp_config.features.books_info
-            end
+            local metadata = buildSaveMetadata(temp_config.features)
 
             -- Determine save path: check for action storage_key override
             local storage_key = temp_config.features and temp_config.features.storage_key
@@ -2267,6 +1790,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                     if not history.chat_id then
                         history.chat_id = result
                     end
+                    history.saved_document_path = save_path
                     -- Mark as saved so auto_save_chats applies to future replies
                     temp_config.features.chat_saved = true
                     logger.info("KOAssistant: Auto-saved chat with id: " .. tostring(result) .. ", title: " .. suggested_title)

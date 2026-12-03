@@ -12272,7 +12272,6 @@ end
 function AskGPT:openNotebookInChatViewer(notebook_path, document_path, owner, state)
   local ChatGPTViewer = require("koassistant_chatgptviewer")
   local Notebook = require("koassistant_notebook")
-  local PathChooser = require("ui/widget/pathchooser")
 
   local content = Notebook.read(document_path)
   if not content or content == "" then
@@ -12314,12 +12313,10 @@ function AskGPT:openNotebookInChatViewer(notebook_path, document_path, owner, st
       default_path = DataStorage:getDataDir()
     end
 
-    local path_chooser = PathChooser:new{
+    ActionMenu.showPathChooser(viewer, {
       title = _("Select export folder"),
       path = default_path,
       show_hidden = false,
-      select_directory = true,
-      select_file = false,
       onConfirm = function(selected_path)
         local filename = notebook_path:match("([^/]+)$") or "notebook.md"
         local filepath = selected_path .. "/" .. filename
@@ -12346,8 +12343,7 @@ function AskGPT:openNotebookInChatViewer(notebook_path, document_path, owner, st
           })
         end
       end,
-    }
-    viewer:showOwnedMenu(path_chooser)
+    })
   end
 
   viewer = ChatGPTViewer:new{

@@ -119,7 +119,7 @@ SimpleUI и Project: Title переопределяют одни и те же м
 | AI-02 | English, Russian, дальний пункт расширенного списка, реальный свайп, смешанный RTL и отметка выбора. [Чат](../tools/ui/assistant-chat.lua) |
 | AI-03 | Длинный и короткий ответы, Markdown и простой текст, полный контекст и доступность конца многостраничного результата. [Чат](../tools/ui/assistant-chat.lua) |
 | AI-04 | Переход из Explain и Quick Define, Reply, пустая отправка, клавиатура, отмена и сохранение черновика при повороте. [Чат](../tools/ui/assistant-chat.lua) |
-| AI-05 | Вложенные More, View settings и Request options. Сохранение заголовка и текста в историю, запись Notebook и привязка к исходной книге. Привязка Web Search проверяется по локальной конфигурации запроса. [Чат](../tools/ui/assistant-chat.lua) |
+| AI-05 | Вложенные More, View settings и Request options. Сохранение заголовка и текста в историю, Notebook и исходная книга. Проверены Star и Tags после записи настроек Reader, Pin и редактор при повороте, выбор папки и полный экспорт сравнения книг из History. Web Search проверяется по локальной конфигурации запроса. [Чат](../tools/ui/assistant-chat.lua) |
 | AI-06 | Quick Actions, Quick Settings, шестерёнка редактора, список провайдеров, закрытие вложенного меню вместе с владельцем. [Чат](../tools/ui/assistant-chat.lua) |
 | AI-07 | Поток локального SSE и NDJSON, ручная прокрутка, Autoscroll, разрыв, Stop до текста и посреди текста, отсутствие живого процесса после закрытия. [Стриминг](../tools/ui/assistant-stream.lua) |
 | AI-08 | Меню фрагмента отдельно от команд над ответом, копирование и словарь, закрытие и очистка выделения, сохранение определения с захваченным источником. [Стриминг](../tools/ui/assistant-stream.lua) · [Vocabulary](../tools/ui/vocabulary.lua) |
@@ -144,7 +144,7 @@ SimpleUI и Project: Title переопределяют одни и те же м
 | NOTE-02 | Book passage… и полный отрывок, возврат к черновику с клавиатурой, Bookmarks → Details → Edit. [Заметки](../tools/ui/notes.lua) |
 | NOTE-03 | Перекрывающиеся заметки, смешанная группа, Previous и Next, подтверждение удаления, сохранение подсветки при удалении только текста. [Заметки](../tools/ui/notes.lua) · [Разметка PDF](../tools/ui/pdf-selection.lua) |
 | XR-01 | Выделение, Copy и Dictionary, тап мимо, доступные Close и Settings, длинный список связей и Back. Проверен живой поворот Details с открытым меню выделения. [X-Ray](../tools/ui/xray.lua) |
-| LIB-01 | Simple UI, Project: Title, штатная библиотека, возврат из Reader и History. List и Grid, сохранённые настройки и доступность выбора при конфликте плагинов. [Библиотека](../tools/ui/library.lua) |
+| LIB-01 | Simple UI, Project: Title, штатная библиотека, возврат из Reader и History. List и Grid, сохранённые настройки и доступность выбора при конфликте плагинов. Переход Simple UI → Project: Title → Simple UI проверен реальным тапом Restart KOReader в обе стороны. [Библиотека](../tools/ui/library.lua) |
 | PDF-01 | Настоящий PDF с паролем, полный длинный заголовок, неверный пароль, повтор в том же окне, отмена и успешный ввод. [Библиотека](../tools/ui/library.lua) · [Освобождение файла](../tools/test-locked-pdf-release.lua) |
 | UPD-01 | Воспроизводимая упаковка, повтор установки, ошибки записи и хеша, оставшиеся файлы частичной установки, восстановление и откат на стенде. KUAL, USB и Wi-Fi на физическом Kindle проверяются при установке кандидата. [Установщик](../tools/test-kual-update.py) · [Проверка Kindle](testing.md#проверка-на-paperwhite-12) |
 

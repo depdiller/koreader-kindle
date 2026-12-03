@@ -1542,7 +1542,7 @@ function ChatGPTViewer:init()
       id = "tag_chat",
       callback = function()
         if self.tag_callback then
-          self.tag_callback()
+          self.tag_callback(self)
         else
           UIManager:show(Notification:new{
             text = _("Tag function not available"),
@@ -4550,7 +4550,7 @@ function ChatGPTViewer:showExportDialog(anchor, parent)
   -- For unsaved chats, timestamp will be nil (uses current time)
 
   local Export = require("koassistant_export")
-  local viewer_self = self
+  local highlighted_text = self.original_highlighted_text
   local export_book_metadata = features.book_metadata
   local export_books_info = features.is_multi_book_context and features.books_info or nil
 
@@ -4565,7 +4565,7 @@ function ChatGPTViewer:showExportDialog(anchor, parent)
 
   -- Helper to perform save to file
   local function doSave(selected_content, target_dir, skip_book_title)
-    local data = Export.fromHistory(history, viewer_self.original_highlighted_text, export_book_metadata, export_books_info)
+    local data = Export.fromHistory(history, highlighted_text, export_book_metadata, export_books_info)
     local text = Export.format(data, selected_content, style)
 
     if not text or text == "" then
@@ -4599,20 +4599,16 @@ function ChatGPTViewer:showExportDialog(anchor, parent)
     local dir_option = features.export_save_directory or "book_folder"
 
     if dir_option == "ask" then
-      -- Show PathChooser
-      local PathChooser = require("ui/widget/pathchooser")
       local DataStorage = require("datastorage")
       -- Use KOReader's fallback chain: home_dir setting → Device.home_dir → DataStorage
       local start_path = G_reader_settings:readSetting("home_dir") or Device.home_dir or DataStorage:getDataDir()
-      local path_chooser = PathChooser:new{
+      ActionMenu.showPathChooser(self, {
         title = _("Select Export Directory"),
         path = start_path,
-        select_directory = true,
         onConfirm = function(path)
           doSave(selected_content, path, false)  -- User-chosen path, don't skip book title
         end,
-      }
-      UIManager:show(path_chooser)
+      })
     else
       -- Use configured directory
       local target_dir, dir_err, skip_book_title = Export.getDirectory(features, document_path, chat_type)
@@ -4638,14 +4634,14 @@ end
 --- Export cached content to file (simple_view only)
 -- Uses PathChooser to select directory, then saves with metadata header
 function ChatGPTViewer:exportCacheContent()
-  if not self.cache_metadata then
+  local metadata = self.cache_metadata
+  if not metadata then
     UIManager:show(InfoMessage:new{
       text = _("No export metadata available."),
     })
     return
   end
 
-  local PathChooser = require("ui/widget/pathchooser")
   local Export = require("koassistant_export")
   local DataStorage = require("datastorage")
 
@@ -4662,28 +4658,23 @@ function ChatGPTViewer:exportCacheContent()
     default_path = DataStorage:getDataDir()
   end
 
-  local path_chooser = PathChooser:new{
+  local content = self._cache_content or self.text
+  ActionMenu.showPathChooser(self, {
     title = _("Select export folder"),
     path = default_path,
     show_hidden = false,
-    select_directory = true,
-    select_file = false,
     onConfirm = function(selected_path)
       -- Generate filename
       local filename = Export.getCacheFilename(
-        self.cache_metadata.book_title,
-        self.cache_metadata.cache_type,
-        self.cache_metadata.timestamp
+        metadata.book_title,
+        metadata.cache_type,
+        metadata.timestamp
       )
       local filepath = selected_path .. "/" .. filename
 
       -- Format content with metadata
       -- Use _cache_content (original text without info header) to avoid duplicating metadata
-      local formatted = Export.formatCacheContent(
-        self._cache_content or self.text,
-        self.cache_metadata,
-        "markdown"
-      )
+      local formatted = Export.formatCacheContent(content, metadata, "markdown")
 
       -- Save to file
       local success, err = Export.saveToFile(formatted, filepath)
@@ -4698,8 +4689,7 @@ function ChatGPTViewer:exportCacheContent()
         })
       end
     end,
-  }
-  UIManager:show(path_chooser)
+  })
 end
 
 function ChatGPTViewer:toggleTranslateQuoteVisibility()
@@ -4857,8 +4847,10 @@ function ChatGPTViewer:showPinStarDialog(anchor, parent)
       or ("\u{2606} " .. _("Star Conversation"))
 
   self:showActionsMenu(anchor, {
-    {{ id = "pin", text = pin_text, callback = self.pin_callback, enabled = self.pin_callback ~= nil }},
-    {{ id = "star", text = star_text, callback = self.star_callback, enabled = self.star_callback ~= nil }},
+    {{ id = "pin", text = pin_text, callback = function() self.pin_callback(self) end,
+        enabled = self.pin_callback ~= nil }},
+    {{ id = "star", text = star_text, callback = function() self.star_callback(self) end,
+        enabled = self.star_callback ~= nil }},
   }, Screen:scaleBySize(256), nil, false, parent)
 end
 

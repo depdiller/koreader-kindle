@@ -41,65 +41,38 @@ local function validateChatData(chat)
     return true
 end
 
--- Safely write chats to metadata.lua with validation and verification
--- @param document_path: Full path to document
--- @param chats: Table of chats keyed by chat_id
--- @param ui_instance: Optional ReaderUI object - if provided and document matches,
---                     uses its doc_settings to prevent race conditions with KOReader's flush
--- @return true on success, false + error message on failure
-local function safeWriteToMetadata(document_path, chats, ui_instance)
-    local DocSettings = require("docsettings")
+local function copyFields(source)
+    local result = {}
+    for key, value in pairs(source) do result[key] = value end
+    return result
+end
 
-    -- Validate each chat
+local function getDocumentSettings(document_path, ui)
+    if ui and ui.document and ui.document.file == document_path and ui.doc_settings then
+        return ui.doc_settings
+    end
+    local ReaderUI = package.loaded["apps/reader/readerui"]
+    local reader = ReaderUI and ReaderUI.instance
+    if reader and reader.document and reader.document.file == document_path and reader.doc_settings then
+        -- A second DocSettings instance would be overwritten by the next Reader flush.
+        return reader.doc_settings
+    end
+    return require("docsettings"):open(document_path)
+end
+
+local function safeWriteToMetadata(doc_settings, chats)
     for chat_id, chat in pairs(chats) do
         local valid, err = validateChatData(chat)
-        if not valid then
-            return false, "Invalid chat " .. chat_id .. ": " .. err
-        end
+        if not valid then return false, "Invalid chat " .. chat_id .. ": " .. err end
     end
 
-    -- Determine which DocSettings instance to use
-    -- If we have a UI instance with the same document open, use its doc_settings
-    -- to avoid race conditions with KOReader's own flush operations
-    local doc_settings
-    local using_ui_settings = false
-    if ui_instance and ui_instance.document and ui_instance.document.file == document_path and ui_instance.doc_settings then
-        doc_settings = ui_instance.doc_settings
-        using_ui_settings = true
-        logger.dbg("safeWriteToMetadata: Using UI's doc_settings for " .. document_path)
-    else
-        doc_settings = DocSettings:open(document_path)
-    end
+    local settings = copyFields(doc_settings.data)
+    settings.koassistant_chats = chats
+    local ok, location = pcall(doc_settings.flush, doc_settings, settings)
+    if not ok then return false, "Write failed: " .. tostring(location) end
+    if not location then return false, "Write failed: no writable metadata directory" end
 
-    -- Attempt atomic write with error handling
-    local ok, err = pcall(function()
-        doc_settings:saveSetting("koassistant_chats", chats)
-        doc_settings:flush()
-    end)
-
-    if not ok then
-        return false, "Write failed: " .. (err or "unknown error")
-    end
-
-    -- Verify the write succeeded by reading back
-    -- Note: If using UI's settings, the data is already in memory so this is fast
-    local verify_ok, verify_err = pcall(function()
-        local verify_settings
-        if using_ui_settings then
-            verify_settings = doc_settings  -- Same instance, data is in memory
-        else
-            verify_settings = DocSettings:open(document_path)
-        end
-        local read_back = verify_settings:readSetting("koassistant_chats")
-        if not read_back then
-            error("Verification failed: data not found after write")
-        end
-    end)
-
-    if not verify_ok then
-        return false, "Verification failed: " .. (verify_err or "unknown error")
-    end
-
+    doc_settings:saveSetting("koassistant_chats", chats)
     return true
 end
 
@@ -1843,25 +1816,11 @@ function ChatHistoryManager:saveChatToDocSettings(ui, chat_data)
         return false
     end
 
-    -- Read existing chats - try to use UI's doc_settings if available to stay in sync
-    local DocSettings = require("docsettings")
-    local chats
-
-    if ui and ui.document and ui.document.file == chat_data.document_path and ui.doc_settings then
-        -- Use UI's doc_settings to read current state (may have unsaved changes)
-        chats = ui.doc_settings:readSetting("koassistant_chats", {})
-    else
-        -- Fallback to fresh instance from disk
-        local doc_settings = DocSettings:open(chat_data.document_path)
-        chats = doc_settings:readSetting("koassistant_chats", {})
-    end
-
-    -- Add or update this chat (keyed by ID)
+    local doc_settings = getDocumentSettings(chat_data.document_path, ui)
+    local chats = copyFields(doc_settings:readSetting("koassistant_chats", {}))
     chats[chat_data.id] = chat_data
 
-    -- Safe write to metadata.lua with validation
-    -- Pass ui to use its doc_settings if document is open (prevents race with KOReader flush)
-    local ok, err = safeWriteToMetadata(chat_data.document_path, chats, ui)
+    local ok, err = safeWriteToMetadata(doc_settings, chats)
     if not ok then
         logger.warn("saveChatToDocSettings: " .. (err or "Write failed"))
         return false
@@ -1964,11 +1923,7 @@ function ChatHistoryManager:deleteChatFromDocSettings(ui, chat_id, document_path
         return false
     end
 
-    -- Extract document path from ui or use provided document_path
-    local actual_doc_path = document_path
-    if ui and ui.document and ui.document.file then
-        actual_doc_path = ui.document.file
-    end
+    local actual_doc_path = document_path or (ui and ui.document and ui.document.file)
 
     if not actual_doc_path then
         logger.warn("deleteChatFromDocSettings: Missing document_path")
@@ -1981,15 +1936,8 @@ function ChatHistoryManager:deleteChatFromDocSettings(ui, chat_id, document_path
         return false
     end
 
-    -- Read chats from UI's doc_settings if available, otherwise from disk
-    local DocSettings = require("docsettings")
-    local chats
-    if ui and ui.document and ui.document.file == actual_doc_path and ui.doc_settings then
-        chats = ui.doc_settings:readSetting("koassistant_chats", {})
-    else
-        local doc_settings = DocSettings:open(actual_doc_path)
-        chats = doc_settings:readSetting("koassistant_chats", {})
-    end
+    local doc_settings = getDocumentSettings(actual_doc_path, ui)
+    local chats = copyFields(doc_settings:readSetting("koassistant_chats", {}))
 
     -- Check if chat exists
     if not chats[chat_id] then
@@ -2002,9 +1950,7 @@ function ChatHistoryManager:deleteChatFromDocSettings(ui, chat_id, document_path
     -- Delete the chat
     chats[chat_id] = nil
 
-    -- Safe write back to metadata.lua
-    -- Pass ui to use its doc_settings if document is open (prevents race with KOReader flush)
-    local ok, err = safeWriteToMetadata(actual_doc_path, chats, ui)
+    local ok, err = safeWriteToMetadata(doc_settings, chats)
     if not ok then
         logger.warn("deleteChatFromDocSettings: " .. (err or "Write failed"))
         return false
@@ -2031,11 +1977,7 @@ function ChatHistoryManager:updateChatInDocSettings(ui, chat_id, updates, docume
         return false
     end
 
-    -- Extract document path from ui or use provided document_path
-    local actual_doc_path = document_path
-    if ui and ui.document and ui.document.file then
-        actual_doc_path = ui.document.file
-    end
+    local actual_doc_path = document_path or (ui and ui.document and ui.document.file)
 
     if not actual_doc_path then
         logger.warn("updateChatInDocSettings: Missing document_path")
@@ -2048,15 +1990,8 @@ function ChatHistoryManager:updateChatInDocSettings(ui, chat_id, updates, docume
         return false
     end
 
-    -- Read chats from UI's doc_settings if available, otherwise from disk
-    local DocSettings = require("docsettings")
-    local chats
-    if ui and ui.document and ui.document.file == actual_doc_path and ui.doc_settings then
-        chats = ui.doc_settings:readSetting("koassistant_chats", {})
-    else
-        local doc_settings = DocSettings:open(actual_doc_path)
-        chats = doc_settings:readSetting("koassistant_chats", {})
-    end
+    local doc_settings = getDocumentSettings(actual_doc_path, ui)
+    local chats = copyFields(doc_settings:readSetting("koassistant_chats", {}))
 
     -- Check if chat exists
     if not chats[chat_id] then
@@ -2064,14 +1999,13 @@ function ChatHistoryManager:updateChatInDocSettings(ui, chat_id, updates, docume
         return false
     end
 
-    -- Apply updates
+    local chat = copyFields(chats[chat_id])
     for key, value in pairs(updates) do
-        chats[chat_id][key] = value
+        chat[key] = value
     end
+    chats[chat_id] = chat
 
-    -- Safe write back to metadata.lua
-    -- Pass ui to use its doc_settings if document is open (prevents race with KOReader flush)
-    local ok, err = safeWriteToMetadata(actual_doc_path, chats, ui)
+    local ok, err = safeWriteToMetadata(doc_settings, chats)
     if not ok then
         logger.warn("updateChatInDocSettings: " .. (err or "Write failed"))
         return false

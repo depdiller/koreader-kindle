@@ -212,7 +212,8 @@ def exercise(args, output, core, source, digest):
         migrated_core = "last_migration_date = 20210831, " if args.legacy_russian_ui else ""
         disabled_plugins = "plugins_disabled = { qrclipboard = true }, " if args.menu == "four-actions" else ""
         if args.library:
-            disabled = {"simpleui": "projecttitle = true, ", "projecttitle": "coverbrowser = true, ",
+            disabled = {"simpleui": "projecttitle = true, ", "switch": "projecttitle = true, ",
+                        "projecttitle": "coverbrowser = true, ",
                         "standard": "projecttitle = true, simpleui = true, ", "fallback": ""}[args.library_layout]
             disabled_plugins = f"plugins_disabled = {{ qrclipboard = true, {disabled}}}, "
         (home / "settings.reader.lua").write_text(
@@ -297,7 +298,7 @@ def exercise(args, output, core, source, digest):
             env["KINDLE_LOCKED_PDF"] = str(pdf)
             env["KINDLE_LIBRARY_SCENARIO"] = str(ASSETS / "library.lua")
             env["KINDLE_LIBRARY_LAYOUT"] = args.library_layout
-            if args.library_layout == "projecttitle":
+            if args.library_layout in ("projecttitle", "switch"):
                 # KO_HOME isolates the profile on desktop. On Kindle the bundled font tree
                 # is also where Project: Title installs its fonts.
                 (application / "fonts/source").symlink_to(home / "fonts/source", target_is_directory=True)
@@ -309,12 +310,26 @@ def exercise(args, output, core, source, digest):
             KINDLE_TEST_OUTPUT=str(output), KINDLE_TEST_CYCLES=str(args.cycles), KINDLE_TEST_MENU=args.menu,
         )
         command = ["./reader.lua", str(fixture)]
-        result = subprocess.run(command, cwd=application, env=env, stdout=log,
-                                stderr=subprocess.STDOUT, timeout=args.timeout)
-        if result.returncode == 85 and args.library and args.library_layout == "projecttitle":
-            # Project: Title requests one restart after migrating a fresh profile.
-            result = subprocess.run(command, cwd=application, env=env, stdout=log,
-                                    stderr=subprocess.STDOUT, timeout=args.timeout)
+        def launch():
+            return subprocess.run(command, cwd=application, env=env, stdout=log,
+                                  stderr=subprocess.STDOUT, timeout=args.timeout)
+
+        if args.library and args.library_layout == "switch":
+            for stage in ("choose-projecttitle", "choose-simpleui", "verify-simpleui"):
+                env["KINDLE_LIBRARY_SWITCH_STAGE"] = stage
+                result = launch()
+                # Project: Title may request a separate first-run migration restart.
+                if (stage == "choose-simpleui" and result.returncode == 85
+                        and not (output / (stage + ".png")).is_file()):
+                    result = launch()
+                if stage != "verify-simpleui" and (
+                        result.returncode != 85 or not (output / (stage + ".png")).is_file()):
+                    raise ValueError(f"{stage} did not complete through the library restart control")
+        else:
+            result = launch()
+            if result.returncode == 85 and args.library and args.library_layout == "projecttitle":
+                # Project: Title requests one restart after migrating a fresh profile.
+                result = launch()
         result.check_returncode()
 
     if "KINDLE_UI_TEST_OK" not in (output / "run.log").read_text(errors="replace").splitlines():
@@ -347,7 +362,7 @@ def main():
     scenario.add_argument("--pdf-selection", action="store_true", help="exercise multipage PDF selection")
     scenario.add_argument("--xray", action="store_true", help="exercise the X-Ray Details selection menu")
     scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")
-    parser.add_argument("--library-layout", choices=("simpleui", "projecttitle", "standard", "fallback"),
+    parser.add_argument("--library-layout", choices=("simpleui", "projecttitle", "standard", "fallback", "switch"),
                         default="simpleui", help="choose the initial layout or startup conflict for --library")
     parser.add_argument("--legacy-russian-ui", action="store_true",
                         help="seed a Russian interface in both legacy settings files")
