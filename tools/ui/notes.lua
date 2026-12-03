@@ -92,7 +92,22 @@ return function(reader, point, output, finish)
         assert(highlight.selected_text and highlight.selected_text.text == "Reader")
         highlight:onHoldRelease()
         UIManager:forceRePaint()
-        tap(highlight.highlight_dialog.buttontable.buttons_layout[1][3], nil, 12)
+        local menu = highlight.highlight_dialog
+        local function findButton(label)
+            for row, specs in ipairs(menu.buttons) do
+                for index, spec in ipairs(specs) do
+                    if spec.text == label then return menu.buttontable.buttons_layout[row][index] end
+                end
+            end
+        end
+        local note = findButton("Add note…")
+        if not note then
+            tap(assert(findButton("More…") or findButton("Book actions…")))
+            UIManager:forceRePaint()
+            menu = highlight.highlight_dialog
+            note = findButton("Add note…")
+        end
+        tap(assert(note), nil, 12)
         local dialog = assert(find_editor(), "Book note editor did not open")
         assert(dialog._input_widget and dialog:isKeyboardVisible(), "Book note editor and keyboard did not open")
         assert(InputDialog.new == input_new and TextViewer.new == text_new and screen.getHeight == get_height,
@@ -114,6 +129,12 @@ return function(reader, point, output, finish)
             tap(dialog.button_table.buttons_layout[1][2], 2)
             assert(dialog:getInputText() == selected, "Paste did not keep the selected text")
             dialog:setInputText(body)
+            tap(dialog.button_table.buttons_layout[2][1])
+            local passage = UIManager:getTopmostVisibleWidget()
+            assert(passage.text == selected and not dialog:isKeyboardVisible())
+            passage:onClose()
+            assert(dialog:getInputText() == body and dialog:isKeyboardVisible(),
+                "The full passage lost the draft or keyboard")
             local up = dialog.button_table:getButtonById("up")
             dialog._input_widget:scrollToBottom()
             UIManager:forceRePaint()
@@ -158,17 +179,26 @@ return function(reader, point, output, finish)
         assert(annotations[1].drawer == "none" and annotations[2].drawer == "none", "Note painted a highlight")
         stage("book-with-marks")
 
+        local original = string.rep("A reader returned to the original passage. ", 32) .. "The final sentence."
+        annotations[1].text = original
         highlight:showChooseHighlightDialog({ 1, 2 })
         local nav = UIManager:getTopmostVisibleWidget()
         assert(nav.text == annotations[1].note)
         inspect(nav, "note-viewer-first")
+        local source = viewer_button(nav, 3, 1)
+        assert(source.text == "Read full passage")
+        tap(source)
+        local full = UIManager:getTopmostVisibleWidget()
+        assert(full.text == original and UIManager:isWidgetShown(nav))
+        full:onClose()
+        assert(UIManager:getTopmostVisibleWidget() == nav)
         phase = "note-next-tap"
-        tap(viewer_button(nav, 3, 2))
+        tap(viewer_button(nav, 1, 2))
         local next_nav = UIManager:getTopmostVisibleWidget()
         assert(next_nav.text == annotations[2].note and not UIManager:isWidgetShown(nav), "Next did not replace viewer")
         inspect(next_nav, "note-viewer-next")
         phase = "note-previous-tap"
-        tap(viewer_button(next_nav, 3, 1), 2)
+        tap(viewer_button(next_nav, 1, 1), 2)
         assert(UIManager:getTopmostVisibleWidget().text == annotations[1].note, "Previous did not return to first note")
         UIManager:getTopmostVisibleWidget():onClose()
         assert(UIManager:getTopmostVisibleWidget() == reader)

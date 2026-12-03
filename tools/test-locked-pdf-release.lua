@@ -25,6 +25,26 @@ function registry:closeDocument(file)
 end
 package.loaded["document/documentregistry"] = registry
 package.loaded["apps/reader/readerui"] = ReaderUI
+package.loaded["ui/widget/inputdialog"] = InputDialog
+package.loaded["ui/uimanager"] = UIManager
+package.loaded["ui/widget/textviewer"] = {}
+package.loaded["device"] = { screen = {
+    getWidth = function() return 600 end,
+    getHeight = function() return 800 end,
+} }
+package.loaded["gettext"] = function(text) return text end
+package.loaded["ffi/util"] = { template = function(text, value) return (text:gsub("%%1", value)) end }
+package.loaded["util"] = { splitFilePathName = function(file) return "", file end }
+package.loaded["ui/size"] = { padding = { large = 12 } }
+package.loaded["ui/font"] = { getFace = noop }
+package.loaded["ui/widget/textwidget"] = {
+    new = function(_, config)
+        config.getWidth = function() return 20 end
+        config.getFittedText = function(self) return self.text end
+        config.free = noop
+        return config
+    end,
+}
 package.loaded["document/pdfdocument"] = PdfDocument
 load_method("document/pdfdocument.lua", "PdfDocument", "getCoverPageImage", { PdfDocument = PdfDocument })
 load_method("document/document.lua", "Document", "close",
@@ -38,6 +58,7 @@ load_method("ui/widget/inputdialog.lua", "InputDialog", "_backupRestoreButtons",
 function InputDialog:new(dialog)
     setmetatable(dialog, { __index = self })
     dialog:_backupRestoreButtons()
+    dialog.title_bar = { setTitle = function(_, title) dialog.visible_title = title end }
     local config = dialog.buttons[1][1]
     dialog.button_table = {
         getButtonById = function(_, id)
@@ -48,6 +69,7 @@ function InputDialog:new(dialog)
     return dialog
 end
 InputDialog.onShowKeyboard = noop
+function InputDialog:setInputText(text) self.password = text end
 UIManager.show = noop
 ReaderUI.closeDialog = noop
 function ReaderUI:onVerifyPassword(doc)
@@ -89,7 +111,9 @@ assert(refs == 1 and native_closes == 0, "Cancel was allowed to release the othe
 reader, outcome = new_document(0)
 local first_dialog = reader.password_dialog
 first_dialog.buttons[1][2].callback()
-assert(reader.password_dialog ~= first_dialog and refs == 1 and not outcome.finished)
+assert(reader.password_dialog == first_dialog and refs == 1 and not outcome.finished)
+assert(first_dialog.visible_title:find("Incorrect password", 1, true))
+assert(first_dialog.password == "")
 reader.password_dialog:_backupRestoreButtons()
 assert(reader.password_dialog:onCloseDialog())
 assert(outcome.finished and refs == 0 and native_closes == 1, "wrong password then Cancel leaked the document")
