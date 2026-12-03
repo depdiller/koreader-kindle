@@ -101,12 +101,12 @@ local function safeWriteToLuaSettings(file_path, chats)
         return false, "Write failed: " .. (err or "unknown error")
     end
 
-    -- Verify the write succeeded by reading back
+    -- LuaSettings.flush does not report write errors, and open can fall back to a backup.
     local verify_ok, verify_err = pcall(function()
-        local verify_settings = LuaSettings:open(file_path)
-        local read_back = verify_settings:readSetting("chats")
-        if not read_back then
-            error("Verification failed: data not found after write")
+        local written = dofile(file_path)
+        local saved = written and written.chats
+        if type(saved) ~= "table" or (next(chats) == nil and next(saved) ~= nil) then
+            error("Verification failed: saved chats differ from the requested state")
         end
     end)
 
@@ -520,144 +520,96 @@ function ChatHistoryManager:deleteChat(document_path, chat_id)
     end
 end
 
--- Delete all chats for a specific document
-function ChatHistoryManager:deleteAllChatsForDocument(document_path)
-    if not document_path then return 0 end
+local function deleteLegacyChatDirectory(directory)
+    if lfs.attributes(directory, "mode") ~= "directory" then return 0, false end
 
-    if self:useDocSettingsStorage() then
-        -- v2: DocSettings-based storage
-        if document_path == "__GENERAL_CHATS__" then
-            local chats = self:getGeneralChats()
-            local count = #chats
-            if count > 0 then
-                local settings = LuaSettings:open(self.GENERAL_CHAT_FILE)
-                settings:saveSetting("chats", {})
-                settings:flush()
-            end
-            logger.info("Deleted " .. count .. " general chats")
-            return count
-        elseif document_path == "__MULTI_BOOK_CHATS__" then
-            local chats = self:getMultiBookChats()
-            local count = #chats
-            if count > 0 then
-                local settings = LuaSettings:open(self.MULTI_BOOK_CHAT_FILE)
-                settings:saveSetting("chats", {})
-                settings:flush()
-            end
-            logger.info("Deleted " .. count .. " multi-book chats")
-            return count
-        else
-            -- Book chats: clear from metadata.lua
-            if not lfs.attributes(document_path, "mode") then return 0 end
-            local DocSettings = require("docsettings")
-            local doc_settings = DocSettings:open(document_path)
-            local chats = doc_settings:readSetting("koassistant_chats", {})
-            local count = 0
-            for _ in pairs(chats) do count = count + 1 end
-            if count > 0 then
-                doc_settings:saveSetting("koassistant_chats", {})
-                doc_settings:flush()
-                -- Update chat index
-                self:updateChatIndex(document_path, "delete", nil, {})
-            end
-            logger.info("Deleted " .. count .. " chats for document: " .. document_path)
-            return count
-        end
-    else
-        -- v1: Legacy hash-based storage
-        local doc_dir = self:getDocumentChatDir(document_path)
-        if not doc_dir or not lfs.attributes(doc_dir, "mode") then
-            return 0
-        end
-
-        local deleted_count = 0
-
-        for filename in lfs.dir(doc_dir) do
-            if filename ~= "." and filename ~= ".." then
-                local file_path = doc_dir .. "/" .. filename
-                local attr = lfs.attributes(file_path, "mode")
-                if attr == "file" then
-                    os.remove(file_path)
-                    deleted_count = deleted_count + 1
-                    logger.info("Deleted chat file: " .. filename)
-                end
+    local chats = {}
+    local failed_backups = {}
+    for filename in lfs.dir(directory) do
+        local path = directory .. "/" .. filename
+        if lfs.attributes(path, "mode") == "file" then
+            local primary = filename:match("^(.*)%.old$")
+            if primary then
+                -- LoadChat may fall back to this file when the primary is removed.
+                if not os.remove(path) then failed_backups[primary] = true end
+            else
+                chats[#chats + 1] = filename
             end
         end
-
-        local ok, err = os.remove(doc_dir)
-        if ok then
-            logger.info("Removed empty document directory: " .. doc_dir)
-        else
-            logger.warn("Could not remove document directory: " .. (err or "unknown error"))
-        end
-
-        logger.info("Deleted " .. deleted_count .. " chats for document: " .. document_path)
-        return deleted_count
     end
+
+    local deleted = 0
+    local failed = next(failed_backups) ~= nil
+    for _, filename in ipairs(chats) do
+        if not failed_backups[filename] and os.remove(directory .. "/" .. filename) then
+            deleted = deleted + 1
+        else
+            failed = true
+        end
+    end
+    if not failed then os.remove(directory) end
+    return deleted, failed
 end
 
--- Delete all chats across all documents
+-- Returns the number of deleted chats and whether any deletion failed.
+function ChatHistoryManager:deleteAllChatsForDocument(document_path)
+    if not document_path then return 0, false end
+    if not self:useDocSettingsStorage() then
+        local hash = self:getDocumentHash(document_path)
+        if not hash then return 0, false end
+        return deleteLegacyChatDirectory(self.CHAT_DIR .. "/" .. hash)
+    end
+
+    local storage_file = document_path == "__GENERAL_CHATS__" and self.GENERAL_CHAT_FILE
+        or document_path == "__MULTI_BOOK_CHATS__" and self.MULTI_BOOK_CHAT_FILE
+    local count, ok, err
+    if storage_file then
+        local settings = LuaSettings:open(storage_file)
+        count = util.tableSize(settings:readSetting("chats") or {})
+        if count == 0 then return 0, false end
+        ok, err = safeWriteToLuaSettings(storage_file, {})
+    else
+        if not lfs.attributes(document_path, "mode") then return 0, true end
+        local settings = getDocumentSettings(document_path)
+        count = util.tableSize(settings:readSetting("koassistant_chats") or {})
+        ok = true
+        if count > 0 then ok, err = safeWriteToMetadata(settings, {}) end
+        if ok then self:updateChatIndex(document_path, "delete", nil, {}) end
+    end
+    if not ok then
+        logger.warn("Could not delete chats for " .. document_path .. ": " .. tostring(err))
+        return 0, true
+    end
+    logger.info("Deleted " .. count .. " chats for " .. document_path)
+    return count, false
+end
+
+-- Returns deleted chats, locations with deletions, and locations with failures.
 function ChatHistoryManager:deleteAllChats()
     local total_deleted = 0
-    local docs_deleted = 0
+    local locations_deleted = 0
+    local locations_failed = 0
+    local function collect(count, failed)
+        total_deleted = total_deleted + count
+        if count > 0 then locations_deleted = locations_deleted + 1 end
+        if failed then locations_failed = locations_failed + 1 end
+    end
 
     if self:useDocSettingsStorage() then
-        -- v2: Delete general chats
-        local general_count = self:deleteAllChatsForDocument("__GENERAL_CHATS__")
-        if general_count > 0 then
-            total_deleted = total_deleted + general_count
-            docs_deleted = docs_deleted + 1
-        end
-
-        -- Delete multi-book chats
-        local multi_count = self:deleteAllChatsForDocument("__MULTI_BOOK_CHATS__")
-        if multi_count > 0 then
-            total_deleted = total_deleted + multi_count
-            docs_deleted = docs_deleted + 1
-        end
-
-        -- Delete book chats via chat index
-        local index = self:getChatIndex()
-        for doc_path, _info in pairs(index) do
-            local count = self:deleteAllChatsForDocument(doc_path)
-            if count > 0 then
-                total_deleted = total_deleted + count
-                docs_deleted = docs_deleted + 1
-            end
-        end
-
-        -- Clear the chat index
-        G_reader_settings:saveSetting("koassistant_chat_index", {})
-        G_reader_settings:flush()
-    else
-        -- v1: Legacy hash-based storage
-        if lfs.attributes(self.CHAT_DIR, "mode") then
-            for doc_hash in lfs.dir(self.CHAT_DIR) do
-                if doc_hash ~= "." and doc_hash ~= ".." then
-                    local doc_dir = self.CHAT_DIR .. "/" .. doc_hash
-                    local attr = lfs.attributes(doc_dir, "mode")
-
-                    if attr == "directory" then
-                        for filename in lfs.dir(doc_dir) do
-                            if filename ~= "." and filename ~= ".." then
-                                local file_path = doc_dir .. "/" .. filename
-                                if lfs.attributes(file_path, "mode") == "file" then
-                                    os.remove(file_path)
-                                    total_deleted = total_deleted + 1
-                                end
-                            end
-                        end
-
-                        os.remove(doc_dir)
-                        docs_deleted = docs_deleted + 1
-                    end
-                end
+        local targets = { "__GENERAL_CHATS__", "__MULTI_BOOK_CHATS__" }
+        for path in pairs(self:getChatIndex()) do targets[#targets + 1] = path end
+        -- Each location removes its own index entry only after a successful write.
+        for _, path in ipairs(targets) do collect(self:deleteAllChatsForDocument(path)) end
+    elseif lfs.attributes(self.CHAT_DIR, "mode") == "directory" then
+        for hash in lfs.dir(self.CHAT_DIR) do
+            if hash ~= "." and hash ~= ".." then
+                collect(deleteLegacyChatDirectory(self.CHAT_DIR .. "/" .. hash))
             end
         end
     end
 
-    logger.info("Deleted " .. total_deleted .. " chats from " .. docs_deleted .. " documents")
-    return total_deleted, docs_deleted
+    logger.info("Deleted " .. total_deleted .. " chats from " .. locations_deleted .. " locations")
+    return total_deleted, locations_deleted, locations_failed
 end
 
 -- Rename a chat

@@ -1,3 +1,4 @@
+local ActionMenu = require("koassistant_ui.action_menu")
 local ChatActions = require("koassistant_ui.chat_actions")
 local Device = require("device")
 local UIManager = require("ui/uimanager")
@@ -44,6 +45,59 @@ function ChatHistoryDialog:closeAllDialogs()
     self.current_chat_viewer = nil
 end
 
+function ChatHistoryDialog.showBulkDeleteResult(deleted, failed, book_title)
+    local status = _("No saved chats found")
+    if deleted == 1 then
+        status = _("One chat deleted.")
+    elseif deleted > 1 then
+        status = T(_("%1 chats deleted."), deleted)
+    end
+    if failed then
+        local warning
+        if book_title then
+            warning = T(_("Could not delete all chats for \"%1\"."), book_title)
+        elseif deleted > 0 then
+            warning = _("Some chats could not be deleted. Try again.")
+        else
+            warning = _("Could not delete the saved chats. Try again.")
+        end
+        status = deleted > 0 and status .. "\n\n" .. warning or warning
+    end
+    UIManager:show(InfoMessage:new{
+        text = status,
+        icon = failed and "notice-warning" or nil,
+        timeout = failed and 4 or 2,
+    })
+end
+
+function ChatHistoryDialog:confirmBulkDelete(ui, chat_history_manager, config, document, nav_context)
+    local owner = self.current_menu
+    local text = document and T(_("Delete all chats for \"%1\"?\n\nThis action cannot be undone."), document.title)
+        or _("Delete all saved chats?\n\nThis action cannot be undone.")
+    local confirmation
+    confirmation = ConfirmBox:new{
+        text = text,
+        ok_text = _("Delete"),
+        keep_dialog_open = true,
+        ok_callback = function()
+            UIManager:close(confirmation)
+            local deleted, failed
+            if document then
+                deleted, failed = chat_history_manager:deleteAllChatsForDocument(document.path)
+            else
+                local locations, failures
+                deleted, locations, failures = chat_history_manager:deleteAllChats()
+                failed = failures > 0
+            end
+            if not failed or deleted > 0 then
+                self:showChatHistoryBrowser(ui, nil, chat_history_manager, config, nav_context, true)
+            end
+            self.showBulkDeleteResult(deleted, failed, document and document.title)
+        end,
+    }
+    ActionMenu.show(owner, confirmation)
+end
+
 function ChatHistoryDialog:showChatListMenuOptions(ui, document, chat_history_manager, config, nav_context)
     -- Close any existing options dialog first
     safeClose(self.current_options_dialog)
@@ -54,21 +108,7 @@ function ChatHistoryDialog:showChatListMenuOptions(ui, document, chat_history_ma
         {{ text = _("Delete all chats for this book"), align = "left", callback = function()
             safeClose(dialog)
             self_ref.current_options_dialog = nil
-            UIManager:show(ConfirmBox:new{
-                text = T(_("Delete all chats for \"%1\"?\n\nThis action cannot be undone."), document.title),
-                ok_text = _("Delete"),
-                ok_callback = function()
-                    local deleted_count = chat_history_manager:deleteAllChatsForDocument(document.path)
-                    UIManager:show(InfoMessage:new{
-                        text = T(_("Deleted %1 chat(s)"), deleted_count),
-                        timeout = 2,
-                    })
-                    -- Close the chat list menu and go back to document list
-                    safeClose(self_ref.current_menu)
-                    self_ref.current_menu = nil
-                    self_ref:showChatHistoryBrowser(ui, nil, chat_history_manager, config, nav_context)
-                end,
-            })
+            self_ref:confirmBulkDelete(ui, chat_history_manager, config, document, nav_context)
         end }},
     }
 
@@ -122,21 +162,7 @@ function ChatHistoryDialog:showDocumentMenuOptions(ui, chat_history_manager, con
         {{ text = _("Delete all chats"), align = "left", callback = function()
             safeClose(dialog)
             self_ref.current_options_dialog = nil
-            UIManager:show(ConfirmBox:new{
-                text = _("Delete all saved chats?\n\nThis action cannot be undone."),
-                ok_text = _("Delete"),
-                ok_callback = function()
-                    local total_deleted, docs_deleted = chat_history_manager:deleteAllChats()
-                    UIManager:show(InfoMessage:new{
-                        text = T(_("Deleted %1 chat(s) from %2 book(s)"), total_deleted, docs_deleted),
-                        timeout = 2,
-                    })
-                    safeClose(self_ref.current_menu)
-                    self_ref.current_menu = nil
-                    -- Refresh shows empty state or returns to caller
-                    self_ref:showChatHistoryBrowser(ui, nil, chat_history_manager, config)
-                end,
-            })
+            self_ref:confirmBulkDelete(ui, chat_history_manager, config)
         end }},
     }
 
@@ -469,7 +495,7 @@ function ChatHistoryDialog:showChatsForDomain(ui, domain_key, chats, all_domains
     UIManager:show(chat_menu)
 end
 
-function ChatHistoryDialog:showChatHistoryBrowser(ui, current_document_path, chat_history_manager, config, nav_context)
+function ChatHistoryDialog:showChatHistoryBrowser(ui, current_document_path, chat_history_manager, config, nav_context, quiet_empty)
     -- Close any existing menu first
     safeClose(self.current_menu)
     self.current_menu = nil
@@ -495,10 +521,9 @@ function ChatHistoryDialog:showChatHistoryBrowser(ui, current_document_path, cha
     local documents = chat_history_manager:getAllDocumentsUnified(ui)
 
     if #documents == 0 then
-        UIManager:show(InfoMessage:new{
-            text = _("No saved chats found"),
-            timeout = 2,
-        })
+        if not quiet_empty then
+            UIManager:show(InfoMessage:new{ text = _("No saved chats found"), timeout = 2 })
+        end
         return
     end
 
@@ -801,20 +826,7 @@ function ChatHistoryDialog:showDocumentHoldOptions(ui, doc, chat_history_manager
             text = _("Delete All Chats"),
             callback = function()
                 safeClose(dialog)
-                UIManager:show(ConfirmBox:new{
-                    text = T(_("Delete all chats for \"%1\"?\n\nThis action cannot be undone."), doc.title),
-                    ok_text = _("Delete"),
-                    ok_callback = function()
-                        local deleted_count = chat_history_manager:deleteAllChatsForDocument(doc.path)
-                        UIManager:show(InfoMessage:new{
-                            text = T(_("Deleted %1 chat(s)"), deleted_count),
-                            timeout = 2,
-                        })
-                        safeClose(self_ref.current_menu)
-                        self_ref.current_menu = nil
-                        self_ref:showChatHistoryBrowser(ui, nil, chat_history_manager, config, nav_context)
-                    end,
-                })
+                self_ref:confirmBulkDelete(ui, chat_history_manager, config, doc, nav_context)
             end,
         },
     })
@@ -1573,11 +1585,55 @@ function ChatHistoryDialog:continueChat(ui, document_path, chat, chat_history_ma
     showChatViewer()
 end
 
+local function keepHistoryExportOnResize(menu)
+    if menu._export_resize_enabled then return end
+    menu._export_resize_enabled = true
+    local pending = false
+    local function scheduleResize()
+        if pending then return end
+        pending = true
+        UIManager:tickAfterNext(function()
+            pending = false
+            if not UIManager:isWidgetShown(menu)
+                or (menu.width == Screen:getWidth() and menu.height == Screen:getHeight()) then return end
+
+            local item = menu:getFirstVisibleItemIndex()
+            local paths = menu.paths
+            local reopen = ActionMenu.captureReopen(menu._assistant_submenu)
+            if reopen then ActionMenu.close(menu) end
+            menu.width, menu.height = Screen:getWidth(), Screen:getHeight()
+            Menu.onScreenResize(menu, Screen:getSize())
+            menu.paths = paths
+            menu:onGotoPage(menu:getPageNumber(item))
+            if #paths > 0 then
+                menu.page_return_arrow:show()
+                menu.page_return_arrow:enableDisable(true)
+            end
+            if reopen then reopen(menu) end
+        end)
+    end
+    menu.onSetRotationMode = scheduleResize
+    menu.onScreenResize = scheduleResize
+end
+
 function ChatHistoryDialog:showExportOptions(document_path, chat_id, chat_history_manager, config)
     safeClose(self.current_options_dialog)
     self.current_options_dialog = nil
 
     local self_ref = self
+    local owner = self.current_menu
+    keepHistoryExportOnResize(owner)
+    local function showStep(dialog, reopen)
+        local on_close = dialog.onCloseWidget
+        function dialog:onCloseWidget()
+            if self_ref.current_options_dialog == self then self_ref.current_options_dialog = nil end
+            if on_close then on_close(self) end
+        end
+        dialog._assistant_reopen = reopen
+        self_ref.current_options_dialog = dialog
+        ActionMenu.show(owner, dialog)
+    end
+
     local features = config and config.features or {}
 
     -- Get history-specific content setting, fall back to asking
@@ -1615,34 +1671,14 @@ function ChatHistoryDialog:showExportOptions(document_path, chat_id, chat_histor
         end
     end
 
-    -- Helper to perform save to file
+    local export_spec = { style = style, book_title = book_title, chat_title = chat_title, timestamp = chat_timestamp }
     local function doSave(selected_content, target_dir, skip_book_title)
-        local Export = require("koassistant_export")
         local text = chat_history_manager:exportChat(document_path, chat_id, selected_content, style)
         if not text then
-            UIManager:show(InfoMessage:new{
-                text = _("Failed to generate export content"),
-                timeout = 2,
-            })
+            UIManager:show(InfoMessage:new{ text = _("Failed to generate export content"), timeout = 2 })
             return
         end
-
-        local extension = (style == "markdown") and "md" or "txt"
-        local filename = Export.getFilename(book_title, chat_title, chat_timestamp, extension, skip_book_title)
-        local filepath = target_dir .. "/" .. filename
-
-        local success, err = Export.saveToFile(text, filepath)
-        if success then
-            UIManager:show(InfoMessage:new{
-                text = T(_("Saved to:\n%1"), filepath),
-                timeout = 4,
-            })
-        else
-            UIManager:show(InfoMessage:new{
-                text = T(_("Failed to save: %1"), err or "Unknown error"),
-                timeout = 3,
-            })
-        end
+        ChatActions.saveExport(text, target_dir, export_spec, skip_book_title)
     end
 
     -- Show action selection dialog (Copy vs Save)
@@ -1672,20 +1708,9 @@ function ChatHistoryDialog:showExportOptions(document_path, chat_id, chat_histor
                         self_ref.current_options_dialog = nil
 
                         if dir_option == "ask" then
-                            -- Show PathChooser
-                            local PathChooser = require("ui/widget/pathchooser")
-                            local DataStorage = require("datastorage")
-                            -- Use KOReader's fallback chain: home_dir setting → Device.home_dir → DataStorage
-                            local start_path = G_reader_settings:readSetting("home_dir") or Device.home_dir or DataStorage:getDataDir()
-                            local path_chooser = PathChooser:new{
-                                title = _("Select Export Directory"),
-                                path = start_path,
-                                select_directory = true,
-                                onConfirm = function(path)
-                                    doSave(selected_content, path, false)  -- User-chosen path, don't skip book title
-                                end,
-                            }
-                            UIManager:show(path_chooser)
+                            ChatActions.chooseExportFolder(owner, function(path)
+                                doSave(selected_content, path, false)
+                            end)
                         else
                             -- Use configured directory
                             local target_dir, dir_err, skip_book_title = Export.getDirectory(features, document_path, chat_type)
@@ -1716,11 +1741,10 @@ function ChatHistoryDialog:showExportOptions(document_path, chat_id, chat_histor
             title = _("Export Chat"),
             buttons = buttons,
         }
-        self_ref.current_options_dialog = action_dialog
-        UIManager:show(action_dialog)
+        showStep(action_dialog, function() showActionDialog(selected_content) end)
     end
 
-    if content_setting == "ask" then
+    local function showContentDialog()
         -- Show content picker dialog first
         local content_dialog
         local options = {
@@ -1758,10 +1782,12 @@ function ChatHistoryDialog:showExportOptions(document_path, chat_id, chat_histor
             title = _("Export Content"),
             buttons = buttons,
         }
-        self_ref.current_options_dialog = content_dialog
-        UIManager:show(content_dialog)
+        showStep(content_dialog, showContentDialog)
+    end
+
+    if content_setting == "ask" then
+        showContentDialog()
     else
-        -- Content is predetermined, show action dialog directly
         showActionDialog(content_setting)
     end
 end

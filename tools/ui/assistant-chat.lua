@@ -1452,16 +1452,19 @@ local function checkMultiBookSave(reader, output, finish)
                 local general_same = #history:getGeneralChats() == general_count
                 local saved = assert(history:getChatById(key, id))
                 assert(#saved.metadata.books_info == 2, "Manual Save removed the book list")
+                local title = ("界"):rep(15)
+                assert(history:renameChat(key, id, title))
                 UIManager:close(viewer)
                 local notice = UIManager:getTopmostVisibleWidget()
                 if notice.timeout then UIManager:close(notice) end
-                Browser:showChatHistoryBrowser(reader, key, history, { features = {
-                    history_copy_content = "full", export_style = "markdown",
-                } })
+                local config = { features = {
+                    history_copy_content = "full", export_style = "markdown", export_save_directory = "ask",
+                } }
+                Browser:showChatHistoryBrowser(reader, key, history, config)
                 local menu = assert(Browser.current_menu)
                 local entry
                 for _, item in ipairs(menu.item_table) do
-                    if item.text:find(question, 1, true) then entry = item break end
+                    if item.text:find(title, 1, true) then entry = item break end
                 end
                 menu:onMenuSelect(assert(entry, "Compare books missing from History"))
                 invokeText(assert(Browser.current_options_dialog), "Export")
@@ -1473,7 +1476,86 @@ local function checkMultiBookSave(reader, output, finish)
                     and contents:find('2. "The Second Harbour" by Second Author', 1, true)
                     and contents:find(answer, 1, true), "Full History export removed the comparison metadata or answer")
                 assert(general_same, "Manual Save changed the General chat history")
-                done(true)
+
+                local PathChooser = require("ui/widget/pathchooser")
+                local lfs = require("libs/libkoreader-lfs")
+                local destination = output .. "/history-export"
+                assert(lfs.mkdir(destination))
+                local filename_stem = ("界"):rep(8) .. "_" .. os.date("%Y%m%d_%H%M%S", saved.timestamp)
+                local previous_path = destination .. "/" .. filename_stem .. ".md"
+                local previous = assert(io.open(previous_path, "wb"))
+                assert(previous:write("An existing export"))
+                assert(previous:close())
+                UIManager:close(UIManager:getTopmostVisibleWidget())
+                menu:onMenuSelect(entry)
+                invokeText(assert(Browser.current_options_dialog), "Export")
+                invokeText(assert(Browser.current_options_dialog), "Save to File")
+                local chooser = UIManager:getTopmostVisibleWidget()
+                assert(getmetatable(chooser) == PathChooser)
+                chooser:changeToPath(destination)
+                for _, item in ipairs(chooser.item_table) do
+                    assert(item.path ~= previous_path, "A folder-only picker listed an unavailable file")
+                end
+                chooser:onMenuHold({ path = destination })
+                local confirmation = assert(chooser.button_dialog)
+                local rotation = Device.screen:getRotationMode()
+                UIManager:broadcastEvent(Event:new("SetRotationMode", (rotation + 1) % 4))
+                UIManager:scheduleIn(0.35, function()
+                    stage(function()
+                        UIManager:forceRePaint()
+                        local reopened
+                        for widget in UIManager:topdown_widgets_iter() do
+                            if getmetatable(widget) == PathChooser then reopened = widget break end
+                        end
+                        assert(reopened and reopened ~= chooser and reopened.path == destination,
+                            "History Export did not reflow the folder picker with its current directory")
+                        assert(not UIManager:isWidgetShown(confirmation) and reopened.button_dialog
+                            and UIManager:isWidgetShown(reopened.button_dialog),
+                            "History Export lost the current folder confirmation after rotation")
+                        Device.screen:shot(output .. "/chat-history-export-rotated.png")
+                        invokeText(reopened.button_dialog, "Choose")
+                        assert(not UIManager:isWidgetShown(reopened) and UIManager:isWidgetShown(menu))
+                        local function readFile(path)
+                            local file = assert(io.open(path, "rb"))
+                            local text = assert(file:read("*a"))
+                            file:close()
+                            return text
+                        end
+                        assert(readFile(previous_path) == "An existing export", "Export overwrote the earlier file")
+                        local new_path = destination .. "/" .. filename_stem .. "_2.md"
+                        assert(readFile(new_path) == contents, "History file and clipboard exports differ")
+                        local notice = UIManager:getTopmostVisibleWidget()
+                        if notice.timeout then UIManager:close(notice) end
+                        config.features.history_copy_content = "ask"
+                        menu:onMenuSelect(entry)
+                        invokeText(assert(Browser.current_options_dialog), "Export")
+                        local content = assert(Browser.current_options_dialog)
+                        UIManager:broadcastEvent(Event:new("SetRotationMode", rotation))
+                        UIManager:scheduleIn(0.35, function()
+                            stage(function()
+                                UIManager:forceRePaint()
+                                assert(not UIManager:isWidgetShown(content))
+                                invokeText(assert(Browser.current_options_dialog), "Full (metadata + chat)")
+                                local action = assert(Browser.current_options_dialog)
+                                UIManager:broadcastEvent(Event:new("SetRotationMode", (rotation + 1) % 4))
+                                UIManager:scheduleIn(0.35, function()
+                                    stage(function()
+                                        UIManager:forceRePaint()
+                                        assert(not UIManager:isWidgetShown(action))
+                                        invokeText(assert(Browser.current_options_dialog), "Save to File")
+                                        local orphan = UIManager:getTopmostVisibleWidget()
+                                        assert(getmetatable(orphan) == PathChooser)
+                                        Browser:closeAllDialogs()
+                                        assert(not UIManager:isWidgetShown(orphan),
+                                            "Closing History left its Export picker visible")
+                                        UIManager:broadcastEvent(Event:new("SetRotationMode", rotation))
+                                        done(true)
+                                    end)
+                                end)
+                            end)
+                        end)
+                    end)
+                end)
             end)
         end)
     end)
@@ -2211,7 +2293,13 @@ return function(reader, point, output, finish)
                                         if save_success then
                                             checkMoreWorkflows(reader, output, function(more_success, more_failure)
                                                 if not more_success then return finish(false, more_failure) end
-                                                checkMultiBookSave(reader, output, finish)
+                                                checkMultiBookSave(reader, output, function(history_success, history_failure)
+                                                    if not history_success then return finish(false, history_failure) end
+                                                    local scenario = assert(os.getenv("KINDLE_ASSISTANT_CHAT_SCENARIO"))
+                                                    local scenarios_dir = assert(scenario:match("^(.*/)"))
+                                                    local bulk = dofile(scenarios_dir .. "assistant-history-bulk.lua")
+                                                    bulk(reader, output, finish)
+                                                end)
                                             end)
                                         else
                                             finish(false, save_failure)

@@ -192,6 +192,7 @@ function ActionMenu.showPathChooser(owner, options)
         show_hidden = options.show_hidden,
         select_directory = true,
         select_file = false,
+        show_files = false,
         onConfirm = options.onConfirm,
         showPlusMenu = showFolderActions,
         onMenuHold = function(self, item)
@@ -221,7 +222,11 @@ function ActionMenu.showPathChooser(owner, options)
             if reopen_child then reopen_child(new_chooser) end
         end
     end
-    owner:showOwnedMenu(chooser)
+    if owner.showOwnedMenu then
+        owner:showOwnedMenu(chooser)
+    else
+        ActionMenu.show(owner, chooser)
+    end
     return chooser
 end
 

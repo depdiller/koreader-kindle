@@ -73,7 +73,8 @@ end
 local function select_word()
     gesture("hold", point)
     local highlight = reader.highlight
-    assert(highlight.selected_text and highlight.selected_text.text == "Reader", "Wrong word selected")
+    local selected = highlight.selected_text and highlight.selected_text.text
+    assert(selected == "Reader", "Expected Reader, selected " .. tostring(selected))
     gesture("hold_release", point)
     return assert(highlight.highlight_dialog, "Highlight dialog did not open")
 end
@@ -723,6 +724,19 @@ local function checkRotatedCascade()
     end)
 end
 
+local function waitForReader(ready, deadline)
+    deadline = deadline or (time.now() + time.s(10))
+    reader = require("apps/reader/readerui").instance
+    local top = UIManager:getTopmostVisibleWidget()
+    if reader and top == reader then
+        ready()
+    elseif time.now() < deadline then
+        UIManager:scheduleIn(0.1, function() waitForReader(ready, deadline) end)
+    else
+        finish(false, "Test book did not become visible: " .. tostring(top and (top.text or top.name)))
+    end
+end
+
 local function step()
     local ok, err = xpcall(function()
         if cycle == 0 then
@@ -743,7 +757,8 @@ local function step()
         run_cycle()
     end, debug.traceback)
     if ok and cycle < cycles then
-        UIManager:tickAfterNext(step)
+        -- Fresh profiles can still display a timed startup notice between cycles.
+        UIManager:tickAfterNext(function() waitForReader(step) end)
         return
     end
     local vocabulary_scenario = os.getenv("KINDLE_VOCABULARY_SCENARIO")
@@ -766,11 +781,8 @@ local function step()
     end
 end
 
-local startup_deadline = time.now() + time.s(10)
-local function start_when_ready()
-    reader = require("apps/reader/readerui").instance
-    local top = UIManager:getTopmostVisibleWidget()
-    if reader and top == reader then
+UIManager:nextTick(function()
+    waitForReader(function()
         if os.getenv("KINDLE_LEGACY_RUSSIAN_UI") then
             local ok, err = pcall(function()
                 assert(G_reader_settings:readSetting("language") == "C", "KOReader did not return to English")
@@ -791,13 +803,5 @@ local function start_when_ready()
             end
         end
         step()
-    elseif time.now() < startup_deadline then
-        -- A fresh profile displays a timed book-cache notice after opening the book.
-        UIManager:scheduleIn(0.1, start_when_ready)
-    else
-        io.stderr:write("Test book did not become visible: " .. tostring(top and (top.text or top.name)) .. "\n")
-        UIManager:quit(1)
-    end
-end
-
-UIManager:nextTick(start_when_ready)
+    end)
+end)

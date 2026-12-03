@@ -4563,7 +4563,8 @@ function ChatGPTViewer:showExportDialog(anchor, parent)
     chat_type = "general"
   end
 
-  -- Helper to perform save to file
+  local ChatActions = require("koassistant_ui.chat_actions")
+  local export_spec = { style = style, book_title = book_title, chat_title = chat_title, timestamp = history.created_at }
   local function doSave(selected_content, target_dir, skip_book_title)
     local data = Export.fromHistory(history, highlighted_text, export_book_metadata, export_books_info)
     local text = Export.format(data, selected_content, style)
@@ -4576,22 +4577,7 @@ function ChatGPTViewer:showExportDialog(anchor, parent)
       return
     end
 
-    local extension = (style == "markdown") and "md" or "txt"
-    local filename = Export.getFilename(book_title, chat_title, history.created_at, extension, skip_book_title)
-    local filepath = target_dir .. "/" .. filename
-
-    local success, err = Export.saveToFile(text, filepath)
-    if success then
-      UIManager:show(InfoMessage:new{
-        text = T(_("Saved to:\n%1"), filepath),
-        timeout = 4,
-      })
-    else
-      UIManager:show(InfoMessage:new{
-        text = T(_("Failed to save: %1"), err or "Unknown error"),
-        timeout = 3,
-      })
-    end
+    ChatActions.saveExport(text, target_dir, export_spec, skip_book_title)
   end
 
   -- Save to file directly (no copy-or-save choice — Copy button handles clipboard)
@@ -4599,16 +4585,9 @@ function ChatGPTViewer:showExportDialog(anchor, parent)
     local dir_option = features.export_save_directory or "book_folder"
 
     if dir_option == "ask" then
-      local DataStorage = require("datastorage")
-      -- Use KOReader's fallback chain: home_dir setting → Device.home_dir → DataStorage
-      local start_path = G_reader_settings:readSetting("home_dir") or Device.home_dir or DataStorage:getDataDir()
-      ActionMenu.showPathChooser(self, {
-        title = _("Select Export Directory"),
-        path = start_path,
-        onConfirm = function(path)
-          doSave(selected_content, path, false)  -- User-chosen path, don't skip book title
-        end,
-      })
+      ChatActions.chooseExportFolder(self, function(path)
+        doSave(selected_content, path, false)
+      end)
     else
       -- Use configured directory
       local target_dir, dir_err, skip_book_title = Export.getDirectory(features, document_path, chat_type)

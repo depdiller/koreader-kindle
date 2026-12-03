@@ -185,4 +185,24 @@ function ChatActions.toggleStar(document_path, chat_id, history)
     end
 end
 
+function ChatActions.chooseExportFolder(owner, on_confirm)
+    local Device = require("device")
+    local DataStorage = require("datastorage")
+    local path = G_reader_settings:readSetting("home_dir") or Device.home_dir or DataStorage:getDataDir()
+    ActionMenu.showPathChooser(owner, {
+        title = _("Select Export Directory"),
+        path = path,
+        onConfirm = on_confirm,
+    })
+end
+
+function ChatActions.saveExport(text, directory, spec, skip_book_title)
+    local path, err = require("koassistant_export").saveChatToFile(text, directory, spec, skip_book_title)
+    if path then
+        UIManager:show(InfoMessage:new{ text = T(_("Saved to:\n%1"), path), timeout = 4 })
+    else
+        UIManager:show(InfoMessage:new{ text = T(_("Failed to save: %1"), err or "Unknown error"), timeout = 3 })
+    end
+end
+
 return ChatActions

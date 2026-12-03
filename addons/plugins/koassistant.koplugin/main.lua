@@ -9915,13 +9915,10 @@ end
 -- Clear all chat history
 function AskGPT:clearAllChatHistory()
   local ChatHistoryManager = require("koassistant_chat_history_manager")
+  local ChatHistoryDialog = require("koassistant_chat_history_dialog")
   local chat_manager = ChatHistoryManager:new()
-  local total_deleted, docs_deleted = chat_manager:deleteAllChats()
-
-  UIManager:show(Notification:new{
-    text = T(_("Deleted %1 chat(s) from %2 book(s)"), total_deleted, docs_deleted),
-    timeout = 2,
-  })
+  local deleted, locations, failures = chat_manager:deleteAllChats()
+  ChatHistoryDialog.showBulkDeleteResult(deleted, failures > 0)
 end
 
 -- Reset custom actions only (user-created actions)

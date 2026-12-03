@@ -624,6 +624,26 @@ msgstr ""
 msgid "Deleted %1 chat(s)"
 msgstr "Удалено чатов: %1"
 
+#: koassistant_chat_history_dialog.lua
+msgid "One chat deleted."
+msgstr "Удалён один чат."
+
+#: koassistant_chat_history_dialog.lua
+msgid "%1 chats deleted."
+msgstr "Удалено чатов: %1."
+
+#: koassistant_chat_history_dialog.lua
+msgid "Could not delete all chats for \"%1\"."
+msgstr "Не удалось удалить все чаты для «%1»."
+
+#: koassistant_chat_history_dialog.lua
+msgid "Some chats could not be deleted. Try again."
+msgstr "Часть чатов не удалось удалить. Повторите попытку."
+
+#: koassistant_chat_history_dialog.lua
+msgid "Could not delete the saved chats. Try again."
+msgstr "Не удалось удалить сохранённые чаты. Повторите попытку."
+
 #: koassistant_chat_history_dialog.lua:111
 #: koassistant_chat_history_dialog.lua:228
 #, fuzzy

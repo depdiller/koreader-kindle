@@ -12,6 +12,7 @@ local DataStorage = require("datastorage")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local DebugUtils = require("koassistant_debug_utils")
+local util = require("util")
 
 local Export = {}
 
@@ -263,7 +264,7 @@ local function sanitizeForFilename(str, max_len)
 
     -- Truncate if too long, try to break at underscore
     if #safe > max_len then
-        safe = safe:sub(1, max_len)
+        safe = util.fixUtf8(safe:sub(1, max_len), "")
         -- Remove partial word if we cut mid-word
         local last_underscore = safe:match(".*()_")
         if last_underscore and last_underscore > (max_len / 2) then
@@ -443,16 +444,32 @@ function Export.saveToFile(text, filepath)
         return false, "Failed to open file: " .. (err or "unknown error")
     end
 
-    local ok, write_err = file:write(text)
-    file:close()
+    local written, write_err = file:write(text)
+    local closed, close_err = file:close()
 
-    if not ok then
-        logger.warn("Export: Failed to write to file:", filepath, write_err)
-        return false, "Failed to write file: " .. (write_err or "unknown error")
+    if not written or not closed then
+        logger.warn("Export: Failed to write to file:", filepath, write_err or close_err)
+        return false, "Failed to write file: " .. (write_err or close_err or "unknown error")
     end
 
     logger.info("Export: Successfully saved to:", filepath)
     return true, nil
+end
+
+--- Save a chat under its generated name without overwriting existing exports.
+function Export.saveChatToFile(text, directory, spec, skip_book_title)
+    local extension = spec.style == "markdown" and "md" or "txt"
+    local filename = Export.getFilename(spec.book_title, spec.chat_title, spec.timestamp, extension, skip_book_title)
+    local base = directory .. "/" .. filename:sub(1, -(#extension + 2))
+    local path = base .. "." .. extension
+    local suffix = 1
+    while lfs.symlinkattributes(path, "mode") do
+        suffix = suffix + 1
+        path = base .. "_" .. suffix .. "." .. extension
+    end
+    local saved, err = Export.saveToFile(text, path)
+    if saved then return path end
+    return nil, err
 end
 
 --- Export chat to a file (convenience function combining format + save)
