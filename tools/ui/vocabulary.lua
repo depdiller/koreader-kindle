@@ -1124,9 +1124,10 @@ local function checkConfiguredActions(reader, output, finish)
         assert(#toolbar.buttons == 1 and not prev.enabled and next.enabled)
         assert(prev.icon == "chevron.left" and next.icon == "chevron.right",
             "Dictionary does not use native navigation icons")
-        next.callback()
+        UIManager:forceRePaint()
+        tap(next.dimen.x + 1, next.dimen.y + math.floor(next.dimen.h / 2))
         assert(popup.dict_index == 2 and prev.enabled and not next.enabled)
-        prev.callback()
+        tap(prev.dimen.x + prev.dimen.w - 2, prev.dimen.y + math.floor(prev.dimen.h / 2))
         assert(popup.dict_index == 1)
         local more = assert(toolbar:getButtonById("koa_dictionary_more"))
         UIManager:forceRePaint()
@@ -1134,8 +1135,22 @@ local function checkConfiguredActions(reader, output, finish)
             assertOnScreen(button.dimen)
         end
         Device.screen:shot(output .. "/dictionary-navigation.png")
-        local _, real_more = checkDictionaryToolbar(popup, output, "multiple")
+        local vocab, real_more = checkDictionaryToolbar(popup, output, "multiple")
         assert(real_more == more)
+        local left, right = prev.dimen.x, next.dimen.x + next.dimen.w
+        assert(right - left == toolbar.width, "Navigation arrows no longer anchor the toolbar edges")
+        local prev_visible = prev.icon_width * 19.67 / 48
+        local next_visible = next.icon_width * 19.67 / 48
+        local vocab_visible = vocab.label_widget:getSize().w
+        local ai_visible = more.label_widget:getSize().w
+        local before_vocab = vocab.dimen.x - prev.dimen.x - (prev.dimen.w + prev_visible) / 2
+            + (vocab.dimen.w - vocab_visible) / 2
+        local between_labels = more.dimen.x - vocab.dimen.x - (vocab.dimen.w + vocab_visible) / 2
+            + (more.dimen.w - ai_visible) / 2
+        local after_ai = next.dimen.x - more.dimen.x - (more.dimen.w + ai_visible) / 2
+            + (next.dimen.w - next_visible) / 2
+        assert(math.max(before_vocab, between_labels, after_ai) - math.min(before_vocab, between_labels, after_ai) <= 2,
+            "The four Dictionary controls do not have even visible gaps")
         local selection_menu = selectDefinition(popup)
         local inner = popup.stw_widget.text_widget
         assert(inner.highlight_rects, "Fixture has no dictionary selection to clear")
