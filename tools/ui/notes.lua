@@ -196,16 +196,20 @@ return function(reader, point, output, finish)
         tap(actions_button)
         local actions = UIManager:getTopmostVisibleWidget()
         UIManager:forceRePaint()
-        assert(actions ~= nav and actions.dimen.y + actions.dimen.h == actions_button.dimen.y,
-            "Book note More opened away from its button")
+        local popup, button = actions.dimen, actions_button.dimen
+        local gap = math.max(button.y - popup.y - popup.h, popup.y - button.y - button.h)
+        local size = require("ui/size")
+        assert(actions ~= nav and gap >= 0 and gap <= size.padding.small + size.border.window + size.padding.button,
+            ("Book note More opened %d px from its button"):format(gap))
         assert(actions.dimen.x < actions_button.dimen.x + actions_button.dimen.w
             and actions.dimen.x + actions.dimen.w > actions_button.dimen.x)
         local frame = nav.frame.dimen
         assert(actions.dimen.x > frame.x and actions.dimen.x + actions.dimen.w < frame.x + frame.w,
             "Book note More extends past the note window")
         stage("note-actions")
-        actions:onClose()
-        assert(UIManager:getTopmostVisibleWidget() == nav and not nav._note_actions)
+        UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{ x = 1, y = 1 }, time = time.now() }))
+        assert(UIManager:getTopmostVisibleWidget() == nav and not nav._note_actions,
+            "Outside tap did not dismiss only the note menu")
         local source = assert(nav.button_table:getButtonById("full_book_passage"))
         tap(source)
         local full = UIManager:getTopmostVisibleWidget()
@@ -228,6 +232,19 @@ return function(reader, point, output, finish)
         UIManager:close(returned)
         assert(not UIManager:isWidgetShown(pending_actions) and UIManager:getTopmostVisibleWidget() == reader,
             "Closing the note left its actions menu open")
+
+        highlight:showChooseHighlightDialog({ 1, 2 })
+        local owner = UIManager:getTopmostVisibleWidget()
+        UIManager:forceRePaint()
+        tap(assert(owner.button_table:getButtonById("book_note_actions")))
+        local remove_menu = UIManager:getTopmostVisibleWidget()
+        tap(assert(remove_menu:getButtonById("remove_book_note")))
+        local confirmation = UIManager:getTopmostVisibleWidget()
+        assert(confirmation.text == "Remove this note?" and UIManager:isWidgetShown(owner))
+        UIManager:close(owner)
+        assert(not UIManager:isWidgetShown(remove_menu) and not UIManager:isWidgetShown(confirmation)
+            and UIManager:getTopmostVisibleWidget() == reader and #annotations == 2,
+            "Closing the note viewer left its confirmation covering the book")
 
         bookmark:showBookmarkDetails(1)
         local details = UIManager:getTopmostVisibleWidget()

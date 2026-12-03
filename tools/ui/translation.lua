@@ -147,8 +147,10 @@ return function(reader, point, output, finish)
             local menu = UIManager:getTopmostVisibleWidget()
             local popup = menu.dimen
             local button = trigger.dimen
-            local gap = button.y - (popup.y + popup.h)
-            assert(gap >= 0 and gap <= require("ui/size").margin.default, "Translate More opened away from its button")
+            local gap = math.max(button.y - popup.y - popup.h, popup.y - button.y - button.h)
+            local size = require("ui/size")
+            assert(gap >= 0 and gap <= size.padding.small + size.border.window + size.padding.button,
+                ("Translate More opened %d px from its button"):format(gap))
             assert(popup.x < button.x + button.w and popup.x + popup.w > button.x,
                 "Translate More did not align with its button")
             local frame = viewer.frame.dimen
@@ -163,6 +165,18 @@ return function(reader, point, output, finish)
         checkMore("Copy original", original)
         checkMore("Copy original and translation", original .. "\n\n" .. translation)
         checkMore("Copy all with details", original .. "\n\n" .. translation .. "\n\n" .. details)
+        assert(viewer.button_table:getButtonById("translation_actions")).callback()
+        UIManager:forceRePaint()
+        local outside_menu = assert(viewer.child)
+        UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{ x = 1, y = 1 } }))
+        assert(not UIManager:isWidgetShown(outside_menu) and not viewer.child
+            and UIManager:getTopmostVisibleWidget() == viewer, "Outside tap did not dismiss only Translator More")
+        assert(viewer.button_table:getButtonById("translation_actions")).callback()
+        local obsolete_menu = assert(viewer.child)
+        viewer:reinit()
+        assert(not UIManager:isWidgetShown(obsolete_menu) and not viewer.child
+            and UIManager:getTopmostVisibleWidget() == viewer, "Translator kept its old More menu after relayout")
+        UIManager:forceRePaint()
         selectWord(viewer)
         stage("translation-selection")
         assert(not viewer.button_table:getButtonById("save_definition"), "Long source was offered as a headword")

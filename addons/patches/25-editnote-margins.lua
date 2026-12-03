@@ -1,7 +1,6 @@
 local logger = require("logger")
 logger.info("Applying edit-note margins patch")
 
-local ConfirmBox = require("ui/widget/confirmbox")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
 local TextViewer = require("ui/widget/textviewer")
@@ -19,6 +18,7 @@ local NoteInputDialog = InputDialog:extend{}
 
 function NoteInputDialog:onCloseWidget()
     bookPassage.close(self)
+    bookPassage.closeConfirmation(self)
     return InputDialog.onCloseWidget(self)
 end
 
@@ -122,7 +122,7 @@ function ReaderBookmark:showBookmarkDetails(item_or_index)
                 remove.text = _("Remove note…")
                 remove.callback = function(confirmed)
                     if confirmed == true then return removeNote() end
-                    UIManager:show(ConfirmBox:new{
+                    bookPassage.confirm(details, {
                         text = _("Remove this note?"),
                         ok_text = _("Remove"),
                         ok_callback = removeNote,
@@ -223,7 +223,7 @@ function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, ca
                 if is_new_note and annotation.drawer == "none" then return cancel() end
                 if not previous or previous == "" then return saveDraft() end
                 local note_only = annotation.drawer == "none"
-                UIManager:show(ConfirmBox:new{
+                bookPassage.confirm(dialog, {
                     text = note_only and _("Remove this note?") or _("Remove the note text and keep the highlight?"),
                     ok_text = _("Remove"),
                     ok_callback = function()

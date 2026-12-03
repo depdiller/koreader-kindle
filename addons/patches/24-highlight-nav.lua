@@ -51,6 +51,28 @@ local function showBookPassage(passage, owner)
     UIManager:show(viewer)
 end
 
+local function closeNoteConfirmation(owner)
+    local confirmation = owner._note_confirmation
+    owner._note_confirmation = nil
+    if confirmation then UIManager:close(confirmation) end
+end
+
+local function showNoteConfirmation(owner, opts)
+    if owner._note_confirmation then return end
+    local confirmed = opts.ok_callback
+    opts.keep_dialog_open = true
+    opts.ok_callback = function()
+        closeNoteConfirmation(owner)
+        confirmed()
+    end
+    opts.onCloseWidget = function(closing)
+        if owner._note_confirmation == closing then owner._note_confirmation = nil end
+        return ConfirmBox.onCloseWidget(closing)
+    end
+    owner._note_confirmation = ConfirmBox:new(opts)
+    UIManager:show(owner._note_confirmation)
+end
+
 local function noteButtonHeight()
     return math.ceil(9.6 * (Device.display_dpi or Screen:getDPI()) / 25.4) - 2 * Size.padding.buttontable
 end
@@ -62,6 +84,7 @@ function BookNoteViewer:onCloseWidget()
     self._note_actions = nil
     if actions then UIManager:close(actions) end
     closeBookPassage(self)
+    closeNoteConfirmation(self)
     return TextViewer.onCloseWidget(self)
 end
 
@@ -138,6 +161,7 @@ end
 
 package.loaded.kindle_book_passage = {
     viewer = BookNoteViewer, show = showBookPassage, close = closeBookPassage, metadata = noteMetadata,
+    confirm = showNoteConfirmation, closeConfirmation = closeNoteConfirmation,
 }
 
 local orig_writePdfAnnotation = ReaderHighlight.writePdfAnnotation
@@ -194,7 +218,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
         end
     end
     local function remove(only_text)
-        UIManager:show(ConfirmBox:new{
+        showNoteConfirmation(textviewer, {
             text = only_text and _("Remove the note text and keep the highlight?")
                 or item.drawer == "none" and _("Remove this note?")
                 or _("Remove this annotation and its note?"),
@@ -217,8 +241,9 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
         local trigger = textviewer.button_table:getButtonById("book_note_actions")
         local dialog
         local buttons = {}
-        local function add(text, callback)
+        local function add(id, text, callback)
             buttons[#buttons + 1] = { {
+                id = id,
                 text = text,
                 height = button_height,
                 font_bold = false,
@@ -230,33 +255,30 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             } }
         end
         if item.drawer == "none" then
-            add(_("Remove note…"), function() remove(false) end)
+            add("remove_book_note", _("Remove note…"), function() remove(false) end)
         else
-            add(_("Highlight menu…"), function()
+            add("highlight_menu", _("Highlight menu…"), function()
                 local current = currentIndex()
                 if not current then return end
                 UIManager:close(textviewer)
                 self:showHighlightDialog(current)
             end)
-            add(_("Remove note text…"), function() remove(true) end)
-            add(_("Remove annotation…"), function() remove(false) end)
+            add("remove_note_text", _("Remove note text…"), function() remove(true) end)
+            add("remove_annotation", _("Remove annotation…"), function() remove(false) end)
         end
         local gap = Size.margin.default
         dialog = ButtonDialog:new{
             width = math.min(textviewer.width - 2 * gap, Screen:scaleBySize(340)),
             shrink_unneeded_width = true,
             buttons = buttons,
-            anchor = function()
-                local box = trigger.dimen
-                local frame = textviewer.frame.dimen
-                local width = dialog:getContentSize().w
-                local left = box.x + math.floor((box.w - width) / 2)
-                left = math.max(frame.x + gap, math.min(left, frame.x + frame.w - width - gap))
-                return { x = left, y = box.y, w = width, h = box.h }
-            end,
         }
+        local frame = textviewer.frame.dimen
+        Layout.attach(dialog, trigger.dimen, {
+            parents = { textviewer.button_table.dimen },
+            viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
+        })
         function dialog:onCloseWidget()
-            textviewer._note_actions = nil
+            if textviewer._note_actions == self then textviewer._note_actions = nil end
             return ButtonDialog.onCloseWidget(self)
         end
         textviewer._note_actions = dialog

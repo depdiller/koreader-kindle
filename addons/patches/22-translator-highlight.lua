@@ -1,4 +1,3 @@
-local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
 local Translator = require("ui/translator")
 local TextViewer = require("ui/widget/textviewer")
@@ -135,14 +134,13 @@ function TranslationView:showActions(actions, anchor)
         width = math.min(self.width - 2 * gap, Screen:scaleBySize(340)),
         shrink_unneeded_width = true,
         buttons = rows,
-        anchor = function()
-            local frame = self.frame.dimen
-            local width = menu:getContentSize().w
-            local left = BD.mirroredUILayout() and anchor.x or anchor.x + anchor.w - width
-            left = math.max(frame.x + gap, math.min(left, frame.x + frame.w - width - gap))
-            return { x = left, y = anchor.y - gap, w = width, h = anchor.h + 2 * gap }
-        end,
     }
+    local frame = self.frame.dimen
+    Layout.attach(menu, anchor, {
+        parents = { self.button_table.dimen },
+        selection = Layout.textSelection(self.scroll_text_w.text_widget),
+        viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
+    })
     self:showChild(menu)
 end
 
@@ -177,6 +175,7 @@ function TranslationView:makeDockRow()
                     local source = sourceSelection(context, live_reader) and context.selection
                         or (sourceAnnotation(context, live_reader) and context.annotation)
                     saveVocabularySelection(context.word, selected, live_reader, source, {
+                        owner = self,
                         on_saved = function() self:clearTranslationSelection() end,
                     })
                 end,
@@ -390,6 +389,7 @@ function TranslationView:init(reinit)
 end
 
 function TranslationView:reinit()
+    self:closeChild()
     -- Font changes rebuild the text widget; an obsolete selection has no geometry.
     self.selected_translation = nil
     return TextViewer.reinit(self)

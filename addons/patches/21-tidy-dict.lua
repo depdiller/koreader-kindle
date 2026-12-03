@@ -12,6 +12,7 @@ local BD = require("ui/bidi")
 local Size = require("ui/size")
 local Font = require("ui/font")
 local TextWidget = require("ui/widget/textwidget")
+local Layout = require("kindle_action_layout")
 local saveVocabularySelection = package.loaded.vocab_selection
 local _ = require("gettext")
 
@@ -43,20 +44,18 @@ local function showAssistantActions(dict, actions)
     menu = ButtonDialog:new{
         width = width,
         buttons = rows,
-        anchor = function()
-            local box = trigger.dimen
-            local frame = dict.dict_frame.dimen
-            local width = menu:getContentSize().w
-            local x = box.x + math.floor((box.w - width) / 2)
-            x = math.max(frame.x + gap, math.min(x, frame.x + frame.w - gap - width))
-            return { x = x, y = box.y - gap, w = width, h = box.h + 2 * gap }, true
-        end,
         onCloseWidget = function(closing)
-            dict._assistant_actions_menu = nil
+            if dict._assistant_actions_menu == closing then dict._assistant_actions_menu = nil end
             dict.menu_opened[closing] = nil
             return ButtonDialog.onCloseWidget(closing)
         end,
     }
+    local frame = dict.dict_frame.dimen
+    Layout.attach(menu, trigger.dimen, {
+        prefer_down = true,
+        parents = { dict.button_table.dimen },
+        viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
+    })
     dict._assistant_actions_menu = menu
     dict.menu_opened[menu] = true
     UIManager:show(menu)
@@ -153,7 +152,10 @@ end
 local orig_onCloseWidget = DictQuickLookup.onCloseWidget
 function DictQuickLookup:onCloseWidget()
     if self._assistant_actions_menu then UIManager:close(self._assistant_actions_menu) end
-    if self._definition_popup then UIManager:close(self._definition_popup) end
+    if self._definition_popup then
+        self._definition_popup.keep_selection = true
+        UIManager:close(self._definition_popup)
+    end
     if self._vocabulary_status then self._vocabulary_status:free() end
     return orig_onCloseWidget(self)
 end
@@ -172,7 +174,18 @@ end
 
 local orig_update = DictQuickLookup.update
 function DictQuickLookup:update()
-    if self._definition_popup then UIManager:close(self._definition_popup) end
+    if self._assistant_actions_menu then UIManager:close(self._assistant_actions_menu) end
+    if self._definition_popup then
+        self._definition_popup.keep_selection = true
+        UIManager:close(self._definition_popup)
+    end
+    -- KOReader can reuse the same selection widget for the next definition.
+    local text_w = self.stw_widget and self.stw_widget.text_widget
+        or self.shw_widget and self.shw_widget.htmlbox_widget
+    if text_w then
+        text_w:unscheduleClearHighlightAndRedraw()
+        text_w:clearHighlight()
+    end
     orig_update(self)
     if self.refreshVocabularyAction then self:refreshVocabularyAction() end
 end
@@ -215,10 +228,12 @@ function DictQuickLookup:init()
     end
     local orig_onGesture = self.onGesture
     self.onGesture = function(inst, ev)
-        if ev.ges == "hold_release" and ev.pos then
-            inst._last_hold_pos = { x = ev.pos.x, y = ev.pos.y }
-        end
-        return orig_onGesture(inst, ev)
+        if ev.ges ~= "hold_release" then return orig_onGesture(inst, ev) end
+        inst._last_hold_pos = ev.pos
+        local ok, handled = pcall(orig_onGesture, inst, ev)
+        inst._last_hold_pos = nil
+        if not ok then error(handled, 0) end
+        return handled
     end
 
     hold_release.args = function(text, hold_duration)
@@ -226,6 +241,10 @@ function DictQuickLookup:init()
         dict_self._last_hold_pos = nil
         if not hold_pos then return lookup_selection(text, hold_duration) end
 
+        if dict_self._definition_popup then
+            dict_self._definition_popup.keep_selection = true
+            UIManager:close(dict_self._definition_popup)
+        end
         local text_w = dict_self.stw_widget and dict_self.stw_widget.text_widget
                     or dict_self.shw_widget and dict_self.shw_widget.htmlbox_widget
 
@@ -240,7 +259,6 @@ function DictQuickLookup:init()
                 text = _("Add to book note…"),
                 callback = function()
                     UIManager:close(popup)
-                    dict_self:clearDictionaryHighlight()
                     if not getBookSelection() then return end
                     local index = can_add_note(book_highlight, true, "none", nil)
                     if index then book_highlight:editNote(index, true, text) end
@@ -254,7 +272,6 @@ function DictQuickLookup:init()
                 callback = function()
                     UIManager:close(popup)
                     Device.input.setClipboardText(text)
-                    dict_self:clearDictionaryHighlight()
                     UIManager:show(Notification:new{ text = _("Copied to clipboard.") })
                 end,
             }
@@ -263,6 +280,8 @@ function DictQuickLookup:init()
             id = "lookup_selection",
             text = _("Dictionary"),
             callback = function()
+                -- The nested Dictionary clears its parent's selection when it closes.
+                popup.keep_selection = true
                 UIManager:close(popup)
                 lookup_selection(text, 0)
             end,
@@ -274,49 +293,33 @@ function DictQuickLookup:init()
                 text = _("Save as definition"),
                 callback = function()
                     saveVocabularySelection(word, text, ui, getBookSelection(), {
+                        owner = popup,
                         on_saved = function()
                             UIManager:close(popup)
-                            dict_self:clearDictionaryHighlight()
                             if dict_self.refreshVocabularyAction then dict_self:refreshVocabularyAction() end
                         end,
                     })
                 end,
             }
         end
-        local screen_h = Screen:getHeight()
-        local max_width = dict_self.dict_frame.dimen.w - 2 * Size.margin.small
-        local rows, width = require("kindle_action_layout").menu(actions, max_width)
-
-        local top, bottom
-        for _, rect in ipairs(text_w and text_w.highlight_rects or {}) do
-            local y = text_w.dimen.y + rect.y
-            top = math.min(top or y, y)
-            bottom = math.max(bottom or y + rect.h, y + rect.h)
-        end
-        local gap = Size.margin.small
-        local anchor_top = math.max(0, (top or hold_pos.y) - gap)
-        local anchor_bottom = math.min(screen_h, (bottom or hold_pos.y) + gap)
+        local frame = dict_self.dict_frame.dimen
+        local rows, width = Layout.menu(actions, frame.w - 2 * Size.margin.small)
 
         popup = ButtonDialog:new{
             width = width,
             buttons = rows,
-            anchor = function()
-                local content = popup:getContentSize()
-                local x = math.floor(hold_pos.x - content.w / 2)
-                local frame = dict_self.dict_frame.dimen
-                if content.w + 2 * gap <= frame.w then
-                    x = math.max(frame.x + gap, math.min(x, frame.x + frame.w - gap - content.w))
-                end
-                return { x = x, y = anchor_top, w = content.w, h = anchor_bottom - anchor_top }
-            end,
-            tap_close_callback = function()
-                dict_self:clearDictionaryHighlight()
-            end,
             onCloseWidget = function(closing)
-                dict_self._definition_popup = nil
+                if dict_self._definition_popup == closing then
+                    dict_self._definition_popup = nil
+                    if not closing.keep_selection then dict_self:clearDictionaryHighlight() end
+                end
                 return ButtonDialog.onCloseWidget(closing)
             end,
         }
+        Layout.attach(popup, { x = hold_pos.x, y = hold_pos.y, w = 1, h = 1 }, {
+            selection = Layout.textSelection(text_w),
+            viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
+        })
         dict_self._definition_popup = popup
         UIManager:show(popup)
     end
