@@ -713,7 +713,7 @@ local function checkVocabularyMenu(reader, output)
         return widget.main_content[#widget.main_content - 1][1]
     end
     assert(widget.title_bar.title_widget.text == "Words (1)", "The title should show the list count")
-    UIManager:forceRePaint()
+    local initial_footer = listFooter()
     Device.screen:shot(output .. "/vocabulary-list.png")
     local hamburger = widget.title_bar.left_button
     local trigger = hamburger.dimen
@@ -992,7 +992,9 @@ local function checkVocabularyMenu(reader, output)
     Device.screen:shot(output .. "/vocabulary-list-after-delete.png")
     assert(not vocabularyRow(word) and widget._list_pages == 1 and widget._list_page == 1,
         "Deleting the last item did not return to the last valid page")
-    assert(initial_footer.text and final_footer.text, "A one-page List has navigation controls")
+    assert(initial_footer[1].text == "Start review · 1 due"
+        and final_footer[1] == widgetAction(widget, "Start review · 0 due"),
+        "A one-page List has separate pagination or count")
     assert(not first[1].enabled and first[2].enabled and first[4].enabled and first[5].enabled,
         "First page disabled wraparound or offered a jump to itself")
     assert(last[1].enabled and last[2].enabled and last[4].enabled and not last[5].enabled,
