@@ -376,4 +376,81 @@ assert(readFile(unscoped) == readFile(http_second))
 assert(readFile(unscoped .. ".sync") == readFile(http_second))
 assert(not io.open(unscoped .. ".temp", "rb"))
 
-print("Vocabulary sync verified on local SQLite, WAL, and scripted WebDAV fixtures")
+local migrations = {}
+preload("userpatch", {
+    registerPatchPluginFunc = function(name, callback)
+        assert(name == "vocabbuilder")
+        table.insert(migrations, callback)
+    end,
+})
+preload("ui/event", {})
+package.loaded.util.partialMD5 = function(path) return path == "/book.epub" and "fixture-md5" end
+dofile(install .. "/patches/26-vocab-notes.lua")
+migrations[1]()
+migrations[1]()
+local notes = assert(package.loaded.vocab_notes)
+G_reader_settings = { readSetting = function() return { with_context = false } end }
+local reader = {
+    document = { file = "/book.epub", isXPointerInDocument = function(_, pos) return pos == "/fixture" end },
+    rolling = true, doc_props = { title = "Fixture", authors = "_AUTHOR" },
+}
+local selection = { text = "السياق", pos0 = "/fixture" }
+local long_text = ("длинное определение\nالسياق\n"):rep(300)
+local original = notes.capture("مفردة", long_text, reader, selection)
+assert(notes.saveDefinition(original))
+local read = assert(notes.getCard("مفردة"))
+assert(read.note == long_text and notes.resolveSource(read, reader) == "/fixture")
+assert(not notes.resolveSource(read, { document = { file = "/moved.epub" }, rolling = true }))
+withDatabase(DB.path, function(conn)
+    conn:exec("UPDATE vocabulary SET due_time=1000, review_count=9, streak_count=4 WHERE source IS NOT NULL")
+end)
+local blank_source = notes.capture("مفردة", "revised", nil, nil)
+local ok, snapshot = notes.saveDefinition(blank_source)
+assert(ok == false and snapshot.note == long_text and snapshot.source == read.source)
+assert(notes.saveDefinition(blank_source, snapshot))
+ok, read = notes.saveDefinition(original, snapshot)
+assert(ok == false and read.note == "revised" and read.source == original.source)
+withDatabase(DB.path, function(conn)
+    local due, reviews, streak = conn:rowexec("SELECT due_time, review_count, streak_count FROM vocabulary WHERE source IS NOT NULL")
+    assert(tonumber(due) == 1000 and tonumber(reviews) == 9 and tonumber(streak) == 4,
+        "Editing a definition changed the review schedule")
+    conn:execsql([[
+        CREATE TRIGGER reject_definition BEFORE UPDATE ON vocabulary
+        BEGIN SELECT RAISE(FAIL, 'test rejection'); END;
+    ]])
+end)
+assert(notes.saveDefinition(original, read) == nil)
+assert(notes.getCard("مفردة").note == "revised", "An unsuccessful definition replacement changed the card")
+
+local function withSource(path, values)
+    withDatabase(path, function(conn)
+        conn:exec("ALTER TABLE vocabulary ADD COLUMN source TEXT")
+        local stmt = conn:prepare("UPDATE vocabulary SET source = ? WHERE word = ?")
+        for word, source in pairs(values) do
+            stmt:bind(source, word):step()
+            stmt:clearbind():reset()
+        end
+        stmt:close()
+    end)
+    return path
+end
+local all = { edited = "base note", no_remote_note = "local definition", fill = false }
+local anchored_local = withSource(fixture("anchored-local", all),
+    { edited = "base source", no_remote_note = "local source", fill = "word-only source" })
+local anchored_base = withSource(fixture("anchored-base", all),
+    { edited = "base source", no_remote_note = "local source", fill = "word-only source" })
+local anchored_remote = withSource(fixture("anchored-remote",
+    { edited = "remote note", no_remote_note = false, fill = "first definition" }),
+    { edited = "remote source", no_remote_note = "unpaired source", fill = "defined source" })
+assert(DB.onSync(anchored_local, anchored_base, anchored_remote))
+expect(anchored_local, { edited = "remote note", no_remote_note = "local definition", fill = "first definition" })
+withDatabase(anchored_local, function(conn)
+    assert(conn:rowexec("SELECT source FROM vocabulary WHERE word='edited'") == "remote source")
+    assert(conn:rowexec("SELECT source FROM vocabulary WHERE word='no_remote_note'") == "local source")
+    assert(conn:rowexec("SELECT source FROM vocabulary WHERE word='fill'") == "defined source")
+end)
+local conflicting_remote = withSource(fixture("conflicting-source", {edited = "remote note"}), {edited = "diverged source"})
+local sync_ok = DB.onSync(anchored_local, anchored_base, conflicting_remote)
+assert(not sync_ok, "Simultaneous changes to a definition's source were silently merged")
+
+print("Vocabulary saves and sync verified on local SQLite, WAL, and scripted WebDAV fixtures")
