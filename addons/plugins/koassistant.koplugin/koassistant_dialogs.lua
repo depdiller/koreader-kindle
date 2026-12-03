@@ -4099,13 +4099,14 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                 text = enable_emoji and (_("Send") .. " ➤") or _("Send"),
                 id = "send",
             callback = function()
-                -- Block empty sends for contexts without highlighted text (nothing useful to send)
+                -- The focused composer needs a question. The action picker can send a passage alone.
                 local composer = input_dialog
                 local typed_text = composer:getInputText()
                 if compose_state.pending then return end
                 if (not typed_text or not typed_text:find("%S")) and (focused or not highlighted_text) then
                     UIManager:show(InfoMessage:new{
-                        text = _("Type a message first, or tap an action button."),
+                        text = focused and _("Type a question first.")
+                            or _("Type a message first, or tap an action button."),
                         timeout = 2,
                     })
                     return
@@ -4568,6 +4569,7 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                 text = _("Attached passage…"),
                 id = "attached_passage",
                 height = height,
+                font_bold = false,
                 callback = function()
                     ChatGPTViewer.showRequestOptions(highlighted_text, configuration.features._compose_nearby_text,
                         configuration.features._compose_include_nearby, function(include)

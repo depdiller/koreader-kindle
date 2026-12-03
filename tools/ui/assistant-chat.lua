@@ -284,6 +284,8 @@ return function(reader, _, output, finish)
             chat:showReplyFailure("Test provider failed", spec[2])
             local failure = UIManager:getTopmostVisibleWidget()
             assert(failure.title:find(spec[1], 1, true))
+            UIManager:forceRePaint()
+            Device.screen:shot(output .. (spec[2] and "/chat-reply-partial.png" or "/chat-reply-error.png"))
             UIManager:close(chat)
             assert(not UIManager:isWidgetShown(failure), "Closed Chat left " .. spec[1] .. " open")
         end
@@ -310,6 +312,14 @@ return function(reader, _, output, finish)
         local function tapButton(button)
             local box = button.dimen
             tap(box.x + math.floor(box.w / 2), box.y + 2)
+        end
+        local function swipeUp(box)
+            UIManager:sendEvent(Event:new("Gesture", {
+                ges = "swipe", direction = "north", distance = math.floor(box.h * 0.8),
+                pos = Geom:new{ x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h * 0.9) },
+                time = time.now(),
+            }))
+            UIManager:forceRePaint()
         end
         local geometry = assert(io.open(output .. "/chat-geometry.tsv", "w"))
         geometry:write("id\tx\ty\tw\th\n")
@@ -384,7 +394,7 @@ return function(reader, _, output, finish)
         assert(toolbar:getButtonById("copy_chat").icon == "hl.copy")
         tapButton(destinations:getButtonById("save_chat"))
         assert(saved and toolbar:getButtonById("save_destinations").text == "Save…")
-        assert(toolbar:getButtonById("chat_actions").text == "More")
+        assert(toolbar:getButtonById("chat_actions").text == "More…")
         tapButton(toolbar:getButtonById("copy_chat"))
         assert(UIManager:getTopmostVisibleWidget().text == translate("No chat to copy"))
         UIManager:close(UIManager:getTopmostVisibleWidget())
@@ -523,6 +533,16 @@ return function(reader, _, output, finish)
             "Reply overlaps its keyboard")
         assert(close.dimen.y + close.dimen.h <= keyboard.dimen.y and send.dimen.y + send.dimen.h <= keyboard.dimen.y,
             "Reply commands overlap the keyboard")
+        assert(send.text_font_bold and not button_table:getButtonById("attached_passage").text_font_bold)
+        tap(send.dimen.x + math.floor(send.dimen.w / 2), send.dimen.y + math.floor(send.dimen.h / 2))
+        local empty_reply_notice = UIManager:getTopmostVisibleWidget()
+        assert(empty_reply_notice.text == "Type a reply first." and submitted == nil
+            and viewer._reply_dialog == dialog and dialog:isKeyboardVisible(),
+            string.format("Empty reply produced %s; submitted=%s, drawer=%s, keyboard=%s, current=%s",
+                tostring(empty_reply_notice.text), tostring(submitted), tostring(viewer._reply_dialog == dialog),
+                tostring(dialog:isKeyboardVisible()), tostring(dialog:getInputText())))
+        screen:shot(output .. "/reply-empty.png")
+        UIManager:close(empty_reply_notice)
         local draft = "Сохранённый черновик. Draft text."
         dialog:setInputText(draft, true)
         UIManager:forceRePaint()
@@ -658,6 +678,32 @@ return function(reader, _, output, finish)
         UIManager:close(long_viewer)
         UIManager:forceRePaint()
 
+        local BD = require("ui/bidi")
+        local locale = require("gettext").current_lang
+        BD.setup("ar")
+        local mixed = ("مختصر مفيد — Mixed English, русский и مصدر 20٪.\n\n"):rep(15)
+        local mirrored = Viewer:new{
+            title = "Chat", text = mixed,
+            configuration = { features = { response_language = "Arabic", render_markdown = true } },
+            _plugin = {
+                getCombinedLanguages = function() return { "English", "Arabic", "Russian" } end,
+            },
+        }
+        UIManager:show(mirrored)
+        UIManager:forceRePaint()
+        screen:shot(output .. "/chat-mixed-rtl.png")
+        local rtl_globe = mirrored._titlebar.left_button
+        assert(rtl_globe.dimen.x > screen:getWidth() / 2)
+        tapButton(rtl_globe)
+        local rtl_menu = assert(mirrored._actions_menu)
+        screen:shot(output .. "/chat-language-rtl.png")
+        checkMenu("language-rtl", rtl_menu, rtl_globe, true)
+        assert(rtl_menu:getButtonById("language_Arabic").text == "✓  Arabic")
+        UIManager:close(mirrored)
+        assert(not UIManager:isWidgetShown(rtl_menu))
+        BD.setup(locale)
+        UIManager:forceRePaint()
+
         local Dialogs = require("koassistant_dialogs")
         local compose_config = {
             features = {
@@ -668,6 +714,16 @@ return function(reader, _, output, finish)
         local compose = Dialogs.showChatGPTDialog(reader, passage, compose_config, nil, assistant)
         UIManager:forceRePaint()
         assert(compose.title == "Ask AI…" and compose:isKeyboardVisible())
+        assert(compose:getInputText() == "")
+        local compose_send = compose.button_table:getButtonById("send")
+        assert(compose_send.text_font_bold and not compose.button_table:getButtonById("attached_passage").text_font_bold)
+        screen:shot(output .. "/chat-composer-empty.png")
+        tapButton(compose_send)
+        local empty_question_notice = UIManager:getTopmostVisibleWidget()
+        assert(empty_question_notice.text == "Type a question first."
+            and UIManager:isWidgetShown(compose) and compose:isKeyboardVisible())
+        screen:shot(output .. "/chat-composer-empty-send.png")
+        UIManager:close(empty_question_notice)
         compose:setInputText("Draft kept on return.", true)
         tapButton(compose.button_table:getButtonById("attached_passage"))
         local options = UIManager:getTopmostVisibleWidget()
@@ -693,10 +749,13 @@ return function(reader, _, output, finish)
             assert(box.x >= 0 and box.y >= 0 and box.x + box.w <= screen:getWidth()
                 and box.y + box.h <= screen:getHeight())
             local found_pair = false
+            local found_bypass_pair = false
             local viewport = dialog.cropping_widget and dialog.cropping_widget.dimen or box
             for _, row in ipairs(dialog.buttontable.buttons_layout) do
                 local first = row[1].dimen
                 found_pair = found_pair or #row == 2
+                found_bypass_pair = found_bypass_pair or (#row == 2
+                    and row[1].text == "Skip highlight menu: OFF" and row[2].text == "Skip dictionary popup: OFF")
                 for _, button in ipairs(row) do
                     assert(button.align == "center" and not button.did_truncation_tweaks,
                         "Unexpected button style: " .. button.text)
@@ -706,18 +765,57 @@ return function(reader, _, output, finish)
                 end
             end
             assert(found_pair, "No two-column rows in " .. spec[1])
+            assert(spec[2] ~= "quick-settings" or found_bypass_pair, "Quick Settings bypass labels do not share a row")
             geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", spec[2], box.x, box.y, box.w, box.h))
             screen:shot(output .. "/" .. spec[2] .. ".png")
             if dialog.cropping_widget then
                 local crop = dialog.cropping_widget
                 local original_y = crop:getScrolledOffset().y
-                crop:_scrollBy(0, viewport.h, true)
-                UIManager:forceRePaint()
-                assert(crop:getScrolledOffset().y > original_y, "Cannot reach the bottom of " .. spec[1])
+                swipeUp(viewport)
+                assert(crop:getScrolledOffset().y > original_y, "Swipe did not scroll " .. spec[1])
+                screen:shot(output .. "/" .. spec[2] .. "-swiped.png")
             end
             tap(0, 0)
             assert(not UIManager:isWidgetShown(dialog))
         end
+        local configured = require("koassistant_languages").getAllIds()
+        local last = configured[#configured]
+        local many_languages = Viewer:new{
+            title = "Chat", text = "An answer with many configured languages.",
+            configuration = { features = { response_language = last } },
+            _plugin = { getCombinedLanguages = function() return configured end },
+        }
+        UIManager:show(many_languages)
+        UIManager:forceRePaint()
+        local many_globe = many_languages._titlebar.left_button
+        tapButton(many_globe)
+        local picker = assert(many_languages._actions_menu)
+        screen:shot(output .. "/chat-language-many.png")
+        checkMenu("language-menu-many", picker, many_globe, true)
+        local checked = picker:getButtonById("language_" .. last)
+        assert(checked.text == "✓  " .. last and not picker.cropping_widget)
+        check("configured-language-selected", checked)
+        local browse = picker:getButtonById("more_languages")
+        check("more-languages", browse)
+        tapButton(browse)
+        local all_languages = assert(many_languages._actions_menu)
+        local crop = assert(all_languages.cropping_widget)
+        assert(not all_languages.item_table and not UIManager:isWidgetShown(picker))
+        screen:shot(output .. "/chat-language-all.png")
+        local viewport = crop.dimen
+        local target = all_languages:getButtonById("language_" .. last)
+        for _ = 1, #configured do
+            if target.dimen.y >= viewport.y and target.dimen.y + target.dimen.h <= viewport.y + viewport.h then break end
+            local before_y = crop:getScrolledOffset().y
+            swipeUp(viewport)
+            assert(crop:getScrolledOffset().y > before_y, "Last configured language is out of swipe reach")
+        end
+        assert(target.dimen.y >= viewport.y and target.dimen.y + target.dimen.h <= viewport.y + viewport.h)
+        screen:shot(output .. "/chat-language-all-swiped.png")
+        tapButton(target)
+        assert(not UIManager:isWidgetShown(all_languages)
+            and many_languages.configuration.features.response_language == last)
+        UIManager:close(many_languages)
         geometry:close()
     end, debug.traceback)
     if ok then

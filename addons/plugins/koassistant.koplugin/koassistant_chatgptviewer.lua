@@ -1033,7 +1033,8 @@ function ChatGPTViewer:showActionsMenu(trigger, actions, menu_width, title, pref
     title_align = "left",
     width = math.min(menu_width, frame.w - 2 * gap),
     buttons = rows,
-    anchor = function()
+    rows_per_page = not trigger and 6 or nil,
+    anchor = trigger and function()
       local width = menu:getContentSize().w
       local x = trigger.x
       local align_right = title and BD.mirroredUILayout() or not title and not BD.mirroredUILayout()
@@ -1098,9 +1099,11 @@ function ChatGPTViewer:showResponseLanguage()
   local current = self:getResponseLanguage()
   if current == "" then current = nil end
   local buttons, seen = {}, {}
+  local selected_index
 
   local function addLanguage(id, label, language)
     local selected = current == language
+    if selected then selected_index = #buttons + 1 end
     buttons[#buttons + 1] = {
       id = id,
       text = (selected and "✓  " or "") .. label,
@@ -1153,8 +1156,20 @@ function ChatGPTViewer:showResponseLanguage()
   for _, language in ipairs(langs) do addExplicitLanguage(language) end
   if current then addExplicitLanguage(current) end
 
-  self:showShortMenu(self._titlebar.left_button.dimen,
-    regenerate and _("Answer language") or _("Language for next reply"), buttons, true)
+  local title = regenerate and _("Answer language") or _("Language for next reply")
+  local quick_choices = buttons
+  if #buttons > 5 then
+    quick_choices = { buttons[1], buttons[2], buttons[3], buttons[4] }
+    if selected_index and selected_index > 4 then quick_choices[4] = buttons[selected_index] end
+    quick_choices[5] = {
+      id = "more_languages",
+      text = _("More languages…"),
+      callback = function()
+        self:showShortMenu(nil, title, buttons)
+      end,
+    }
+  end
+  self:showShortMenu(self._titlebar.left_button.dimen, title, quick_choices, true)
 end
 
 function ChatGPTViewer:init()
@@ -1574,7 +1589,7 @@ function ChatGPTViewer:init()
     })
   end
   chat_toolbar[4] = {
-    text = _("More"),
+    text = _("More…"),
     id = "chat_actions",
     callback = function()
       local max_width = math.min(self.frame.dimen.w - 2 * Size.margin.default, Screen:scaleBySize(440))
@@ -2020,7 +2035,7 @@ function ChatGPTViewer:init()
 
   table.insert(dictionary_buttons, {
     id = "dictionary_actions",
-    text = _("More"),
+    text = _("More…"),
     callback = function()
       local available = {}
       for _, action in ipairs(dictionary_actions) do
@@ -3182,7 +3197,11 @@ function ChatGPTViewer:askAnotherQuestion()
       is_enter_default = true,
       callback = function()
         local text = input_dialog:getInputText()
-        if not text or not text:find("%S") or not self.onAskQuestion or self._reply_pending then return end
+        if not self.onAskQuestion or self._reply_pending then return end
+        if not text or not text:find("%S") then
+          UIManager:show(InfoMessage:new{ text = _("Type a reply first."), timeout = 2 })
+          return
+        end
         self.reply_draft = text
         UIManager:close(input_dialog)
         self.onAskQuestion(self, text)
@@ -3192,7 +3211,9 @@ function ChatGPTViewer:askAnotherQuestion()
   if selection and selection ~= "" then
     table.insert(buttons, 1, {{
       text = _("Attached passage…"),
+      id = "attached_passage",
       height = ActionGrid.buttonHeight(),
+      font_bold = false,
       callback = function() self:showAttachedPassage(input_dialog, true) end,
     }})
   end

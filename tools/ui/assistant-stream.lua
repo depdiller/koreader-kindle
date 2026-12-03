@@ -13,6 +13,10 @@ end
 return function(reader, _, output, finish)
     local StreamHandler = require("stream_handler")
     local body = 'data: {"choices":[{"delta":{"content":"fixture"}}]}'
+    local long_text = ("A streamed line of the fixture.\n"):rep(55) .. "Last streamed line."
+    local long_response = "data: " .. require("json").encode({
+        choices = { { delta = { content = long_text } } },
+    }) .. "\n\n"
     local cases = {
         { response = body .. '\n\ndata: [DONE]\n\n', content = "fixture" },
         { response = body, content = "fixture" },
@@ -21,18 +25,17 @@ return function(reader, _, output, finish)
         { response = body .. '\n\ndata: {"error":{"message":"provider failed"}}\n\n', error = "provider failed" },
         { response = body, cancel = "waiting", error = "Request cancelled by user." },
         { response = body .. "\n\n", cancel = "content", partial = "fixture", error = "Request cancelled by user." },
-        { response = body .. "\n\n", cancel = "content", manual_scroll = true, partial = "fixture", error = "Request cancelled by user." },
+        { response = long_response, cancel = "content", manual_scroll = true, partial = long_text, error = "Request cancelled by user." },
         { response = body .. "\n\n", cancel = "content", rotate = true, partial = "fixture", error = "Request cancelled by user." },
         { response = body .. "\n\n", cancel = "content", close_dialog = true, partial = "fixture", error = "Request cancelled by user." },
     }
     local scheduleIn = UIManager.scheduleIn
-    local tasks, saw_display_task
+    local tasks
     function UIManager:scheduleIn(seconds, action, ...)
         local source = debug.getinfo(action, "S").source
         if source:match("/stream_handler%.lua$") and seconds ~= 0.1 then
             -- The 0.1s child reaper is allowed to outlive the dialog.
             tasks[action] = seconds
-            if seconds == 0.5 then saw_display_task = true end
         end
         return scheduleIn(self, seconds, action, ...)
     end
@@ -48,7 +51,6 @@ return function(reader, _, output, finish)
         end
         local completed = false
         tasks = {}
-        saw_display_task = false
         StreamHandler:new():showStreamDialog(function(_, fd)
             if case.cancel ~= "waiting" then writeResponse(fd, case.response) end
             -- Stop kills the child. Keep the stream open while SDL repaints or rotates,
@@ -93,14 +95,17 @@ return function(reader, _, output, finish)
             local dialog
             local function stop()
                 if completed then return end
-                if case.cancel == "content" and not saw_display_task then
-                    retries = retries + 1
-                    if retries == 20 then
-                        done(false, "Stream fixture never queued a display callback")
+                if case.cancel == "content" then
+                    dialog = dialog or UIManager:getTopmostVisibleWidget()
+                    if not dialog:getInputText():find(case.partial, 1, true) then
+                        retries = retries + 1
+                        if retries == 120 then
+                            done(false, "Stream fixture did not render its answer")
+                            return
+                        end
+                        UIManager:scheduleIn(0.02, stop)
                         return
                     end
-                    UIManager:scheduleIn(0.02, stop)
-                    return
                 end
                 local success, problem = xpcall(function()
                     dialog = dialog or UIManager:getTopmostVisibleWidget()
@@ -142,9 +147,16 @@ return function(reader, _, output, finish)
                             "Auto-scroll label needed font reduction or wrapping")
                         tap(toggle)
                         assert(toggle.text == "Autoscroll ON")
-                        dialog._input_widget:scrollUp()
-                        assert(toggle.text == "Jump to latest",
-                            "Manual scroll did not pause autoscroll enabled after start")
+                        local widget = dialog._input_widget.text_widget
+                        local box = widget.dimen
+                        local at_line = widget.text_widget.virtual_line_num
+                        UIManager:sendEvent(Event:new("Gesture", {
+                            ges = "swipe", direction = "south", distance = math.floor(box.h / 2),
+                            pos = Geom:new{ x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h / 4) },
+                            time = time.now(),
+                        }))
+                        assert(widget.text_widget.virtual_line_num < at_line
+                            and toggle.text == "Jump to latest", "Swipe did not pause autoscroll and move up")
                         UIManager:forceRePaint()
                     end
                     local stop = dialog.button_table:getButtonById("close")

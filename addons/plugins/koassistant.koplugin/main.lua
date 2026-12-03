@@ -8111,7 +8111,7 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
   }
 
   button_defs["h_bypass"] = {
-    text = E("\u{26A1}", highlight_bypass and _("H.Bypass: ON") or _("H.Bypass: OFF")),
+    text = E("\u{26A1}", T(_("Skip highlight menu: %1"), highlight_bypass and _("ON") or _("OFF"))),
     callback = function()
       local f = self_ref.settings:readSetting("features") or {}
       f.highlight_bypass_enabled = not f.highlight_bypass_enabled
@@ -8125,7 +8125,7 @@ function AskGPT:onKOAssistantAISettings(on_close_callback)
   }
 
   button_defs["d_bypass"] = {
-    text = E("\u{26A1}", dict_bypass and _("D.Bypass: ON") or _("D.Bypass: OFF")),
+    text = E("\u{26A1}", T(_("Skip dictionary popup: %1"), dict_bypass and _("ON") or _("OFF"))),
     callback = function()
       local f = self_ref.settings:readSetting("features") or {}
       f.dictionary_bypass_enabled = not f.dictionary_bypass_enabled
