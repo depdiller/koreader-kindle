@@ -216,11 +216,12 @@ def exercise(args, output, core, source, digest):
                         "projecttitle": "coverbrowser = true, ",
                         "standard": "projecttitle = true, simpleui = true, ", "fallback": ""}[args.library_layout]
             disabled_plugins = f"plugins_disabled = {{ qrclipboard = true, {disabled}}}, "
+        legacy_position = 'highlight_dialog_position = "center", ' if args.menu == "defaults" else ""
         (home / "settings.reader.lua").write_text(
             f'return {{ language = "{language}", color_rendering = false, '
             'highlight_action_on_single_word = true, default_highlight_action = "ask", '
             f'avoid_flashing_ui = {str(args.avoid_flashing_ui).lower()}, '
-            f'{migrated_core}{disabled_plugins}footer = {{ time = false }} }}\n'
+            f'{migrated_core}{disabled_plugins}{legacy_position}footer = {{ time = false }} }}\n'
         )
         fixture = workspace / "test-book.txt"
         fixture.write_text(

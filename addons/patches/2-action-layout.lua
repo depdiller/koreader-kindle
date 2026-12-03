@@ -86,16 +86,18 @@ end
 function Layout.fit(actions, width)
     local target = Layout.target()
     local available = width - Size.line.medium * (#actions - 1)
-    local widths, total = {}, 0
+    local widths, total, row_height = {}, 0, 0
     for i, action in ipairs(actions) do
         widths[i], action.height = Layout.measure(action, target)
         total = total + widths[i]
+        row_height = math.max(row_height, action.height)
     end
     if total > available then return end
+    local remainder = available - total
     for i, action in ipairs(actions) do
-        local remainder = available - total
         action.width = widths[i] + math.floor(i * remainder / #actions)
             - math.floor((i - 1) * remainder / #actions)
+        action.height = row_height
     end
     return actions
 end
@@ -116,12 +118,12 @@ end
 
 -- Sizes compensate for the different amounts of whitespace in the SVGs.
 local selection_icons = {
-    lookup_selection = { "hl.dict", 36 },
-    translate_selection = { "hl.translate", 34 },
-    save_book_highlight = { "hl.lighten", 40 },
-    book_note = { "hl.note", 40 },
-    search_selection = { "hl.search", 47 },
-    copy_selection = { "hl.copy", 42 },
+    lookup_selection = { "hl.dict", 45 },
+    translate_selection = { "hl.translate", 43 },
+    save_book_highlight = { "hl.lighten", 50 },
+    book_note = { "hl.note", 50 },
+    search_selection = { "hl.search", 59 },
+    copy_selection = { "hl.copy", 53 },
 }
 
 function Layout.selectionIcon(action, role)

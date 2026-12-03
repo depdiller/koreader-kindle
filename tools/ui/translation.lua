@@ -67,6 +67,12 @@ return function(reader, point, output, finish)
             or viewer.button_table:getButtonById("copy_selection")).icon == "hl.copy",
             "The familiar copy icon was lost")
         local more = viewer.button_table:getButtonById("translation_actions")
+        local copy = viewer.button_table:getButtonById("copy_translation")
+        if more and copy and more.dimen.y < copy.dimen.y + copy.dimen.h
+                and copy.dimen.y < more.dimen.y + more.dimen.h then
+            assert(more.dimen.y == copy.dimen.y and more.dimen.h == copy.dimen.h,
+                "The Copy icon and Copy options do not share the dock height")
+        end
         assert(not more or (not viewer.selected_translation and more.text == "Copy options…" and not more.did_truncation_tweaks),
             "Translator selection should expose its actions directly")
         local note = viewer.button_table:getButtonById("book_note")
@@ -150,6 +156,13 @@ return function(reader, point, output, finish)
             local popup = menu.dimen
             local button = trigger.dimen
             local gap = math.max(button.y - popup.y - popup.h, popup.y - button.y - button.h)
+            local geometry = assert(io.open(output .. "/translation-more-anchor.tsv", "w"))
+            geometry:write("part\tx\ty\tw\th\n")
+            for name, rect in pairs({ dialog = popup, trigger = button, dock = viewer.button_table.dimen,
+                    owner = viewer.frame.dimen }) do
+                geometry:write(("%s\t%d\t%d\t%d\t%d\n"):format(name, rect.x, rect.y, rect.w, rect.h))
+            end
+            geometry:close()
             local size = require("ui/size")
             assert(gap >= 0 and gap <= size.padding.small + size.border.window + size.padding.button,
                 ("Translate More opened %d px from its button"):format(gap))
