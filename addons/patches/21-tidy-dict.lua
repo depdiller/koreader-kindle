@@ -114,8 +114,10 @@ local function compactDictButtons(dict, buttons, width)
         font_size = 18,
         callback = function() showAssistantActions(dict, actions) end,
     })
+    local direct_pair = not navigable and assistant and not assistant.compact_trigger
     if assistant then
         assistant.font_size = assistant.font_size or 18
+        if direct_pair then assistant.label_padding = Size.padding.large end
         assistant.width = math.min(Layout.measure(assistant, target), width)
     end
     local navigation_width = navigable and 2 * (target + Size.line.medium) or 0
@@ -139,6 +141,13 @@ local function compactDictButtons(dict, buttons, width)
         result[#result + 1] = toolbar
         toolbar = {}
         assistant = nil
+    end
+    if direct_pair and vocab and assistant then
+        -- Center both labels in equal cells. Reserve extra width for a long localized label if needed.
+        local available = width - Size.line.medium
+        vocab.width = math.max(vocab_width, math.min(math.floor(available / 2), available - assistant.width))
+        assistant.width = available - vocab.width
+        vocab.no_vertical_sep = true
     end
     if navigable then
         local mirrored = BD.mirroredUILayout()

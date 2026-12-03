@@ -990,14 +990,23 @@ local function checkDictionaryToolbar(popup, output, scene, saved)
         end
     end
     metrics:close()
-    assert(vocab.dimen.w > ai.dimen.w, "Vocabulary should have more space than the AI trigger")
     assert(ai.text == _(more and "AI…" or "AI Definition") and not ai.did_truncation_tweaks)
     local vocab_label, ai_label = vocab.label_widget, ai.label_widget
     assert(vocab_label.face.size == ai_label.face.size and vocab_label.bold and not ai_label.bold
         and not ai_label:isTruncated(), "Dictionary Vocabulary and AI must share a size, with only Vocabulary bold")
-    if more then assert(ai.dimen.w == minimum, "Short Dictionary AI trigger grew past a toolbar slot") end
-    assert(ai.dimen.w <= math.max(minimum, ai.label_widget:getSize().w + 2 * (Size.padding.button + Size.margin.default)),
-        "The AI trigger takes more than its physical target or label width")
+    local navigable = toolbar:getButtonById("prev_dict") ~= nil
+    if more or navigable then
+        assert(vocab.dimen.w > ai.dimen.w, "Vocabulary should have more space than the compact AI trigger")
+        if more then assert(ai.dimen.w == minimum, "Short Dictionary AI trigger grew past a toolbar slot") end
+        assert(ai.dimen.w <= math.max(minimum, ai_label:getSize().w + 2 * (Size.padding.button + Size.margin.default)),
+            "The compact AI trigger takes more than its physical target or label width")
+    else
+        local row = toolbar.buttons[#toolbar.buttons]
+        assert(#row == 2 and row[1].no_vertical_sep and math.abs(vocab.dimen.w - ai.dimen.w) <= 1,
+            "The two Dictionary actions should have equal cells without a divider")
+        assert(ai.dimen.w - ai_label:getSize().w >= 2 * Size.padding.large,
+            "The direct AI action needs space on either side of its label")
+    end
     assert(vocab.text == (saved and _("View card") or _("Add to Vocabulary")) and not vocab.did_truncation_tweaks)
     assert(vocab.label_container.dimen.w >= vocab.label_widget:getSize().w and not vocab.label_widget:isTruncated(),
         "The Vocabulary label lacks horizontal space")
@@ -1254,6 +1263,10 @@ local function checkConfiguredActions(reader, output, finish)
             assert(not single.button_table:getButtonById("koa_dictionary_more"))
             local direct = assert(single.button_table:getButtonById("koa_dictionary_quick_define"))
             assert(not direct.did_truncation_tweaks and direct.dimen.h >= require("kindle_action_layout").target())
+            local vocab = assert(single.button_table:getButtonById("vocabulary"))
+            assert(math.abs(vocab.dimen.w - direct.dimen.w) <= 1
+                and direct.dimen.w - direct.label_widget:getSize().w >= 2 * Size.padding.large,
+                "The configured direct action should share the toolbar with Vocabulary")
             local run = network.runWhenOnline
             local calls = 0
             network.runWhenOnline = function() calls = calls + 1 end

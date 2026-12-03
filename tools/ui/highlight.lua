@@ -707,8 +707,9 @@ local function run_cycle()
         local ai = assert(shown.buttontable:getButtonById("highlight_ai"))
         local ai_box = ai.dimen
         assert(ai.text == "AI…" and ai_box.w <= shown:getContentSize().w, "AI trigger overflows the main bar")
-        assert(not ai.label_widget.bold and ai.label_widget.face.orig_size == 16 and not ai.did_truncation_tweaks,
-            "The AI label should match the controls in its row")
+        assert(not ai.label_widget.bold and ai.label_widget.face.orig_size == 24
+            and not ai.did_truncation_tweaks and not ai.label_widget:isTruncated(),
+            "The AI label should fit its icon slot at the larger size")
         if menu == "defaults" then
             assert(type(highlight._highlight_buttons["12_generate_qr_code"]) == "function",
                 "The full profile should load QR Clipboard to exercise the selection toolbar")
