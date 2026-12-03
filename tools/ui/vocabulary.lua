@@ -69,7 +69,7 @@ local function dismissNotification(text)
     UIManager:close(notification)
 end
 
-local function checkAiDictionary(reader, output, finish, on_ready)
+local function checkAiDictionary(reader, output, finish, original_selection, on_ready)
     local Viewer = require("koassistant_chatgptviewer")
     local viewer = Viewer:new{
         title = "Quick Define",
@@ -168,8 +168,22 @@ local function checkAiDictionary(reader, output, finish, on_ready)
     tapBox(copy.dimen)
     shot("-error")
     dismissNotification("No response to copy")
+    local live_selection = reader.highlight.selected_text
+    reader.highlight.selected_text = original_selection
+    viewer.configuration.document_path = "/offline/original-book.epub"
+    viewer.selection_data = original_selection
     tapBox(button.dimen)
-    assert(vocabularyRow("AI fixture") and viewer._vocab_word_added, "AI dictionary manual action did not save")
+    reader.highlight.selected_text = live_selection
+    local saved = assert(vocabularyRow("AI fixture"), "AI dictionary manual action did not save")
+    assert(viewer._vocab_word_added and not saved[7] and saved[2] == "AI Dictionary lookup",
+        "An old AI response borrowed the live book's title or passage")
+    assert(reader:handleEvent(Event:new("WordLookedUp", "AI verified source", "Fixture", true, {
+        document_path = reader.document.file, selection = original_selection,
+    })))
+    local notes = assert(package.loaded.vocab_notes)
+    local anchored = assert(notes.getCard("AI verified source"))
+    assert(notes.resolveSource(anchored, reader) == original_selection.pos0,
+        "An explicitly verified AI selection did not keep its passage")
     UIManager:close(UIManager:getTopmostVisibleWidget()) -- the successful add notification
     shot("-saved")
     assert(button.icon == "check" and not button.enabled, "Vocabulary saved state is ambiguous")
@@ -355,6 +369,26 @@ local function checkVocabularyMenu(reader, output)
         "Skipping an undefined card changed review progress")
     widgetAction(widget, "Back to Words").callback()
     assert(widget._view_mode == "list" and widget._list_page == 1)
+
+    db = SQ3.open(db_path)
+    local answer = ("A long complete definition.\n"):rep(150) .. "The final sentence."
+    local update = db:prepare("UPDATE vocabulary SET note = ? WHERE word = 'Reader'")
+    update:bind(answer):step()
+    update:close()
+    db:close()
+    widget:reloadItems()
+    assert(widget._list_items[1].note == nil and widget._list_items[1].source == nil,
+        "Words loaded the full definition or source into its list rows")
+    UIManager:forceRePaint()
+    local row = widget.main_content[2][1][1][2]
+    UIManager:sendEvent(Event:new("Gesture", {
+        ges = "tap", time = time.now(),
+        pos = Geom:new{ x = row.dimen.x + math.floor(row.dimen.w / 2), y = row.dimen.y + math.floor(row.dimen.h / 2) },
+    }))
+    local card = UIManager:getTopmostVisibleWidget()
+    assert(card.title == "Word details" and card.text:find(answer, 1, true),
+        "The Words row did not open the complete definition")
+    viewerAction(card, "Back").callback()
 
     db = SQ3.open(db_path)
     local seed_count = widget._list_items_per_page + 1 - #widget._list_items
@@ -600,6 +634,7 @@ return function(reader, point, output, finish)
         UIManager:forceRePaint()
         Device.screen:shot(output .. "/dictionary.png")
         assert(not vocabularyRow("Reader"), "Dictionary lookup added a word without a manual action")
+        local original_selection = reader.highlight.selected_text
         local button = assert(popup.button_table:getButtonById("vocabulary"), "Missing Add to vocabulary builder")
         local ai = assert(popup.button_table:getButtonById("koa_dictionary_more"))
         assert(ai.text == "AI actions…" and button.text == "Add to Vocabulary")
@@ -704,16 +739,46 @@ return function(reader, point, output, finish)
             UIManager:close(UIManager:getTopmostVisibleWidget())
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-back.png")
+            local grade = words.layout[#words.layout][2]
+            assert(grade.text:find("^Remembered"))
+            db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
+            db:execsql([[
+                CREATE TRIGGER reject_review BEFORE UPDATE OF review_count ON vocabulary
+                BEGIN SELECT RAISE(FAIL, 'test rejection'); END;
+            ]])
+            grade.callback()
+            dismissNotification("Unable to save review progress.")
+            assert(vocabularyRow("Reader")[9] == updated[9] and words.review_revealed
+                and words.review_stats.total == 0, "A failed review write advanced the card or changed its schedule")
+            db:exec("DROP TRIGGER reject_review")
+            db:close()
+            local earliest_due = os.time() + 30 * 60
+            grade.callback()
+            grade.callback()
+            local reviewed = assert(vocabularyRow("Reader"))
+            assert(tonumber(reviewed[9]) == tonumber(updated[9]) + 1 and tonumber(reviewed[8]) >= earliest_due
+                and tonumber(reviewed[8]) <= os.time() + 30 * 60 and words.review_stats.total == 1
+                and words._review_status == "done", "Retry or repeat changed the native grading result")
             widgetAction(words, "Back to Words").callback()
-            button.callback()
-            card = UIManager:getTopmostVisibleWidget()
-            viewerAction(card, "Source details").callback()
-            source = UIManager:getTopmostVisibleWidget()
-            viewerAction(source, "Go to passage").callback()
-            assert(not UIManager:isWidgetShown(source) and not UIManager:isWidgetShown(card)
-                and not UIManager:isWidgetShown(words) and not UIManager:isWidgetShown(popup),
-                "Go to passage did not return to the book")
-            finish(true)
+            words:onClose()
+            local seeded = notes.capture("person", "A related definition", reader, original)
+            assert(seeded.source and notes.saveDefinition(seeded))
+            local nested = selectDefinition(popup)
+            nested:getButtonById("lookup_selection").callback()
+            waitForLookup(reader, popup, function(child)
+                local child_button = assert(child.button_table:getButtonById("vocabulary"))
+                assert(child.lookupword == "person" and child_button.text == "View card")
+                child_button.callback()
+                card = UIManager:getTopmostVisibleWidget()
+                viewerAction(card, "Source details").callback()
+                source = UIManager:getTopmostVisibleWidget()
+                viewerAction(source, "Go to passage").callback()
+                assert(not UIManager:isWidgetShown(source) and not UIManager:isWidgetShown(card)
+                    and not UIManager:isWidgetShown(child) and not UIManager:isWidgetShown(popup)
+                    and #DictQuickLookup.window_list == 0,
+                    "Go to passage from a nested dictionary left a dictionary over the book")
+                finish(true)
+            end, finish)
             return
         end
 
@@ -726,8 +791,16 @@ return function(reader, point, output, finish)
         button.callback()
         local card = UIManager:getTopmostVisibleWidget()
         assert(card.title == "Word details" and vocabularyRow("Reader"), "View card should open the saved word")
-        viewerAction(card, "Back").callback()
+        viewerAction(card, "Delete").callback()
+        local confirmation = UIManager:getTopmostVisibleWidget()
+        assert(confirmation.text == "Delete this Vocabulary card?")
+        UIManager:close(confirmation)
+        confirmation.ok_callback()
         UIManager:getTopmostVisibleWidget():onClose()
+        assert(not vocabularyRow("Reader") and button.text == "Add to Vocabulary" and not popup._vocabulary_saved,
+            "Dictionary retained the View card action after deleting that card")
+        button.callback()
+        assert(vocabularyRow("Reader"))
         local menu = selectDefinition(popup)
         local clear = popup.clearDictionaryHighlight
         local cleared = 0
@@ -747,7 +820,7 @@ return function(reader, point, output, finish)
             assert(#DictQuickLookup.window_list == 0, "Closed dictionaries retained in window_list")
             if mode == "manual-legacy" then
                 checkVocabularyMenu(reader, output)
-                checkAiDictionary(reader, output, finish, function()
+                checkAiDictionary(reader, output, finish, original_selection, function()
                     checkConfiguredActions(reader, output, finish)
                 end)
             else

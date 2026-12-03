@@ -71,7 +71,8 @@ end
 
 local function getItems(due_only, query)
     return readVocabulary(function(conn)
-        local sql = [[SELECT vocabulary.*, title.name as book_title FROM vocabulary
+        local columns = due_only and "vocabulary.*" or "word, due_time"
+        local sql = "SELECT " .. columns .. [[, title.name as book_title FROM vocabulary
                       LEFT JOIN title ON title_id = title.id
                       WHERE COALESCE(filter, 1) = 1]]
         if due_only then
@@ -84,20 +85,19 @@ local function getItems(due_only, query)
         local needle = query and Utf8Proc.lowercase(query, true) or ""
         for i, word in ipairs(results and results.word or {}) do
             if needle == "" or Utf8Proc.lowercase(word, true):find(needle, 1, true) then
-                table.insert(items, {
-                    word = word,
-                    book_title = results.book_title[i] or nil,
-                    create_time = tonumber(results.create_time[i]),
-                    review_time = tonumber(results.review_time[i]),
-                    due_time = tonumber(results.due_time[i]),
-                    review_count = tonumber(results.review_count[i]) or 0,
-                    streak_count = tonumber(results.streak_count[i]) or 0,
-                    prev_context = results.prev_context[i] or nil,
-                    next_context = results.next_context[i] or nil,
-                    highlight = results.highlight[i] or nil,
-                    note = results.note and results.note[i],
-                    source = results.source and results.source[i],
-                })
+                local item = {
+                    word = word, book_title = results.book_title[i], due_time = tonumber(results.due_time[i]),
+                }
+                if due_only then
+                    item.review_count = tonumber(results.review_count[i]) or 0
+                    item.streak_count = tonumber(results.streak_count[i]) or 0
+                    item.prev_context = results.prev_context[i]
+                    item.next_context = results.next_context[i]
+                    item.highlight = results.highlight[i]
+                    item.note = results.note and results.note[i]
+                    item.source = results.source and results.source[i]
+                end
+                table.insert(items, item)
             end
         end
         return items
@@ -431,7 +431,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                         if self._card_viewer then UIManager:close(self._card_viewer) end
                         local parent = self._opened_from_dictionary
                         if parent and UIManager:isWidgetShown(parent) then
-                            if parent.onClose then parent:onClose() else UIManager:close(parent) end
+                            if parent.onHoldClose then parent:onHoldClose() else UIManager:close(parent) end
                         end
                         self:onClose()
                         reader.bookmark:gotoBookmark(valid_position)
@@ -753,7 +753,15 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 Hold = { GestureRange:new{ ges = "hold", range = function() return text_container.dimen end } },
             }
             text_container.onTap = function()
-                list_self:_showSingleCard(item)
+                local card, err = package.loaded.vocab_notes.getCard(item.word)
+                if card then
+                    list_self:_showSingleCard(card)
+                elseif card == false then
+                    list_self:reloadItems()
+                else
+                    logger.warn("Vocab Words: unable to read card", err)
+                    UIManager:show(Notification:new{ text = _("Unable to read Vocabulary.") })
+                end
                 return true
             end
             text_container.onHold = function()
@@ -1183,6 +1191,10 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     logger.warn("Vocab anki: orig onClose error:", err)
                     pcall(UIManager.close, UIManager, self)
                 end
+            end
+            local parent = self._opened_from_dictionary
+            if parent and UIManager:isWidgetShown(parent) and parent.refreshVocabularyAction then
+                parent:refreshVocabularyAction()
             end
             UIManager:setDirty("all", function()
                 return "ui", Geom:new{ w = Screen:getWidth(), h = Screen:getHeight(), x = 0, y = 0 }

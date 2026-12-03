@@ -557,7 +557,7 @@
      }})
  end
 
-@@ -2092,58 +2041,47 @@
+@@ -2092,58 +2041,50 @@
          {category="none", event="ShowVocabBuilder", title=_("Open vocabulary builder"), general=true, separator=true})
  end
 
@@ -593,8 +593,9 @@
 +    return self:onShowVocabBuilder(word, dict_popup)
 +end
 +
-+-- Manual calls also serve the AI Dictionary toolbar.
- function VocabBuilder:onWordLookedUp(word, title, is_manual)
++-- Manual calls serve the legacy AI Dictionary toolbar.
+-function VocabBuilder:onWordLookedUp(word, title, is_manual)
++function VocabBuilder:onWordLookedUp(word, title, is_manual, origin)
 -    if not settings.enabled and not is_manual then return end
 -    if self.widget and self.widget.current_lookup_word == word then return true end
 -    local prev_context
@@ -639,8 +640,11 @@
 +    if not is_manual or not word or word == "" then return end
 +    local notes = package.loaded.vocab_notes
 +    if not notes then return end
-+    local highlight = self.ui.highlight
-+    local captured, entry = pcall(notes.capture, word, nil, self.ui, highlight and highlight.selected_text)
++    local reader = self.ui
++    local document = reader and reader.document
++    local selection = type(origin) == "table" and origin.selection
++    local source_reader = selection and document and document.file == origin.document_path and reader
++    local captured, entry = pcall(notes.capture, word, nil, source_reader, source_reader and selection)
 +    if not captured then
 +        vocabularyError(_("Unable to read the Vocabulary source."), entry)
 +        return
@@ -814,7 +818,7 @@
  end
 
  function VocabularyBuilder:resetProgress()
-@@ -414,105 +391,299 @@
+@@ -414,105 +391,295 @@
  end
 
 
@@ -851,19 +855,15 @@
 +    ]] .. changed .. " LIMIT 1")
 +end
 +
-+local function sourceConflict(conn, cached_notes, cached_source)
-+    local join = cached_notes and [[
++local function sourceConflict(conn, cached_source)
++    local join = cached_source and [[
 +        LEFT JOIN cached_db.vocabulary AS base ON base.word = existing.word
 +    ]] or ""
-+    local changed = ""
-+    if cached_source then
-+        changed = [[
-+            AND NOT (base.note IS existing.note AND base.source IS existing.source)
-+            AND NOT (base.note IS incoming.note AND base.source IS incoming.source)
-+        ]]
-+    elseif cached_notes then
-+        changed = [[ AND base.note IS NOT existing.note AND base.note IS NOT incoming.note ]]
-+    end
++    -- Older caches have no source to compare; different explicit sources must conflict.
++    local changed = cached_source and [[
++        AND NOT (base.note IS existing.note AND base.source IS existing.source)
++        AND NOT (base.note IS incoming.note AND base.source IS incoming.source)
++    ]] or ""
 +    return conn:rowexec([[
 +        SELECT existing.word FROM main.vocabulary AS existing
 +        JOIN income_db.vocabulary AS incoming ON existing.word = incoming.word
@@ -1021,7 +1021,7 @@
 +                if not main_columns.source then
 +                    conn:exec("ALTER TABLE main.vocabulary ADD COLUMN source TEXT")
 +                end
-+                conflict = sourceConflict(conn, cached_notes, cached_columns.source)
++                conflict = sourceConflict(conn, cached_columns.source)
 +                if conflict then return end
 +                note_column = note_column .. ", source"
 +                -- Keep the source paired with the winning definition. An older client can

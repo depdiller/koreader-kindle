@@ -55,9 +55,9 @@ local function getCard(word)
 end
 
 local function hasWord(word)
-    local result, err = getCard(word)
-    if result == nil then return nil, err end
-    return result ~= false
+    return withDatabase("ro", function(conn)
+        return runStatement(conn, "SELECT 1 FROM vocabulary WHERE word = ?", word) ~= nil
+    end)
 end
 
 local function saveDefinition(entry, expected, word_only)
