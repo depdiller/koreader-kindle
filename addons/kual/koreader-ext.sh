@@ -159,6 +159,27 @@ release_checksum() {
     ' "$1"
 }
 
+# Compare numeric versions without relying on GNU sort -V on Kindle.
+release_is_older() {
+    LC_ALL=C awk -v offered="$1" -v installed="$2" '
+        BEGIN {
+            sub(/^koreader-kindlehf-v/, "", offered)
+            sub(/^koreader-kindlehf-v/, "", installed)
+            n = split(offered, a, "-")
+            m = split(installed, b, "-")
+            revision_a = a[n] + 0
+            revision_b = b[m] + 0
+            n = split(a[1], a_parts, ".")
+            m = split(b[1], b_parts, ".")
+            for (i = 1; i <= n || i <= m; i++) {
+                if (a_parts[i] + 0 < b_parts[i] + 0) exit 0
+                if (a_parts[i] + 0 > b_parts[i] + 0) exit 1
+            }
+            exit !(revision_a < revision_b)
+        }
+    '
+}
+
 free_kib() {
     df -Pk "$storage" | LC_ALL=C awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print $4; ok = 1 } END { if (!ok) exit 1 }'
 }
@@ -207,14 +228,48 @@ read_install_state() {
     file_destination "$state" || return 1
     if [ -f "$storage/$state" ]; then
         IFS= read -r previous_release < "$storage/$state" || return 1
+        previous_package=$(printf '%s\n' "$previous_release" | release_checksum -) || return 1
         sed '1d' "$storage/$state" > "$stage/previous" || return 1
-        manifest_paths "$stage/previous" > "$stage/previous-paths" || return 1
-        validate_paths "$stage/previous-paths" 0 || return 1
+    else
+        # The ZIP also supplies this manifest for an installation copied over USB.
+        file_destination "$manifest" || return 1
+        if [ -f "$storage/$manifest" ]; then
+            cp "$storage/$manifest" "$stage/previous" || return 1
+        fi
     fi
+    manifest_paths "$stage/previous" > "$stage/previous-paths" || return 1
+    validate_paths "$stage/previous-paths" 0 || return 1
 }
 
-# Existing installs without a project manifest can adopt known files from the
-# last pre-updater release. Fetch the pinned archive only for a differing file.
+# Releases copied before the USB instructions included the manifest can adopt
+# exact packaged files. Verify a pinned archive once and cache only its manifest.
+matches_untracked_release() {
+    [ ! -f "$storage/$state" ] && [ ! -f "$storage/$manifest" ] || return 1
+    bootstrap_path=$1
+    bootstrap_hash=$2
+    while read -r known_version known_hash; do
+        known_zip=koreader-kindlehf-v$known_version.zip
+        release_is_older "$known_zip" "$package" || continue
+        known_manifest=$stage/$known_version.sha256
+        if [ ! -f "$known_manifest" ]; then
+            say "Checking files from KOReader $known_version..."
+            download "$releases/download/kindlehf-$known_version/$known_zip" "$stage/$known_zip"
+            printf '%s  %s\n' "$known_hash" "$known_zip" > "$stage/known.sum" || return 1
+            (cd "$stage" && sha256sum -c known.sum >/dev/null) || return 1
+            unzip -p "$stage/$known_zip" "$manifest" > "$known_manifest" || return 1
+            rm -f "$stage/$known_zip" || return 1
+        fi
+        grep -Fxq "$bootstrap_hash  $bootstrap_path" "$known_manifest" && return 0
+    done <<'KNOWN_RELEASES'
+2025.10-7 bfc6fc13ebcca3193e178cc318f4ea531cf95076666408e8201d8e31ac8dc16e
+2025.10-6 400394bcfffb2ed882fc28baf4b87d3f6956a79d497538b295d1bc52bc1a0efc
+2025.10-5 ac373ba56d39108840896c600eda8f06b9a98f9097deac69fa003a0bb7ffb65f
+2025.10-4 3f2336b4724809303f65a70bf49ce028837a92559556ee3262a0df4c15c5d424
+KNOWN_RELEASES
+    matches_legacy "$bootstrap_path"
+}
+
+# The last pre-updater release has no update manifest.
 matches_legacy() {
     [ ! -f "$storage/$state" ] || return 1
     legacy=koreader-kindlehf-v$legacy_version.zip
@@ -261,7 +316,7 @@ prepare() {
         file_destination "$path" || stop 'Cannot safely replace' "$path"
         before=$(installed_digest "$path") || return 1
         [ "$before" != "$will" ] || continue
-        if [ "$before" != - ] && [ "$before" != "$was" ] && ! matches_legacy "$path"; then
+        if [ "$before" != - ] && [ "$before" != "$was" ] && ! matches_untracked_release "$path" "$before"; then
             stop 'Local file differs from the release' "$path"
         fi
         record_change "$before" "$will" "$path" || return 1
@@ -383,21 +438,29 @@ reader_idle() {
 }
 
 update() {
-    need cmp curl df find grep sed sort unzip wc
+    need cmp curl date df find grep sed sort unzip wc
     [ -r "$storage/koreader/data/ca-bundle.crt" ] || stop 'The installed KOReader TLS certificate bundle is missing.'
     mkdir "$stage" || stop 'Cannot create update staging directory.'
     trap 'finish_update' EXIT
     trap 'exit 1' HUP INT TERM
 
     say 'Checking for a KOReader update...'
-    download "$releases/latest/download/SHA256SUMS" "$stage/remote.sum"
+    # The latest redirect can be cached past publication of a new release.
+    check_time=$(date +%s) || stop 'Cannot read the Kindle clock.'
+    download "$releases/latest/download/SHA256SUMS?check=$check_time-$$" "$stage/remote.sum"
     package=$(release_checksum "$stage/remote.sum") || stop 'Invalid KOReader release checksum.'
     release_line=$(cat "$stage/remote.sum") || exit 1
     version=${package#koreader-kindlehf-v}
     version=${version%.zip}
     [ "$release_line" != "$legacy_sha  $package" ] || stop 'GitHub has no project release with Wi-Fi update support yet.'
     previous_release=
+    previous_package=
     read_install_state || stop 'Cannot read the installed project manifest.'
+    if [ -n "$previous_package" ] && release_is_older "$package" "$previous_package"; then
+        installed_version=${previous_package#koreader-kindlehf-v}
+        say "Keeping installed KOReader ${installed_version%.zip}. GitHub offered older $version."
+        return 0
+    fi
     if [ "$previous_release" = "$release_line" ] && [ -s "$stage/previous" ] &&
         (cd "$storage" && sha256sum -c "$stage/previous" >/dev/null 2>&1); then
         say "KOReader $version is already installed."

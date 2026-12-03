@@ -109,7 +109,8 @@ class Fixture:
         self.tool("curl", r'''
 [ "$FAULT" != offline ] || exit 6
 while [ "$#" -gt 2 ]; do shift; done
-cp "$TEST_ASSETS/${2##*/}" "$1"
+url=${2%%\?*}
+cp "$TEST_ASSETS/${url##*/}" "$1"
 ''')
         self.tool("df", """
 if [ "$FAULT" = no-space ]; then
@@ -162,13 +163,13 @@ except BlockingIOError:
         path.write_text("#!/bin/sh\n" + body + "\n")
         path.chmod(0o755)
 
-    def serve(self, files=None, reference=None):
-        target = self.assets / PACKAGE
+    def serve(self, files=None, reference=None, package=PACKAGE):
+        target = self.assets / package
         if reference is None:
             archive(target, CANDIDATE if files is None else files)
         else:
             shutil.copyfile(reference, target)
-        (self.assets / "SHA256SUMS").write_text(lines({PACKAGE: target.read_bytes()}))
+        (self.assets / "SHA256SUMS").write_text(lines({package: target.read_bytes()}))
 
     def start(self, fault="", action="update_koreader", *args):
         env = dict(os.environ, PATH=f"{self.tools}:{os.environ['PATH']}",
@@ -340,6 +341,38 @@ def verify(work, distribution):
         f"041f017cdd32b07fe276dad92f0b5ada9bfde72247ff6573c23fd19ee06d9d38  {LEGACY_PACKAGE}\n")
     expect(historical.run(), 1, "no project release with Wi-Fi update support")
     historical.old()
+
+    stale = Fixture(work / "stale")
+    stale.serve()
+    stale.state.write_bytes(stale.original_state.replace(b"2025.10-3", b"2025.10-10"))
+    newer_state = stale.state.read_bytes()
+    expect(stale.run(), 0, "Keeping installed KOReader 2025.10-10")
+    assert stale.state.read_bytes() == newer_state
+    assert (stale.storage / FIRST).read_bytes() == BASE[FIRST]
+    stale.clean()
+
+    manual = Fixture(work / "manual", established=False)
+    for name, data in BASE.items():
+        write(manual.storage / name, data)
+    write(manual.storage / MANIFEST, lines(BASE).encode())
+    manual.serve()
+    expect(manual.run(), 0, "installed. Start KOReader")
+    assert not (manual.storage / RETIRED).exists()
+    manual.clean()
+
+    # Older USB installs have no installed release record or copied manifest. Only
+    # bytes in a verified released manifest can be adopted in that case.
+    legacy_hash = "400394bcfffb2ed882fc28baf4b87d3f6956a79d497538b295d1bc52bc1a0efc"
+    untracked = Fixture(work / "manual-before-manifest", established=False)
+    write(untracked.storage / FIRST, BASE[FIRST])
+    known_zip = untracked.assets / "koreader-kindlehf-v2025.10-6.zip"
+    archive(known_zip, {FIRST: BASE[FIRST]})
+    untracked.driver.write_text(untracked.driver.read_text().replace(
+        legacy_hash, sha256(known_zip.read_bytes()).hexdigest()))
+    untracked.serve(package="koreader-kindlehf-v2025.10-7.zip")
+    expect(untracked.run(), 0, "KOReader 2025.10-7 installed")
+    assert (untracked.storage / FIRST).read_bytes() == CANDIDATE[FIRST]
+    untracked.clean()
 
     obsolete = Fixture(work / "obsolete")
     previous_work = obsolete.storage / ".koreader-update.leftover"
