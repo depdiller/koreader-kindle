@@ -206,12 +206,6 @@ local function newHighlightDialog(rows, width)
         end,
     }
     Layout.installWrappedLabels(dialog)
-    for i, row in ipairs(rows) do
-        if #row == 2 and row[1].center_in_row then
-            local trailing_width = row[2].width + Size.line.medium
-            Layout.centerLabelInRow(dialog.buttontable.buttons_layout[i][1], trailing_width)
-        end
-    end
     return dialog
 end
 
@@ -515,22 +509,24 @@ function ReaderHighlight:onShowHighlightMenu(index)
     for _, action in ipairs(tools) do
         text_width = text_width + Layout.measure(action, target) + separator
     end
-    local function canCenter(first, last)
-        return first.text and first.align ~= "left" and last == ai_button and last.compact_trigger
-    end
-    if #tools == 2 and canCenter(tools[1], tools[2]) then
-        text_width = text_width + Layout.measure(tools[2], target) + separator
-    end
     inner = math.min(max_inner, math.max(inner, text_width - separator))
     local rows = Layout.iconRows(primary, icon_width, icon_height, columns)
+
+    local function appendToolRow(row)
+        Layout.fit(row, inner)
+        local previous = row[#row - 1]
+        if previous and previous.text and not previous.icon and row[#row] == ai_button and ai_button.compact_trigger then
+            -- Mark the boundary between the two text actions without dividing the icon toolbar.
+            previous.no_vertical_sep = false
+        end
+        rows[#rows + 1] = row
+    end
 
     local row, used = {}, 0
     for _, action in ipairs(tools) do
         local width, height = Layout.measure(action, target)
-        local reserve = #row == 1 and canCenter(row[1], action) and width + separator or 0
-        if #row > 0 and used + separator + width + reserve > inner then
-            Layout.fit(row, inner)
-            rows[#rows + 1] = row
+        if #row > 0 and used + separator + width > inner then
+            appendToolRow(row)
             row, used = {}, 0
         end
         if width > inner or (action.text and action.text:find("\n", 1, true)) then
@@ -541,15 +537,11 @@ function ReaderHighlight:onShowHighlightMenu(index)
             end
             rows[#rows + 1] = { action }
         else
-            if #row == 1 and reserve > 0 then row[1].center_in_row = true end
             used = used + (#row > 0 and separator or 0) + width
             row[#row + 1] = action
         end
     end
-    if #row > 0 then
-        Layout.fit(row, inner)
-        rows[#rows + 1] = row
-    end
+    if #row > 0 then appendToolRow(row) end
     showHighlightDialog(self, index, rows, inner + frame)
 end
 

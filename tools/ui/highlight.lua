@@ -711,13 +711,16 @@ local function run_cycle()
         assert(not ai.text_font_bold and ai.text_font_size == ai_font_size and not ai.did_truncation_tweaks,
             "The AI label should match the controls in its row")
         if menu == "defaults" then
-            local qr = grid[#grid][1]
-            local frame = shown:getContentSize()
+            local qr, copy = grid[#grid][1], grid[first_icon_row][#grid[first_icon_row]]
+            local qr_spec = shown.buttons[#grid][1]
             local center = qr.dimen.x + qr.frame._padding_left + qr.label_container.dimen.w / 2
             assert(qr.text == "Generate QR code" and qr.text_font_size == ai.text_font_size
                 and not qr.text_font_bold and not qr.label_widget:isTruncated(), "QR label typography")
-            assert(math.abs(center - (frame.x + frame.w / 2)) <= 1, "QR label is off the center of the toolbar")
-            checkActionHit(shown.buttons[#grid][1], qr)
+            assert(math.abs(center - (qr.dimen.x + qr.dimen.w / 2)) <= 1, "QR label is off the center of its button")
+            assert(qr.dimen.x == first.x and ai_box.x == copy.dimen.x and ai_box.w == copy.dimen.w
+                and not qr_spec.no_vertical_sep,
+                "QR and AI should form two visible buttons on the icon grid")
+            checkActionHit(qr_spec, qr)
         end
         if menu == "four-actions" then
             assert(#grid == 1 and ai_box.y == first.y and ai_box.h == first.h and ai_box.w == first.w,
