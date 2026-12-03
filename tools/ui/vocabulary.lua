@@ -728,10 +728,38 @@ return function(reader, point, output, finish)
             local long_answer = ("Definition with extended notes.\n"):rep(60) .. "Definition end."
             stmt:bind(long_answer):step()
             stmt:close()
+            stmt = db:prepare([[
+                INSERT INTO vocabulary (word, title_id, create_time, due_time, note, source)
+                SELECT ?, title_id, create_time, ?, note, source FROM vocabulary WHERE word = 'Reader'
+            ]])
+            stmt:bind("Postponed Review fixture", 1):step()
+            stmt:clearbind():reset()
+            stmt:bind("Next Review fixture", 2):step()
+            stmt:close()
             db:close()
             words:reloadItems()
-            widgetAction(words, "Start review · 1 due").callback()
+            local start_review = widgetAction(words, "Start review · 3 due")
+            local open = SQ3.open
+            local reads = 0
+            SQ3.open = function(path, mode)
+                if mode == "ro" then
+                    reads = reads + 1
+                    if reads == 2 then error("injected read failure for current Review card") end
+                end
+                return open(path, mode)
+            end
+            local started, start_err = pcall(start_review.callback)
+            SQ3.open = open
+            assert(started, start_err)
+            assert(type(words.review_queue[1]) == "string"
+                and table.concat(words.review_queue, ",") == "Reader,Postponed Review fixture,Next Review fixture",
+                "Review should queue due keys in due order without loading their payloads")
+            assert(words.review_index == 1 and not words.review_item and words.review_stats.total == 0)
+            widgetAction(words, "Retry").callback()
+            local current = assert(words.review_item)
+            assert(current.note == long_answer and current.source == updated[7])
             widgetAction(words, "Show answer").callback()
+            assert(words.review_item == current, "Showing the answer discarded the current card")
             local review = words.main_content[2][1][3]
             assert(review.text == long_answer, "The answer scroll area must start with the definition and keep the full text")
             widgetAction(words, "Read original sentence").callback()
@@ -751,14 +779,33 @@ return function(reader, point, output, finish)
             assert(vocabularyRow("Reader")[9] == updated[9] and words.review_revealed
                 and words.review_stats.total == 0, "A failed review write advanced the card or changed its schedule")
             db:exec("DROP TRIGGER reject_review")
-            db:close()
+            db:exec("UPDATE vocabulary SET due_time = " .. (os.time() + 3600) .. " WHERE word = 'Postponed Review fixture'")
             local earliest_due = os.time() + 30 * 60
             grade.callback()
             grade.callback()
             local reviewed = assert(vocabularyRow("Reader"))
             assert(tonumber(reviewed[9]) == tonumber(updated[9]) + 1 and tonumber(reviewed[8]) >= earliest_due
-                and tonumber(reviewed[8]) <= os.time() + 30 * 60 and words.review_stats.total == 1
-                and words._review_status == "done", "Retry or repeat changed the native grading result")
+                and tonumber(reviewed[8]) <= os.time() + 30 * 60 and words.review_stats.total == 1,
+                "Retry or repeat changed the native grading result")
+            assert(words.review_index == 3 and words.review_item.word == "Next Review fixture" and not words.review_revealed,
+                "A card postponed during Review entered the session or the next card was revealed")
+            widgetAction(words, "Show answer").callback()
+            grade.callback()
+            assert(words.review_stats.total == 1, "The previous card's callback graded the next card")
+            local next_grade = words.layout[#words.layout][2]
+            db:exec("UPDATE vocabulary SET note = 'Updated elsewhere' WHERE word = 'Next Review fixture'")
+            next_grade.callback()
+            dismissNotification("This card changed. Show the answer again.")
+            assert(words.review_item.note == "Updated elsewhere" and not words.review_revealed
+                and tonumber(vocabularyRow("Next Review fixture")[9]) == 0 and words.review_stats.total == 1,
+                "A concurrent definition update was graded without revealing the new answer")
+            widgetAction(words, "Show answer").callback()
+            next_grade = words.layout[#words.layout][2]
+            db:exec("UPDATE vocabulary SET due_time = " .. (os.time() + 3600) .. " WHERE word = 'Next Review fixture'")
+            db:close()
+            next_grade.callback()
+            assert(tonumber(vocabularyRow("Next Review fixture")[9]) == 0 and words.review_stats.total == 1
+                and words._review_status == "done", "A concurrently rescheduled card was graded again")
             widgetAction(words, "Back to Words").callback()
             words:onClose()
             local seeded = notes.capture("person", "A related definition", reader, original)

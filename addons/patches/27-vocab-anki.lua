@@ -69,38 +69,60 @@ local function readVocabulary(action)
     return result
 end
 
-local function getItems(due_only, query)
+local function getWords(query)
     return readVocabulary(function(conn)
-        local columns = due_only and "vocabulary.*" or "word, due_time"
-        local sql = "SELECT " .. columns .. [[, title.name as book_title FROM vocabulary
-                      LEFT JOIN title ON title_id = title.id
-                      WHERE COALESCE(filter, 1) = 1]]
-        if due_only then
-            sql = sql .. " AND due_time <= " .. os.time() .. " ORDER BY due_time, word"
-        else
-            sql = sql .. " ORDER BY create_time DESC, word"
-        end
-        local results = conn:exec(sql)
+        local results = conn:exec([[
+            SELECT word, due_time, title.name as book_title FROM vocabulary
+            LEFT JOIN title ON title_id = title.id
+            WHERE COALESCE(filter, 1) = 1 ORDER BY create_time DESC, word
+        ]])
         local items = {}
         local needle = query and Utf8Proc.lowercase(query, true) or ""
         for i, word in ipairs(results and results.word or {}) do
             if needle == "" or Utf8Proc.lowercase(word, true):find(needle, 1, true) then
-                local item = {
+                table.insert(items, {
                     word = word, book_title = results.book_title[i], due_time = tonumber(results.due_time[i]),
-                }
-                if due_only then
-                    item.review_count = tonumber(results.review_count[i]) or 0
-                    item.streak_count = tonumber(results.streak_count[i]) or 0
-                    item.prev_context = results.prev_context[i]
-                    item.next_context = results.next_context[i]
-                    item.highlight = results.highlight[i]
-                    item.note = results.note and results.note[i]
-                    item.source = results.source and results.source[i]
-                end
-                table.insert(items, item)
+                })
             end
         end
         return items
+    end)
+end
+
+local function getDueWords(cutoff)
+    return readVocabulary(function(conn)
+        local results = conn:exec([[
+            SELECT word FROM vocabulary LEFT JOIN title ON title_id = title.id
+            WHERE COALESCE(filter, 1) = 1 AND due_time <= ]] .. cutoff .. [[ ORDER BY due_time, word
+        ]])
+        return results and results.word or {}
+    end)
+end
+
+local function runStatement(conn, sql, ...)
+    local stmt = conn:prepare(sql)
+    stmt:bind(...)
+    local ok, row = pcall(stmt.step, stmt)
+    stmt:close()
+    if not ok then error(row, 0) end
+    return row
+end
+
+local function getReviewCard(word, cutoff)
+    return readVocabulary(function(conn)
+        local row = runStatement(conn, [[
+            SELECT create_time, review_time, due_time, review_count, streak_count,
+                note, source, prev_context, next_context, highlight, title.name
+            FROM vocabulary LEFT JOIN title ON title_id = title.id
+            WHERE word = ? AND due_time <= ? AND COALESCE(filter, 1) = 1
+        ]], word, cutoff)
+        if not row then return false end
+        return {
+            word = word, create_time = tonumber(row[1]), review_time = tonumber(row[2]), due_time = tonumber(row[3]),
+            review_count = tonumber(row[4]) or 0, streak_count = tonumber(row[5]) or 0,
+            note = row[6], source = row[7], prev_context = row[8], next_context = row[9],
+            highlight = row[10], book_title = row[11],
+        }
     end)
 end
 
@@ -150,34 +172,28 @@ local function deleteWords(words)
     end)
 end
 
-local function saveReviews(DB, items, is_got)
-    return writeVocabulary(_("Unable to save review progress."), function(conn)
-        local stmt = conn:prepare([[
+local function saveReview(DB, item, is_got)
+    local applied
+    local saved = writeVocabulary(_("Unable to save review progress."), function(conn)
+        -- Grade the answer and schedule shown on this card, even when another device synced during Review.
+        local reviewed = {
+            word = item.word, review_count = item.review_count, streak_count = item.streak_count,
+            review_time = item.review_time, due_time = item.due_time,
+        }
+        DB:gotOrForgot(reviewed, is_got)
+        runStatement(conn, [[
             UPDATE vocabulary
             SET review_count = ?, streak_count = ?, review_time = ?, due_time = ?
-            WHERE word = ?
-        ]])
-        for _, item in ipairs(items) do
-            -- The native scheduling method mutates its argument.
-            local current = conn:prepare("SELECT review_count, streak_count, review_time, due_time FROM vocabulary WHERE word = ?")
-            current:bind(item.word)
-            local row = current:step()
-            current:close()
-            if not row then error("Vocabulary entry is no longer available") end
-            local reviewed = {
-                word = item.word, review_count = tonumber(row[1]) or 0, streak_count = tonumber(row[2]) or 0,
-                review_time = tonumber(row[3]), due_time = tonumber(row[4]),
-            }
-            DB:gotOrForgot(reviewed, is_got)
-            stmt:bind(reviewed.review_count, reviewed.streak_count, reviewed.review_time, reviewed.due_time, reviewed.word)
-            stmt:step()
-            stmt:clearbind():reset()
-            if tonumber(conn:rowexec("SELECT changes()")) ~= 1 then
-                error("Vocabulary entry is no longer available")
-            end
-        end
-        stmt:close()
+            WHERE word = ? AND create_time = ? AND review_time IS ? AND due_time = ?
+                AND COALESCE(review_count, 0) = ? AND COALESCE(streak_count, 0) = ?
+                AND note IS ? AND source IS ?
+                AND COALESCE((SELECT filter FROM title WHERE id = vocabulary.title_id), 1) = 1
+        ]], reviewed.review_count, reviewed.streak_count, reviewed.review_time, reviewed.due_time,
+            item.word, item.create_time, item.review_time, item.due_time, item.review_count, item.streak_count,
+            item.note, item.source)
+        applied = tonumber(conn:rowexec("SELECT changes()")) == 1
     end)
+    if saved then return applied end
 end
 
 local function resetProgress()
@@ -330,13 +346,15 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         end
 
         function vbw:_startReview()
-            local items, err = getItems(true)
+            self.review_cutoff = os.time()
+            local queue, err = getDueWords(self.review_cutoff)
             self._view_mode = "card"
             self.review_index = 1
             self.review_revealed = false
-            self.review_queue = items
+            self.review_queue = queue
+            self.review_item = nil
             self.review_stats = { total = 0, correct = 0 }
-            self._review_status = not items and "error" or (#items == 0 and "empty" or nil)
+            self._review_status = not queue and "error" or (#queue == 0 and "empty" or nil)
             if err then logger.warn("Vocab Review: unable to load queue", err) end
             self:_populateItems()
         end
@@ -345,6 +363,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             self._view_mode = "list"
             self._list_items = nil
             self.review_queue = nil
+            self.review_item = nil
             self._review_status = nil
             self:_populateItems()
         end
@@ -496,8 +515,31 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         end
 
         function vbw:_renderCurrentCard()
-            local item = self.review_queue and self.review_queue[self.review_index]
-            if not item then self:_showReviewComplete() return end
+            local queue = self.review_queue
+            local item = self.review_item
+            while not item and queue and queue[self.review_index] do
+                local loaded, err = getReviewCard(queue[self.review_index], self.review_cutoff)
+                if loaded == nil then
+                    logger.warn("Vocab Review: unable to read the current card", err)
+                    self:_showReviewStatus(_("Couldn’t load your cards"), nil, {
+                        _("Retry"), function() self:_renderCurrentCard() end,
+                    })
+                    return
+                end
+                item = loaded
+                if not item then
+                    -- A card removed, hidden, or postponed since this session began is no longer eligible.
+                    self.review_index = self.review_index + 1
+                    self.review_revealed = false
+                end
+            end
+            if not item then
+                self.review_queue = nil
+                self._review_status = "done"
+                self:_showReviewComplete()
+                return
+            end
+            self.review_item = item
             self.main_content:clear()
             if self._main_group then self._main_group:resetLayout() end
             self.layout = {}
@@ -517,10 +559,8 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             table.insert(top_commands, { _("Source details"), function() self:_showSource(item) end })
 
             local function refreshDefinition()
-                if self.review_queue and self.review_queue[self.review_index] == item then
-                    local updated = package.loaded.vocab_notes.getCard(item.word) or item
-                    updated.review_count, updated.streak_count = item.review_count, item.streak_count
-                    self.review_queue[self.review_index] = updated
+                if self.review_item == item then
+                    self.review_item = nil
                     self:_renderCurrentCard()
                 end
             end
@@ -543,8 +583,8 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 end
             else
                 actions = {
-                    { T(_("Again · %1"), reviewInterval(DB, item, false)), function() self:reviewForgot() end },
-                    { T(_("Remembered · %1"), reviewInterval(DB, item, true)), function() self:reviewGotIt() end, true },
+                    { T(_("Again · %1"), reviewInterval(DB, item, false)), function() self:_reviewAnswer(false, item) end },
+                    { T(_("Remembered · %1"), reviewInterval(DB, item, true)), function() self:_reviewAnswer(true, item) end, true },
                 }
             end
 
@@ -596,32 +636,37 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             UIManager:setDirty(self, function() return "ui", self.dimen end)
         end
 
-        function vbw:_reviewAnswer(is_got)
-            local item = self.review_queue and self.review_queue[self.review_index]
-            if not self.review_revealed or not item or not item.note or item.note == "" then return end
-            if not saveReviews(DB, { item }, is_got) then return end
+        function vbw:_reviewAnswer(is_got, item)
+            if not self.review_revealed or not item or self.review_item ~= item or not item.note or item.note == "" then return end
+            local saved = saveReview(DB, item, is_got)
+            if saved == nil then return end
+            if not saved then
+                self.review_item = nil
+                self.review_revealed = false
+                self:_renderCurrentCard()
+                if self.review_item and self.review_item.word == item.word then
+                    UIManager:show(Notification:new{ text = _("This card changed. Show the answer again.") })
+                end
+                return
+            end
             self.review_stats.total = self.review_stats.total + 1
             if is_got then self.review_stats.correct = self.review_stats.correct + 1 end
             self:advanceReview()
         end
 
         function vbw:reviewGotIt()
-            self:_reviewAnswer(true)
+            self:_reviewAnswer(true, self.review_item)
         end
 
         function vbw:reviewForgot()
-            self:_reviewAnswer(false)
+            self:_reviewAnswer(false, self.review_item)
         end
 
         function vbw:advanceReview()
             self.review_index = self.review_index + 1
             self.review_revealed = false
-            if self.review_index > #self.review_queue then
-                self._review_status = "done"
-                self:_showReviewComplete()
-            else
-                self:_renderCurrentCard()
-            end
+            self.review_item = nil
+            self:_renderCurrentCard()
         end
 
         function vbw:_showReviewComplete()
@@ -810,7 +855,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         function vbw:_populateListView()
             local counts = summary()
             if not self._list_items then
-                self._list_items = getItems(false, self._search_query)
+                self._list_items = getWords(self._search_query)
                 if self._list_items then
                     local visible_selection = {}
                     for _, item in ipairs(self._list_items) do
@@ -1185,6 +1230,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         local orig_onClose = vbw.onClose
         function vbw:onClose()
             self.review_queue = nil
+            self.review_item = nil
             if orig_onClose then
                 local ok, err = pcall(orig_onClose, self)
                 if not ok then
