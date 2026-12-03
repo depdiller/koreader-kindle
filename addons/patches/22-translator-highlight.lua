@@ -409,6 +409,7 @@ local function captureSource(text, from_highlight, index)
         word = sourceWord(text),
         reader = reader,
         document = reader and reader.document,
+        from_book = from_highlight or index ~= nil,
         selection = selection,
         annotation_index = index,
         annotation = index and reader and reader.annotation.annotations[index],
@@ -499,10 +500,12 @@ local function showDetailed(translator, context, source_lang, target_lang)
     local completed, result = Trapper:dismissableRunInSubprocess(function()
         return translator:loadPage(context.original, target_lang, source_lang)
     end, _("Querying translation service…"))
+    local reader = readSource(context)
+    if context.from_book and not reader then return end
     local translated, details, display_text
     if completed then translated, details, display_text = formatTranslation(result) end
     if not translated then
-        local highlight = sourceSelection(context, readSource(context))
+        local highlight = sourceSelection(context, reader)
         if highlight then highlight:onClose() end
         UIManager:show(InfoMessage:new{ text = completed and _("Translation failed.") or _("Translation interrupted.") })
         return
@@ -510,8 +513,9 @@ local function showDetailed(translator, context, source_lang, target_lang)
 
     context.translation = translated
     context.details = details
+    local detected_language = type(result[3]) == "string" and result[3] or source_lang
     local direction = T(_("%1 → %2"),
-        translator:getLanguageName(result[3] or source_lang, "?"),
+        translator:getLanguageName(detected_language, "?"),
         translator:getLanguageName(target_lang, "?"))
     UIManager:show(TranslationView:new{
         title = T(_("Translation · %1"), direction),
@@ -534,7 +538,7 @@ function Translator:showTranslation(text, detailed_view, source_lang, target_lan
     local started = false
     local function run()
         started = true
-        if context.selection and not readSource(context) then return end
+        if context.from_book and not readSource(context) then return end
         Trapper:wrap(function() showDetailed(self, context, source_lang, target_lang) end)
     end
     if not require("ui/network/manager"):willRerunWhenOnline(run) then

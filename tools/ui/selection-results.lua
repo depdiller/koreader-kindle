@@ -1,7 +1,9 @@
 local Device = require("device")
+local DictQuickLookup = require("ui/widget/dictquicklookup")
 local Event = require("ui/event")
 local Geom = require("ui/geometry")
 local NetworkMgr = require("ui/network/manager")
+local Translator = require("ui/translator")
 local Trapper = require("ui/trapper")
 local UIManager = require("ui/uimanager")
 local time = require("ui/time")
@@ -105,13 +107,33 @@ return function(reader, point, output, finish, repaint)
             return { { dict = "Fixture", word = "Reader", definition = "One who reads." } }
         end
         Trapper.dismissableRunInSubprocess = function()
-            return mode ~= "interrupted", mode == "failed" and {} or { { { "Translated text.", "Reader" } }, nil, "en" }
+            local language = mode == "malformed-language" and {} or "en"
+            return mode ~= "interrupted", mode == "failed" and {} or { { { "Translated text.", "Reader" } }, nil, language }
         end
         NetworkMgr.willRerunWhenOnline = function() return false end
         NetworkMgr.runWhenOnline = function(_, run) run() end
 
         assertCleared("Initial reader")
         screen:shot(output .. "/result-before.png")
+
+        selectWord()
+        local document, active = reader.document, highlight.selected_text
+        local capture = assert(package.loaded.vocab_notes.capture)
+        local old_context, old_text = rawget(document, "getSelectedWordContext"), rawget(document, "getTextFromXPointers")
+        local extract_text = document.getTextFromXPointers
+        local restored
+        document.getSelectedWordContext = function(self)
+            self:clearSelection()
+            error("Fixture context extraction failed")
+        end
+        document.getTextFromXPointers = function(self, first, last, visible)
+            restored = first == active.pos0 and last == active.pos1 and visible
+            return extract_text(self, first, last, visible)
+        end
+        local captured, entry = pcall(capture, "Reader", "Definition", reader, active)
+        document.getSelectedWordContext, document.getTextFromXPointers = old_context, old_text
+        assert(captured and entry.word == "Reader" and restored, "Context capture lost an active selection on error")
+        closeResult("vocabulary-context-error", function() highlight:onClose() end)
         pressIcon("hl.dict")
         local result = top()
         assert(result == dictionary.dict_window and highlight.selected_text, "Missing Dictionary lookup")
@@ -140,6 +162,13 @@ return function(reader, point, output, finish, repaint)
         UIManager:forceRePaint()
         closeResult("dictionary-expanded", function() enlarged:onClose() end)
 
+        pressIcon("hl.dict")
+        top():setTemporaryLargeWindowMode()
+        enlarged = top()
+        assert(enlarged._is_temporary_large_window)
+        closeResult("dictionary-expanded-direct", function() UIManager:close(enlarged) end)
+        assert(not DictQuickLookup.temp_large_window_request, "Direct close left temporary large mode enabled")
+
         -- A selection callback can end without opening a result at all.
         dictionary.stardictLookup = function() end
         pressIcon("hl.dict")
@@ -151,6 +180,12 @@ return function(reader, point, output, finish, repaint)
         result = top()
         assert(result.context and result.context.original == "Reader", "Missing Translate result")
         closeResult("translate", function() result:onClose() end)
+
+        mode = "malformed-language"
+        pressIcon("hl.translate")
+        result = top()
+        assert(result.context and result.context.original == "Reader", "Invalid detected language prevented translation")
+        closeResult("translate-malformed-language", function() result:onClose() end)
 
         mode = "failed"
         pressIcon("hl.translate")
@@ -183,6 +218,17 @@ return function(reader, point, output, finish, repaint)
         assert(result.context and result.context.original == "Reader" and result.button_table:getButtonById("book_note"),
             "Deferred Translate lost its source actions")
         closeResult("translate-after-wifi", function() result:onClose() end)
+
+        deferred = nil
+        Translator:showTranslation("Reader", true, nil, nil, true)
+        local ReaderUI = require("apps/reader/readerui")
+        local open_reader = ReaderUI.instance
+        ReaderUI.instance = nil
+        local invoked, failure = pcall(deferred)
+        ReaderUI.instance = open_reader
+        assert(invoked, failure)
+        assertCleared("Deferred translation after the book closes")
+
         NetworkMgr.willRerunWhenOnline = original_defer
 
         pressAI("Ask AI… →")
@@ -220,8 +266,9 @@ return function(reader, point, output, finish, repaint)
         assistant.settings:saveSetting("features", bypass_features)
         assistant:syncHighlightBypass()
         local dispatch_error = "Fixture AI dispatch error"
-        assistant.executeHighlightBypassAction = function(_, action, text)
-            assert(action.id == "explain" and text == "Reader", "Wrong bypass source")
+        assistant.executeHighlightBypassAction = function(_, action, text, selection)
+            assert(action.id == "explain" and text == "Reader" and selection.pos0 and selection.pos1
+                and not highlight.selected_text, "Bypass did not preserve the source after closing the selection")
             error(dispatch_error, 0)
         end
         local dispatched, failure = pcall(selectWord)

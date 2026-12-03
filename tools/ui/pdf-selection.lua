@@ -141,6 +141,19 @@ return function(current_reader, _, output, finish)
         assert(selection.text:find("print. Midway", 1, true) and selection.text:find("print. Harbour", 1, true),
             "Text across PDF pages has no word separator")
         assert(selection.ext[2] and #selection.ext[2].pboxes == 0, "Blank page contributed selection boxes")
+        local document = reader.document
+        local getTextBoxes = document.getTextBoxes
+        local lookups = 0
+        document.getTextBoxes = function(self, page)
+            lookups = lookups + 1
+            return getTextBoxes(self, page)
+        end
+        local extracted, part = pcall(highlight.getExtendedHighlightPage, highlight, selection.pos0, selection.pos1, 1)
+        document.getTextBoxes = getTextBoxes
+        assert(extracted, part)
+        assert(lookups == 1, "Unexpected number of PDF text box lookups: " .. lookups)
+        assert(part.text ~= "" and selection.text:sub(1, #part.text) == part.text,
+            "PDF extraction changed the first page of the range")
         Device.screen:shot(output .. "/pdf-selection-end.png")
 
         local lookup = reader.dictionary.onLookupWord

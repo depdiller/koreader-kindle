@@ -376,6 +376,39 @@ def verify(work, distribution):
         assert not (manual.storage / RETIRED).exists()
         manual.clean()
 
+    usb_rollback = Fixture(work / "usb-rollback")
+    usb_files = BASE | {FIRST: b"first from rolled back USB release"}
+    usb_release = f"{'1' * 64}  koreader-kindlehf-v2025.10-8.zip\n"
+    usb_record = usb_release.encode() + lines(usb_files).encode()
+    usb_rollback.state.write_bytes(usb_rollback.original_state.replace(b"2025.10-3", b"2025.10-9"))
+    write(usb_rollback.storage / MANUAL_STATE, usb_record)
+    for name, data in usb_files.items():
+        write(usb_rollback.storage / name, data)
+    usb_rollback.serve(package="koreader-kindlehf-v2025.10-7.zip")
+    expect(usb_rollback.run(), 0, "Keeping installed KOReader 2025.10-8")
+    assert (usb_rollback.storage / FIRST).read_bytes() == usb_files[FIRST]
+    usb_rollback.serve(package="koreader-kindlehf-v2025.10-10.zip")
+    expect(usb_rollback.run(), 0, "KOReader 2025.10-10 installed")
+    expect(usb_rollback.run(), 0, "KOReader 2025.10-10 is already installed")
+    assert not (usb_rollback.storage / RETIRED).exists()
+    usb_rollback.clean()
+
+    stale_usb = Fixture(work / "stale-usb-after-wifi")
+    stale_usb.state.write_bytes(stale_usb.original_state.replace(b"2025.10-3", b"2025.10-9"))
+    write(stale_usb.storage / MANUAL_STATE, usb_record)
+    stale_usb.serve(package="koreader-kindlehf-v2025.10-8.zip")
+    expect(stale_usb.run(), 0, "Keeping installed KOReader 2025.10-9")
+    assert (stale_usb.storage / FIRST).read_bytes() == BASE[FIRST]
+
+    # One matching file is insufficient to adopt the older USB release.
+    write(stale_usb.storage / FIRST, usb_files[FIRST])
+    write(stale_usb.storage / SECOND, b"local modification")
+    stale_usb.serve(package="koreader-kindlehf-v2025.10-10.zip")
+    expect(stale_usb.run(), 1, f"Local file differs from the release: {FIRST}")
+    assert (stale_usb.storage / FIRST).read_bytes() == usb_files[FIRST]
+    assert (stale_usb.storage / SECOND).read_bytes() == b"local modification"
+    stale_usb.clean()
+
     # Older USB installs have no installed release record or copied manifest. Only
     # bytes in a verified released manifest can be adopted in that case.
     legacy_hash = "400394bcfffb2ed882fc28baf4b87d3f6956a79d497538b295d1bc52bc1a0efc"

@@ -1,4 +1,5 @@
 local DataStorage = require("datastorage")
+local FileStorage = require("koassistant_file_storage")
 local LuaSettings = require("luasettings")
 local logger = require("logger")
 local util = require("util")
@@ -26,8 +27,8 @@ ChatHistoryManager.MULTI_BOOK_CHAT_FILE = DataStorage:getSettingsDir() .. "/koas
 -- @param chat: Chat object to validate
 -- @return true if valid, false + error message if invalid
 local function validateChatData(chat)
-    if not chat then
-        return false, "Chat data is nil"
+    if type(chat) ~= "table" then
+        return false, "Invalid chat data"
     end
     if not chat.id then
         return false, "Missing chat ID"
@@ -47,7 +48,7 @@ local function copyFields(source)
     return result
 end
 
-local function getDocumentSettings(document_path, ui)
+function ChatHistoryManager.getDocumentSettings(document_path, ui)
     if ui and ui.document and ui.document.file == document_path and ui.doc_settings then
         return ui.doc_settings
     end
@@ -63,58 +64,31 @@ end
 local function safeWriteToMetadata(doc_settings, chats)
     for chat_id, chat in pairs(chats) do
         local valid, err = validateChatData(chat)
-        if not valid then return false, "Invalid chat " .. chat_id .. ": " .. err end
+        if not valid then return false, "Invalid chat " .. tostring(chat_id) .. ": " .. err end
     end
 
     local settings = copyFields(doc_settings.data)
     settings.koassistant_chats = chats
-    local ok, location = pcall(doc_settings.flush, doc_settings, settings)
-    if not ok then return false, "Write failed: " .. tostring(location) end
-    if not location then return false, "Write failed: no writable metadata directory" end
+    local location, err = FileStorage.writeDocumentSettings(doc_settings, settings)
+    if not location then return false, "Write failed: " .. tostring(err or "no writable metadata directory") end
 
     doc_settings:saveSetting("koassistant_chats", chats)
     return true
 end
 
--- Safely write chats to LuaSettings file with validation and verification
--- Used for general and multi-book chats (stored in dedicated settings files)
--- @param file_path: Path to the LuaSettings file
--- @param chats: Table of chats keyed by chat_id
--- @return true on success, false + error message on failure
+-- Dedicated files use the existing LuaSettings data format and backup reader.
+local function writeChatSettings(file_path, key, value)
+    local settings = LuaSettings:open(file_path)
+    settings:saveSetting(key, value)
+    return FileStorage.writeTable(file_path, settings.data)
+end
+
 local function safeWriteToLuaSettings(file_path, chats)
-    -- Validate each chat
     for chat_id, chat in pairs(chats) do
         local valid, err = validateChatData(chat)
-        if not valid then
-            return false, "Invalid chat " .. chat_id .. ": " .. err
-        end
+        if not valid then return false, "Invalid chat " .. tostring(chat_id) .. ": " .. err end
     end
-
-    -- Attempt write with error handling
-    local ok, err = pcall(function()
-        local settings = LuaSettings:open(file_path)
-        settings:saveSetting("chats", chats)
-        settings:flush()
-    end)
-
-    if not ok then
-        return false, "Write failed: " .. (err or "unknown error")
-    end
-
-    -- LuaSettings.flush does not report write errors, and open can fall back to a backup.
-    local verify_ok, verify_err = pcall(function()
-        local written = dofile(file_path)
-        local saved = written and written.chats
-        if type(saved) ~= "table" or (next(chats) == nil and next(saved) ~= nil) then
-            error("Verification failed: saved chats differ from the requested state")
-        end
-    end)
-
-    if not verify_ok then
-        return false, "Verification failed: " .. (verify_err or "unknown error")
-    end
-
-    return true
+    return writeChatSettings(file_path, "chats", chats)
 end
 
 function ChatHistoryManager:new()
@@ -130,12 +104,16 @@ end
 
 -- Make sure the chat storage directory exists (only needed for v1 storage)
 function ChatHistoryManager:ensureChatDirectory()
-    -- v2 storage uses metadata.lua in book sdr folders, doesn't need this directory
-    if self:useDocSettingsStorage() then
+    local dir = self.CHAT_DIR
+    if lfs.attributes(dir, "mode") then return end
+    local previous = dir .. ".restore-previous"
+    if lfs.attributes(previous, "mode") == "directory" then
+        local recovered, err = os.rename(previous, dir)
+        if not recovered then logger.warn("Cannot recover legacy chat directory:", err) end
         return
     end
-    local dir = self.CHAT_DIR
-    if not lfs.attributes(dir, "mode") then
+    -- v2 storage creates document sidecars only when needed.
+    if not self:useDocSettingsStorage() then
         logger.info("Creating chat history directory: " .. dir)
         lfs.mkdir(dir)
     end
@@ -176,7 +154,7 @@ function ChatHistoryManager:getDocumentPathFromHash(doc_hash)
     if lfs.attributes(doc_dir, "mode") then
         -- Try to find a chat file to extract document_path
         for filename in lfs.dir(doc_dir) do
-            if filename ~= "." and filename ~= ".." then
+            if filename:match("%.lua$") then
                 local chat_path = doc_dir .. "/" .. filename
                 local chat = self:loadChat(chat_path)
                 if chat and chat.document_path then
@@ -204,7 +182,7 @@ function ChatHistoryManager:getAllDocuments()
                     local has_chats = false
                     for filename in lfs.dir(doc_dir) do
                         -- Only count actual chat files, not backup files
-                        if filename ~= "." and filename ~= ".." and not filename:match("%.old$") then
+                        if filename:match("%.lua$") then
                             has_chats = true
                             break
                         end
@@ -226,7 +204,7 @@ function ChatHistoryManager:getAllDocuments()
                                 local book_author_found = nil
                                 logger.info("ChatHistoryManager: Looking for metadata in " .. doc_dir)
                                 for filename in lfs.dir(doc_dir) do
-                                    if filename ~= "." and filename ~= ".." and not filename:match("%.old$") then
+                                    if filename:match("%.lua$") then
                                         local chat_path = doc_dir .. "/" .. filename
                                         local chat = self:loadChat(chat_path)
                                         if chat then
@@ -288,16 +266,13 @@ function ChatHistoryManager:getAllDocuments()
 end
 
 -- Get document-specific chat directory
-function ChatHistoryManager:getDocumentChatDir(document_path)
+function ChatHistoryManager:getDocumentChatDir(document_path, create)
     local doc_hash = self:getDocumentHash(document_path)
     if not doc_hash then return nil end
-    
+
     local doc_dir = self.CHAT_DIR .. "/" .. doc_hash
-    if not lfs.attributes(doc_dir, "mode") then
-        lfs.mkdir(doc_dir)
-    end
-    
-    return doc_dir
+    if lfs.attributes(doc_dir, "mode") == "directory" then return doc_dir end
+    if create and lfs.mkdir(doc_dir) then return doc_dir end
 end
 
 -- Generate a unique ID for a new chat
@@ -314,7 +289,7 @@ function ChatHistoryManager:saveChat(document_path, chat_title, message_history,
         return false
     end
 
-    local doc_dir = self:getDocumentChatDir(document_path)
+    local doc_dir = self:getDocumentChatDir(document_path, true)
     if not doc_dir then
         logger.warn("Cannot create document directory for chat history")
         return false
@@ -347,41 +322,20 @@ function ChatHistoryManager:saveChat(document_path, chat_title, message_history,
         original_highlighted_text = metadata and metadata.original_highlighted_text or nil,
     }
     
-    -- Check if this is an update to an existing chat
     local chat_path = doc_dir .. "/" .. chat_id .. ".lua"
-    local existing_chat = nil
-    if lfs.attributes(chat_path, "mode") then
-        logger.info("Updating existing chat: " .. chat_id)
-        existing_chat = self:loadChat(chat_path)
+    if lfs.attributes(chat_path, "mode") or lfs.attributes(chat_path .. ".old", "mode") then
+        local existing_chat = self:loadChat(chat_path)
         if existing_chat then
             chat_data.title = existing_chat.title or chat_data.title
             chat_data.tags = existing_chat.tags or chat_data.tags
             chat_data.starred = existing_chat.starred
         end
-
-        -- Remove any old backup file that might exist
-        local backup_path = chat_path .. ".old"
-        if lfs.attributes(backup_path, "mode") then
-            os.remove(backup_path)
-        end
-        
-        -- Rename the current file to .old as a backup
-        os.rename(chat_path, backup_path)
     end
-    
-    -- Save to file
-    local ok, err = pcall(function()
-        local settings = LuaSettings:open(chat_path)
-        settings:saveSetting("chat", chat_data)
-        settings:flush()
-    end)
-    
+
+    local ok, err = FileStorage.backup(chat_path, true)
+    if ok then ok, err = writeChatSettings(chat_path, "chat", chat_data) end
     if not ok then
-        logger.warn("Failed to save chat history: " .. (err or "unknown error"))
-        -- If we failed to save and had renamed the original file, try to restore it
-        if existing_chat then
-            os.rename(chat_path .. ".old", chat_path)
-        end
+        logger.warn("Failed to save chat history: ", err)
         return false
     end
 
@@ -410,7 +364,7 @@ function ChatHistoryManager:getChatsForDocument(document_path)
     local chats = {}
     for filename in lfs.dir(doc_dir) do
         -- Skip . and .. and backup files ending with .old
-        if filename ~= "." and filename ~= ".." and not filename:match("%.old$") then
+        if filename:match("%.lua$") then
             local chat_path = doc_dir .. "/" .. filename
             logger.info("Loading chat file: " .. chat_path)
             local chat = self:loadChat(chat_path)
@@ -510,13 +464,15 @@ function ChatHistoryManager:deleteChat(document_path, chat_id)
         if not doc_dir then return false end
 
         local chat_path = doc_dir .. "/" .. chat_id .. ".lua"
-        if lfs.attributes(chat_path, "mode") then
-            os.remove(chat_path)
-            logger.info("Deleted chat: " .. chat_id)
-            return true
+        local removed, err = FileStorage.remove(chat_path .. ".old")
+        if removed then removed, err = FileStorage.remove(chat_path) end
+        if not removed then
+            logger.warn("Failed to delete chat: ", err)
+            return false
         end
-
-        return false
+        os.remove(doc_dir) -- Remove an empty legacy directory.
+        logger.info("Deleted chat: " .. chat_id)
+        return true
     end
 end
 
@@ -551,6 +507,53 @@ local function deleteLegacyChatDirectory(directory)
     return deleted, failed
 end
 
+function ChatHistoryManager:importLegacyChats(document_path, legacy_chats)
+    local storage_file = document_path == "__GENERAL_CHATS__" and self.GENERAL_CHAT_FILE
+        or document_path == "__MULTI_BOOK_CHATS__" and self.MULTI_BOOK_CHAT_FILE
+    local settings, key
+    if storage_file then
+        settings = LuaSettings:open(storage_file)
+        key = "chats"
+    else
+        settings = ChatHistoryManager.getDocumentSettings(document_path)
+        key = "koassistant_chats"
+    end
+    local chats = copyFields(settings:readSetting(key, {}))
+    for _, chat in ipairs(legacy_chats) do
+        -- A retry can see chats from a completed batch. Preserve any different
+        -- chat that already owns this ID and reuse a previous collision slot.
+        local candidate = chat
+        if chats[chat.id] and not util.tableEquals(chats[chat.id], chat) then
+            candidate = copyFields(chat)
+            local suffix = 1
+            repeat
+                candidate.id = chat.id .. "_v1_" .. suffix
+                suffix = suffix + 1
+            until not chats[candidate.id] or util.tableEquals(chats[candidate.id], candidate)
+        end
+        chats[candidate.id] = candidate
+    end
+
+    if storage_file then return safeWriteToLuaSettings(storage_file, chats) end
+    local ok, err = safeWriteToMetadata(settings, chats)
+    if ok then self:updateChatIndex(document_path, "save", nil, chats) end
+    return ok, err
+end
+
+function ChatHistoryManager:restoreChats(document_path, restored_chats, merge)
+    local file = document_path == "__GENERAL_CHATS__" and self.GENERAL_CHAT_FILE
+        or document_path == "__MULTI_BOOK_CHATS__" and self.MULTI_BOOK_CHAT_FILE
+    local settings = file and LuaSettings:open(file) or ChatHistoryManager.getDocumentSettings(document_path)
+    local key = file and "chats" or "koassistant_chats"
+    local chats = merge and copyFields(settings:readSetting(key, {})) or {}
+    for id, chat in pairs(restored_chats) do chats[id] = chat end
+
+    if file then return safeWriteToLuaSettings(file, chats) end
+    local ok, err = safeWriteToMetadata(settings, chats)
+    if ok then self:updateChatIndex(document_path, "restore", nil, chats) end
+    return ok, err
+end
+
 -- Returns the number of deleted chats and whether any deletion failed.
 function ChatHistoryManager:deleteAllChatsForDocument(document_path)
     if not document_path then return 0, false end
@@ -570,7 +573,7 @@ function ChatHistoryManager:deleteAllChatsForDocument(document_path)
         ok, err = safeWriteToLuaSettings(storage_file, {})
     else
         if not lfs.attributes(document_path, "mode") then return 0, true end
-        local settings = getDocumentSettings(document_path)
+        local settings = ChatHistoryManager.getDocumentSettings(document_path)
         count = util.tableSize(settings:readSetting("koassistant_chats") or {})
         ok = true
         if count > 0 then ok, err = safeWriteToMetadata(settings, {}) end
@@ -638,40 +641,8 @@ function ChatHistoryManager:renameChat(document_path, chat_id, new_title)
             return false
         end
 
-        -- Update the title
         chat.title = new_title
-
-        -- Save the chat back to the file
-        local doc_dir = self:getDocumentChatDir(document_path)
-        if not doc_dir then return false end
-
-        local chat_path = doc_dir .. "/" .. chat_id .. ".lua"
-
-        -- Create backup
-        local backup_path = chat_path .. ".old"
-        if lfs.attributes(backup_path, "mode") then
-            os.remove(backup_path)
-        end
-
-        -- Rename the current file to .old as a backup
-        os.rename(chat_path, backup_path)
-
-        -- Save updated chat
-        local ok, err = pcall(function()
-            local settings = LuaSettings:open(chat_path)
-            settings:saveSetting("chat", chat)
-            settings:flush()
-        end)
-
-        if not ok then
-            logger.warn("Failed to save renamed chat: " .. (err or "unknown error"))
-            -- Restore backup on failure
-            os.rename(backup_path, chat_path)
-            return false
-        end
-
-        logger.info("Renamed chat: " .. chat_id .. " to: " .. new_title)
-        return true
+        return self:updateChatData(document_path, chat_id, chat)
     end
 end
 
@@ -829,7 +800,7 @@ function ChatHistoryManager:getMostRecentChat()
                     if lfs.attributes(doc_dir, "mode") == "directory" then
                         -- Get chats from this document directory
                         for filename in lfs.dir(doc_dir) do
-                            if filename ~= "." and filename ~= ".." and not filename:match("%.old$") then
+                            if filename:match("%.lua$") then
                                 local chat_path = doc_dir .. "/" .. filename
                                 local chat = self:loadChat(chat_path)
                                 -- Validate chat has actual content
@@ -871,14 +842,16 @@ function ChatHistoryManager:setLastOpenedChat(document_path, chat_id, message_co
         return false
     end
 
-    local settings = LuaSettings:open(LAST_OPENED_FILE)
-    settings:saveSetting("last_opened", {
+    local ok, err = writeChatSettings(LAST_OPENED_FILE, "last_opened", {
         document_path = document_path,
         chat_id = chat_id,
         timestamp = os.time(),
         message_count = message_count or 0,
     })
-    settings:flush()
+    if not ok then
+        logger.warn("Failed to save last opened chat: ", err)
+        return false
+    end
     logger.info("Saved last opened chat: " .. chat_id .. " for document: " .. document_path ..
                 (message_count and (" with " .. message_count .. " messages") or ""))
     return true
@@ -999,7 +972,7 @@ function ChatHistoryManager:getChatsByDomain()
                 if lfs.attributes(doc_dir, "mode") == "directory" then
                     -- Get chats from this document directory
                     for filename in lfs.dir(doc_dir) do
-                        if filename ~= "." and filename ~= ".." and not filename:match("%.old$") then
+                        if filename:match("%.lua$") then
                             local chat_path = doc_dir .. "/" .. filename
                             local chat = self:loadChat(chat_path)
                             if chat and chat.messages and #chat.messages > 0 then
@@ -1217,34 +1190,10 @@ function ChatHistoryManager:updateChatData(document_path, chat_id, chat_data)
 
     local chat_path = doc_dir .. "/" .. chat_id .. ".lua"
 
-    -- Create backup
-    local backup_path = chat_path .. ".old"
-    if lfs.attributes(backup_path, "mode") then
-        os.remove(backup_path)
-    end
-
-    -- Rename the current file to .old as a backup
-    if lfs.attributes(chat_path, "mode") then
-        os.rename(chat_path, backup_path)
-    end
-
-    -- Save updated chat
-    local ok, err = pcall(function()
-        local settings = LuaSettings:open(chat_path)
-        settings:saveSetting("chat", chat_data)
-        settings:flush()
-    end)
-
-    if not ok then
-        logger.warn("Failed to update chat data: " .. (err or "unknown error"))
-        -- Restore backup on failure
-        if lfs.attributes(backup_path, "mode") then
-            os.rename(backup_path, chat_path)
-        end
-        return false
-    end
-
-    return true
+    local ok, err = FileStorage.backup(chat_path, true)
+    if ok then ok, err = writeChatSettings(chat_path, "chat", chat_data) end
+    if not ok then logger.warn("Failed to update chat data: ", err) end
+    return ok and true or false
 end
 
 -- Get all unique tags across all chats
@@ -1304,7 +1253,7 @@ function ChatHistoryManager:getAllTags()
                 if lfs.attributes(doc_dir, "mode") == "directory" then
                     -- Get chats from this document directory
                     for filename in lfs.dir(doc_dir) do
-                        if filename ~= "." and filename ~= ".." and not filename:match("%.old$") then
+                        if filename:match("%.lua$") then
                             local chat_path = doc_dir .. "/" .. filename
                             local chat = self:loadChat(chat_path)
                             if chat and chat.tags then
@@ -1406,7 +1355,7 @@ function ChatHistoryManager:getChatsByTag(tag)
                 if lfs.attributes(doc_dir, "mode") == "directory" then
                     -- Get chats from this document directory
                     for filename in lfs.dir(doc_dir) do
-                        if filename ~= "." and filename ~= ".." and not filename:match("%.old$") then
+                        if filename:match("%.lua$") then
                             local chat_path = doc_dir .. "/" .. filename
                             local chat = self:loadChat(chat_path)
                             if chat and chat.tags and chat.messages and #chat.messages > 0 then
@@ -1492,7 +1441,7 @@ function ChatHistoryManager:getTagChatCounts()
                 if lfs.attributes(doc_dir, "mode") == "directory" then
                     -- Get chats from this document directory
                     for filename in lfs.dir(doc_dir) do
-                        if filename ~= "." and filename ~= ".." and not filename:match("%.old$") then
+                        if filename:match("%.lua$") then
                             local chat_path = doc_dir .. "/" .. filename
                             local chat = self:loadChat(chat_path)
                             if chat and chat.tags and chat.messages and #chat.messages > 0 then
@@ -1620,7 +1569,7 @@ function ChatHistoryManager:getStarredChats()
                     local doc_dir = self.CHAT_DIR .. "/" .. doc_hash
                     if lfs.attributes(doc_dir, "mode") == "directory" then
                         for filename in lfs.dir(doc_dir) do
-                            if filename ~= "." and filename ~= ".." and not filename:match("%.old$") then
+                            if filename:match("%.lua$") then
                                 local chat_path = doc_dir .. "/" .. filename
                                 local chat = self:loadChat(chat_path)
                                 if chat and chat.starred and chat.messages and #chat.messages > 0 then
@@ -1686,7 +1635,7 @@ function ChatHistoryManager:getStarredChatCount()
                     local doc_dir = self.CHAT_DIR .. "/" .. doc_hash
                     if lfs.attributes(doc_dir, "mode") == "directory" then
                         for filename in lfs.dir(doc_dir) do
-                            if filename ~= "." and filename ~= ".." and not filename:match("%.old$") then
+                            if filename:match("%.lua$") then
                                 local chat_path = doc_dir .. "/" .. filename
                                 local chat = self:loadChat(chat_path)
                                 if chat and chat.starred and chat.messages and #chat.messages > 0 then
@@ -1768,7 +1717,7 @@ function ChatHistoryManager:saveChatToDocSettings(ui, chat_data)
         return false
     end
 
-    local doc_settings = getDocumentSettings(chat_data.document_path, ui)
+    local doc_settings = ChatHistoryManager.getDocumentSettings(chat_data.document_path, ui)
     local chats = copyFields(doc_settings:readSetting("koassistant_chats", {}))
     chats[chat_data.id] = chat_data
 
@@ -1888,7 +1837,7 @@ function ChatHistoryManager:deleteChatFromDocSettings(ui, chat_id, document_path
         return false
     end
 
-    local doc_settings = getDocumentSettings(actual_doc_path, ui)
+    local doc_settings = ChatHistoryManager.getDocumentSettings(actual_doc_path, ui)
     local chats = copyFields(doc_settings:readSetting("koassistant_chats", {}))
 
     -- Check if chat exists
@@ -1896,8 +1845,6 @@ function ChatHistoryManager:deleteChatFromDocSettings(ui, chat_id, document_path
         logger.warn("deleteChatFromDocSettings: Chat not found: " .. chat_id)
         return false
     end
-
-    local stored_path = chats[chat_id].document_path
 
     -- Delete the chat
     chats[chat_id] = nil
@@ -1909,9 +1856,7 @@ function ChatHistoryManager:deleteChatFromDocSettings(ui, chat_id, document_path
     end
 
     -- Update chat index
-    if stored_path and stored_path ~= "__GENERAL_CHATS__" then
-        self:updateChatIndex(stored_path, "delete", chat_id, chats)
-    end
+    self:updateChatIndex(actual_doc_path, "delete", chat_id, chats)
 
     logger.info("Deleted chat from metadata.lua: " .. chat_id)
     return true
@@ -1942,7 +1887,7 @@ function ChatHistoryManager:updateChatInDocSettings(ui, chat_id, updates, docume
         return false
     end
 
-    local doc_settings = getDocumentSettings(actual_doc_path, ui)
+    local doc_settings = ChatHistoryManager.getDocumentSettings(actual_doc_path, ui)
     local chats = copyFields(doc_settings:readSetting("koassistant_chats", {}))
 
     -- Check if chat exists

@@ -3658,12 +3658,8 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
     return
   end
 
-  -- Check if this is a non-reader lookup (e.g., from ChatGPT viewer).
-  -- Capture early so button callbacks (fired later) can use it via closure.
-  local dictionary = self.ui and self.ui.dictionary
-  local non_reader_lookup = not dict_popup.highlight or (dictionary and dictionary._koassistant_non_reader_lookup)
-  if dictionary then dictionary._koassistant_non_reader_lookup = nil end
-  local book_selection = not non_reader_lookup and dict_popup.highlight.selected_text
+  -- Only lookups from a book selection carry a ReaderHighlight.
+  local book_selection = dict_popup.highlight and dict_popup.highlight.selected_text
 
   -- Get configured actions for dictionary popup
   -- Filter out actions requiring open book if no book is open (should always be true for dictionary)
@@ -4280,22 +4276,9 @@ function AskGPT:showCacheViewer(cache_info)
     local cache_name = cache_info.name
 
     on_delete = function()
-      -- Clear the appropriate cache based on key
-      if cache_key == "_xray_cache" then
-        ActionCache.clearXrayCache(file)
-        -- Also clear per-action cache (X-Ray saves to both document and per-action cache)
-        ActionCache.clear(file, "xray")
-        -- Clear all per-item wiki entries (derived from X-Ray data)
-        ActionCache.clearWikiEntries(file)
-      elseif cache_key == "_analyze_cache" then
-        ActionCache.clearAnalyzeCache(file)
-        ActionCache.clear(file, "analyze_full_document")
-      elseif cache_key == "_summary_cache" then
-        ActionCache.clearSummaryCache(file)
-        ActionCache.clear(file, "summarize_full_document")
-      else
-        -- Section X-Ray or other generic key: clear directly
-        ActionCache.clear(file, cache_key)
+      if not ActionCache.clearArtifact(file, cache_key) then
+        UIManager:show(InfoMessage:new{ text = _("Failed to clear cache"), timeout = 2 })
+        return false
       end
       -- Invalidate file browser row cache so deleted artifacts don't reappear
       self._file_dialog_row_cache = { file = nil, rows = nil }
@@ -6816,7 +6799,10 @@ function AskGPT:viewCachedAction(action, action_id, cached_entry, opts)
     local delete_key = (opts and opts.section_key) or action_id
     local delete_name = (opts and opts.section_label) and title or action_name
     on_delete = function()
-      ActionCache.clear(file, delete_key)
+      if not ActionCache.clear(file, delete_key) then
+        UIManager:show(InfoMessage:new{ text = _("Failed to clear cache"), timeout = 2 })
+        return false
+      end
       -- Invalidate file browser row cache so deleted artifacts don't reappear
       self._file_dialog_row_cache = { file = nil, rows = nil }
       UIManager:show(require("ui/widget/notification"):new{
@@ -8508,11 +8494,7 @@ function AskGPT:clearActionCache()
   end
 
   local document_path = ui.document.file
-  local cache_path = ActionCache.getPath(document_path)
-
-  -- Check if cache exists
-  local attr = cache_path and lfs.attributes(cache_path)
-  if not attr or attr.mode ~= "file" then
+  if not ActionCache.hasCacheFile(document_path) then
     UIManager:show(InfoMessage:new{
       text = _("No action cache found for this book.\n\nRun an artifact action (X-Ray, Recap, Summarize, etc.) to create a cache."),
       timeout = 3,
@@ -9348,11 +9330,6 @@ function AskGPT:syncDictionaryBypass()
         end
       end
 
-      -- Check if this is a non-reader lookup (e.g., from ChatGPT viewer or nested dictionary).
-      -- Context extraction from the book page would be irrelevant in these cases.
-      local non_reader_lookup = dict_self._koassistant_non_reader_lookup
-      dict_self._koassistant_non_reader_lookup = nil  -- Consume flag
-
       -- IMPORTANT: Extract context BEFORE clearing highlight
       -- The highlight object contains the selection state needed for context extraction.
       -- Once cleared, getSelectedWordContext() will return nil.
@@ -9362,7 +9339,7 @@ function AskGPT:syncDictionaryBypass()
       local context_chars = features.dictionary_context_chars or 100
       -- Use "sentence" as extraction mode when setting is "none" (for toggle availability)
       local extraction_mode = (context_mode == "none") and "sentence" or context_mode
-      if not non_reader_lookup and self_ref.ui and self_ref.ui.highlight then
+      if highlight and self_ref.ui and self_ref.ui.highlight then
         context = Dialogs.extractSurroundingContext(
           self_ref.ui,
           word,
@@ -9441,8 +9418,8 @@ function AskGPT:syncDictionaryBypass()
           dict_config.features.is_multi_book_context = nil
 
           -- Set dictionary-specific values
-          if non_reader_lookup then
-            -- Non-reader lookup: no context available, disable CTX toggle
+          if not highlight then
+            -- Lookups without a book selection have no page context to show.
             dict_config.features.dictionary_context = ""
             dict_config.features._original_context = ""
             dict_config.features._no_context_available = true
@@ -9532,10 +9509,10 @@ function AskGPT:syncHighlightBypass()
           end
         end
         logger.info("KOAssistant: Highlight bypass active, executing action: " .. action_id)
-        local selected_text = hl_self.selected_text.text
+        local selection = hl_self.selected_text
         -- Release the book selection before the action can fail or open a window.
         hl_self:onClose()
-        self_ref:executeHighlightBypassAction(action, selected_text, hl_self)
+        self_ref:executeHighlightBypassAction(action, selection.text, selection)
         return true
       else
         logger.warn("KOAssistant: Highlight bypass - action not found or no text selected")
@@ -9549,7 +9526,7 @@ function AskGPT:syncHighlightBypass()
   logger.info("KOAssistant: Highlight bypass synced")
 end
 
-function AskGPT:executeHighlightBypassAction(action, selected_text, highlight_instance)
+function AskGPT:executeHighlightBypassAction(action, selected_text, selection)
   -- Build configuration
   -- IMPORTANT: Create a proper shallow copy with a NEW features object
   local config_copy = {}
@@ -9561,6 +9538,7 @@ function AskGPT:executeHighlightBypassAction(action, selected_text, highlight_in
   for k, v in pairs(configuration.features or {}) do
     config_copy.features[k] = v
   end
+  config_copy.features.selection_data = selection
   config_copy.context = "highlight"
 
   -- Block actions when declared requirements are unmet
@@ -11302,17 +11280,16 @@ end
     7. Mark migration complete (version = 2)
 --]]
 
+local chat_migration_running = false
+
 -- Check if chat history migration is needed
 function AskGPT:checkChatMigrationStatus()
+  if chat_migration_running then return end
   local version = G_reader_settings:readSetting("chat_storage_version", 1)
-
-  -- Check if migration is already in progress
-  if G_reader_settings:readSetting("chat_migration_in_progress") then
-    logger.warn("Chat migration already in progress, skipping check")
-    return
-  end
+  local interrupted = G_reader_settings:readSetting("chat_migration_in_progress")
 
   if version < 2 then
+    if interrupted then logger.info("Found an interrupted v1 chat migration") end
     -- Check if we have any actual old chats to migrate (not just empty directory)
     local ChatHistoryManager = require("koassistant_chat_history_manager")
 
@@ -11323,8 +11300,12 @@ function AskGPT:checkChatMigrationStatus()
       -- No old chats to migrate, just mark as v2
       logger.info("No old chats found, marking storage as v2")
       G_reader_settings:saveSetting("chat_storage_version", 2)
+      G_reader_settings:delSetting("chat_migration_in_progress")
       G_reader_settings:flush()
     end
+  elseif interrupted then
+    G_reader_settings:delSetting("chat_migration_in_progress")
+    G_reader_settings:flush()
   end
 end
 
@@ -11352,13 +11333,8 @@ Old chat files will be backed up to koassistant_chats.backup/]]),
 end
 
 -- Migrate chats from hash directories to DocSettings
-function AskGPT:migrateChatsToDocSettings()
+local function runChatMigration(progress)
   local ChatHistoryManager = require("koassistant_chat_history_manager")
-  local DocSettings = require("docsettings")
-
-  -- Set migration lock
-  G_reader_settings:saveSetting("chat_migration_in_progress", true)
-  G_reader_settings:flush()
 
   -- Track progress
   local stats = {
@@ -11369,10 +11345,6 @@ function AskGPT:migrateChatsToDocSettings()
     errors = {},
   }
 
-  -- Show progress dialog
-  local progress = InfoMessage:new{
-    text = _("KOAssistant: Migrating chat history..."),
-  }
   UIManager:show(progress)
 
   -- Scan old directory structure
@@ -11424,39 +11396,14 @@ function AskGPT:migrateChatsToDocSettings()
   -- Migrate each document's chats
   for doc_path, chats in pairs(chats_by_document) do
     local success, err = pcall(function()
-      if doc_path == "__GENERAL_CHATS__" then
-        -- Migrate to general chat file
-        for _idx, chat in ipairs(chats) do
-          ChatHistoryManager:saveGeneralChat(chat)
-          stats.migrated = stats.migrated + 1
-        end
-        logger.info("Migrated " .. #chats .. " general chats")
+      if doc_path == "__GENERAL_CHATS__" or doc_path == "__MULTI_BOOK_CHATS__"
+          or lfs.attributes(doc_path, "mode") then
+        local saved, write_err = ChatHistoryManager:importLegacyChats(doc_path, chats)
+        if not saved then error(write_err or _("Unable to save chat history.")) end
+        stats.migrated = stats.migrated + #chats
       else
-        -- Check if document still exists
-        if lfs.attributes(doc_path, "mode") then
-          -- Read existing chats from metadata.lua (if any)
-          local doc_settings = DocSettings:open(doc_path)
-          local existing_chats = doc_settings:readSetting("koassistant_chats", {})
-
-          -- Add all chats (keyed by ID)
-          for _idx, chat in ipairs(chats) do
-            existing_chats[chat.id] = chat
-            stats.migrated = stats.migrated + 1
-          end
-
-          -- Save to metadata.lua
-          doc_settings:saveSetting("koassistant_chats", existing_chats)
-          doc_settings:flush()
-
-          -- Update chat index
-          ChatHistoryManager:updateChatIndex(doc_path, "save", nil, existing_chats)
-
-          logger.info("Migrated " .. #chats .. " chats for: " .. doc_path)
-        else
-          -- Document no longer exists, skip these chats
-          stats.skipped = stats.skipped + #chats
-          logger.info("Skipped " .. #chats .. " chats for missing document: " .. doc_path)
-        end
+        stats.skipped = stats.skipped + #chats
+        logger.info("Skipped " .. #chats .. " chats for missing document: " .. doc_path)
       end
     end)
 
@@ -11495,7 +11442,7 @@ function AskGPT:migrateChatsToDocSettings()
     logger.warn("Migration had " .. stats.failed .. " failures, keeping v1 storage for retry")
   end
 
-  -- Always clear migration lock
+  -- Clear any interruption marker left by an earlier release.
   G_reader_settings:delSetting("chat_migration_in_progress")
   G_reader_settings:flush()
 
@@ -11544,6 +11491,24 @@ koassistant_chats.backup/]]),
 
   logger.info("Chat migration complete - migrated: " .. stats.migrated ..
               ", skipped: " .. stats.skipped .. ", failed: " .. stats.failed)
+end
+
+function AskGPT:migrateChatsToDocSettings()
+  if chat_migration_running or G_reader_settings:readSetting("chat_storage_version", 1) >= 2 then return end
+  local progress = InfoMessage:new{
+    text = _("KOAssistant: Migrating chat history..."),
+  }
+  chat_migration_running = true
+  local ok, err = pcall(runChatMigration, progress)
+  chat_migration_running = false
+  if not ok then
+    UIManager:close(progress)
+    logger.warn("Chat migration interrupted:", err)
+    UIManager:show(InfoMessage:new{
+      text = _("Unable to save chat history."),
+      timeout = 5,
+    })
+  end
 end
 
 --[[

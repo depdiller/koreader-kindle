@@ -16,6 +16,8 @@ local _ = require("koassistant_gettext")
 local DocSettings = require("docsettings")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
+local ffiutil = require("ffi/util")
+local FileStorage = require("koassistant_file_storage")
 
 local Notebook = {}
 
@@ -93,6 +95,26 @@ local function yamlQuote(str)
     return '"' .. str:gsub('\\', '\\\\'):gsub('"', '\\"') .. '"'
 end
 
+local function getDocumentSettings(document_path)
+    local ReaderUI = package.loaded["apps/reader/readerui"]
+    local reader = ReaderUI and ReaderUI.instance
+    if reader and reader.document and reader.document.file == document_path and reader.doc_settings then
+        return reader.doc_settings
+    end
+    return DocSettings:open(document_path)
+end
+
+local function saveReference(settings, filename)
+    local data = {}
+    for key, value in pairs(settings.data) do data[key] = value end
+    local reference = filename and { filename = filename, created = os.time() }
+    data.koassistant_notebook_ref = reference
+    local location, err = FileStorage.writeDocumentSettings(settings, data)
+    if not location then return nil, err end
+    settings:saveSetting("koassistant_notebook_ref", reference)
+    return true
+end
+
 --- Get the base directory for vault/central notebook storage
 --- @param features table|nil Plugin features settings (reads from G_reader_settings if nil)
 --- @return string|nil base_dir The base directory path, or nil for sidecar mode
@@ -117,7 +139,7 @@ end
 --- @return string filename The generated filename (e.g. "Dostoevsky — Crime and Punishment.md")
 function Notebook.generateFilename(document_path, doc_props)
     if not doc_props then
-        local doc_settings = DocSettings:open(document_path)
+        local doc_settings = getDocumentSettings(document_path)
         doc_props = doc_settings:readSetting("doc_props")
     end
 
@@ -152,7 +174,7 @@ end
 --- @return string frontmatter The YAML frontmatter block including trailing newline
 function Notebook.generateFrontmatter(document_path, doc_props)
     if not doc_props then
-        local doc_settings = DocSettings:open(document_path)
+        local doc_settings = getDocumentSettings(document_path)
         doc_props = doc_settings:readSetting("doc_props")
     end
 
@@ -250,24 +272,24 @@ function Notebook.getPath(document_path)
     local features = getFeatures()
     local location = features.notebook_save_location or "sidecar"
 
-    if location == "sidecar" then
-        local sidecar_dir = DocSettings:getSidecarDir(document_path)
-        return sidecar_dir .. "/koassistant_notebook.md"
-    end
-
-    -- Vault/central mode
-    local base_dir = Notebook.getBaseDir(features)
-    if not base_dir then return nil end
-
-    -- Fast path: check index for cached filename
     local index = G_reader_settings:readSetting("koassistant_notebook_index", {})
     local entry = index[document_path]
+    if entry and entry.migration_source and lfs.attributes(entry.migration_source, "mode") == "file" then
+        return entry.migration_source
+    end
+
+    if location == "sidecar" then
+        return DocSettings:getSidecarDir(document_path) .. "/koassistant_notebook.md"
+    end
+
+    local base_dir = Notebook.getBaseDir(features)
+    if not base_dir then return nil end
     if entry and entry.filename then
         return base_dir .. "/" .. entry.filename
     end
 
     -- Fallback: check DocSettings ref
-    local doc_settings = DocSettings:open(document_path)
+    local doc_settings = getDocumentSettings(document_path)
     local ref = doc_settings:readSetting("koassistant_notebook_ref")
     if ref and ref.filename then
         return base_dir .. "/" .. ref.filename
@@ -476,8 +498,14 @@ function Notebook.append(notebook_path, entry)
         return false, "Failed to open: " .. (err or "unknown")
     end
 
-    file:write(entry)
-    file:close()
+    -- Keep appends proportional to the new entry even for large notebooks.
+    local ok, write_err = file:write(entry)
+    if ok then ok, write_err = file:flush() end
+    if ok then ok, write_err = ffiutil.fsyncOpenedFile(file) end
+    local closed, close_err = file:close()
+    if not ok or not closed then
+        return false, write_err or close_err
+    end
     return true, nil
 end
 
@@ -610,9 +638,12 @@ function Notebook.getStats(document_path)
         modified = attr.modification,
     }
 
-    -- Include filename for vault mode (enables fast path resolution in getPath)
-    local features = getFeatures()
-    if (features.notebook_save_location or "sidecar") ~= "sidecar" then
+    local index = G_reader_settings:readSetting("koassistant_notebook_index", {})
+    local entry = index[document_path]
+    if entry and entry.migration_source == path then
+        stats.filename = entry.filename
+        stats.migration_source = path
+    elseif (getFeatures().notebook_save_location or "sidecar") ~= "sidecar" then
         stats.filename = path:match("([^/]+)$")
     end
 
@@ -629,7 +660,7 @@ function Notebook.create(document_path)
     local location = features.notebook_save_location or "sidecar"
 
     -- Get metadata (shared for frontmatter, header, filename)
-    local doc_settings = DocSettings:open(document_path)
+    local doc_settings = getDocumentSettings(document_path)
     local doc_props = doc_settings:readSetting("doc_props")
 
     local notebook_path, final_filename
@@ -644,12 +675,7 @@ function Notebook.create(document_path)
         -- If file already exists, adopt it (likely same book moved/re-added)
         if lfs.attributes(notebook_path, "mode") == "file" then
             logger.info("KOAssistant Notebook: Adopting existing notebook:", final_filename)
-            doc_settings:saveSetting("koassistant_notebook_ref", {
-                filename = final_filename,
-                created = os.time(),
-            })
-            doc_settings:flush()
-            return true, nil
+            return saveReference(doc_settings, final_filename)
         end
     end
 
@@ -679,22 +705,17 @@ function Notebook.create(document_path)
         util.makePath(dir)
     end
 
-    local file, err = io.open(notebook_path, "w")
-    if not file then
+    local ok, err = FileStorage.write(notebook_path, function(write)
+        write(table.concat(content_parts))
+    end)
+    if not ok then
         logger.err("KOAssistant Notebook: Failed to create file:", err)
         return false, "Failed to create: " .. (err or "unknown")
     end
 
-    file:write(table.concat(content_parts, ""))
-    file:close()
-
     -- Store DocSettings ref for vault mode (travels with book on move)
     if location ~= "sidecar" and final_filename then
-        doc_settings:saveSetting("koassistant_notebook_ref", {
-            filename = final_filename,
-            created = os.time(),
-        })
-        doc_settings:flush()
+        return saveReference(doc_settings, final_filename)
     end
 
     return true, nil
@@ -739,7 +760,7 @@ function Notebook.resolvePathForLocation(document_path, location, features, inde
     end
 
     -- Check DocSettings ref
-    local doc_settings = DocSettings:open(document_path)
+    local doc_settings = getDocumentSettings(document_path)
     local ref = doc_settings:readSetting("koassistant_notebook_ref")
     if ref and ref.filename then
         return base_dir .. "/" .. ref.filename
@@ -760,121 +781,90 @@ function Notebook.migrateAll(from_location, to_location, features)
     local util = require("util")
     local index = G_reader_settings:readSetting("koassistant_notebook_index", {})
 
-    -- Phase 1: Collect all notebooks and their content from old location
-    local notebooks = {}
-    for doc_path, entry in pairs(index) do
-        local old_path = Notebook.resolvePathForLocation(doc_path, from_location, features, entry)
-        if old_path then
-            local file = io.open(old_path, "r")
-            if file then
-                local content = file:read("*all")
-                file:close()
-                table.insert(notebooks, {
-                    doc_path = doc_path,
-                    content = content,
-                    old_path = old_path,
-                })
-            end
-        end
-    end
-
-    -- Phase 2: Write to new locations
     local moved, failed = 0, 0
     local new_index = {}
+    local copied_sources = {}
 
-    for _idx, nb in ipairs(notebooks) do
-        local ok = false
-        local new_path
-
-        if to_location == "sidecar" then
-            -- Write to sidecar (strip frontmatter)
-            new_path = Notebook.resolvePathForLocation(nb.doc_path, "sidecar", features)
+    -- Read and copy one notebook at a time so memory is bounded by the largest notebook.
+    for doc_path, entry in pairs(index) do
+        local old_path = entry.migration_source
+        if not old_path or not lfs.attributes(old_path) then
+            old_path = Notebook.resolvePathForLocation(doc_path, from_location, features, entry)
+        end
+        local file = old_path and io.open(old_path, "rb")
+        local content
+        if file then
+            content = file:read("*a")
+            file:close()
+        end
+        local new_path, settings, filename
+        if content and to_location == "sidecar" then
+            new_path = Notebook.resolvePathForLocation(doc_path, "sidecar", features)
             if new_path then
                 local dir = new_path:match("(.*/)") or ""
                 if dir ~= "" then util.makePath(dir) end
-                local clean_content = Notebook.stripFrontmatter(nb.content)
-                local file = io.open(new_path, "w")
-                if file then
-                    file:write(clean_content)
-                    file:close()
-                    ok = true
-                    -- Remove DocSettings ref (no longer needed in sidecar mode)
-                    local ds = DocSettings:open(nb.doc_path)
-                    ds:delSetting("koassistant_notebook_ref")
-                    ds:flush()
-                end
+                content = Notebook.stripFrontmatter(content)
+                settings = getDocumentSettings(doc_path)
             end
-        else
-            -- Write to vault/central (add frontmatter if missing)
-            local base_dir
-            if to_location == "central" then
-                local DataStorage = require("datastorage")
-                base_dir = DataStorage:getDataDir() .. "/koassistant_notebooks"
-            else
-                base_dir = features.notebook_custom_path
-            end
-
+        elseif content then
+            local base_dir = Notebook.getBaseDir{
+                notebook_save_location = to_location,
+                notebook_custom_path = features.notebook_custom_path,
+            }
             if base_dir then
                 util.makePath(base_dir)
-                local ds = DocSettings:open(nb.doc_path)
-                local doc_props = ds:readSetting("doc_props")
-                local filename = Notebook.generateFilename(nb.doc_path, doc_props)
+                settings = getDocumentSettings(doc_path)
+                local doc_props = settings:readSetting("doc_props")
+                filename = Notebook.generateFilename(doc_path, doc_props)
                 new_path = base_dir .. "/" .. filename
 
-                -- Handle collision
                 local stem = filename:match("^(.+)%.md$") or filename
                 local counter = 1
-                while lfs.attributes(new_path, "mode") == "file" do
+                while new_path ~= old_path and lfs.attributes(new_path) do
                     counter = counter + 1
                     filename = stem .. " (" .. counter .. ").md"
                     new_path = base_dir .. "/" .. filename
                 end
-
-                -- Prepare content: add frontmatter if not already present
-                local content = nb.content
                 if not content:match("^%-%-%-\n") then
-                    content = Notebook.generateFrontmatter(nb.doc_path, doc_props) .. content
-                end
-
-                local file = io.open(new_path, "w")
-                if file then
-                    file:write(content)
-                    file:close()
-                    ok = true
-                    -- Store DocSettings ref
-                    ds:saveSetting("koassistant_notebook_ref", {
-                        filename = filename,
-                        created = os.time(),
-                    })
-                    ds:flush()
+                    content = Notebook.generateFrontmatter(doc_path, doc_props) .. content
                 end
             end
         end
 
-        if ok then
-            -- Remove old file
-            os.remove(nb.old_path)
+        local copied = new_path and (new_path == old_path or not lfs.attributes(new_path))
+            and FileStorage.write(new_path, function(write) write(content) end)
+        if copied and saveReference(settings, filename) then
+            -- Multiple books can share an adopted vault file. Remove it only
+            -- when every reference has been copied to another file.
+            if new_path == old_path then
+                copied_sources[old_path] = false
+            elseif copied_sources[old_path] == nil then
+                copied_sources[old_path] = true
+            end
             moved = moved + 1
-            -- Update index entry
-            local new_entry = {
+            new_index[doc_path] = {
                 modified = os.time(),
                 size = lfs.attributes(new_path, "size") or 0,
+                filename = filename,
             }
-            if to_location ~= "sidecar" then
-                new_entry.filename = new_path:match("([^/]+)$")
-            end
-            new_index[nb.doc_path] = new_entry
         else
+            if copied and new_path ~= old_path then FileStorage.remove(new_path) end
             failed = failed + 1
-            -- Keep old index entry for failed items
-            new_index[nb.doc_path] = index[nb.doc_path]
+            if old_path then copied_sources[old_path] = false end
+            entry.migration_source = old_path
+            new_index[doc_path] = entry
         end
     end
 
-    -- Phase 3: Save updated index
     G_reader_settings:saveSetting("koassistant_notebook_index", new_index)
     G_reader_settings:flush()
 
+    for path, copied in pairs(copied_sources) do
+        if copied then
+            local removed, err = FileStorage.remove(path)
+            if not removed then logger.warn("KOAssistant Notebook: Could not remove source:", err) end
+        end
+    end
     return moved, failed
 end
 

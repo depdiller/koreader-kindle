@@ -135,7 +135,6 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                 callback = function()
                     closeMenu()
                     local ui = opts.ui
-                    ui.dictionary._koassistant_non_reader_lookup = true
                     ui:handleEvent(Event:new("LookupWord", text))
                 end,
             }

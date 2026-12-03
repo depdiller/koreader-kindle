@@ -175,21 +175,36 @@ end
 
 local orig_onClose = DictQuickLookup.onClose
 function DictQuickLookup:onClose(keep_selection)
-    if not self._book_selection then return orig_onClose(self, keep_selection) end
     -- Let the native Save and window handoff callbacks run before clearing.
     self._closing_lookup = true
-    local ok, result = pcall(orig_onClose, self, true)
+    local owns_selection = self._book_selection ~= nil
+    local ok, result = pcall(orig_onClose, self, keep_selection or owns_selection)
     self._closing_lookup = nil
-    if not keep_selection and not UIManager:isWidgetShown(self) then clearBookSelection(self) end
+    if owns_selection and not keep_selection and not UIManager:isWidgetShown(self) then clearBookSelection(self) end
     if not ok then error(result, 0) end
     return result
 end
 
 local orig_onCloseWidget = DictQuickLookup.onCloseWidget
 function DictQuickLookup:onCloseWidget()
-    if not self._closing_lookup then clearBookSelection(self) end
+    local close_callback
+    if not self._closing_lookup then
+        if self._is_temporary_large_window then DictQuickLookup.temp_large_window_request = nil end
+        for menu in pairs(self.menu_opened) do UIManager:close(menu) end
+        self.menu_opened = {}
+        clearBookSelection(self)
+        -- Direct close bypasses the callback that closes the source window
+        -- after expanding the lookup, or clears a parent lookup's selection.
+        close_callback = self.dict_close_callback
+        self.dict_close_callback = nil
+    end
     if self._vocabulary_status then self._vocabulary_status:free() end
-    return orig_onCloseWidget(self)
+    local result = orig_onCloseWidget(self)
+    if close_callback then
+        local ok, err = pcall(close_callback)
+        if not ok then logger.warn("Dictionary close callback failed:", err) end
+    end
+    return result
 end
 
 function DictQuickLookup:updateVocabularyStatus(saved)

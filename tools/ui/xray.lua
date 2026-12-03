@@ -168,6 +168,10 @@ local function run(reader, output)
     dictionary:onClose()
     assert(UIManager:getTopmostVisibleWidget() == viewer)
 
+    local plugin = assert(reader.koassistant)
+    local features = plugin.settings:readSetting("features")
+    local original_hook = features.enable_dictionary_hook
+    features.enable_dictionary_hook = false
     selectText(first, last)
     local menu = assert(viewer._text_selection_popup)
     tap(assert(menu:getButtonById("lookup_selection")))
@@ -176,6 +180,29 @@ local function run(reader, output)
         "Dictionary opened for " .. dictionary.word .. " instead of " .. phrase)
     dictionary:onClose()
     assert(UIManager:getTopmostVisibleWidget() == viewer)
+    features.enable_dictionary_hook = original_hook
+
+    local NetworkMgr = require("ui/network/manager")
+    local Dialogs = require("koassistant_dialogs")
+    local original_online, original_execute = NetworkMgr.runWhenOnline, Dialogs.executeDirectAction
+    local highlight = reader.highlight
+    local original_selection = highlight.selected_text
+    local config
+    NetworkMgr.runWhenOnline = function(_, callback) callback() end
+    Dialogs.executeDirectAction = function(_, _, _, request) config = request.features end
+    local ok, err = xpcall(function()
+        highlight.selected_text = { text = "Reader" }
+        reader.dictionary:onLookupWord("Reader", true, nil, highlight)
+        dictionary = assert(reader.dictionary.dict_window)
+        assert(UIManager:isWidgetShown(dictionary) and dictionary.highlight == highlight)
+        dictionary.button_table:getButtonById("koa_dictionary_dictionary").callback()
+        dictionary:onClose()
+        assert(config and config.selection_data and config.selection_data.text == "Reader",
+            "A lookup from X-Ray with the hook disabled dropped the next book selection")
+    end, debug.traceback)
+    highlight.selected_text = original_selection
+    NetworkMgr.runWhenOnline, Dialogs.executeDirectAction = original_online, original_execute
+    assert(ok, err)
 
     if Device:hasClipboard() then
         selectText(first, last)

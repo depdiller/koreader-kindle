@@ -1,6 +1,7 @@
 local json = require("json")
 local logger = require("logger")
 local Constants = require("koassistant_constants")
+local AsyncPipe = require("koassistant_async_pipe")
 local ffi = require("ffi")
 local ffiutil = require("ffi/util")
 local lfs = require("libs/libkoreader-lfs")
@@ -845,7 +846,11 @@ function UpdateChecker.showPendingUpdate()
         UpdateChecker.pending_update = nil
         -- Small delay to let streaming dialog close and viewer settle
         UIManager:scheduleIn(0.3, function()
-            showUpdatePopup(update_info)
+            if _G.KOAssistantStreaming then
+                UpdateChecker.pending_update = UpdateChecker.pending_update or update_info
+            else
+                showUpdatePopup(update_info)
+            end
         end)
     end
 end
@@ -869,404 +874,124 @@ local IS_MACOS = ffi.os == "OSX"
 local mv_bin = Device:isAndroid() and "/system/bin/mv" or "/bin/mv"
 local cp_bin = Device:isAndroid() and "/system/bin/cp" or "/bin/cp"
 
---- Wrap a file descriptor for ltn12 sink
-local function wrap_fd(fd)
-    local file_object = {}
-    function file_object:write(chunk)
-        ffiutil.writeToFD(fd, chunk)
-        return self
-    end
-    function file_object:close()
-        return true
-    end
-    return file_object
+local function warmUpConnection(url)
+    -- Only needed on macOS, where subprocess HTTPS can hang without DNS warmup.
+    if not IS_MACOS then return end
+    local host = url:match("^https://([^/:]+)")
+    if not host then return end
+    pcall(function()
+        local sock = require("socket").tcp()
+        sock:settimeout(WARMUP_TIMEOUT)
+        sock:connect(host, 443)
+        sock:close()
+    end)
 end
 
---- Perform HTTP request in subprocess with absolute timeout
---- @param url string URL to fetch
---- @param timeout number Absolute timeout in seconds
---- @param callback function Called with (success, data_or_error)
 local function fetchWithAbsoluteTimeout(url, timeout, callback)
-    local ltn12 = require("ltn12")
-    local socket = require("socket")
-
-    -- Warmup: Make a quick TCP connection in parent before fork
-    -- This fixes macOS-specific issues where subprocess connections hang intermittently
-    -- Skip on e-readers to avoid wasting time on slow network connections
-    if IS_MACOS and url:sub(1, 8) == "https://" then
-        local host = url:match("https://([^/:]+)")
-        if host then
-            pcall(function()
-                local sock = socket.tcp()
-                sock:settimeout(WARMUP_TIMEOUT)
-                sock:connect(host, 443)
-                sock:close()
-            end)
-        end
-    end
-
-    local pid, parent_read_fd
-    local completed = false
-    local fd_closed = false
-    local timeout_task = nil
-    local poll_task = nil
-    local accumulated_data = ""
-
-    -- Close fd safely (only once)
-    local function closeFd()
-        if not fd_closed and parent_read_fd then
-            fd_closed = true
-            -- Drain any remaining data before closing
-            pcall(function()
-                local remaining = ffiutil.readAllFromFD(parent_read_fd)
-                if remaining and #remaining > 0 then
-                    accumulated_data = accumulated_data .. remaining
-                end
-            end)
-            pcall(ffi.C.close, parent_read_fd)
-            parent_read_fd = nil
-        end
-    end
-
-    local function cleanup(skip_fd_close)
-        completed = true
-        if timeout_task then
-            UIManager:unschedule(timeout_task)
-            timeout_task = nil
-        end
-        if poll_task then
-            UIManager:unschedule(poll_task)
-            poll_task = nil
-        end
-        if pid then
-            ffiutil.terminateSubProcess(pid)
-            local captured_pid = pid
-            pid = nil
-            -- Schedule subprocess cleanup
-            local collect_and_clean
-            collect_and_clean = function()
-                if ffiutil.isSubProcessDone(captured_pid) then
-                    if not skip_fd_close then
-                        closeFd()
-                    end
-                else
-                    UIManager:scheduleIn(0.1, collect_and_clean)
-                end
-            end
-            UIManager:scheduleIn(0.1, collect_and_clean)
-        end
-    end
-
-    -- Create the subprocess function
-    local function subprocess_func(subprocess_pid, child_write_fd)
-        if not subprocess_pid or not child_write_fd then return end
-
-        local ok, err = pcall(function()
+    warmUpConnection(url)
+    local error_marker = "\n__UPDATE_CHECK_ERROR__:"
+    local function fetch(_, fd)
+        local ok, result, code = pcall(function()
             local http = require("socket.http")
-            local subprocess_ltn12 = require("ltn12")
-
-            -- Set tight timeouts for update check (fail fast).
-            -- socketutil monkey-patches socket.tcp to enforce TCP-level timeouts.
             local su_ok, socketutil = pcall(require, "socketutil")
             if su_ok and socketutil then
-                socketutil:set_timeout(8, 15)  -- 8s block, 15s total
+                socketutil:set_timeout(8, 15)
             else
-                local https = require("ssl.https")
-                https.TIMEOUT = 8
+                require("ssl.https").TIMEOUT = 8
             end
-
-            local pipe_w = wrap_fd(child_write_fd)
-            local request = {
+            return http.request{
                 url = url,
                 method = "GET",
                 headers = {
                     ["Accept"] = "application/vnd.github.v3+json",
-                    ["User-Agent"] = "KOReader-KOAssistant-Plugin"
+                    ["User-Agent"] = "KOReader-KOAssistant-Plugin",
                 },
-                sink = subprocess_ltn12.sink.file(pipe_w),
+                sink = function(chunk)
+                    if chunk and not ffiutil.writeToFD(fd, chunk) then
+                        return nil, "Failed to write update response"
+                    end
+                    return 1
+                end,
             }
-
-            -- Use http.request (KOReader's http.lua handles HTTPS via SCHEMES table)
-            local req_ok, code = pcall(function()
-                return select(2, http.request(request))
-            end)
-
-            if not req_ok or (code and code ~= 200) then
-                ffiutil.writeToFD(child_write_fd, "\n__UPDATE_CHECK_ERROR__:" .. tostring(code or "connection failed"))
-            end
         end)
+        if not ok or not result or code ~= 200 then
+            ffiutil.writeToFD(fd, error_marker .. tostring(ok and code or result))
+        end
+    end
 
+    local cancel, stage, detail = AsyncPipe.start(fetch, function(ok, response, err)
         if not ok then
-            ffiutil.writeToFD(child_write_fd, "\n__UPDATE_CHECK_ERROR__:" .. tostring(err))
-        end
-
-        ffi.C.close(child_write_fd)
-    end
-
-    -- Set up absolute timeout watchdog - this kills the process no matter what
-    timeout_task = UIManager:scheduleIn(timeout, function()
-        if not completed then
-            logger.info("Update check: absolute timeout reached, killing subprocess")
-            cleanup()
-            callback(false, "Timeout")
-        end
-    end)
-
-    -- Start subprocess (pcall-protected to prevent crash if fork fails)
-    local fork_ok
-    fork_ok, pid, parent_read_fd = pcall(ffiutil.runInSubProcess, subprocess_func, true)
-
-    if not fork_ok or not pid then
-        cleanup()
-        callback(false, fork_ok and "Failed to start subprocess" or ("Fork error: " .. tostring(pid)))
-        return
-    end
-
-    -- Set pipe to non-blocking mode for instant EOF detection.
-    -- F_GETFL=3, F_SETFL=4 are universal POSIX constants.
-    local bit = require("bit")
-    local nb_flags = ffi.C.fcntl(parent_read_fd, 3)  -- F_GETFL
-    if nb_flags >= 0 then
-        ffi.C.fcntl(parent_read_fd, 4, ffi.cast("int", bit.bor(nb_flags, ffi.C.O_NONBLOCK)))  -- F_SETFL
-    end
-
-    local chunksize = 8192
-    local buffer = ffi.new("char[?]", chunksize)
-
-    local function processResult()
-        closeFd()
-        cleanup(true)  -- skip_fd_close since we already closed it
-
-        -- Check for error marker
-        local error_msg = accumulated_data:match("__UPDATE_CHECK_ERROR__:(.+)")
-        if error_msg then
-            callback(false, error_msg)
-        else
-            callback(true, accumulated_data)
-        end
-    end
-
-    local function pollForData()
-        if completed then return end
-
-        -- Read all available data (non-blocking)
-        while true do
-            local bytes_read = tonumber(ffi.C.read(parent_read_fd, buffer, chunksize))
-            if bytes_read and bytes_read > 0 then
-                accumulated_data = accumulated_data .. ffi.string(buffer, bytes_read)
-            elseif bytes_read == 0 then
-                -- EOF: subprocess closed pipe, process immediately
-                processResult()
-                return
-            else
-                break  -- EAGAIN: no data available yet
-            end
-        end
-
-        -- Fallback: check waitpid (works on most devices)
-        if ffiutil.isSubProcessDone(pid) then
-            processResult()
+            callback(false, response == "timeout" and "Timeout" or tostring(err or response))
             return
         end
-
-        -- Continue polling
-        poll_task = UIManager:scheduleIn(0.1, pollForData)
-    end
-
-    poll_task = UIManager:scheduleIn(0.05, pollForData)
+        local marker = response:find(error_marker, 1, true)
+        if marker then
+            callback(false, response:sub(marker + #error_marker))
+        else
+            callback(true, response)
+        end
+    end, timeout)
+    if not cancel then callback(false, tostring(detail or stage)) end
 end
 
--- ============================================================================
--- Auto-Update Functions
--- ============================================================================
-
---- Download a file via HTTPS in subprocess, writing directly to disk
---- Uses the same subprocess pattern as fetchWithAbsoluteTimeout but writes
---- binary data to file instead of piping through FD (avoids binary data issues)
---- @param url string URL to download
---- @param dest_path string Path to write the downloaded file
---- @param callback function Called with (success, error_msg_or_nil)
+-- The archive is written directly to disk. The pipe only carries the final status.
 local function downloadFile(url, dest_path, callback)
-    local socket = require("socket")
+    warmUpConnection(url)
 
-    -- Warmup: Quick TCP connection in parent before fork (macOS fix)
-    if IS_MACOS and url:sub(1, 8) == "https://" then
-        local host = url:match("https://([^/:]+)")
-        if host then
-            pcall(function()
-                local sock = socket.tcp()
-                sock:settimeout(WARMUP_TIMEOUT)
-                sock:connect(host, 443)
-                sock:close()
-            end)
+    local function download(_, fd)
+        local file, file_err = io.open(dest_path, "wb")
+        if not file then
+            ffiutil.writeToFD(fd, "ERROR:" .. tostring(file_err))
+            return
         end
-    end
-
-    local pid, parent_read_fd
-    local completed = false
-    local fd_closed = false
-    local timeout_task = nil
-    local poll_task = nil
-    local status_data = ""
-
-    local function closeFd()
-        if not fd_closed and parent_read_fd then
-            fd_closed = true
-            pcall(function()
-                local remaining = ffiutil.readAllFromFD(parent_read_fd)
-                if remaining and #remaining > 0 then
-                    status_data = status_data .. remaining
-                end
-            end)
-            pcall(ffi.C.close, parent_read_fd)
-            parent_read_fd = nil
-        end
-    end
-
-    local function cleanup(skip_fd_close)
-        completed = true
-        if timeout_task then
-            UIManager:unschedule(timeout_task)
-            timeout_task = nil
-        end
-        if poll_task then
-            UIManager:unschedule(poll_task)
-            poll_task = nil
-        end
-        if pid then
-            ffiutil.terminateSubProcess(pid)
-            local captured_pid = pid
-            pid = nil
-            local collect_and_clean
-            collect_and_clean = function()
-                if ffiutil.isSubProcessDone(captured_pid) then
-                    if not skip_fd_close then
-                        closeFd()
-                    end
-                else
-                    UIManager:scheduleIn(0.1, collect_and_clean)
-                end
-            end
-            UIManager:scheduleIn(0.1, collect_and_clean)
-        end
-    end
-
-    -- Set up absolute timeout watchdog
-    timeout_task = UIManager:scheduleIn(DOWNLOAD_TIMEOUT, function()
-        if not completed then
-            logger.info("UpdateChecker: download timeout reached, killing subprocess")
-            cleanup()
-            os.remove(dest_path)
-            callback(false, _("Download timed out"))
-        end
-    end)
-
-    -- Start subprocess - writes zip directly to disk, pipe carries status only
-    pid, parent_read_fd = ffiutil.runInSubProcess(function(subprocess_pid, child_write_fd)
-        if not subprocess_pid or not child_write_fd then return end
-
-        local ok, sub_err = pcall(function()
-            local subprocess_https = require("ssl.https")
-            local subprocess_ltn12 = require("ltn12")
-            subprocess_https.TIMEOUT = DOWNLOAD_TIMEOUT - 5
-
-            local output_file = io.open(dest_path, "wb")
-            if not output_file then
-                ffiutil.writeToFD(child_write_fd, "ERROR:Failed to create file")
-                return
-            end
-
-            local req_ok, code = pcall(function()
-                return select(2, subprocess_https.request{
-                    url = url,
-                    method = "GET",
-                    headers = {
-                        ["User-Agent"] = "KOReader-KOAssistant-Plugin",
-                    },
-                    sink = subprocess_ltn12.sink.file(output_file),
-                })
-            end)
-
-            if not req_ok or (code and code ~= 200) then
-                os.remove(dest_path)
-                ffiutil.writeToFD(child_write_fd, "ERROR:" .. tostring(code or "connection failed"))
-            else
-                ffiutil.writeToFD(child_write_fd, "OK")
-            end
+        local ok, result, code = pcall(function()
+            local https = require("ssl.https")
+            https.TIMEOUT = DOWNLOAD_TIMEOUT - 5
+            return https.request{
+                url = url,
+                method = "GET",
+                headers = {
+                    ["User-Agent"] = "KOReader-KOAssistant-Plugin",
+                },
+                sink = function(chunk)
+                    if chunk then return file:write(chunk) end
+                    return 1
+                end,
+            }
         end)
-
-        if not ok then
-            os.remove(dest_path)
-            ffiutil.writeToFD(child_write_fd, "ERROR:" .. tostring(sub_err))
-        end
-
-        ffi.C.close(child_write_fd)
-    end, true)
-
-    if not pid then
-        cleanup()
-        callback(false, _("Failed to start download"))
-        return
-    end
-
-    -- Set pipe to non-blocking mode for instant EOF detection.
-    local bit = require("bit")
-    local nb_flags = ffi.C.fcntl(parent_read_fd, 3)  -- F_GETFL
-    if nb_flags >= 0 then
-        ffi.C.fcntl(parent_read_fd, 4, ffi.cast("int", bit.bor(nb_flags, ffi.C.O_NONBLOCK)))  -- F_SETFL
-    end
-
-    -- Poll for subprocess completion (small buffer - pipe only carries status)
-    local chunksize = 256
-    local buffer = ffi.new("char[?]", chunksize)
-
-    local function processResult()
-        closeFd()
-        cleanup(true)
-
-        local error_msg = status_data:match("^ERROR:(.+)")
-        if error_msg then
-            os.remove(dest_path)
-            callback(false, error_msg)
+        local closed, close_err = file:close()
+        if not ok or not result or code ~= 200 then
+            ffiutil.writeToFD(fd, "ERROR:" .. tostring(ok and code or result))
+        elseif not closed then
+            ffiutil.writeToFD(fd, "ERROR:" .. tostring(close_err))
         else
-            -- Verify file exists and is non-empty
+            ffiutil.writeToFD(fd, "OK")
+        end
+    end
+
+    local function failed(message)
+        os.remove(dest_path)
+        callback(false, message)
+    end
+
+    local cancel, stage, detail = AsyncPipe.start(download, function(ok, status, err)
+        if not ok then
+            failed(status == "timeout" and _("Download timed out") or tostring(err or status))
+        elseif status ~= "OK" then
+            failed(status:match("^ERROR:(.+)") or _("Download failed"))
+        else
             local attr = lfs.attributes(dest_path)
             if not attr or attr.size == 0 then
-                os.remove(dest_path)
-                callback(false, _("Downloaded file is empty"))
+                failed(_("Downloaded file is empty"))
             else
                 callback(true)
             end
         end
+    end, DOWNLOAD_TIMEOUT)
+    if not cancel then
+        logger.warn("UpdateChecker: failed to start download:", stage, detail)
+        failed(_("Failed to start download"))
     end
-
-    local function pollForData()
-        if completed then return end
-
-        -- Read all available data (non-blocking)
-        while true do
-            local bytes_read = tonumber(ffi.C.read(parent_read_fd, buffer, chunksize))
-            if bytes_read and bytes_read > 0 then
-                status_data = status_data .. ffi.string(buffer, bytes_read)
-            elseif bytes_read == 0 then
-                -- EOF: subprocess closed pipe, process immediately
-                processResult()
-                return
-            else
-                break  -- EAGAIN: no data available yet
-            end
-        end
-
-        -- Fallback: check waitpid (works on most devices)
-        if ffiutil.isSubProcessDone(pid) then
-            processResult()
-            return
-        end
-
-        poll_task = UIManager:scheduleIn(0.1, pollForData)
-    end
-
-    poll_task = UIManager:scheduleIn(0.05, pollForData)
 end
 
 --- Verify that an extracted plugin directory is valid
@@ -1662,7 +1387,7 @@ function UpdateChecker.checkForUpdates(auto, include_prereleases)
         local latest_release = nil
         local latest_version_str = nil
         for _idx, release in ipairs(releases) do
-            if not release.draft then
+            if type(release) == "table" and not release.draft then
                 if include_prereleases or not release.prerelease then
                     local version_str = extractVersion(release.tag_name)
                     if version_str and parseVersion(version_str) then
@@ -1724,9 +1449,10 @@ function UpdateChecker.checkForUpdates(auto, include_prereleases)
         if comparison < 0 then
             -- Extract zip asset URL for auto-update
             local zip_url = nil
-            if latest_release.assets then
+            if type(latest_release.assets) == "table" then
                 for _idx, asset in ipairs(latest_release.assets) do
-                    if asset.name and asset.name:match("%.zip$") then
+                    if type(asset) == "table" and type(asset.name) == "string" and asset.name:match("%.zip$")
+                        and type(asset.browser_download_url) == "string" then
                         zip_url = asset.browser_download_url
                         break
                     end

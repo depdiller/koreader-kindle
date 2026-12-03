@@ -1122,7 +1122,7 @@
  end
 
  function VocabularyBuilder:resetProgress()
-@@ -414,105 +394,295 @@
+@@ -414,105 +394,323 @@
  end
 
 
@@ -1225,12 +1225,17 @@
 +        started = true
 +        if cached then
 +            conn:exec([[
-+                DELETE FROM income_db.vocabulary WHERE word IN (
-+                    SELECT word FROM cached_db.vocabulary WHERE word NOT IN (SELECT word FROM vocabulary)
-+                );
-+                DELETE FROM vocabulary WHERE word IN (
-+                    SELECT word FROM cached_db.vocabulary WHERE word NOT IN (SELECT word FROM income_db.vocabulary)
-+                );
++                -- Apply deletes only to the same entry that both devices synced before.
++                DELETE FROM income_db.vocabulary WHERE EXISTS (
++                    SELECT 1 FROM cached_db.vocabulary AS base
++                    WHERE base.word = income_db.vocabulary.word
++                        AND base.create_time IS income_db.vocabulary.create_time
++                ) AND word NOT IN (SELECT word FROM main.vocabulary);
++                DELETE FROM main.vocabulary WHERE EXISTS (
++                    SELECT 1 FROM cached_db.vocabulary AS base
++                    WHERE base.word = main.vocabulary.word
++                        AND base.create_time IS main.vocabulary.create_time
++                ) AND word NOT IN (SELECT word FROM income_db.vocabulary);
 +            ]])
 +        end
 +
@@ -1454,18 +1459,42 @@
 +function VocabularyBuilder.withSyncFiles(local_path, sync_files, merge)
 +    local ffiutil = require("ffi/util")
 +    local lfs = require("libs/libkoreader-lfs")
-+    local temp_name = assert(os.tmpname())
-+    os.remove(temp_name)
-+    local directory = local_path .. ".sync-" .. ffiutil.basename(temp_name)
-+    assert(lfs.mkdir(directory))
-+
++    local directory = local_path .. ".sync-stage"
 +    local snapshot_path = directory .. "/original"
 +    local income_path = directory .. "/download"
 +    local upload_path = directory .. "/" .. ffiutil.basename(local_path)
 +    local cache_path = local_path .. ".sync"
-+    local live, snapshot
-+    local started = false
++
++    local function removeStage()
++        -- A merge can write both the snapshot and the downloaded database.
++        local journal_prefix = ffiutil.basename(upload_path) .. "-mj"
++        for name in lfs.dir(directory) do
++            if name:sub(1, #journal_prefix) == journal_prefix then
++                local path = directory .. "/" .. name
++                if lfs.symlinkattributes(path, "mode") == "file" then os.remove(path) end
++            end
++        end
++        for _, path in ipairs({ snapshot_path, upload_path, income_path }) do
++            for _, suffix in ipairs({ "", "-journal", "-wal", "-shm" }) do
++                os.remove(path .. suffix)
++            end
++        end
++        return lfs.rmdir(directory)
++    end
++
++    local lock, live, snapshot
++    local started, owns_stage = false, false
 +    local ok, result = pcall(function()
++        -- Keep the lock inode stable across syncs. SQLite releases the lock on process exit.
++        lock = SQ3.open(local_path .. ".sync-lock")
++        lock:exec("BEGIN IMMEDIATE")
++        local mode = lfs.symlinkattributes(directory, "mode")
++        if mode then
++            assert(mode == "directory" and removeStage(), "Could not clean stale vocabulary sync directory")
++        end
++        assert(lfs.mkdir(directory))
++        owns_stage = true
++
 +        live = SQ3.open(local_path, "rw")
 +        local version = live:rowexec("PRAGMA main.data_version")
 +        copyVocabulary(live, snapshot_path) -- Includes committed changes still in the WAL.
@@ -1503,12 +1532,11 @@
 +        if started then pcall(live.exec, live, "ROLLBACK") end
 +        live:close()
 +    end
-+    for _, path in ipairs({ snapshot_path, upload_path, income_path }) do
-+        for _, suffix in ipairs({ "", "-journal", "-wal", "-shm" }) do
-+            os.remove(path .. suffix)
-+        end
++    if owns_stage then
++        local cleaned, removed = pcall(removeStage)
++        if not cleaned or not removed then logger.warn("Could not remove vocabulary sync directory") end
 +    end
-+    if not lfs.rmdir(directory) then logger.warn("Could not remove vocabulary sync directory") end
++    if lock then lock:close() end
 +    if not ok then error(result) end
 +    return result
  end
@@ -1546,7 +1574,7 @@
 
      local fail_msg = _("Something went wrong when syncing, please check your network connection and try again later.")
      local show_msg = function(msg)
-@@ -149,55 +152,83 @@
+@@ -149,53 +152,101 @@
          show_msg(_("Wrong server type."))
          return
      end
@@ -1559,10 +1587,11 @@
 -    end
 -    while code_response == 412 do
 +    local function sync_files(upload_path, cached_file_path, income_file_path, merge, publish)
-+        local api = server.type == "dropbox" and require("apps/cloudstorage/dropboxapi") or require("apps/cloudstorage/webdavapi")
++        local is_dropbox = server.type == "dropbox"
++        local api = is_dropbox and require("apps/cloudstorage/dropboxapi") or require("apps/cloudstorage/webdavapi")
 +        local token = server.password
 +        local remote_path
-+        if server.type == "dropbox" then
++        if is_dropbox then
 +            if not (server.address == nil or server.address == "") then
 +                token = api:getAccessToken(server.password, server.address)
 +            end
@@ -1572,31 +1601,48 @@
 +            remote_path = api:getJoinedPath(api:getJoinedPath(server.address, server.url), file_name)
 +        end
 +
-+        local function upload(path, etag)
-+            if server.type == "dropbox" then
++        local function upload(path, validator, create_only)
++            if is_dropbox then
++                if publish then
++                    local code, conflict = api:uploadFile(remote_path, token, path, nil, nil, {
++                        revision = validator,
++                        create_only = create_only,
++                    })
++                    return conflict and 412 or code
++                end
 +                local url_base = server.url == "/" and "" or server.url
-+                return api:uploadFile(url_base, token, path, etag, true)
++                return api:uploadFile(url_base, token, path, validator, true)
 +            end
-+            return api:uploadFile(remote_path, server.username, server.password, path, etag)
++            return api:uploadFile(remote_path, server.username, server.password, path, validator, create_only)
 +        end
 +
-+        local code_response = 412 -- If-Match header failed
-+        while code_response == 412 do
++        local code_response = 412 -- Write precondition failed.
++        local attempts = 0
++        while code_response == 412 and (not publish or attempts < 3) do
++            attempts = attempts + 1
 +            os.remove(income_file_path)
-+            local etag
-+            if server.type == "dropbox" then
-+                code_response, etag = api:downloadFile(remote_path, token, income_file_path)
++            local validator, missing
++            if is_dropbox then
++                code_response, validator, missing = api:downloadFile(remote_path, token, income_file_path, nil, publish ~= nil)
++                if not publish then missing = code_response == 404 or code_response == 409 end
 +            else
-+                code_response, etag = api:downloadFile(remote_path, server.username, server.password, income_file_path)
++                code_response, validator = api:downloadFile(remote_path, server.username, server.password, income_file_path)
++                missing = code_response == 404
 +            end
-+            if code_response ~= 200 and code_response ~= 404
-+               and not (server.type == "dropbox" and code_response == 409) then
++            if code_response ~= 200 and not missing then
 +                show_msg()
 +                return
 +            end
-+            if publish and code_response ~= 200 then
-+                -- Some transports create a file containing the error response.
-+                os.remove(income_file_path)
++            if publish then
++                if missing then
++                    -- The download may have left an error response instead of a database.
++                    os.remove(income_file_path)
++                    validator = nil
++                elseif not validator or (not is_dropbox and not validator:match('^"[^"%z\1-\32\127]*"$')) then
++                    require("logger").warn("sync service: remote file has no usable write validator")
++                    show_msg()
++                    return
++                end
 +            end
 +            local ok, cb_return = pcall(merge, upload_path, cached_file_path, income_file_path)
 +            if not ok or not cb_return then
@@ -1605,9 +1651,11 @@
 +                return
 +            end
 +            if publish then
-+                code_response = publish(upload, upload_path, etag)
++                code_response = publish(function(path, revision)
++                    return upload(path, revision, missing)
++                end, upload_path, validator)
 +            else
-+                code_response = upload(upload_path, etag)
++                code_response = upload(upload_path, validator)
 +            end
 +        end
          os.remove(income_file_path)
@@ -1672,5 +1720,161 @@
      end
  end
 
+--- a/koreader/frontend/apps/cloudstorage/webdavapi.lua
++++ b/koreader/frontend/apps/cloudstorage/webdavapi.lua
+@@ -184,7 +184,7 @@
+     return code, (headers or {}).etag
+ end
 
- return SyncService
+-function WebDavApi:uploadFile(file_url, user, pass, local_path, etag)
++function WebDavApi:uploadFile(file_url, user, pass, local_path, etag, create_only)
+     socketutil:set_timeout(socketutil.FILE_BLOCK_TIMEOUT, socketutil.FILE_TOTAL_TIMEOUT)
+     local code, _, status = socket.skip(1, http.request{
+         url      = file_url,
+@@ -195,6 +195,7 @@
+         headers = {
+             ["Content-Length"] = lfs.attributes(local_path, "size"),
+             ["If-Match"] = etag,
++            ["If-None-Match"] = create_only and "*" or nil,
+         }
+     })
+     socketutil:reset_timeout()
+--- a/koreader/frontend/apps/cloudstorage/dropboxapi.lua
++++ b/koreader/frontend/apps/cloudstorage/dropboxapi.lua
+@@ -106,37 +106,107 @@
+     logger.warn("DropBoxApi: error:", result_response)
+ end
+
+-function DropBoxApi:downloadFile(path, token, local_path, progress_callback)
+-    local data1 = "{\"path\": \"" .. path .. "\"}"
++local ERROR_BODY_LIMIT = 65536
++
++local function decodeObject(body)
++    if type(body) ~= "string" then return end
++    local ok, result = pcall(JSON.decode, body)
++    if ok and type(result) == "table" then return result end
++end
++
++local function tag(value)
++    return type(value) == "table" and value[".tag"] or value
++end
++
++local function pathError(body)
++    local result = decodeObject(body)
++    local err = result and result.error
++    if type(err) == "table" and tag(err) == "path" then return err.path end
++end
++
++local function encodeArguments(url, arguments)
++    local data = JSON.encode(arguments)
++    -- Dropbox-API-Arg only accepts ASCII. The arg query parameter accepts UTF-8.
++    if data:find("[\127-\255]") then
++        return url .. "?arg=" .. require("socket.url").escape(data)
++    end
++    return url, data
++end
++
++function DropBoxApi:downloadFile(path, token, local_path, progress_callback, validate_revision)
++    local url, data = API_DOWNLOAD_FILE
++    if validate_revision then
++        url, data = encodeArguments(url, { path = path })
++    else
++        data = "{\"path\": \"" .. path .. "\"}"
++    end
+     socketutil:set_timeout(socketutil.FILE_BLOCK_TIMEOUT, socketutil.FILE_TOTAL_TIMEOUT)
+
+-    local handle = ltn12.sink.file(io.open(local_path, "w"))
++    local file = io.open(local_path, "w")
++    local handle = ltn12.sink.file(file)
+     handle = socketutil.chainSinkWithProgressCallback(handle, progress_callback)
+
+     local code, headers, status = socket.skip(1, http.request{
+-        url     = API_DOWNLOAD_FILE,
++        url     = url,
+         method  = "GET",
+         headers = {
+             ["Authorization"]   = "Bearer ".. token,
+-            ["Dropbox-API-Arg"] = data1,
++            ["Dropbox-API-Arg"] = data,
+         },
+         sink    = handle,
+     })
+     socketutil:reset_timeout()
++    if io.type(file) == "file" then file:close() end
+     if code ~= 200 then
+         logger.warn("DropBoxApi: cannot download file:", status or code)
+     end
++    if validate_revision then
++        if code == 200 then
++            local metadata = decodeObject((headers or {})["dropbox-api-result"])
++            local rev = metadata and metadata.rev
++            if type(rev) == "string" and #rev >= 9 and rev:match("^[0-9a-f]+$") then
++                return code, rev
++            end
++        elseif code == 409 then
++            local response = io.open(local_path, "rb")
++            if response then
++                local body = response:read(ERROR_BODY_LIMIT + 1)
++                response:close()
++                local missing = body and #body <= ERROR_BODY_LIMIT and tag(pathError(body)) == "not_found"
++                return code, nil, missing
++            end
++        end
++        return code
++    end
+     return code, (headers or {}).etag
+ end
+
+-function DropBoxApi:uploadFile(path, token, file_path, etag, overwrite)
+-    local data = "{\"path\": \"" .. path .. "/" .. ffiUtil.basename(file_path) ..
+-        "\",\"mode\":" .. (overwrite and "\"overwrite\"" or "\"add\"") ..
+-        ",\"autorename\": " .. (overwrite and "false" or "true") ..
+-        ",\"mute\": false,\"strict_conflict\": false}"
++function DropBoxApi:uploadFile(path, token, file_path, etag, overwrite, condition)
++    local url, data, sink = API_UPLOAD_FILE
++    local response = {}
++    if condition then
++        -- Scoped sync uses the absolute path and revision of the downloaded bytes.
++        local mode = condition.create_only and "add" or { [".tag"] = "update", update = assert(condition.revision) }
++        url, data = encodeArguments(url, { path = path, mode = mode, autorename = false, strict_conflict = true })
++        local size = 0
++        sink = function(chunk)
++            if chunk then
++                size = size + #chunk
++                if size <= ERROR_BODY_LIMIT then response[#response + 1] = chunk end
++            end
++            return 1
++        end
++    else
++        data = "{\"path\": \"" .. path .. "/" .. ffiUtil.basename(file_path) ..
++            "\",\"mode\":" .. (overwrite and "\"overwrite\"" or "\"add\"") ..
++            ",\"autorename\": " .. (overwrite and "false" or "true") ..
++            ",\"mute\": false,\"strict_conflict\": false}"
++    end
+     socketutil:set_timeout(socketutil.FILE_BLOCK_TIMEOUT, socketutil.FILE_TOTAL_TIMEOUT)
++    local file = io.open(file_path, "r")
+     local code, _, status = socket.skip(1, http.request{
+-        url     = API_UPLOAD_FILE,
++        url     = url,
++        sink    = sink,
+         method  = "POST",
+         headers = {
+             ["Authorization"]   = "Bearer ".. token,
+@@ -145,11 +215,16 @@
+             ["Content-Length"]  = lfs.attributes(file_path, "size"),
+             ["If-Match"]        = etag,
+         },
+-        source  = ltn12.source.file(io.open(file_path, "r")),
++        source  = ltn12.source.file(file),
+     })
+     socketutil:reset_timeout()
++    if io.type(file) == "file" then file:close() end
+     if code ~= 200 then
+         logger.warn("DropBoxApi: cannot upload file:", status or code)
++    end
++    if condition and code == 409 then
++        local err = pathError(table.concat(response))
++        return code, type(err) == "table" and tag(err) == "conflict" and tag(err.conflict) == "file"
+     end
+     return code
+ end

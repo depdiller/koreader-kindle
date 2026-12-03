@@ -3808,7 +3808,6 @@ function ChatGPTViewer:handleTextSelection(text, hold_duration, start_idx, end_i
     -- Single word: auto dictionary lookup (fast path)
     local ui = self._ui or (self.configuration and self.configuration._rerun_ui)
     if ui and ui.dictionary then
-      ui.dictionary._koassistant_non_reader_lookup = true
       ui.dictionary:onLookupWord(text)
       self:clearTextHighlight()
       return
@@ -3890,7 +3889,6 @@ function ChatGPTViewer.buildTextSelectionPopup(text, opts)
       text = _("Dictionary"),
       callback = function()
         close_and_clear()
-        ui.dictionary._koassistant_non_reader_lookup = true
         ui.dictionary:onLookupWord(text)
       end,
     })

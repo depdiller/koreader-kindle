@@ -185,8 +185,8 @@ local function capture(word, text, reader, selection)
         -- CRE context extraction replaces its selection. Only draw a range the reader still owns.
         local ok, prev, next_text = pcall(document.getSelectedWordContext, document,
             selection.text, 15, selection.pos0, selection.pos1, restore_source)
-        if reader.rolling and active and active.pos0 and active.pos1 and not restore_source then
-            document:getTextFromXPointers(active.pos0, active.pos1, true)
+        if reader.rolling and active and active.pos0 and active.pos1 and (not restore_source or not ok) then
+            pcall(document.getTextFromXPointers, document, active.pos0, active.pos1, true)
         end
         if ok then entry.prev_context, entry.next_context = prev, next_text end
     end

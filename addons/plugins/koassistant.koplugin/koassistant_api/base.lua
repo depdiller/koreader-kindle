@@ -102,11 +102,10 @@ function BaseHandler:backgroundRequest(url, headers, body)
     -- The warmup establishes DNS/connection state that persists across fork
     -- Only needed on macOS; skip on e-readers to avoid blocking UI on slow networks
     if ffi.os == "OSX" and string.sub(url, 1, 8) == "https://" then
-        local parent_socket = require("socket")
         local host = url:match("https://([^/:]+)")
         if host then
             pcall(function()
-                local sock = parent_socket.tcp()
+                local sock = socket.tcp()
                 sock:settimeout(0.5)
                 sock:connect(host, 443)
                 sock:close()
@@ -143,14 +142,11 @@ function BaseHandler:backgroundRequest(url, headers, body)
 
             -- Use http.request for all URLs (KOReader's http.lua handles HTTPS
             -- via its SCHEMES table, delegating to ssl.https.tcp automatically)
-            local ok, code, _headers, status  -- _headers intentionally unused
-            ok, code, _headers, status = pcall(function()
-                return socket.skip(1, http.request(request))
-            end)
+            local ok, result, code, _, status = pcall(http.request, request)
 
-            if not ok then
-                -- pcall failed - likely a connection or SSL error
-                local err_msg = tostring(code)
+            if not ok or not result then
+                -- LuaSocket can either raise or return nil followed by the transport error.
+                local err_msg = tostring(ok and code or result)
                 logger.warn("Background request error:", err_msg, "url:", url)
                 ffiutil.writeToFD(child_write_fd,
                     string.format("\r\n%sConnection error: %s\n\n",

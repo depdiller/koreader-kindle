@@ -18,6 +18,7 @@ local DataStorage = require("datastorage")
 local DocSettings = require("docsettings")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
+local FileStorage = require("koassistant_file_storage")
 
 local PinnedManager = {}
 
@@ -31,34 +32,6 @@ PinnedManager.MULTI_BOOK_PINNED_FILE = DataStorage:getSettingsDir() .. "/koassis
 -- Special path constants (match chat history convention)
 PinnedManager.GENERAL_KEY = "__GENERAL_CHATS__"
 PinnedManager.MULTI_BOOK_KEY = "__MULTI_BOOK_CHATS__"
-
---- Find a safe long string delimiter that won't appear in the text.
---- @param content string The content to wrap
---- @return number equals Number of = signs needed
-local function findSafeDelimiter(content)
-    if not content then return 2 end
-    for equals = 2, 10 do
-        local closing = "]" .. string.rep("=", equals) .. "]"
-        if not content:find(closing, 1, true) then
-            return equals
-        end
-    end
-    return 10
-end
-
---- Write a long string field safely using delimiter escaping.
---- @param file file File handle
---- @param indent string Indentation prefix
---- @param field_name string Field name
---- @param value string The string value
-local function writeLongString(file, indent, field_name, value)
-    local text = value or ""
-    local eq_count = findSafeDelimiter(text)
-    local eq_str = string.rep("=", eq_count)
-    file:write(string.format("%s%s = [%s[\n", indent, field_name, eq_str))
-    file:write(text)
-    file:write(string.format("]%s],\n", eq_str))
-end
 
 --- Get storage file path for a given context.
 --- @param document_path string Document path or special key
@@ -152,43 +125,11 @@ local function savePinned(document_path, pinned)
         util.makePath(dir)
     end
 
-    local file, err = io.open(path, "w")
-    if not file then
-        logger.err("KOAssistant PinnedManager: Failed to open for writing:", err)
+    local ok, err = FileStorage.writeTable(path, pinned)
+    if not ok then
+        logger.err("KOAssistant PinnedManager: Failed to save:", err)
         return false
     end
-
-    file:write("return {\n")
-    for _idx, entry in ipairs(pinned) do
-        if type(entry) == "table" then
-            file:write("    {\n")
-            file:write(string.format("        id = %q,\n", entry.id or ""))
-            file:write(string.format("        action_id = %q,\n", entry.action_id or "chat"))
-            file:write(string.format("        action_text = %q,\n", entry.action_text or ""))
-            if entry.name then
-                file:write(string.format("        name = %q,\n", entry.name))
-            end
-            file:write(string.format("        timestamp = %s,\n", tostring(entry.timestamp or 0)))
-            file:write(string.format("        model = %q,\n", entry.model or ""))
-            file:write(string.format("        context_type = %q,\n", entry.context_type or "book"))
-            file:write(string.format("        version = %s,\n", tostring(entry.version or PINNED_VERSION)))
-            if entry.book_title then
-                file:write(string.format("        book_title = %q,\n", entry.book_title))
-            end
-            if entry.book_author then
-                file:write(string.format("        book_author = %q,\n", entry.book_author))
-            end
-            if entry.document_path then
-                file:write(string.format("        document_path = %q,\n", entry.document_path))
-            end
-            -- Long string fields (may contain special characters)
-            writeLongString(file, "        ", "result", entry.result)
-            writeLongString(file, "        ", "user_prompt", entry.user_prompt)
-            file:write("    },\n")
-        end
-    end
-    file:write("}\n")
-    file:close()
 
     logger.info("KOAssistant PinnedManager: Saved pinned for", document_path)
     return true
@@ -285,8 +226,9 @@ function PinnedManager.removePin(document_path, pin_id)
         -- Remove file entirely
         local path = PinnedManager.getPath(document_path)
         if path then
-            os.remove(path)
-            ok = true
+            local err
+            ok, err = FileStorage.remove(path)
+            if not ok then logger.err("KOAssistant PinnedManager: Failed to remove:", err) end
         end
     else
         ok = savePinned(document_path, pinned)
