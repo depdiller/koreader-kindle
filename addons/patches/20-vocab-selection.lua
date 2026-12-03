@@ -55,6 +55,9 @@ local function saveVocabularySelection(word, text, reader, selection, options)
             }
             local fitted, ellipsis = line:getFittedText()
             line:free()
+            if ellipsis ~= nil and fitted:match("%S$") and remaining:sub(#fitted + 1, #fitted + 1):match("%S") then
+                fitted = fitted:match("^(%S.-)%s+%S+$") or fitted
+            end
             lines[index] = ellipsis and fitted .. "…" or fitted
             if fitted == remaining or #fitted == 0 then break end
             remaining = remaining:sub(#fitted + 1):gsub("^ +", "")

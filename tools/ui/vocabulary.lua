@@ -654,6 +654,11 @@ return function(reader, point, output, finish)
             package.loaded.vocab_selection("Reader", ("New definition\n"):rep(60), nil, nil)
             local compare = UIManager:getTopmostVisibleWidget()
             assert(compare.title == "Compare definitions" and compare.text:find("…", 1, true))
+            local first, second = compare.text:match("New definition\n([^\n]+)\n([^\n]+)")
+            assert(first and first:match("New$") or first and first:match("definition$"),
+                "Definition preview split an ordinary word across lines")
+            assert(second and (second:match("^New ") or second:match("^definition ")),
+                "Definition preview did not wrap at a word boundary")
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-compare.png")
             viewerAction(compare, "Read new").callback()
