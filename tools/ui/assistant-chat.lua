@@ -346,6 +346,16 @@ return function(reader, _, output, finish)
             geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", id, box.x, box.y, box.w, box.h))
         end
 
+        local function checkAttached(id, menu, trigger, parent)
+            local box = menu:getContentSize()
+            local anchor = trigger.dimen
+            assert(box.x >= 0 and box.y >= 0 and box.x + box.w <= screen:getWidth()
+                and box.y + box.h <= screen:getHeight(), "Offscreen menu: " .. id)
+            assert(box:notIntersectWith(anchor), id .. " covers its trigger")
+            if parent then assert(UIManager:isWidgetShown(parent), id .. " replaced its parent") end
+            geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", id, box.x, box.y, box.w, box.h))
+        end
+
         local function showMore()
             tapButton(viewer.button_table:getButtonById("chat_actions"))
             return assert(viewer._actions_menu)
@@ -371,6 +381,40 @@ return function(reader, _, output, finish)
             UIManager:close(restored)
             UIManager:forceRePaint()
         end
+
+        local mid_languages = require("koassistant_languages").getAllIds()
+        local mid_viewer = Viewer:new{
+            title = "Chat", text = "An answer with seven configured languages.",
+            original_highlighted_text = ("A complete attached passage. "):rep(30),
+            configuration = { features = {} },
+            _plugin = {
+                getCombinedLanguages = function()
+                    return { unpack(mid_languages, 1, 7) }
+                end,
+            },
+        }
+        UIManager:show(mid_viewer)
+        UIManager:forceRePaint()
+        local mid_globe = mid_viewer._titlebar.left_button
+        tapButton(mid_globe)
+        local mid_picker = assert(mid_viewer._actions_menu)
+        local mid_more = assert(mid_picker:getButtonById("more_languages"))
+        checkAttached("language-menu-mid-picker", mid_picker, mid_globe)
+        tapButton(mid_more)
+        local mid_choices = assert(mid_viewer._actions_menu)
+        screen:shot(output .. "/chat-language-mid.png")
+        checkAttached("language-menu-mid", mid_choices, mid_more, mid_picker)
+        assert(mid_choices:getContentSize():notIntersectWith(mid_picker:getContentSize()),
+            "More languages covers the first language menu")
+        assert(not mid_choices.cropping_widget and not mid_choices:getButtonById("language_auto"))
+        tap(screen:getWidth() - 1, 0)
+        tap(screen:getWidth() - 1, 0)
+        tapButton(mid_viewer.button_table:getButtonById("chat_actions"))
+        tapButton(mid_viewer._actions_menu:getButtonById("request_options"))
+        local request_options = UIManager:getTopmostVisibleWidget()
+        assert(request_options.title == "Request options")
+        UIManager:close(mid_viewer)
+        assert(not UIManager:isWidgetShown(request_options), "Closed Chat left Request options open")
 
         UIManager:show(viewer)
         UIManager:forceRePaint()
@@ -471,9 +515,19 @@ return function(reader, _, output, finish)
         local pin_star = more:getButtonById("pin_star")
         tapButton(pin_star)
         local pin_menu = assert(viewer._actions_menu)
-        assert(pin_menu ~= more and not UIManager:isWidgetShown(more))
-        checkMenu("pin-menu", pin_menu, pin_star)
         screen:shot(output .. "/chat-pin-menu.png")
+        assert(pin_menu ~= more and UIManager:isWidgetShown(more), "Pin menu replaced the More panel")
+        local parent_box = more:getContentSize()
+        local pin_box = pin_menu:getContentSize()
+        assert(pin_box.x + pin_box.w <= parent_box.x or pin_box.y + pin_box.h <= parent_box.y
+            or parent_box.x + parent_box.w <= pin_box.x or parent_box.y + parent_box.h <= pin_box.y,
+            "The short Pin menu hides the More panel")
+        checkAttached("pin-menu", pin_menu, pin_star, more)
+        tap(viewer.frame.dimen.x + 1, viewer.frame.dimen.y + 1)
+        assert(viewer._actions_menu == more and UIManager:isWidgetShown(more)
+            and not UIManager:isWidgetShown(pin_menu), "An outside tap did not dismiss exactly one menu")
+        tapButton(pin_star)
+        pin_menu = assert(viewer._actions_menu)
         assert(pin_menu:getButtonById("pin").text == "Pin as Artifact")
         check("pin", pin_menu:getButtonById("pin"))
         check("star", pin_menu:getButtonById("star"))
@@ -487,20 +541,19 @@ return function(reader, _, output, finish)
         tapButton(export)
         local export_menu = assert(viewer._actions_menu)
         assert(export_menu.title == "Export Content")
-        checkMenu("export-menu", export_menu, export)
+        checkAttached("export-menu", export_menu, export, more)
         screen:shot(output .. "/chat-export-menu.png")
-        UIManager:close(export_menu)
+        tap(viewer.frame.dimen.x + 1, viewer.frame.dimen.y + 1)
+        assert(viewer._actions_menu == more and not UIManager:isWidgetShown(export_menu))
         viewer.original_history = nil
-
-        more = showMore()
         local view_settings = more:getButtonById("view_settings")
         tapButton(view_settings)
         local settings_menu = assert(viewer._actions_menu)
         assert(settings_menu.title == "View settings")
-        checkMenu("view-settings-menu", settings_menu, view_settings, "either")
+        checkAttached("view-settings-menu", settings_menu, view_settings, more)
+        screen:shot(output .. "/chat-view-settings-menu.png")
         UIManager:close(settings_menu)
-
-        more = showMore()
+        assert(viewer._actions_menu == more)
         tapButton(more:getButtonById("toggle_highlight"))
         assert(viewer.hide_highlighted_text == true)
         UIManager:close(UIManager:getTopmostVisibleWidget())
@@ -566,8 +619,11 @@ return function(reader, _, output, finish)
         check("saved-auto", toolbar:getButtonById("save_destinations"))
 
         more = showMore()
+        tapButton(more:getButtonById("pin_star"))
+        local nested = assert(viewer._actions_menu)
         UIManager:close(viewer)
-        assert(not UIManager:isWidgetShown(more))
+        assert(not UIManager:isWidgetShown(more) and not UIManager:isWidgetShown(nested)
+            and not viewer._actions_menu, "Closing Chat left an owned submenu")
 
         local autosaved = Viewer:new{
             title = "Chat", text = "Saved reply.",
@@ -734,6 +790,22 @@ return function(reader, _, output, finish)
         assert(compose:isKeyboardVisible() and compose:getInputText() == "Draft kept on return.")
         UIManager:close(compose)
 
+        local input_actions = Dialogs.showChatGPTDialog(reader, passage, { features = {} }, nil, assistant)
+        UIManager:forceRePaint()
+        local keyboard_visible = input_actions:isKeyboardVisible()
+        local input_gear = assert(input_actions.title_bar.left_button)
+        tapButton(input_gear)
+        local menu = assert(input_actions._assistant_submenu)
+        checkAttached("input-gear", menu, input_gear, input_actions)
+        screen:shot(output .. "/input-gear.png")
+        tap(screen:getWidth() - 1, 0)
+        assert(UIManager:isWidgetShown(input_actions) and not input_actions._assistant_submenu
+            and input_actions:isKeyboardVisible() == keyboard_visible, "Outside tap changed the composer")
+        tapButton(input_gear)
+        menu = assert(input_actions._assistant_submenu)
+        UIManager:close(input_actions)
+        assert(not UIManager:isWidgetShown(menu), "Composer close left its gear menu showing")
+
         local panel_height = math.ceil(8.5 * (Device.display_dpi or screen:getDPI()) / 25.4)
         for _, spec in ipairs{
             { "Quick Settings", "quick-settings", assistant.onKOAssistantAISettings },
@@ -768,6 +840,18 @@ return function(reader, _, output, finish)
             assert(spec[2] ~= "quick-settings" or found_bypass_pair, "Quick Settings bypass labels do not share a row")
             geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", spec[2], box.x, box.y, box.w, box.h))
             screen:shot(output .. "/" .. spec[2] .. ".png")
+            if spec[2] == "quick-settings" then
+                local provider = assert(dialog.buttontable:getButtonById("provider"))
+                tapButton(provider)
+                local choices = assert(dialog._assistant_submenu)
+                checkAttached("quick-settings-provider", choices, provider, dialog)
+                for _, row in ipairs(choices.buttons) do
+                    for _, option in ipairs(row) do assert(option.text ~= "Close" and option.text ~= "Back") end
+                end
+                screen:shot(output .. "/quick-settings-provider.png")
+                tap(screen:getWidth() - 1, 0)
+                assert(UIManager:isWidgetShown(dialog) and not dialog._assistant_submenu)
+            end
             if dialog.cropping_widget then
                 local crop = dialog.cropping_widget
                 local original_y = crop:getScrolledOffset().y
@@ -775,8 +859,13 @@ return function(reader, _, output, finish)
                 assert(crop:getScrolledOffset().y > original_y, "Swipe did not scroll " .. spec[1])
                 screen:shot(output .. "/" .. spec[2] .. "-swiped.png")
             end
-            tap(0, 0)
-            assert(not UIManager:isWidgetShown(dialog))
+            local gear = assert(dialog.title_bar.left_button)
+            tapButton(gear)
+            local child = assert(dialog._assistant_submenu)
+            checkAttached(spec[2] .. "-gear", child, gear, dialog)
+            screen:shot(output .. "/" .. spec[2] .. "-gear.png")
+            UIManager:close(dialog)
+            assert(not UIManager:isWidgetShown(dialog) and not UIManager:isWidgetShown(child))
         end
         local configured = require("koassistant_languages").getAllIds()
         local last = configured[#configured]
@@ -800,10 +889,17 @@ return function(reader, _, output, finish)
         tapButton(browse)
         local all_languages = assert(many_languages._actions_menu)
         local crop = assert(all_languages.cropping_widget)
-        assert(not all_languages.item_table and not UIManager:isWidgetShown(picker))
+        assert(not all_languages.item_table and UIManager:isWidgetShown(picker))
+        checkAttached("language-menu-all", all_languages, browse, picker)
         screen:shot(output .. "/chat-language-all.png")
+        tap(screen:getWidth() - 1, 0)
+        assert(many_languages._actions_menu == picker and not UIManager:isWidgetShown(all_languages))
+        tapButton(browse)
+        all_languages = assert(many_languages._actions_menu)
+        crop = assert(all_languages.cropping_widget)
         local viewport = crop.dimen
-        local target = all_languages:getButtonById("language_" .. last)
+        local other = configured[#configured - 1]
+        local target = all_languages:getButtonById("language_" .. other)
         for _ = 1, #configured do
             if target.dimen.y >= viewport.y and target.dimen.y + target.dimen.h <= viewport.y + viewport.h then break end
             local before_y = crop:getScrolledOffset().y
@@ -813,8 +909,12 @@ return function(reader, _, output, finish)
         assert(target.dimen.y >= viewport.y and target.dimen.y + target.dimen.h <= viewport.y + viewport.h)
         screen:shot(output .. "/chat-language-all-swiped.png")
         tapButton(target)
-        assert(not UIManager:isWidgetShown(all_languages)
-            and many_languages.configuration.features.response_language == last)
+        assert(not UIManager:isWidgetShown(all_languages) and not UIManager:isWidgetShown(picker))
+        local confirmation = UIManager:getTopmostVisibleWidget()
+        assert(confirmation.ok_text == "Use")
+        confirmation.ok_callback()
+        UIManager:close(confirmation)
+        assert(many_languages.configuration.features.response_language == other)
         UIManager:close(many_languages)
         geometry:close()
     end, debug.traceback)

@@ -1,6 +1,7 @@
 local Device = require("device")
 local InputDialog = require("ui/widget/inputdialog")
 local ButtonDialog = require("ui/widget/buttondialog")
+local ActionMenu = require("koassistant_ui.action_menu")
 local ChatGPTViewer = require("koassistant_chatgptviewer")
 local UIManager = require("ui/uimanager")
 local InfoMessage = require("ui/widget/infomessage")
@@ -4595,12 +4596,14 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
         -- Settings icon in title bar — opens anchored gear menu
         title_bar_left_icon = not focused and "appbar.settings" or nil,
         title_bar_left_icon_tap_callback = function()
-            input_dialog:onCloseKeyboard()
+            local height = require("koassistant_ui.action_grid").buttonHeight()
             local gear_menu
             gear_menu = ButtonDialog:new{
                 buttons = {
-                    {{ text = _("Quick Settings"), callback = function()
+                    {{ text = _("Quick Settings…"), height = height, align = "left", font_bold = false,
+                        callback = function()
                         UIManager:close(gear_menu)
+                        input_dialog:onCloseKeyboard()
                         if plugin then
                             plugin:onKOAssistantAISettings(function()
                                 plugin:updateConfigFromSettings()
@@ -4608,8 +4611,10 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                             end)
                         end
                     end }},
-                    {{ text = _("Choose and Sort Actions…"), callback = function()
+                    {{ text = _("Choose and Sort Actions…"), height = height, align = "left", font_bold = false,
+                        callback = function()
                         UIManager:close(gear_menu)
+                        input_dialog:onCloseKeyboard()
                         if not plugin then return end
                         local PromptsManager = require("koassistant_ui/prompts_manager")
                         PromptsManager:new(plugin):showInputActionsManager(input_context, function()
@@ -4619,18 +4624,16 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                             end)
                         end)
                     end }},
-                    {{ text = show_all_actions and _("Show Fewer Actions") or _("Show More Actions…"), callback = function()
+                    {{ text = show_all_actions and _("Show Fewer Actions") or _("Show More Actions…"), height = height, align = "left", font_bold = false,
+                        callback = function()
                         UIManager:close(gear_menu)
                         show_all_actions = not show_all_actions
                         refreshInputDialog()
                     end }},
                 },
                 shrink_unneeded_width = true,
-                anchor = function()
-                    return input_dialog.title_bar.left_button.image.dimen, true
-                end,
             }
-            UIManager:show(gear_menu)
+            ActionMenu.show(input_dialog, gear_menu, input_dialog.title_bar.left_button.dimen, { prefer_down = true })
         end,
     }
 
@@ -4671,6 +4674,7 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
     input_dialog.onSetRotationMode = scheduleReflow
     input_dialog.onCloseWidget = function(dialog)
         UIManager:unschedule(reflowInputDialog)
+        ActionMenu.close(dialog)
         ChatGPTViewer.closeComposerOverlay(dialog)
         if compose_state.dialog == dialog then compose_state.dialog = nil end
         if plugin and plugin.current_input_dialog == dialog then plugin.current_input_dialog = nil end

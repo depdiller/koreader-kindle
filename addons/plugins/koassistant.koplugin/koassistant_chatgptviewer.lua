@@ -43,6 +43,7 @@ local MD = require("apps/filemanager/lib/md")
 local SpinWidget = require("ui/widget/spinwidget")
 local UIConstants = require("koassistant_ui.constants")
 local ActionGrid = require("koassistant_ui.action_grid")
+local ActionMenu = require("koassistant_ui.action_menu")
 local Languages = require("koassistant_languages")
 
 -- Strip markdown syntax for text mode (preserves readability without formatting)
@@ -555,7 +556,7 @@ local function showChoiceDialog(title, buttons, max_width)
 end
 
 -- Show the content picker for the "Ask every time" mode.
-local function showContentPicker(viewer, trigger, title, is_translate, callback)
+local function showContentPicker(viewer, trigger, title, is_translate, callback, parent)
     local options = {
         { value = "full", label = _("Chat + Info") },
         { value = "qa", label = _("Q & A") },
@@ -569,7 +570,7 @@ local function showContentPicker(viewer, trigger, title, is_translate, callback)
             callback = function() callback(opt.value) end,
         }
     end
-    viewer:showShortMenu(trigger, title, buttons)
+    viewer:showShortMenu(trigger, title, buttons, false, parent)
 end
 
 -- Pre-process markdown tables to HTML (luamd doesn't support tables)
@@ -987,17 +988,18 @@ local ChatGPTViewer = InputContainer:extend {
   configuration = nil,
 }
 
-function ChatGPTViewer:showOwnedMenu(menu)
+function ChatGPTViewer:showOwnedMenu(menu, trigger, options, parent)
+  local owner = parent or self
   local on_close = menu.onCloseWidget
   menu.onCloseWidget = function(dialog)
-    if self._actions_menu == dialog then self._actions_menu = nil end
-    return on_close(dialog)
+    if self._actions_menu == dialog then self._actions_menu = parent end
+    if on_close then on_close(dialog) end
   end
+  ActionMenu.show(owner, menu, trigger, options)
   self._actions_menu = menu
-  UIManager:show(menu)
 end
 
-function ChatGPTViewer:showActionsMenu(trigger, actions, menu_width, title, prefer_down)
+function ChatGPTViewer:showActionsMenu(trigger, actions, menu_width, title, prefer_down, parent, rows_per_page)
   if type(trigger) == "string" then
     trigger = self.button_table:getButtonById(trigger).dimen
   end
@@ -1021,9 +1023,13 @@ function ChatGPTViewer:showActionsMenu(trigger, actions, menu_width, title, pref
         allow_hold_when_disabled = action.allow_hold_when_disabled,
         callback = function()
           local button = action.id and menu:getButtonById(action.id)
-          local anchor = button and button.dimen
-          menu:onClose()
-          action.callback(anchor)
+          local anchor = button and button.dimen:copy()
+          if action.opens_submenu or action.keeps_menu_open then
+            action.callback(anchor, menu)
+          else
+            ActionMenu.close(self)
+            action.callback(anchor)
+          end
         end,
       }
     end
@@ -1033,22 +1039,21 @@ function ChatGPTViewer:showActionsMenu(trigger, actions, menu_width, title, pref
     title_align = "left",
     width = math.min(menu_width, frame.w - 2 * gap),
     buttons = rows,
-    rows_per_page = not trigger and 6 or nil,
-    anchor = trigger and function()
-      local width = menu:getContentSize().w
-      local x = trigger.x
-      local align_right = title and BD.mirroredUILayout() or not title and not BD.mirroredUILayout()
-      if align_right then
-        x = x + trigger.w - width
-      end
-      x = math.max(frame.x + gap, math.min(x, frame.x + frame.w - gap - width))
-      return { x = x, y = trigger.y - gap, w = width, h = trigger.h + 2 * gap }, prefer_down or false
-    end,
+    rows_per_page = rows_per_page or not trigger and 6 or nil,
   }
-  self:showOwnedMenu(menu)
+  local protected = {}
+  if trigger and not parent then
+    -- Keep the complete row of title-bar or toolbar controls visible.
+    protected[1] = { x = frame.x, y = trigger.y, w = frame.w, h = trigger.h }
+  end
+  if parent then protected[#protected + 1] = parent:getContentSize() end
+  self:showOwnedMenu(menu, trigger, {
+    prefer_down = prefer_down,
+    parents = protected,
+  }, parent)
 end
 
-function ChatGPTViewer:showShortMenu(trigger, title, buttons, prefer_down)
+function ChatGPTViewer:showShortMenu(trigger, title, buttons, prefer_down, parent, rows_per_page)
   local rows = {}
   local border = 2 * (Size.border.window + Size.padding.button + Size.margin.default)
   local heading = TextWidget:new{ text = title, face = ButtonDialog.info_face }
@@ -1061,7 +1066,7 @@ function ChatGPTViewer:showShortMenu(trigger, title, buttons, prefer_down)
     width = math.max(width, ActionGrid.labelWidth(button.text, false, button.align) + border)
     rows[#rows + 1] = { button }
   end
-  self:showActionsMenu(trigger, rows, width, title, prefer_down)
+  self:showActionsMenu(trigger, rows, width, title, prefer_down, parent, rows_per_page)
 end
 
 function ChatGPTViewer:isDefinitionView()
@@ -1161,11 +1166,18 @@ function ChatGPTViewer:showResponseLanguage()
   if #buttons > 5 then
     quick_choices = { buttons[1], buttons[2], buttons[3], buttons[4] }
     if selected_index and selected_index > 4 then quick_choices[4] = buttons[selected_index] end
+    local more_choices = {}
+    local shown = {}
+    for _, button in ipairs(quick_choices) do shown[button] = true end
+    for _, button in ipairs(buttons) do
+      if not shown[button] then more_choices[#more_choices + 1] = button end
+    end
     quick_choices[5] = {
       id = "more_languages",
       text = _("More languages…"),
-      callback = function()
-        self:showShortMenu(nil, title, buttons)
+      opens_submenu = true,
+      callback = function(anchor, parent)
+        self:showShortMenu(anchor, _("More languages"), more_choices, false, parent, 3)
       end,
     }
   end
@@ -1425,8 +1437,9 @@ function ChatGPTViewer:init()
       text = _("Book note"),
       id = "save_to_note",
       enabled = not self._language_control and self.selection_data ~= nil,
-      callback = function(anchor)
-        self:saveToNote(anchor)
+      opens_submenu = true,
+      callback = function(anchor, parent)
+        self:saveToNote(anchor, parent)
       end,
       hold_callback = function()
         UIManager:show(Notification:new{
@@ -1472,15 +1485,17 @@ function ChatGPTViewer:init()
     }, {
       text = _("Pin") .. " / " .. _("Star"),
       id = "pin_star",
-      callback = function(anchor)
-        self:showPinStarDialog(anchor)
+      opens_submenu = true,
+      callback = function(anchor, parent)
+        self:showPinStarDialog(anchor, parent)
       end,
     }},
     {{
       text = _("Export"),
       id = "export_chat",
-      callback = function(anchor)
-        self:showExportDialog(anchor)
+      opens_submenu = true,
+      callback = function(anchor, parent)
+        self:showExportDialog(anchor, parent)
       end,
       hold_callback = function()
         UIManager:show(Notification:new{
@@ -1578,7 +1593,8 @@ function ChatGPTViewer:init()
       {
         text = _("View settings…"),
         id = "view_settings",
-        callback = function(anchor) self:showViewerSettings(anchor) end,
+        opens_submenu = true,
+        callback = function(anchor, parent) self:showViewerSettings(anchor, parent) end,
       },
       {
         text = _("Request options…"),
@@ -1955,7 +1971,7 @@ function ChatGPTViewer:init()
           self.configuration._rerun_ui, self.configuration._rerun_action,
           self.original_highlighted_text, new_config, self.configuration._rerun_plugin, self
         )
-      end)
+      end, self)
     end,
   })
 
@@ -1980,7 +1996,8 @@ function ChatGPTViewer:init()
     text = _("Switch Action"),
     id = "switch_action",
     enabled = has_rerun and #other_actions > 0,
-    callback = function(anchor)
+    opens_submenu = #other_actions > 1,
+    callback = function(anchor, parent)
       if not has_rerun or #other_actions == 0 then return end
 
       -- Helper to switch to a different action
@@ -2021,7 +2038,7 @@ function ChatGPTViewer:init()
           end,
         })
       end
-      self:showShortMenu(anchor, _("Dictionary Action"), action_buttons)
+      self:showShortMenu(anchor, _("Dictionary Action"), action_buttons, false, parent)
     end,
     hold_callback = function()
       UIManager:show(Notification:new{
@@ -3026,7 +3043,7 @@ local function setComposerOverlay(viewer, composer, keyboard_visible, reopen)
   end
 end
 
-function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, composer, book, regenerate)
+function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, composer, book, regenerate, owner)
   local keyboard_visible = composer and composer:isKeyboardVisible()
   if keyboard_visible then composer:onCloseKeyboard() end
   local rows = {}
@@ -3096,7 +3113,11 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, co
   setComposerOverlay(viewer, composer, keyboard_visible, function(new_composer)
     return ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, new_composer, book, regenerate)
   end)
-  UIManager:show(viewer)
+  if owner then
+    owner:showOwnedMenu(viewer)
+  else
+    UIManager:show(viewer)
+  end
   return viewer
 end
 
@@ -3175,7 +3196,8 @@ function ChatGPTViewer:showAttachedPassage(composer, can_apply)
     apply = function(enabled, dialog) dialog._assistant_reply_owner.include_reply_nearby = enabled end
   end
   ChatGPTViewer.showRequestOptions(self.original_highlighted_text, features._compose_nearby_text
-    or features._original_context, self.include_reply_nearby, apply, composer, features.book_metadata)
+    or features._original_context, self.include_reply_nearby, apply, composer, features.book_metadata,
+    nil, not composer and self or nil)
 end
 
 function ChatGPTViewer:askAnotherQuestion()
@@ -3259,10 +3281,7 @@ function ChatGPTViewer:onCloseWidget()
   if self._reply_failure_dialog then
     UIManager:close(self._reply_failure_dialog)
   end
-  if self._actions_menu then
-    UIManager:close(self._actions_menu)
-    self._actions_menu = nil
-  end
+  ActionMenu.close(self)
   UIManager:setDirty(nil, function()
     return "partial", self.frame.dimen
   end)
@@ -4154,7 +4173,8 @@ function ChatGPTViewer:showSaveDestinations()
     buttons[#buttons + 1] = {
       text = _("Book note"),
       id = "book_note",
-      callback = function(anchor) self:saveToNote(anchor) end,
+      opens_submenu = true,
+      callback = function(anchor, parent) self:saveToNote(anchor, parent) end,
     }
   end
   local path = self.configuration and self.configuration.document_path
@@ -4171,7 +4191,7 @@ function ChatGPTViewer:showSaveDestinations()
   self:showShortMenu("save_destinations", _("Save reply"), buttons)
 end
 
-function ChatGPTViewer:saveToNote(anchor)
+function ChatGPTViewer:saveToNote(anchor, parent)
   -- Save AI response as a note on the highlighted text
   if not self.selection_data then
     UIManager:show(Notification:new{
@@ -4286,8 +4306,9 @@ function ChatGPTViewer:saveToNote(anchor)
   end
 
   if content == "ask" then
-    showContentPicker(self, anchor or "save_to_note", _("Note Content"), self.translate_view, doSave)
+    showContentPicker(self, anchor or "save_to_note", _("Note Content"), self.translate_view, doSave, parent)
   else
+    ActionMenu.close(self)
     doSave(content)
   end
 end
@@ -4472,7 +4493,7 @@ function ChatGPTViewer:showRegenerateFreshDialog()
   UIManager:show(dialog)
 end
 
-function ChatGPTViewer:showExportDialog(anchor)
+function ChatGPTViewer:showExportDialog(anchor, parent)
   -- Show export dialog with options to copy or save to file
   local history = self._message_history or self.original_history
   if not history then
@@ -4585,12 +4606,9 @@ function ChatGPTViewer:showExportDialog(anchor)
   end
 
   if content_setting == "ask" then
-    -- Show content picker first, then save
-    showContentPicker(self, anchor, _("Export Content"), self.translate_view, function(selected_content)
-      performSave(selected_content)
-    end)
+    showContentPicker(self, anchor, _("Export Content"), self.translate_view, performSave, parent)
   else
-    -- Content is predetermined, save directly
+    ActionMenu.close(self)
     performSave(content_setting)
   end
 end
@@ -4800,7 +4818,7 @@ function ChatGPTViewer:toggleDebugMode()
 end
 
 -- Show pin/star dialog popup
-function ChatGPTViewer:showPinStarDialog(anchor)
+function ChatGPTViewer:showPinStarDialog(anchor, parent)
   -- Check current state
   local is_pinned = false
   if self.get_pin_state then
@@ -4819,7 +4837,7 @@ function ChatGPTViewer:showPinStarDialog(anchor)
   self:showActionsMenu(anchor, {
     {{ id = "pin", text = pin_text, callback = self.pin_callback, enabled = self.pin_callback ~= nil }},
     {{ id = "star", text = star_text, callback = self.star_callback, enabled = self.star_callback ~= nil }},
-  }, Screen:scaleBySize(256))
+  }, Screen:scaleBySize(256), nil, false, parent)
 end
 
 -- Toggle highlighted text visibility (session-only, does not persist)
@@ -5036,7 +5054,7 @@ local function getAlignmentDisplayName(align)
 end
 
 -- Show viewer settings dialog (font size, text alignment)
-function ChatGPTViewer:showViewerSettings(anchor)
+function ChatGPTViewer:showViewerSettings(anchor, parent)
   local trigger = anchor or self._titlebar.left_button.dimen
   local actions = {
     {
@@ -5047,7 +5065,9 @@ function ChatGPTViewer:showViewerSettings(anchor)
     },
     {
       text = _("Alignment") .. ": " .. getAlignmentDisplayName(self.text_align),
-      callback = function()
+      id = "alignment",
+      keeps_menu_open = true,
+      callback = function(_, menu)
         local next_alignment = { left = "justify", justify = "right", right = "left" }
         local alignment = next_alignment[self.text_align or "justify"] or "justify"
         self.text_align = alignment
@@ -5062,7 +5082,9 @@ function ChatGPTViewer:showViewerSettings(anchor)
           text = T(_("Alignment: %1"), getAlignmentDisplayName(alignment)),
           timeout = 2,
         })
-        self:showViewerSettings(anchor)
+        local button = menu:getButtonById("alignment")
+        button:setText(_("Alignment") .. ": " .. getAlignmentDisplayName(alignment), button.width)
+        UIManager:setDirty(menu, "ui", button.dimen)
       end,
     },
     {
@@ -5089,7 +5111,7 @@ function ChatGPTViewer:showViewerSettings(anchor)
   }
   local max_width = math.min(self.frame.dimen.w - 2 * Size.margin.default, Screen:scaleBySize(440))
   local rows, width = ActionGrid.layout(actions, max_width)
-  self:showActionsMenu(trigger, rows, width, _("View settings"), not anchor)
+  self:showActionsMenu(trigger, rows, width, _("View settings"), not anchor, parent)
 end
 
 -- Show font size spinner
