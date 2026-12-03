@@ -1402,8 +1402,6 @@ function ChatGPTViewer:init()
     show_parent = self,
     subtitle = self._language_control and self:getResponseLanguageLabel() or nil,
     left_icon = "appbar.settings",
-    left_icon_size_ratio = self._language_control and 0.8 or nil,
-    right_icon_size_ratio = self._language_control and 0.8 or nil,
     left_icon_tap_callback = function()
       if self._language_control then
         self:showResponseLanguage()
@@ -1423,6 +1421,14 @@ function ChatGPTViewer:init()
     button.padding_bottom = spare - button.padding_top
     button:update()
     button.button:resetLayout()
+
+    local close = titlebar.right_button
+    local extra_height = ActionGrid.target() - close:getSize().h
+    if extra_height > 0 then
+      close.padding_bottom = close.padding_bottom + extra_height
+      close:update()
+      close.button:resetLayout()
+    end
   end
   self._titlebar = titlebar
 

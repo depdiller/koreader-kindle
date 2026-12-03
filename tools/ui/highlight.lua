@@ -663,6 +663,17 @@ local function run_cycle()
             end
         end
         assert(table.concat(icons, ",") == table.concat(expected_icons, ","), "Book actions are out of order")
+        if math.max(long_bounds.y, screen:getHeight() - long_bounds.y - long_bounds.h)
+                >= long_box.h + 2 * Size.padding.small then
+            assert(long_box:notIntersectWith(long_bounds), "Menu obscures the long selection despite available space")
+        end
+
+        local shown = select_word()
+        repaint("commands")
+        local buttons_geometry = assert(io.open(output .. "/highlight-buttons.tsv", "w"))
+        buttons_geometry:write("action\tx\ty\tw\th\n")
+        checkTargets(shown, buttons_geometry)
+        buttons_geometry:close()
         for i, row in ipairs(shown.buttons) do
             for j, spec in ipairs(row) do
                 if spec.icon and spec.icon:match("^hl%.") then
@@ -676,17 +687,6 @@ local function run_cycle()
                 end
             end
         end
-        if math.max(long_bounds.y, screen:getHeight() - long_bounds.y - long_bounds.h)
-                >= long_box.h + 2 * Size.padding.small then
-            assert(long_box:notIntersectWith(long_bounds), "Menu obscures the long selection despite available space")
-        end
-
-        local shown = select_word()
-        repaint("commands")
-        local buttons_geometry = assert(io.open(output .. "/highlight-buttons.tsv", "w"))
-        buttons_geometry:write("action\tx\ty\tw\th\n")
-        checkTargets(shown, buttons_geometry)
-        buttons_geometry:close()
         local grid = shown.buttontable.buttons_layout
         local first_icon_row = 1
         while not grid[first_icon_row][1].icon do first_icon_row = first_icon_row + 1 end
