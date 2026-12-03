@@ -915,212 +915,35 @@ local function getAllPrompts(configuration, plugin)
     return prompts, prompt_keys
 end
 
-local function createSaveDialog(document_path, history, chat_history_manager, is_general_context, book_metadata, launch_context, highlighted_text, ui, config)
-    -- Guard against missing document path - allow special case for general context
-    if not document_path and not is_general_context then
-        UIManager:show(InfoMessage:new{
-            text = _("Cannot save: no document context"),
-            timeout = 2,
-        })
-        return
-    end
-    
-    -- Use special path for general context chats
-    if is_general_context and not document_path then
-        document_path = "__GENERAL_CHATS__"
-    end
-    
-    -- Get a suggested title from the conversation
-    local suggested_title = history:getSuggestedTitle()
-    
-    -- Create the dialog with proper variable handling
+local function showSaveChatDialog(owner, save, draft)
     local save_dialog
     save_dialog = InputDialog:new{
         title = _("Save Chat"),
-        input = suggested_title,
-        buttons = {
+        input = draft.text,
+        keyboard_visible = draft.keyboard,
+        _charpos = draft.cursor,
+        buttons = { {
             {
-                {
-                    text = _("Close"),
-                    id = "close",
-                    callback = function()
-                        -- Close the dialog and do nothing else
-                        UIManager:close(save_dialog)
-                    end,
-                },
-                {
-                    text = _("Save"),
-                    callback = function()
-                        -- First get the title
-                        local chat_title = save_dialog:getInputText()
-                        
-                        -- Then close the dialog
-                        UIManager:close(save_dialog)
-                        
-                        -- Now handle the save operation with error protection
-                        local success, result = pcall(function()
-                            -- Check if this chat already has an ID (continuation of existing chat)
-                            local metadata = {}
-                            if history.chat_id then
-                                metadata.id = history.chat_id
-                            end
-
-                            -- Add book metadata if available
-                            if book_metadata then
-                                metadata.book_title = book_metadata.title
-                                metadata.book_author = book_metadata.author
-                                logger.info("KOAssistant: Saving chat with metadata - title: " .. (book_metadata.title or "nil") .. ", author: " .. (book_metadata.author or "nil"))
-                            else
-                                logger.info("KOAssistant: No book metadata available for save")
-                            end
-
-                            -- Add launch context if available (for general chats launched from a book)
-                            if launch_context then
-                                metadata.launch_context = launch_context
-                                logger.info("KOAssistant: Saving chat with launch context - from: " .. (launch_context.title or "nil"))
-                            end
-
-                            -- Store highlighted text for display toggle in continued chats
-                            if highlighted_text and highlighted_text ~= "" then
-                                metadata.original_highlighted_text = highlighted_text
-                            end
-
-                            -- Check storage version and route to appropriate method
-                            if chat_history_manager:useDocSettingsStorage() then
-                                -- v2: DocSettings-based storage
-                                -- Build complete chat_data structure (matching old saveChat format)
-                                local chat_id = metadata.id or chat_history_manager:generateChatId()
-
-                                -- Preserve existing tags and starred when updating an existing chat
-                                local existing_tags = {}
-                                local existing_starred
-                                if metadata.id then
-                                    local existing = chat_history_manager:getChatById(document_path, metadata.id)
-                                    if existing then
-                                        existing_tags = existing.tags or {}
-                                        existing_starred = existing.starred
-                                    end
-                                end
-
-                                local chat_data = {
-                                    id = chat_id,
-                                    title = chat_title or "Conversation",
-                                    document_path = document_path,
-                                    timestamp = os.time(),
-                                    messages = history:getMessages(),
-                                    model = history:getModel(),
-                                    metadata = metadata,
-                                    book_title = metadata.book_title,
-                                    book_author = metadata.book_author,
-                                    prompt_action = history.prompt_action,
-                                    launch_context = metadata.launch_context,
-                                    domain = metadata.domain,
-                                    tags = existing_tags,
-                                    starred = existing_starred,
-                                    original_highlighted_text = metadata.original_highlighted_text,
-                                    -- Store system prompt metadata for debug display
-                                    system_metadata = config and config.system,
-                                    -- Store cache continuation info (for "Updated from X% cache" notice)
-                                    used_cache = history.used_cache,
-                                    cached_progress = history.cached_progress,
-                                    cache_action_id = history.cache_action_id,
-                                    -- Store book text truncation info
-                                    book_text_truncated = history.book_text_truncated,
-                                    book_text_coverage_start = history.book_text_coverage_start,
-                                    book_text_coverage_end = history.book_text_coverage_end,
-                                    -- Store unavailable data info
-                                    unavailable_data = history.unavailable_data,
-                                }
-
-                                if document_path == "__GENERAL_CHATS__" then
-                                    return chat_history_manager:saveGeneralChat(chat_data)
-                                else
-                                    return chat_history_manager:saveChatToDocSettings(ui, chat_data)
-                                end
-                            else
-                                -- v1: Legacy hash-based storage
-                                return chat_history_manager:saveChat(
-                                    document_path,
-                                    chat_title,
-                                    history,
-                                    metadata
-                                )
-                            end
-                        end)
-                        
-                        -- Show appropriate message
-                        if success and result then
-                            -- Store the chat ID in history for future saves
-                            if not history.chat_id then
-                                history.chat_id = result
-                            end
-
-                            -- Mark as saved and update button on active viewer
-                            local active_viewer = _G.ActiveChatViewer
-                            if active_viewer then
-                                local features = active_viewer.configuration and active_viewer.configuration.features
-                                if features then
-                                    features.chat_saved = true
-                                end
-                                active_viewer:markChatSaved(features and (
-                                    features.auto_save_all_chats or features.auto_save_chats ~= false
-                                ))
-                            end
-
-                            UIManager:show(InfoMessage:new{
-                                text = _("Chat saved successfully"),
-                                timeout = 2,
-                            })
-                        else
-                            UIManager:show(InfoMessage:new{
-                                text = _("Failed to save chat: ") .. tostring(result),
-                                timeout = 2,
-                            })
-                        end
-                    end,
-                },
+                text = _("Close"),
+                id = "close",
+                callback = function() UIManager:close(save_dialog) end,
             },
-        },
+            {
+                text = _("Save"),
+                id = "save",
+                callback = function()
+                    local title = save_dialog:getInputText()
+                    UIManager:close(save_dialog)
+                    save(owner, title)
+                end,
+            },
+        } },
     }
-
-    -- Add rotation support to save dialog
-    local recreate_save_dialog  -- Forward declaration for recursive calls
-    recreate_save_dialog = function(input_text)
-        local new_dialog
-        new_dialog = InputDialog:new{
-            title = _("Save Chat"),
-            input = input_text or suggested_title,
-            buttons = save_dialog.buttons,
-        }
-        new_dialog.onScreenResize = function(self, dimen)
-            local current_input = self:getInputText()
-            UIManager:close(self)
-            UIManager:scheduleIn(0.2, function()
-                recreate_save_dialog(current_input)
-            end)
-            return true
-        end
-        new_dialog.onSetRotationMode = function(self, rotation)
-            return self:onScreenResize(nil)
-        end
-        UIManager:show(new_dialog)
-    end
-
-    save_dialog.onScreenResize = function(self, dimen)
-        local current_input = self:getInputText()
-        UIManager:close(self)
-        UIManager:scheduleIn(0.2, function()
-            recreate_save_dialog(current_input)
-        end)
-        return true
-    end
-
-    save_dialog.onSetRotationMode = function(self, rotation)
-        return self:onScreenResize(nil)
-    end
-
-    -- Show the dialog now that it's fully defined
-    UIManager:show(save_dialog)
+    ActionMenu.keepInputState(save_dialog, function(new_owner, state)
+        showSaveChatDialog(new_owner, save, state)
+    end)
+    owner:showOwnedMenu(save_dialog)
+    if draft.keyboard then save_dialog:onShowKeyboard() end
 end
 
 -- Helper function to create exportable text from history
@@ -1958,18 +1781,12 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
 
             -- For non-streaming, the callback was already called, viewer will be updated
         end,
-        save_callback = function()
-            -- Must check the ACTIVE viewer's config, not temp_config, because expandToFullView
-            -- creates a new config with expanded_from_skip that temp_config doesn't have
-            local viewer = _G.ActiveChatViewer
-            local viewer_features = viewer and viewer.configuration and viewer.configuration.features
-            local expanded_from_skip = viewer_features and viewer_features.expanded_from_skip
+        save_callback = function(owner)
+            local suggested_title = history:getSuggestedTitle()
+            local owner_features = owner.configuration and owner.configuration.features
 
-            if expanded_from_skip or history.chat_id then
-                -- Save directly without dialog:
-                -- - expanded-from-skip: document path is known from expand
-                -- - chat already has ID: was saved before, just update it
-                local suggested_title = history:getSuggestedTitle()
+            local function save(viewer, chat_title)
+                local viewer_features = viewer.configuration and viewer.configuration.features
                 local metadata = {}
                 if history.chat_id then
                     metadata.id = history.chat_id
@@ -1988,8 +1805,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                     metadata.original_highlighted_text = highlightedText
                 end
                 local save_path = document_path or "__GENERAL_CHATS__"
-                -- Get config from viewer for system metadata
-                local viewer_config = viewer and viewer.configuration
+                local viewer_config = viewer.configuration
                 local success, save_result = pcall(function()
                     -- Check storage version and route to appropriate method
                     if chat_history_manager:useDocSettingsStorage() then
@@ -1999,7 +1815,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                         -- Preserve existing tags, starred, and title when updating an existing chat
                         local existing_tags = {}
                         local existing_starred
-                        local existing_title = suggested_title
+                        local existing_title = chat_title or suggested_title
                         local effective_chat_id = metadata.id or history.chat_id
                         if effective_chat_id then
                             local existing = chat_history_manager:getChatById(save_path, effective_chat_id)
@@ -2047,38 +1863,43 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                         end
                     else
                         -- v1: Legacy hash-based storage
-                        return chat_history_manager:saveChat(save_path, suggested_title, history, metadata)
+                        return chat_history_manager:saveChat(save_path, chat_title or suggested_title, history, metadata)
                     end
                 end)
                 if success and save_result then
                     if not history.chat_id then
                         history.chat_id = save_result
                     end
-                    -- Mark as saved so auto_save_chats applies to future replies
                     if viewer_features then
                         viewer_features.chat_saved = true
-                        if expanded_from_skip then
-                            viewer_features.expanded_from_skip = nil
-                        end
+                        viewer_features.expanded_from_skip = nil
                     end
-                    viewer:markChatSaved(viewer_features and (
+                    viewer:markChatSaved(viewer_features and viewer_features.storage_key ~= "__SKIP__" and (
                         viewer_features.auto_save_all_chats or viewer_features.auto_save_chats ~= false
                     ))
+                    if chat_title then
+                        UIManager:show(InfoMessage:new{
+                            text = _("Chat saved successfully"),
+                            timeout = 2,
+                        })
+                    end
                 else
                     UIManager:show(InfoMessage:new{
                         text = _("Failed to save chat"),
                         timeout = 2,
                     })
                 end
-            elseif temp_config and temp_config.features and temp_config.features.auto_save_all_chats then
-                UIManager:show(InfoMessage:new{
-                    text = T("Auto-save all chats is on - this can be changed in the settings"),
-                    timeout = 3,
-                })
+            end
+
+            if history.chat_id or (owner_features and owner_features.expanded_from_skip) then
+                save(owner)
+            elseif document_path or (owner_features and owner_features.is_general_context) then
+                showSaveChatDialog(owner, save, { text = suggested_title, keyboard = true })
             else
-                -- First-time manual save with dialog (no chat_id yet)
-                local is_general_context = temp_config and temp_config.features and temp_config.features.is_general_context or false
-                createSaveDialog(document_path, history, chat_history_manager, is_general_context, book_metadata, launch_context, highlightedText, ui_instance, temp_config)
+                UIManager:show(InfoMessage:new{
+                    text = _("Cannot save: no document context"),
+                    timeout = 2,
+                })
             end
         end,
         export_callback = function()
@@ -2152,7 +1973,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             if not history.chat_id then
                 local viewer = _G.ActiveChatViewer
                 if viewer and viewer.save_callback then
-                    viewer.save_callback()
+                    viewer.save_callback(viewer)
                 end
                 if not history.chat_id then
                     UIManager:show(Notification:new{
@@ -2282,7 +2103,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             if not history.chat_id then
                 local viewer = _G.ActiveChatViewer
                 if viewer and viewer.save_callback then
-                    viewer.save_callback()
+                    viewer.save_callback(viewer)
                 end
                 if not history.chat_id then
                     UIManager:show(Notification:new{

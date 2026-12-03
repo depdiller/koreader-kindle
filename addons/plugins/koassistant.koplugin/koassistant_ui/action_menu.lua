@@ -37,4 +37,43 @@ function ActionMenu.show(owner, menu, trigger, options)
     UIManager:show(menu)
 end
 
+function ActionMenu.captureReopen(menu)
+    if not menu then return end
+    if menu._assistant_capture_reopen then return menu:_assistant_capture_reopen() end
+    return menu._assistant_reopen
+end
+
+function ActionMenu.trackInputConfirmation(dialog)
+    local ownership = package.loaded.kindle_dialog_ownership
+    if not ownership then return end
+    local row = dialog.buttons[1]
+    local button = row[#row]
+    if button.id ~= "close" then return end
+    local close = button.callback
+    button.callback = function()
+        local previous = UIManager:getTopmostVisibleWidget()
+        close()
+        local confirmation = UIManager:getTopmostVisibleWidget()
+        if confirmation ~= previous and getmetatable(confirmation) == require("ui/widget/multiconfirmbox") then
+            ownership.track(dialog, confirmation, "_assistant_leave_confirmation")
+        end
+    end
+end
+
+function ActionMenu.keepInputState(menu, reopen)
+    function menu:_assistant_capture_reopen()
+        local input = self._input_widget
+        input:resyncPos()
+        local draft = {
+            text = self:getInputText(),
+            cursor = input.charpos,
+            top_line = input.top_line_num,
+            keyboard = self:isKeyboardVisible(),
+            edited = self:isTextEdited() or self._text_modified,
+            confirming_close = self._assistant_leave_confirmation ~= nil,
+        }
+        return function(owner) reopen(owner, draft) end
+    end
+end
+
 return ActionMenu

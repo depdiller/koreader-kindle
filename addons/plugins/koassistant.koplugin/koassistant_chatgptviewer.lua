@@ -1433,7 +1433,7 @@ function ChatGPTViewer:init()
       id = "save_chat",
       callback = function()
         if self.save_callback then
-          self.save_callback()
+          self.save_callback(self)
         else
           local Notification = require("ui/widget/notification")
           UIManager:show(Notification:new{
@@ -4232,7 +4232,7 @@ function ChatGPTViewer:showSaveDestinations()
     }
   end
   if self.save_callback then
-    buttons[#buttons + 1] = { text = _("Chat History"), id = "save_chat", callback = self.save_callback }
+    buttons[#buttons + 1] = { text = _("Chat History"), id = "save_chat", callback = function() self.save_callback(self) end }
   end
   if #buttons == 0 then
     UIManager:show(Notification:new{ text = _("No save destinations available"), timeout = 2 })
@@ -4376,12 +4376,12 @@ function ChatGPTViewer:showNotebookPopup(anchor, parent)
     buttons[#buttons + 1] = {
       id = "view_notebook",
       text = _("View Notebook"),
-      callback = function() self._plugin:openNotebookForFile(document_path) end,
+      callback = function() self._plugin:openNotebookForFile(document_path, false, self) end,
     }
     buttons[#buttons + 1] = {
       id = "edit_notebook",
       text = _("Edit Notebook"),
-      callback = function() self._plugin:openNotebookForFile(document_path, true) end,
+      callback = function() self._plugin:openNotebookForFile(document_path, true, self) end,
     }
   end
   self:showShortMenu(anchor, _("Notebook"), buttons, false, parent)
@@ -5041,7 +5041,7 @@ function ChatGPTViewer:captureState()
     reply_open = reply ~= nil,
     reply_keyboard = keyboard_visible,
     reply_overlay = overlay,
-    reopen_owned_window = self._actions_menu and self._actions_menu._assistant_reopen,
+    reopen_owned_window = ActionMenu.captureReopen(self._actions_menu),
     request_failure = failure,
     pending_request_nearby = self._pending_request_nearby,
     include_reply_nearby = self.include_reply_nearby,

@@ -313,8 +313,9 @@ end
 --- Get current page info from ReaderUI
 --- Extracts page number, progress percentage, and chapter title
 --- @param ui table|nil ReaderUI instance (optional, will use ReaderUI.instance if not provided)
+--- @param document_path string Source document file path
 --- @return table page_info Table with page, progress, chapter, timestamp fields
-function Notebook.getPageInfo(ui)
+function Notebook.getPageInfo(ui, document_path)
     local info = {
         page = nil,
         total_pages = nil,
@@ -330,7 +331,7 @@ function Notebook.getPageInfo(ui)
         reader_ui = ReaderUI.instance
     end
 
-    if reader_ui and reader_ui.document then
+    if reader_ui and reader_ui.document and reader_ui.document.file == document_path then
         -- Get total pages
         info.total_pages = reader_ui.document.info and reader_ui.document.info.number_of_pages
 
@@ -506,7 +507,7 @@ function Notebook.saveChat(document_path, history, highlighted_text, ui, content
         if not notebook_path then return false, "Failed to resolve notebook path" end
     end
 
-    local page_info = Notebook.getPageInfo(ui)
+    local page_info = Notebook.getPageInfo(ui, document_path)
     content_format = content_format or "qa"
 
     -- Extract messages from history

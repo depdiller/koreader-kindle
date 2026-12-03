@@ -15,11 +15,19 @@ local function activeProjectTitle(plugins)
     return false
 end
 
+local installed = { standard = true }
+local stock_browser_preference = "kindle_library_stock_coverbrowser_disabled"
+
 local load = PluginLoader._load
 function PluginLoader:_load(discovered)
     local candidates, simpleui = {}, {}
     local title_enabled = false
     for _, entry in ipairs(discovered) do
+        if isProjectTitle(entry.path) then
+            installed.projecttitle = true
+        elseif entry.name == "simpleui.koplugin" then
+            installed.simpleui = true
+        end
         if entry.name == "simpleui.koplugin" and not entry.disabled then
             simpleui[#simpleui + 1] = entry
         else
@@ -134,21 +142,9 @@ local function makeLibraryMenu(filemanager)
     local browser = PluginLoader:getPluginInstance("coverbrowser")
     local active = browser and isProjectTitle(browser.path) and "projecttitle"
         or filemanager._simpleui_plugin and "simpleui" or "standard"
-    local enabled, disabled = PluginLoader:loadPlugins()
-    local installed = { standard = true }
-    for _, plugins in ipairs({ enabled, disabled }) do
-        for _, plugin in ipairs(plugins) do
-            if isProjectTitle(plugin.path) then
-                installed.projecttitle = true
-            elseif plugin.path and plugin.path:match("/simpleui%.koplugin$") then
-                installed.simpleui = true
-            end
-        end
-    end
-
     local function selectedLayout()
         local settings = G_reader_settings:readSetting("plugins_disabled") or {}
-        if installed.projecttitle and not settings.projecttitle then return "projecttitle" end
+        if installed.projecttitle and not settings.projecttitle and settings.coverbrowser then return "projecttitle" end
         if installed.simpleui and not settings.simpleui
                 and G_reader_settings:nilOrTrue("simpleui_enabled") then return "simpleui" end
         return "standard"
@@ -183,6 +179,15 @@ local function makeLibraryMenu(filemanager)
                         local settings = G_reader_settings:readSetting("plugins_disabled") or {}
                         if installed.simpleui then settings.simpleui = layout.key ~= "simpleui" or nil end
                         if installed.projecttitle then settings.projecttitle = layout.key ~= "projecttitle" or nil end
+                        if layout.key == "projecttitle" then
+                            if not G_reader_settings:has(stock_browser_preference) then
+                                G_reader_settings:saveSetting(stock_browser_preference, settings.coverbrowser == true)
+                            end
+                            settings.coverbrowser = true
+                        elseif G_reader_settings:has(stock_browser_preference) then
+                            settings.coverbrowser = G_reader_settings:readSetting(stock_browser_preference) or nil
+                            G_reader_settings:delSetting(stock_browser_preference)
+                        end
                         if layout.key == "simpleui" then G_reader_settings:makeTrue("simpleui_enabled") end
                         G_reader_settings:saveSetting("plugins_disabled", settings)
                         G_reader_settings:flush()

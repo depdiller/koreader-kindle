@@ -121,6 +121,7 @@ def exercise(args, output, core, source, digest):
         "assistant_chat": args.assistant_chat,
         "notes": args.notes,
         "library": args.library,
+        "library_layout": args.library_layout if args.library else None,
         "translation": args.translation,
         "pdf_selection": args.pdf_selection,
         "epub_selection": args.epub_selection,
@@ -211,7 +212,9 @@ def exercise(args, output, core, source, digest):
         migrated_core = "last_migration_date = 20210831, " if args.legacy_russian_ui else ""
         disabled_plugins = "plugins_disabled = { qrclipboard = true }, " if args.menu == "four-actions" else ""
         if args.library:
-            disabled_plugins = "plugins_disabled = { qrclipboard = true, projecttitle = true }, "
+            disabled = {"simpleui": "projecttitle = true, ", "projecttitle": "coverbrowser = true, ",
+                        "standard": "projecttitle = true, simpleui = true, ", "fallback": ""}[args.library_layout]
+            disabled_plugins = f"plugins_disabled = {{ qrclipboard = true, {disabled}}}, "
         (home / "settings.reader.lua").write_text(
             f'return {{ language = "{language}", color_rendering = false, '
             'highlight_action_on_single_word = true, default_highlight_action = "ask", '
@@ -293,6 +296,11 @@ def exercise(args, output, core, source, digest):
             shutil.copyfile(ASSETS / "locked.pdf", pdf)
             env["KINDLE_LOCKED_PDF"] = str(pdf)
             env["KINDLE_LIBRARY_SCENARIO"] = str(ASSETS / "library.lua")
+            env["KINDLE_LIBRARY_LAYOUT"] = args.library_layout
+            if args.library_layout == "projecttitle":
+                # KO_HOME isolates the profile on desktop. On Kindle the bundled font tree
+                # is also where Project: Title installs its fonts.
+                (application / "fonts/source").symlink_to(home / "fonts/source", target_is_directory=True)
         env.update(
             HOME=str(workspace), KO_HOME=str(home), LC_ALL="C.UTF-8", TZ="UTC",
             SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
@@ -300,10 +308,14 @@ def exercise(args, output, core, source, digest):
             EMULATE_READER_DPI=str(dpi), EMULATE_BW_SCREEN="1", EMULATE_BB_TYPE="BB8",
             KINDLE_TEST_OUTPUT=str(output), KINDLE_TEST_CYCLES=str(args.cycles), KINDLE_TEST_MENU=args.menu,
         )
-        subprocess.run(
-            ["./reader.lua", str(fixture)], cwd=application, env=env, stdout=log,
-            stderr=subprocess.STDOUT, check=True, timeout=args.timeout,
-        )
+        command = ["./reader.lua", str(fixture)]
+        result = subprocess.run(command, cwd=application, env=env, stdout=log,
+                                stderr=subprocess.STDOUT, timeout=args.timeout)
+        if result.returncode == 85 and args.library and args.library_layout == "projecttitle":
+            # Project: Title requests one restart after migrating a fresh profile.
+            result = subprocess.run(command, cwd=application, env=env, stdout=log,
+                                    stderr=subprocess.STDOUT, timeout=args.timeout)
+        result.check_returncode()
 
     if "KINDLE_UI_TEST_OK" not in (output / "run.log").read_text(errors="replace").splitlines():
         raise ValueError("KOReader exited before finishing the highlight scenario")
@@ -335,6 +347,8 @@ def main():
     scenario.add_argument("--pdf-selection", action="store_true", help="exercise multipage PDF selection")
     scenario.add_argument("--xray", action="store_true", help="exercise the X-Ray Details selection menu")
     scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")
+    parser.add_argument("--library-layout", choices=("simpleui", "projecttitle", "standard", "fallback"),
+                        default="simpleui", help="choose the initial layout or startup conflict for --library")
     parser.add_argument("--legacy-russian-ui", action="store_true",
                         help="seed a Russian interface in both legacy settings files")
     parser.add_argument("--timeout", type=int, default=180, help="scenario timeout in seconds")

@@ -12193,10 +12193,19 @@ function AskGPT:showChatHistoryForFile(file_path)
   ChatHistoryDialog:showChatHistoryBrowser(self.ui, file_path, chat_history_manager, self.CONFIG)
 end
 
+local function showNotebookWindow(owner, window)
+  if owner then
+    owner:showOwnedMenu(window)
+  else
+    UIManager:show(window)
+  end
+end
+
 --- Open notebook for viewing or editing
 --- @param file_path string The document file path
 --- @param edit_mode boolean|nil If true, open in TextEditor (edit mode); otherwise open in reader (view mode)
-function AskGPT:openNotebookForFile(file_path, edit_mode)
+--- @param owner table|nil ChatGPTViewer that opened the notebook
+function AskGPT:openNotebookForFile(file_path, edit_mode, owner)
   local Notebook = require("koassistant_notebook")
   local notebook_path = Notebook.getPath(file_path)
 
@@ -12211,7 +12220,7 @@ function AskGPT:openNotebookForFile(file_path, edit_mode)
   if not Notebook.exists(file_path) then
     -- Offer to create empty notebook
     local ConfirmBox = require("ui/widget/confirmbox")
-    UIManager:show(ConfirmBox:new{
+    showNotebookWindow(owner, ConfirmBox:new{
       text = _("No notebook exists for this document. Create one?"),
       ok_callback = function()
         -- Create empty notebook with header
@@ -12221,7 +12230,7 @@ function AskGPT:openNotebookForFile(file_path, edit_mode)
           -- Re-resolve path (vault mode may have generated collision-safe name)
           local created_path = Notebook.getPath(file_path)
           -- Open in edit mode for new notebooks
-          self:openNotebookEditor(created_path, file_path)
+          self:openNotebookEditor(created_path, file_path, owner)
         else
           UIManager:show(InfoMessage:new{
             text = T(_("Failed to create notebook: %1"), err or "unknown"),
@@ -12234,16 +12243,17 @@ function AskGPT:openNotebookForFile(file_path, edit_mode)
   end
 
   if edit_mode then
-    self:openNotebookEditor(notebook_path, file_path)
+    self:openNotebookEditor(notebook_path, file_path, owner)
   else
-    self:openNotebookViewer(notebook_path, file_path)
+    self:openNotebookViewer(notebook_path, file_path, owner)
   end
 end
 
 --- Open notebook in viewer (mode determined by settings)
 --- @param notebook_path string Full path to the notebook file
 --- @param document_path string The original document file path (for callbacks)
-function AskGPT:openNotebookViewer(notebook_path, document_path)
+--- @param owner table|nil ChatGPTViewer that opened the notebook
+function AskGPT:openNotebookViewer(notebook_path, document_path, owner)
   local features = self.settings:readSetting("features") or {}
   local viewer_mode = features.notebook_viewer or "chatviewer"
 
@@ -12251,14 +12261,15 @@ function AskGPT:openNotebookViewer(notebook_path, document_path)
     local ReaderUI = require("apps/reader/readerui")
     ReaderUI:showReader(notebook_path)
   else
-    self:openNotebookInChatViewer(notebook_path, document_path)
+    self:openNotebookInChatViewer(notebook_path, document_path, owner)
   end
 end
 
 --- Open notebook in ChatGPTViewer simple_view mode
 --- @param notebook_path string Full path to the notebook file
 --- @param document_path string The original document file path (for edit callback)
-function AskGPT:openNotebookInChatViewer(notebook_path, document_path)
+--- @param owner table|nil ChatGPTViewer that opened the notebook
+function AskGPT:openNotebookInChatViewer(notebook_path, document_path, owner, state)
   local ChatGPTViewer = require("koassistant_chatgptviewer")
   local Notebook = require("koassistant_notebook")
   local PathChooser = require("ui/widget/pathchooser")
@@ -12282,7 +12293,7 @@ function AskGPT:openNotebookInChatViewer(notebook_path, document_path)
   local self_ref = self
 
   local on_edit = function()
-    self_ref:openNotebookEditor(notebook_path, document_path)
+    self_ref:openNotebookEditor(notebook_path, document_path, owner)
   end
 
   local on_open_reader = function()
@@ -12290,6 +12301,7 @@ function AskGPT:openNotebookInChatViewer(notebook_path, document_path)
     ReaderUI:showReader(notebook_path)
   end
 
+  local viewer
   local on_export = function()
     -- Default export path from settings
     local default_path
@@ -12335,13 +12347,14 @@ function AskGPT:openNotebookInChatViewer(notebook_path, document_path)
         end
       end,
     }
-    UIManager:show(path_chooser)
+    viewer:showOwnedMenu(path_chooser)
   end
 
-  local viewer = ChatGPTViewer:new{
+  viewer = ChatGPTViewer:new{
     title = title,
     text = content,
     simple_view = true,
+    render_markdown = state and state.render_markdown,
     configuration = viewer_config,
     on_edit = on_edit,
     on_open_reader = on_open_reader,
@@ -12350,13 +12363,24 @@ function AskGPT:openNotebookInChatViewer(notebook_path, document_path)
     _ui = self_ref.ui,
   }
 
-  UIManager:show(viewer)
+  if owner then
+    function viewer:_assistant_capture_reopen()
+      local notebook_state = self:captureState()
+      local view_state = { scroll_ratio = notebook_state.scroll_ratio, render_markdown = self.render_markdown }
+      return function(new_owner)
+        self_ref:openNotebookInChatViewer(notebook_path, document_path, new_owner, view_state)
+      end
+    end
+  end
+  showNotebookWindow(owner, viewer)
+  if state and state.scroll_ratio > 0 then viewer:restoreScrollPosition(state.scroll_ratio) end
 end
 
 --- Open notebook in TextEditor (edit mode)
 --- @param notebook_path string Full path to the notebook file
 --- @param document_path string The original document file path (for index updates)
-function AskGPT:openNotebookEditor(notebook_path, document_path)
+--- @param owner table|nil ChatGPTViewer that opened the notebook
+function AskGPT:openNotebookEditor(notebook_path, document_path, owner, draft)
   local InputDialog = require("ui/widget/inputdialog")
   local self_ref = self
 
@@ -12365,13 +12389,20 @@ function AskGPT:openNotebookEditor(notebook_path, document_path)
 
   local editor = InputDialog:new{
     title = filename,
-    input = content,
+    input = draft and draft.text or content,
     fullscreen = true,
     condensed = true,
     allow_newline = true,
     cursor_at_end = false,
     add_nav_bar = true,
-    keyboard_visible = false,
+    keyboard_visible = draft and draft.keyboard or false,
+    _charpos = draft and draft.cursor,
+    _top_line_num = draft and draft.top_line,
+    _text_modified = draft and draft.edited or false,
+    _addSaveCloseButtons = owner and function(dialog)
+      InputDialog._addSaveCloseButtons(dialog)
+      ActionMenu.trackInputConfirmation(dialog)
+    end,
     scroll_by_pan = true,
 
     save_callback = function(edited_content, _closing)
@@ -12389,7 +12420,14 @@ function AskGPT:openNotebookEditor(notebook_path, document_path)
     end,
   }
 
-  UIManager:show(editor)
+  if owner then
+    ActionMenu.keepInputState(editor, function(new_owner, state)
+      self_ref:openNotebookEditor(notebook_path, document_path, new_owner, state)
+    end)
+  end
+  showNotebookWindow(owner, editor)
+  if draft and draft.keyboard then editor:onShowKeyboard() end
+  if draft and draft.confirming_close then editor:onCloseDialog() end
 end
 
 return AskGPT

@@ -597,6 +597,65 @@ local function checkReviewLookupOwner(reader, position, finish)
     end)
 end
 
+local function checkAmbiguousBookAliases(reader, notes)
+    local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
+    db:exec([[
+        INSERT INTO title (name) VALUES ('Second matching group fixture');
+        INSERT INTO vocabulary (word, title_id, create_time, due_time, source)
+            SELECT 'Second source fixture', t.id, v.create_time, v.due_time, v.source
+            FROM vocabulary v JOIN title t ON t.name = 'Second matching group fixture'
+            WHERE v.word = 'person';
+    ]])
+    local canonical = notes.getBookTitle(reader)
+    local add = notes.capture("Ambiguous source fixture", nil, reader)
+    assert(notes.addWord(add))
+    assert(vocabularyRow(add.word)[2] == canonical and vocabularyRow("person")[2] == "Renamed source",
+        "Adding a card preferred an arbitrary group among matching sources")
+    db:exec([[DELETE FROM vocabulary WHERE word IN ('Ambiguous source fixture', 'Second source fixture');
+        DELETE FROM title WHERE id NOT IN (SELECT title_id FROM vocabulary WHERE title_id IS NOT NULL);]])
+    db:close()
+end
+
+local function checkSecondBookTitle(reader, finish)
+    local path = reader.document.file .. "-same-title.txt"
+    local file = assert(io.open(path, "w"))
+    file:write("Reader and Choice appear in this different book.\n")
+    file:close()
+    local title, authors = reader.doc_props.title, reader.doc_props.authors
+    reader:switchDocument(path, true, function(second)
+        local ok, err = xpcall(function()
+            second.doc_props.title, second.doc_props.authors = title, authors
+            local canonical = title .. " - " .. authors
+            local function addWord(word, done)
+                local previous = second.dictionary.dict_window
+                second.dictionary:onLookupWord(word, true)
+                waitForLookup(second, previous, function(popup)
+                    local action = assert(popup.button_table:getButtonById("vocabulary"))
+                    assert(popup.lookupword == word and action.text == "Add to Vocabulary")
+                    action.callback()
+                    local saved = assert(vocabularyRow(word))
+                    assert(saved[2] == canonical and not saved[7], "Manual lookup reused an unverified source group")
+                    popup:onClose()
+                    done()
+                end, finish)
+            end
+            addWord("Reader", function()
+                assert(vocabularyRow("person")[2] == "Renamed source", "Same metadata merged different books into one renamed group")
+                local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
+                db:exec([[UPDATE title SET name = 'Legacy source fixture'
+                    WHERE id = (SELECT title_id FROM vocabulary WHERE word = 'Reader');]])
+                db:close()
+                addWord("Choice", function()
+                    assert(vocabularyRow("Reader")[2] == "Legacy source fixture",
+                        "Adding a word rewrote the title of a source-less card")
+                    finish(true)
+                end)
+            end)
+        end, debug.traceback)
+        if not ok then finish(false, err) end
+    end)
+end
+
 local function checkVocabularyMenu(reader, output)
     local db_path = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
     local db = SQ3.open(db_path)
@@ -1406,6 +1465,22 @@ return function(reader, point, output, finish)
             assert(words.review_item == current, "Showing the answer discarded the current card")
             local review = words.main_content[2][1][3]
             assert(review.text == long_answer, "The answer scroll area must start with the definition and keep the full text")
+            UIManager:forceRePaint()
+            local start_line = review.text_widget.virtual_line_num
+            for _, direction in ipairs({ "north", "west", "east" }) do
+                local area = review.dimen
+                UIManager:sendEvent(Event:new("Gesture", {
+                    ges = "swipe", direction = direction,
+                    pos = Geom:new{ x = area.x + math.floor(area.w / 2), y = area.y + math.floor(area.h / 2) },
+                    time = time.now(),
+                }))
+                assert(words.review_item == current and words.review_revealed and words.review_stats.total == 0
+                    and vocabularyRow("Reader")[9] == updated[9], "Review body swipe recorded a grade: " .. direction)
+            end
+            assert(review.text_widget.virtual_line_num > start_line, "The long answer did not scroll vertically")
+            UIManager:forceRePaint()
+            Device.screen:shot(output .. "/vocabulary-review-scroll.png")
+            review:scrollToRatio(0)
             assert(#words.layout[1] == 2, "Review with an original sentence duplicates the Back control")
             local original_action = widgetAction(words, "Read original sentence")
             assert(not original_action.did_truncation_tweaks, "Review original sentence action shrank to fit")
@@ -1481,13 +1556,18 @@ return function(reader, point, output, finish)
             db:exec("UPDATE title SET filter = 1")
             db:close()
             words:onClose()
-            local seeded = notes.capture("person", "A related definition", reader, original)
-            assert(seeded.source and notes.saveDefinition(seeded))
             local nested = selectDefinition(popup)
             nested:getButtonById("lookup_selection").callback()
             waitForLookup(reader, popup, function(child)
                 local child_button = assert(child.button_table:getButtonById("vocabulary"))
-                assert(child.lookupword == "person" and child_button.text == "View card")
+                assert(child.lookupword == "person" and child_button.text == "Add to Vocabulary")
+                child_button.callback()
+                local saved = assert(vocabularyRow("person"))
+                assert(saved[2] == "Renamed source",
+                    "Adding from the same book after renaming used source group " .. tostring(saved[2]))
+                assert(child_button.text == "View card", "Adding the word did not update its Dictionary action")
+                local seeded = notes.capture("person", "A related definition", reader, original)
+                assert(seeded.source and notes.saveDefinition(seeded))
                 child_button.callback()
                 card = UIManager:getTopmostVisibleWidget()
                 viewerAction(card, "Source details").callback()
@@ -1497,7 +1577,11 @@ return function(reader, point, output, finish)
                     and not UIManager:isWidgetShown(child) and not UIManager:isWidgetShown(popup)
                     and #DictQuickLookup.window_list == 0,
                     "Go to passage from a nested dictionary left a dictionary over the book")
-                checkReviewLookupOwner(reader, original.pos0, finish)
+                checkAmbiguousBookAliases(reader, notes)
+                checkReviewLookupOwner(reader, original.pos0, function(ok, err)
+                    if not ok then finish(ok, err); return end
+                    checkSecondBookTitle(reader, finish)
+                end)
             end, finish)
             return
         end

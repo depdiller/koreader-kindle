@@ -380,7 +380,12 @@ function ChatHistoryManager:saveChat(document_path, chat_title, message_history,
     if lfs.attributes(chat_path, "mode") then
         logger.info("Updating existing chat: " .. chat_id)
         existing_chat = self:loadChat(chat_path)
-        
+        if existing_chat then
+            chat_data.title = existing_chat.title or chat_data.title
+            chat_data.tags = existing_chat.tags or chat_data.tags
+            chat_data.starred = existing_chat.starred
+        end
+
         -- Remove any old backup file that might exist
         local backup_path = chat_path .. ".old"
         if lfs.attributes(backup_path, "mode") then

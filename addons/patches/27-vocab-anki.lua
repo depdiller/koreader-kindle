@@ -679,14 +679,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             self:advanceReview()
         end
 
-        function vbw:reviewGotIt()
-            self:_reviewAnswer(true, self.review_item)
-        end
-
-        function vbw:reviewForgot()
-            self:_reviewAnswer(false, self.review_item)
-        end
-
         function vbw:advanceReview()
             self.review_index = self.review_index + 1
             self.review_revealed = false
@@ -1308,9 +1300,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             end
             if direction == "south" then
                 self:_backToWords()
-            elseif self.review_queue and self.review_revealed then
-                if direction == "west" then self:reviewGotIt() end
-                if direction == "east" then self:reviewForgot() end
             end
             return true
         end

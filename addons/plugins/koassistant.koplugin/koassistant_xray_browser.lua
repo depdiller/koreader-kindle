@@ -18,6 +18,7 @@ local BD = require("ui/bidi")
 local ButtonDialog = require("ui/widget/buttondialog")
 local Device = require("device")
 local Event = require("ui/event")
+local EventListener = require("ui/widget/eventlistener")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
 local Menu = require("ui/widget/menu")
@@ -801,11 +802,103 @@ function XrayDetailViewer:init(reinit)
     end
 end
 
-function XrayDetailViewer:onCloseWidget()
+function XrayDetailViewer:dismissContextMenus()
     ActionMenu.close(self)
     local Viewer = require("koassistant_chatgptviewer")
     if Viewer.closeTextSelectionPopup then Viewer.closeTextSelectionPopup(self) end
+end
+
+function XrayDetailViewer:resize(width, height)
+    local inner = self.scroll_text_w.text_widget
+    local top_line = inner.vertical_string_list[inner.virtual_line_num]
+    local offset = top_line and top_line.offset or 1
+    local low, high = inner:getVisibleHeightRatios()
+    self:free()
+    self.width, self.height = width, height
+    self:init(true)
+
+    local scroll = self.scroll_text_w
+    inner = scroll.text_widget
+    if low > 0 and high == 1 then
+        inner:scrollToBottom()
+    else
+        -- A line number changes with wrapping. Keep the same character visible.
+        local last_top_line = math.max(1, #inner.vertical_string_list - inner.lines_per_page + 1)
+        local line = 1
+        while line < last_top_line and inner.vertical_string_list[line + 1].offset <= offset do
+            line = line + 1
+        end
+        inner:scrollLines(line - 1)
+    end
+    scroll:updateScrollBar(true)
+    UIManager:setDirty("all", "partial")
+end
+
+function XrayDetailViewer:onCloseWidget()
+    self:dismissContextMenus()
     return TextViewer.onCloseWidget(self)
+end
+
+local function resizeCategoryMenu(menu, width, height)
+    local first_item = (menu.page - 1) * menu.perpage + 1
+    local paths = menu.paths
+    menu.title = menu.title_bar.title
+    menu:free()
+    menu.width, menu.height = width, height
+    menu:init()
+    menu.paths = paths
+    menu:onGotoPage(menu:getPageNumber(first_item))
+end
+
+function XrayBrowser:_watchViewport(widget)
+    local rotation = Screen:getRotationMode()
+    local function relayout()
+        if not UIManager:isWidgetShown(widget) then return end
+        local width, height = Screen:getWidth(), Screen:getHeight()
+        local resized = widget.width ~= width or widget.height ~= height
+        local mode = Screen:getRotationMode()
+        if widget.dismissContextMenus and (resized or rotation ~= mode) then
+            widget:dismissContextMenus()
+        end
+        rotation = mode
+        if resized then
+            if widget == self.menu then
+                resizeCategoryMenu(widget, width, height)
+            else
+                widget:resize(width, height)
+            end
+        end
+    end
+    local function schedule()
+        UIManager:unschedule(relayout)
+        UIManager:nextTick(relayout)
+    end
+    local function rotate(_, mode)
+        if mode == nil then return end
+        if mode ~= Screen:getRotationMode() then
+            -- A modal receives sensor rotation before the underlying reader or file manager.
+            local ui = self.ui or require("apps/reader/readerui").instance
+                or require("apps/filemanager/filemanager").instance
+            if ui then
+                local view = ui.view or ui
+                view:onSetRotationMode(mode)
+            else
+                Screen:setRotationMode(mode)
+            end
+        end
+        schedule()
+        -- sendEvent does not deliver arbitrary events to covered widgets, while a
+        -- broadcast will call both handlers. The scheduled callbacks are coalesced.
+        if self.menu and self.menu ~= widget then self.menu:onScreenResize() end
+        if self._detail_viewer and self._detail_viewer ~= widget
+                and UIManager:isWidgetShown(self._detail_viewer) then
+            self._detail_viewer:onScreenResize()
+        end
+        return true
+    end
+    widget.onSetRotationMode = rotate
+    widget.onScreenResize = schedule
+    widget.active_widgets = { EventListener:new{ onSetRotationMode = rotate } }
 end
 
 -- Emoji mappings for category keys (used when enable_emoji_icons is on)
@@ -977,6 +1070,7 @@ function XrayBrowser:show(xray_data, metadata, ui, on_delete)
             return orig_onCloseWidget(menu_self)
         end
     end
+    self:_watchViewport(self.menu)
     UIManager:show(self.menu)
 
     -- Auto-navigate to saved position (from file browser reopen or search return flow)
@@ -1595,6 +1689,7 @@ function XrayBrowser:showItemDetail(item, category_key, title, source, nav_conte
     }
     -- Store reference so wiki generation can close and re-open with fresh button state
     self._detail_viewer = viewer
+    self:_watchViewport(viewer)
     UIManager:show(viewer)
 end
 

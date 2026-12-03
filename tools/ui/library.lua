@@ -2,6 +2,7 @@ local Device = require("device")
 local DocumentRegistry = require("document/documentregistry")
 local FileManager = require("apps/filemanager/filemanager")
 local ReaderUI = require("apps/reader/readerui")
+local PluginLoader = require("pluginloader")
 local UIManager = require("ui/uimanager")
 local util = require("util")
 
@@ -19,10 +20,7 @@ return function(reader, _, output, finish)
             "The library does not use Simple UI")
         return fm
     end
-    local ok, err = xpcall(function()
-        reader:onClose()
-        FileManager:showFiles(directory, filename)
-        local fm = checkSimpleUI()
+    local function layoutMenu(fm)
         fm.menu:setUpdateItemTable()
         local sorter = require("ui/menusorter")
         local tabs = fm.menu.tab_item_table
@@ -30,7 +28,61 @@ return function(reader, _, output, finish)
         local item = assert(sorter:findById(settings.sub_item_table or settings, "kindle_library_layout"),
             "Library layout is absent from File browser settings")
         assert(item.text == "Library layout")
-        local modes = item.sub_item_table
+        return item.sub_item_table
+    end
+    local function checkHistory(fm, file)
+        fm.history:onShowHist()
+        local history = fm.history.booklist_menu
+        local entry
+        for _, item in ipairs(history.item_table) do
+            if item.file == file then entry = item break end
+        end
+        assert(entry and entry.select_enabled ~= false, "The opened book is missing from reading history")
+        shot("library-history")
+        history:onMenuSelect(entry)
+        UIManager:_checkTasks()
+        local opened = assert(ReaderUI.instance, "History did not open the book")
+        assert(opened.document.file == file)
+        opened:onHome()
+        return assert(FileManager.instance, "Returning from History did not restore the library")
+    end
+    local ok, err = xpcall(function()
+        local read_file = reader.document.file
+        reader:onHome()
+        local fm = assert(FileManager.instance)
+        local modes = layoutMenu(fm)
+        local layout = os.getenv("KINDLE_LIBRARY_LAYOUT") or "simpleui"
+        assert(modes[2].text_func():find("Project: Title", 1, true), "Installed Project: Title disappeared")
+        if layout == "projecttitle" or layout == "standard" then
+            local project = layout == "projecttitle"
+            local active, choice = project and 2 or 3, project and "Project: Title" or "Standard KOReader"
+            local flags = G_reader_settings:readSetting("plugins_disabled")
+            assert(not fm._simpleui_plugin and modes[active].text_func() == choice .. " · Active now")
+            if project then
+                local browser = assert(PluginLoader:getPluginInstance("coverbrowser"))
+                assert(browser.path:match("/projecttitle%.koplugin$") and not flags.simpleui,
+                    "Project: Title must win only for the current process")
+                local _, disabled = PluginLoader:loadPlugins()
+                local suppressed
+                for _, plugin in ipairs(disabled) do
+                    if plugin.name == "simpleui" then suppressed = plugin break end
+                end
+                assert(suppressed and suppressed.description:find("Project: Title", 1, true))
+                local top = UIManager:getTopmostVisibleWidget()
+                if top.text and top.text:find("Simple UI is inactive", 1, true) then UIManager:close(top) end
+            end
+            G_reader_settings:makeTrue("reverse_collate")
+            modes[5].callback()
+            assert(modes[5].checked_func())
+            shot("library-selected-layout")
+            fm = checkHistory(fm, read_file)
+            modes = layoutMenu(fm)
+            assert(modes[active].checked_func() and modes[5].checked_func()
+                and G_reader_settings:isTrue("reverse_collate"), "Returning changed library preferences")
+            shot("library-return-from-history")
+            return
+        end
+        checkSimpleUI()
         assert(modes[1].text_func() == "Simple UI · Active now" and modes[1].checked_func())
         assert(modes[4].text == "List" and modes[5].text == "Grid")
         modes[5].callback()
@@ -59,7 +111,9 @@ return function(reader, _, output, finish)
         modes[2].callback()
         assert(modes[2].text_func() == "Project: Title · After restart")
         assert(modes[1].text_func() == "Simple UI · Active now" and modes[1].checked_func())
-        assert(G_reader_settings:readSetting("plugins_disabled").simpleui)
+        local pending = G_reader_settings:readSetting("plugins_disabled")
+        assert(pending.simpleui and pending.coverbrowser and not pending.projecttitle,
+            "Choosing Project: Title did not disable its conflicting browser for restart")
         local restart_prompt = UIManager:getTopmostVisibleWidget()
         if restart_prompt ~= fm then
             assert(restart_prompt.ok_callback and restart_prompt.cancel_text == "Later")
@@ -68,7 +122,9 @@ return function(reader, _, output, finish)
         end
         modes[1].callback()
         assert(modes[2].text_func() == "Project: Title")
-        assert(not G_reader_settings:readSetting("plugins_disabled").simpleui)
+        local restored = G_reader_settings:readSetting("plugins_disabled")
+        assert(not restored.simpleui and not restored.coverbrowser and restored.projecttitle,
+            "Returning to Simple UI did not restore the browser setting")
         assert(checkSimpleUI() == fm)
 
         local document = assert(DocumentRegistry:openDocument(filename))
@@ -128,6 +184,11 @@ return function(reader, _, output, finish)
         dialog.buttons[1][2].callback()
         assert(ReaderUI.instance.document.file == filename and not ReaderUI._coroutine)
         shot("pdf-unlocked")
+        ReaderUI.instance:onHome()
+        fm = checkSimpleUI()
+        assert(checkHistory(fm, read_file) == checkSimpleUI())
+        assert(layoutMenu(FileManager.instance)[4].checked_func(), "History navigation lost the list preference")
+        shot("library-return-from-history")
         assert(library_uses_live_chooser, "Simple UI displays the old chooser after reinit")
     end, debug.traceback)
     finish(ok, err)
