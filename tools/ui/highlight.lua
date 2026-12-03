@@ -1,3 +1,4 @@
+local Button = require("ui/widget/button")
 local Device = require("device")
 local DataStorage = require("datastorage")
 local Size = require("ui/size")
@@ -662,6 +663,19 @@ local function run_cycle()
             end
         end
         assert(table.concat(icons, ",") == table.concat(expected_icons, ","), "Book actions are out of order")
+        for i, row in ipairs(shown.buttons) do
+            for j, spec in ipairs(row) do
+                if spec.icon and spec.icon:match("^hl%.") then
+                    local button = shown.buttontable.buttons_layout[i][j]
+                    local icon = button.label_widget:getSize()
+                    assert(icon.w == Button.icon_width and icon.h == Button.icon_height,
+                        "Book action differs from the native icon size: " .. spec.icon)
+                    if row[j + 1] and row[j + 1].icon then
+                        assert(spec.no_vertical_sep, "An icon-only run has a visible divider")
+                    end
+                end
+            end
+        end
         if math.max(long_bounds.y, screen:getHeight() - long_bounds.y - long_bounds.h)
                 >= long_box.h + 2 * Size.padding.small then
             assert(long_box:notIntersectWith(long_bounds), "Menu obscures the long selection despite available space")

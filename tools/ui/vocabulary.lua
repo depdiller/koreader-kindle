@@ -984,7 +984,7 @@ local function checkDictionaryToolbar(popup, output, scene, saved)
         if item then
             local box = item.dimen
             metrics:write(string.format("%s\t%d\t%d\t%d\t%d\t%d\t%s\n",
-                id, box.x, box.y, box.w, box.h, item.label_widget:getSize().w, item.text))
+                id, box.x, box.y, box.w, box.h, item.label_widget:getSize().w, item.icon or item.text))
             assertOnScreen(box)
             assert(box.w >= minimum and box.h >= minimum, "Dictionary tap target smaller than 9.6 mm")
         end
@@ -1117,6 +1117,8 @@ local function checkConfiguredActions(reader, output, finish)
         local prev = assert(toolbar:getButtonById("prev_dict"))
         local next = assert(toolbar:getButtonById("next_dict"))
         assert(#toolbar.buttons == 1 and not prev.enabled and next.enabled)
+        assert(prev.icon == "chevron.left" and next.icon == "chevron.right",
+            "Dictionary does not use native navigation icons")
         next.callback()
         assert(popup.dict_index == 2 and prev.enabled and not next.enabled)
         prev.callback()

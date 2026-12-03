@@ -1813,7 +1813,6 @@ function ChatGPTViewer:init()
   -- Compact dictionary toolbar and optional actions
   local dictionary_actions = {}
   local dictionary_buttons = {}
-  local icon_size = Screen:scaleBySize(30)
 
   table.insert(dictionary_actions, {
     text_func = function()
@@ -1834,8 +1833,6 @@ function ChatGPTViewer:init()
 
   table.insert(dictionary_buttons, {
     icon = "hl.copy",
-    icon_width = icon_size,
-    icon_height = icon_size,
     id = "copy_chat",
     callback = function()
       local chat_history = self._message_history or self.original_history
@@ -1942,8 +1939,6 @@ function ChatGPTViewer:init()
     local saved = enabled and notes.hasWord(word)
     table.insert(dictionary_buttons, {
       icon = saved and "check" or "hl.vocab",
-      icon_width = icon_size,
-      icon_height = icon_size,
       id = "vocab_add",
       enabled = enabled == true,
       callback = function() self:activateVocabularyCard() end,
@@ -2818,8 +2813,12 @@ function ChatGPTViewer:init()
     end
   end
   for _, row in ipairs(buttons) do
-    for _, button in ipairs(row) do
+    for i, button in ipairs(row) do
       button.font_bold = button.font_bold == true
+      local next_button = row[i + 1]
+      if button.id == "copy_chat" and button.icon and next_button and next_button.id == "vocab_add" then
+        button.no_vertical_sep = true
+      end
     end
   end
   self.button_table = ButtonTable:new {

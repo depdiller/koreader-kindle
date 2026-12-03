@@ -137,8 +137,11 @@ local function compactDictButtons(dict, buttons, width)
         assistant = nil
     end
     if navigable then
-        prev.width = target
-        next.width = target
+        local mirrored = BD.mirroredUILayout()
+        prev.text, next.text = nil, nil
+        prev.icon = mirrored and "chevron.right" or "chevron.left"
+        next.icon = mirrored and "chevron.left" or "chevron.right"
+        prev.width, next.width = target, target
         add(prev)
     end
     add(vocab)

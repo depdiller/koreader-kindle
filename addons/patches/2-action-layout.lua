@@ -116,14 +116,14 @@ function Layout.actionOrMenu(actions, menu)
     return menu
 end
 
--- Sizes compensate for the different amounts of whitespace in the SVGs.
+-- These assets share the stock Button icon box and the app bar's SVG canvas.
 local selection_icons = {
-    lookup_selection = { "hl.dict", 45 },
-    translate_selection = { "hl.translate", 43 },
-    save_book_highlight = { "hl.lighten", 50 },
-    book_note = { "hl.note", 50 },
-    search_selection = { "hl.search", 59 },
-    copy_selection = { "hl.copy", 53 },
+    lookup_selection = "hl.dict",
+    translate_selection = "hl.translate",
+    save_book_highlight = "hl.lighten",
+    book_note = "hl.note",
+    search_selection = "hl.search",
+    copy_selection = "hl.copy",
 }
 
 function Layout.selectionIcon(action, role)
@@ -131,9 +131,7 @@ function Layout.selectionIcon(action, role)
     if not icon then return end
     local label = action.text
     action.text = nil
-    action.icon = icon[1]
-    action.icon_width = Screen:scaleBySize(icon[2])
-    action.icon_height = action.icon_width
+    action.icon = icon
     action.hold_callback = action.hold_callback or function()
         UIManager:show(Notification:new{ text = label })
     end
@@ -164,6 +162,8 @@ function Layout.iconRows(actions, width, height, columns)
         rows[row_index] = rows[row_index] or {}
         action.width = math.floor(column * available / columns) - math.floor((column - 1) * available / columns)
         action.height = height
+        -- Match the open spacing of the stock icon bar and keep the hit cells.
+        action.no_vertical_sep = column < columns and i < #actions
         table.insert(rows[row_index], action)
     end
     return rows
