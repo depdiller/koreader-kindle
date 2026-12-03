@@ -180,10 +180,14 @@ local function capture(word, text, reader, selection)
     local highlight = reader.highlight
     local settings = G_reader_settings:readSetting("vocabulary_builder", {})
     if highlight and settings.with_context ~= false then
-        local previous = highlight.selected_text
-        highlight.selected_text = selection
-        local ok, prev, next_text = pcall(highlight.getSelectedWordContext, highlight, 15)
-        highlight.selected_text = previous
+        local active = highlight.selected_text
+        local restore_source = active and active.pos0 == selection.pos0 and active.pos1 == selection.pos1
+        -- CRE context extraction replaces its selection. Only draw a range the reader still owns.
+        local ok, prev, next_text = pcall(document.getSelectedWordContext, document,
+            selection.text, 15, selection.pos0, selection.pos1, restore_source)
+        if reader.rolling and active and active.pos0 and active.pos1 and not restore_source then
+            document:getTextFromXPointers(active.pos0, active.pos1, true)
+        end
         if ok then entry.prev_context, entry.next_context = prev, next_text end
     end
 

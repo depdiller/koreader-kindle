@@ -158,8 +158,36 @@ function ButtonTable:init()
     return orig_ButtonTable_init(self)
 end
 
+local function getBookSelection(popup)
+    local highlight = popup.highlight
+    local selection = popup._book_selection
+    local document = popup._book_document
+    if highlight and selection and document and popup.ui == require("apps/reader/readerui").instance
+            and popup.ui.document == document and highlight == popup.ui.highlight
+            and highlight.selected_text == selection then
+        return selection
+    end
+end
+
+local function clearBookSelection(popup)
+    if getBookSelection(popup) then popup.highlight:clear() end
+end
+
+local orig_onClose = DictQuickLookup.onClose
+function DictQuickLookup:onClose(keep_selection)
+    if not self._book_selection then return orig_onClose(self, keep_selection) end
+    -- Let the native Save and window handoff callbacks run before clearing.
+    self._closing_lookup = true
+    local ok, result = pcall(orig_onClose, self, true)
+    self._closing_lookup = nil
+    if not keep_selection and not UIManager:isWidgetShown(self) then clearBookSelection(self) end
+    if not ok then error(result, 0) end
+    return result
+end
+
 local orig_onCloseWidget = DictQuickLookup.onCloseWidget
 function DictQuickLookup:onCloseWidget()
+    if not self._closing_lookup then clearBookSelection(self) end
     if self._vocabulary_status then self._vocabulary_status:free() end
     return orig_onCloseWidget(self)
 end
@@ -194,6 +222,10 @@ local orig_init = DictQuickLookup.init
 function DictQuickLookup:init()
     orig_init(self)
 
+    if not self.is_wiki and self.highlight and self.ui then
+        self._book_selection = self.highlight.selected_text
+        self._book_document = self.ui.document
+    end
     local hold_release = self.ges_events and self.ges_events.HoldReleaseText
     if self.is_wiki or self.is_wiki_fullpage or not hold_release then return end
 
@@ -216,15 +248,9 @@ function DictQuickLookup:init()
     local lookup_selection = hold_release.args
     local dict_self = self
     local book_highlight = self.highlight
-    local book_selection = book_highlight and book_highlight.selected_text
-    local book_document = self.ui and self.ui.document
-    local function getBookSelection()
-        if book_highlight and book_selection and book_selection.pos0 and book_selection.pos1
-                and book_document and dict_self.ui == require("apps/reader/readerui").instance
-                and dict_self.ui.document == book_document and book_highlight == dict_self.ui.highlight
-                and book_highlight.selected_text == book_selection then
-            return book_selection
-        end
+    local function getBookSource()
+        local selection = getBookSelection(dict_self)
+        if selection and selection.pos0 and selection.pos1 then return selection end
     end
     local orig_onGesture = self.onGesture
     self.onGesture = function(inst, ev)
@@ -255,14 +281,15 @@ function DictQuickLookup:init()
         local can_add_note = book_highlight and book_highlight.saveBookNote
         local popup
         local actions = {}
-        if can_add_note and getBookSelection() then
+        if can_add_note and getBookSource() then
             actions[#actions + 1] = {
                 id = "book_note",
                 text = _("Add to book note…"),
                 callback = function()
                     UIManager:close(popup)
-                    if not getBookSelection() then return end
-                    local index = can_add_note(book_highlight, book_selection, true)
+                    local selection = getBookSource()
+                    if not selection then return end
+                    local index = can_add_note(book_highlight, selection, true)
                     if index then book_highlight:editNote(index, true, text) end
                 end,
             }
@@ -294,7 +321,7 @@ function DictQuickLookup:init()
                 id = "save_definition",
                 text = _("Save as definition"),
                 callback = function()
-                    saveVocabularySelection(word, text, ui, getBookSelection(), {
+                    saveVocabularySelection(word, text, ui, getBookSource(), {
                         owner = popup,
                         on_saved = function()
                             UIManager:close(popup)

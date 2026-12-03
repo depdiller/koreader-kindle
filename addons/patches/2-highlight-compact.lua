@@ -25,6 +25,8 @@ local EXCLUDED_BUTTONS = {
 local orig_init = ReaderHighlight.init
 local orig_clear = ReaderHighlight.clear
 local orig_onHold = ReaderHighlight.onHold
+local orig_onHoldRelease = ReaderHighlight.onHoldRelease
+local orig_onTap = ReaderHighlight.onTap
 local orig_onClose = ReaderHighlight.onClose
 local orig_onHighlightSearch = ReaderHighlight.onHighlightSearch
 
@@ -70,6 +72,7 @@ function ReaderHighlight:clear(clear_id)
     end
     if not clear_id or clear_id == self.clear_id then
         self.hold_screen_pos = nil
+        self.released_hold_pos = nil
         self.selected_link = nil
         self.selected_text = nil
     end
@@ -80,6 +83,23 @@ function ReaderHighlight:onHold(arg, ges)
     local handled = orig_onHold(self, arg, ges)
     if handled and self.selected_text then self.hold_screen_pos = ges.pos:copy() end
     return handled
+end
+
+function ReaderHighlight:onHoldRelease()
+    if not self.clear_id then self.released_hold_pos = self.hold_pos end
+    return orig_onHoldRelease(self)
+end
+
+function ReaderHighlight:onTap(arg, ges)
+    -- A tap back on the book cancels a finished hold whose action released its window.
+    -- The native accidental-tap recovery still applies while a hold is in progress.
+    if ges and self.hold_pos and self.released_hold_pos == self.hold_pos
+            and not self.highlight_dialog and not self.clear_id and not self.select_mode
+            and not self._current_indicator_pos then
+        self:clear()
+        return true
+    end
+    return orig_onTap(self, arg, ges)
 end
 
 function ReaderHighlight:init()

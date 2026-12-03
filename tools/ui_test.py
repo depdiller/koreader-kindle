@@ -123,6 +123,7 @@ def exercise(args, output, core, source, digest):
         "library": args.library,
         "library_layout": args.library_layout if args.library else None,
         "translation": args.translation,
+        "selection_results": args.selection_results or args.translation,
         "pdf_selection": args.pdf_selection,
         "epub_selection": args.epub_selection,
         "xray": args.xray,
@@ -281,6 +282,8 @@ def exercise(args, output, core, source, digest):
             env["KINDLE_NOTES_SCENARIO"] = str(ASSETS / "notes.lua")
         if args.translation:
             env["KINDLE_TRANSLATION_SCENARIO"] = str(ASSETS / "translation.lua")
+        if args.selection_results or args.translation:
+            env["KINDLE_SELECTION_RESULTS_SCENARIO"] = str(ASSETS / "selection-results.lua")
         if args.epub_selection:
             epub = workspace / "selection.epub"
             write_selection_epub(epub)
@@ -359,6 +362,8 @@ def main():
     scenario.add_argument("--notes", action="store_true", help="exercise book notes and the virtual keyboard")
     scenario.add_argument("--library", action="store_true", help="exercise Simple UI and a locked PDF")
     scenario.add_argument("--translation", action="store_true", help="exercise the Translator with fixed local text")
+    scenario.add_argument("--selection-results", action="store_true",
+                          help="check book selection after closing Dictionary, Translate and KOAssistant")
     scenario.add_argument("--epub-selection", action="store_true", help="exercise EPUB saved selections and links")
     scenario.add_argument("--pdf-selection", action="store_true", help="exercise multipage PDF selection")
     scenario.add_argument("--xray", action="store_true", help="exercise the X-Ray Details selection menu")
@@ -389,6 +394,11 @@ def main():
             raise ValueError(f"No AppImage checksum for {core['version']} on {platform.machine()}")
         output.mkdir(parents=True, exist_ok=False)
         exercise(args, output, core, source, digest)
+        if args.selection_results or args.translation:
+            initial_page = (output / "result-before.png").read_bytes()
+            for screenshot in sorted(output.glob("result-*.png")):
+                if screenshot.read_bytes() != initial_page:
+                    raise ValueError(f"{screenshot.name} differs from the page before selection")
     except (OSError, ValueError, KeyError, struct.error, subprocess.SubprocessError) as error:
         log = output / "run.log"
         if log.is_file():
