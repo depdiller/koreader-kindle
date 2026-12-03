@@ -5,11 +5,288 @@ local Geom = require("ui/geometry")
 local UIManager = require("ui/uimanager")
 local time = require("ui/time")
 
+local function checkDelayedSelection(reader)
+    local ReaderUI = require("apps/reader/readerui")
+    local NetworkMgr = require("ui/network/manager")
+    local Dialogs = require("koassistant_dialogs")
+    local assistant = reader.koassistant
+    local old_actions = assistant.settings:readSetting("highlight_menu_actions")
+    local old_buttons = {}
+    local registered = reader.highlight._highlight_buttons
+    for id, callback in pairs(registered) do old_buttons[id] = callback end
+    local original_reader, original_document = ReaderUI.instance, reader.document
+    local original_network = NetworkMgr.runWhenOnline
+    local original_extract = Dialogs.extractSurroundingContext
+    local original_execute = rawget(assistant, "executeQuickAction")
+    local ok, err = xpcall(function()
+        assistant.settings:saveSetting("highlight_menu_actions", { "quick_define", "explain" })
+        assistant:registerHighlightMenuActions()
+        local pending, dispatched
+        NetworkMgr.runWhenOnline = function(_, callback) pending = callback end
+        Dialogs.extractSurroundingContext = function(owner, quote)
+            assert(owner == reader and quote == "Original passage")
+            return "Original nearby text"
+        end
+        assistant.executeQuickAction = function(_, action, quote, _, selection, nearby)
+            assert(quote == "Original passage" and selection.text == quote and selection.pos0 == 42)
+            assert(nearby == "Original nearby text")
+            dispatched = action.id
+        end
+        for _, name in ipairs{ "quick_define", "explain" } do
+            local factory
+            for id, callback in pairs(registered) do
+                if id:match("^90_%d%d_koassistant_" .. name .. "$") then factory = callback break end
+            end
+            assert(factory, "Selection action missing: " .. name)
+            local function tapSelection()
+                local highlight = {
+                    selected_text = { text = "Original passage", pos0 = 42 },
+                    onClose = function(self) self.selected_text = nil end,
+                }
+                pending, dispatched = nil, nil
+                factory(highlight).callback()
+                assert(not highlight.selected_text, "Selection overlay stayed open")
+                return assert(pending, "Selection action never reached the network boundary")
+            end
+
+            tapSelection()()
+            assert(dispatched == name, "Original selection was lost on reconnection")
+            local finish_old_request = tapSelection()
+            ReaderUI.instance, reader.document = {}, nil
+            finish_old_request()
+            assert(not dispatched, "Old selection dispatched after closing the original Reader: " .. name)
+            ReaderUI.instance, reader.document = original_reader, original_document
+            local finish_replaced_request = tapSelection()
+            reader.document = { file = "/different.epub" }
+            finish_replaced_request()
+            assert(not dispatched, "Old selection dispatched against a different document: " .. name)
+            reader.document = original_document
+        end
+    end, debug.traceback)
+    ReaderUI.instance, reader.document = original_reader, original_document
+    NetworkMgr.runWhenOnline = original_network
+    Dialogs.extractSurroundingContext = original_extract
+    assistant.executeQuickAction = original_execute
+    assistant.settings:saveSetting("highlight_menu_actions", old_actions)
+    for id in pairs(registered) do registered[id] = nil end
+    for id, callback in pairs(old_buttons) do registered[id] = callback end
+    assert(ok, err)
+end
+
+local function checkLiveComposerRotation(reader, output, finish)
+    local Dialogs = require("koassistant_dialogs")
+    local assistant = reader.koassistant
+    local screen = Device.screen
+    local original_rotation = screen:getRotationMode()
+    local original_width = screen:getWidth()
+    local passage = "A passage attached while writing."
+    local draft = "Draft with an in-progress edit."
+    local configuration = { features = {
+        _focused_composer = true,
+        _compose_nearby_text = "Nearby evidence.",
+        _compose_include_nearby = true,
+    } }
+
+    local function run(action)
+        local ok, err = xpcall(action, debug.traceback)
+        if not ok then finish(false, err) end
+    end
+
+    run(function()
+        local compose = Dialogs.showChatGPTDialog(reader, passage, configuration, nil, assistant)
+        compose:setInputText(draft, true)
+        compose._input_widget:moveCursorToCharPos(9)
+        assert(compose:isKeyboardVisible())
+        local old_show, replacements = UIManager.show, 0
+        UIManager.show = function(self, widget, ...)
+            if widget.title == "Ask AI…" then
+                replacements = replacements + 1
+                assert(replacements == 1, "Rotation repeatedly opened new composers during event dispatch")
+            end
+            return old_show(self, widget, ...)
+        end
+        local rotated, err = xpcall(function()
+            UIManager:broadcastEvent(Event:new("SetRotationMode", (original_rotation + 1) % 4))
+        end, debug.traceback)
+        UIManager.show = old_show
+        assert(rotated, err)
+        assert(screen:getWidth() ~= original_width, "Open composer prevented screen rotation")
+        UIManager:scheduleIn(0.3, function()
+            run(function()
+                local resized = assert(assistant.current_input_dialog, "Composer disappeared during rotation")
+                assert(resized ~= compose and UIManager:isWidgetShown(resized), "Composer did not reflow")
+                assert(resized.screen_width == screen:getWidth() and resized.screen_height == screen:getHeight())
+                assert(resized:getInputText() == draft and resized._input_widget.charpos == 9)
+                assert(resized:isKeyboardVisible() and configuration.features._compose_include_nearby)
+                screen:shot(output .. "/chat-composer-rotated.png")
+                resized.button_table:getButtonById("attached_passage").callback()
+                local options = UIManager:getTopmostVisibleWidget()
+                options.button_table:getButtonById("nearby_text").callback()
+                assert(not resized:isKeyboardVisible() and configuration.features._compose_include_nearby)
+                UIManager:broadcastEvent(Event:new("SetRotationMode", original_rotation))
+                UIManager:scheduleIn(0.3, function()
+                    run(function()
+                        local restored = assert(assistant.current_input_dialog)
+                        local rotated_options = UIManager:getTopmostVisibleWidget()
+                        assert(rotated_options.title == options.title and rotated_options ~= options,
+                            "Request options became detached from the rotated composer")
+                        assert(not UIManager:isWidgetShown(options), "Old request options remained on screen")
+                        assert(configuration.features._compose_include_nearby
+                            and rotated_options.button_table:getButtonById("nearby_text").text == "Nearby text: excluded",
+                            "Rotation lost an unconfirmed option")
+                        rotated_options.button_table:getButtonById("apply").callback()
+                        assert(not configuration.features._compose_include_nearby and restored:isKeyboardVisible())
+                        assert(restored:getInputText() == draft and restored._input_widget.charpos == 9)
+                        restored.button_table:getButtonById("attached_passage").callback()
+                        local closing_options = UIManager:getTopmostVisibleWidget()
+                        UIManager:broadcastEvent(Event:new("SetRotationMode", (original_rotation + 1) % 4))
+                        UIManager:close(restored)
+                        UIManager:scheduleIn(0.3, function()
+                            run(function()
+                                assert(not assistant.current_input_dialog, "Pending rotation resurrected a closed composer")
+                                assert(not UIManager:isWidgetShown(closing_options), "Closed composer left request options open")
+                                UIManager:broadcastEvent(Event:new("SetRotationMode", original_rotation))
+                                finish(true)
+                            end)
+                        end)
+                    end)
+                end)
+            end)
+        end)
+    end)
+end
+
+local function checkLiveReplyRotation(reader, output, finish)
+    local Dialogs = require("koassistant_dialogs")
+    local launch = Dialogs.launchArtifactChat
+    local screen = Device.screen
+    local original_rotation = screen:getRotationMode()
+    local original_width = screen:getWidth()
+    local query_index, original_query
+    local index = 1
+    while true do
+        local name, value = debug.getupvalue(launch, index)
+        if not name then break end
+        if name == "queryChatGPT" then
+            query_index, original_query = index, value
+            break
+        end
+        index = index + 1
+    end
+
+    local function run(action)
+        local ok, err = xpcall(action, debug.traceback)
+        if not ok then
+            if query_index then debug.setupvalue(launch, query_index, original_query) end
+            finish(false, err)
+        end
+    end
+
+    run(function()
+        assert(query_index, "Could not install the local reply fixture")
+        local pending, calls
+        calls = 0
+        debug.setupvalue(launch, query_index, function(messages, _, callback)
+            calls = calls + 1
+            if calls == 1 then
+                callback(true, "Original answer before rotation.")
+            else
+                assert(not pending, "More than one request was submitted")
+                local sent = messages[#messages].content
+                assert(sent:find("Nearby text:\nNearby evidence for Reply.", 1, true),
+                    "Reply did not send the applied nearby text")
+                pending = callback
+            end
+        end)
+        launch("Original question", "An artifact.", "Fixture", reader,
+            { features = { auto_save_all_chats = false, _compose_nearby_text = "Nearby evidence for Reply." } },
+            reader.koassistant)
+        local original = assert(_G.ActiveChatViewer)
+        original.original_highlighted_text = "Original passage for Reply."
+        original:askAnotherQuestion()
+        local compose = assert(original._reply_dialog)
+        compose:setInputText("Single reply during rotation", true)
+        original:showAttachedPassage(compose, true)
+        local options = UIManager:getTopmostVisibleWidget()
+        options.button_table:getButtonById("nearby_text").callback()
+        assert(not original.include_reply_nearby)
+        UIManager:broadcastEvent(Event:new("SetRotationMode", (original_rotation + 1) % 4))
+        assert(screen:getWidth() ~= original_width, "Screen did not rotate")
+
+        UIManager:scheduleIn(0.3, function()
+            run(function()
+                local rotated = assert(_G.ActiveChatViewer)
+                local reopened_options = UIManager:getTopmostVisibleWidget()
+                assert(reopened_options.title == options.title and reopened_options ~= options,
+                    "Rotation discarded the unconfirmed Reply options")
+                assert(not rotated.include_reply_nearby and not UIManager:isWidgetShown(options))
+                assert(reopened_options.button_table:getButtonById("nearby_text").text == "Nearby text: included")
+                reopened_options.button_table:getButtonById("apply").callback()
+                assert(rotated.include_reply_nearby and not original.include_reply_nearby,
+                    "Apply updated the old Reply owner")
+                local reopened = assert(rotated._reply_dialog)
+                assert(reopened:getInputText() == "Single reply during rotation" and reopened:isKeyboardVisible())
+                reopened.button_table:getButtonById("send").callback()
+                assert(pending, "Reply did not reach the local request fixture")
+
+                UIManager:broadcastEvent(Event:new("SetRotationMode", original_rotation))
+                local complete = pending
+                pending = nil
+                complete(true, "Reply arrived while rotating.")
+                debug.setupvalue(launch, query_index, original_query)
+                UIManager:scheduleIn(0.3, function()
+                    run(function()
+                        local restored = assert(_G.ActiveChatViewer)
+                        assert(restored ~= rotated and UIManager:isWidgetShown(restored), "Chat did not reflow")
+                        assert(restored._message_history:getAssistantTurnCount() == 2, "Reply was lost from history")
+                        assert(restored.text:find("Reply arrived while rotating.", 1, true),
+                            "Reply saved in history is missing from the rotated viewer")
+                        assert(not restored.reply_draft, "Sent draft reappeared after rotation")
+                        assert(restored.include_reply_nearby, "Rotation lost the applied Reply setting")
+                        assert(calls == 2, "A rotation submitted a duplicate request")
+                        screen:shot(output .. "/chat-reply-rotated.png")
+                        restored:showReplyFailure("Test failure before rotation", "Part of a reply.")
+                        local previous_failure = UIManager:getTopmostVisibleWidget()
+                        UIManager:broadcastEvent(Event:new("SetRotationMode", (original_rotation + 1) % 4))
+                        UIManager:scheduleIn(0.3, function()
+                            run(function()
+                                local chat = assert(_G.ActiveChatViewer)
+                                local failure = UIManager:getTopmostVisibleWidget()
+                                assert(not UIManager:isWidgetShown(previous_failure)
+                                    and failure.text == "Part of a reply.", "Partial answer did not follow its rotated Chat")
+                                UIManager:close(chat)
+                                assert(not UIManager:isWidgetShown(failure), "Rotated Chat left its partial answer open")
+                                UIManager:broadcastEvent(Event:new("SetRotationMode", original_rotation))
+                                finish(true)
+                            end)
+                        end)
+                    end)
+                end)
+            end)
+        end)
+    end)
+end
+
 return function(reader, _, output, finish)
     local ok, err = xpcall(function()
+        checkDelayedSelection(reader)
         local Viewer = require("koassistant_chatgptviewer")
         local language = os.getenv("KINDLE_ASSISTANT_CHAT_LANGUAGE")
         local translate = require("koassistant_gettext")
+        for _, spec in ipairs{
+            { "Failed to get response", false },
+            { "Stopped · partial answer", "Part of the answer." },
+        } do
+            local chat = Viewer:new{
+                title = "Chat", text = "Previous response.", onAskQuestion = function() end,
+            }
+            UIManager:show(chat)
+            chat:showReplyFailure("Test provider failed", spec[2])
+            local failure = UIManager:getTopmostVisibleWidget()
+            assert(failure.title:find(spec[1], 1, true))
+            UIManager:close(chat)
+            assert(not UIManager:isWidgetShown(failure), "Closed Chat left " .. spec[1] .. " open")
+        end
         local screen = Device.screen
         local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
         local submitted, saved, pinned
@@ -367,5 +644,15 @@ return function(reader, _, output, finish)
         end
         geometry:close()
     end, debug.traceback)
-    finish(ok, err)
+    if ok then
+        checkLiveComposerRotation(reader, output, function(success, failure)
+            if success then
+                checkLiveReplyRotation(reader, output, finish)
+            else
+                finish(false, failure)
+            end
+        end)
+    else
+        finish(false, err)
+    end
 end

@@ -551,6 +551,7 @@ local function showChoiceDialog(title, buttons, max_width)
         buttons = rows,
     }
     UIManager:show(dialog)
+    return dialog
 end
 
 -- Show the content picker for the "Ask every time" mode.
@@ -1788,9 +1789,17 @@ function ChatGPTViewer:init()
           local ReaderUI = require("apps/reader/readerui")
           local reader_ui = ReaderUI.instance
           if reader_ui then
-            local book_title = (reader_ui.doc_props and reader_ui.doc_props.display_title) or _("AI Dictionary lookup")
+            local config = self.configuration or {}
+            local source_path = config.document_path
+            local source_book = config.features and config.features.book_metadata
+            local same_book = reader_ui.document and reader_ui.document.file == source_path
+            local book_title = (same_book and reader_ui.doc_props and reader_ui.doc_props.display_title)
+              or (source_book and source_book.title) or _("AI Dictionary lookup")
             local Event = require("ui/event")
-            if not reader_ui:handleEvent(Event:new("WordLookedUp", word, book_title, true)) then return end
+            if not reader_ui:handleEvent(Event:new("WordLookedUp", word, book_title, true, {
+              document_path = source_path,
+              selection = self.selection_data,
+            })) then return end
             self._vocab_word_added = true
             UIManager:show(Notification:new{
               text = T(_("Added '%1' to vocabulary"), word),
@@ -2921,6 +2930,30 @@ function ChatGPTViewer:markChatSaved(autosave)
   end
 end
 
+function ChatGPTViewer.closeComposerOverlay(composer)
+  local overlay = composer._assistant_overlay
+  composer._assistant_overlay = nil
+  if overlay then UIManager:close(overlay) end
+end
+
+local function setComposerOverlay(viewer, composer, keyboard_visible, reopen)
+  if not composer then return end
+  composer._assistant_overlay = viewer
+  viewer._assistant_reopen = function(new_composer)
+    local low, high = viewer.scroll_text_w.text_widget:getVisibleHeightRatios()
+    local reopened = reopen(new_composer)
+    if low > 0 then reopened.scroll_text_w:scrollToRatio(high == 1 and 1 or (low + high) / 2) end
+  end
+  viewer._assistant_keyboard_visible = keyboard_visible
+  viewer.onCloseWidget = function(dialog)
+    TextViewer.onCloseWidget(dialog)
+    if composer._assistant_overlay == dialog then
+      composer._assistant_overlay = nil
+      if keyboard_visible and UIManager:isWidgetShown(composer) then composer:onShowKeyboard() end
+    end
+  end
+end
+
 function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, composer, book, regenerate)
   local keyboard_visible = composer and composer:isKeyboardVisible()
   if keyboard_visible then composer:onCloseKeyboard() end
@@ -2965,7 +2998,7 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, co
       id = "apply",
       height = ActionGrid.buttonHeight(),
       callback = function()
-        apply(included)
+        apply(included, composer)
         viewer:onClose()
       end,
     }
@@ -2975,7 +3008,7 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, co
       text = _("Regenerate"),
       height = ActionGrid.buttonHeight(),
       callback = function()
-        apply(included)
+        apply(included, composer)
         viewer:onClose()
         regenerate()
       end,
@@ -2987,12 +3020,12 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, co
     width = UIConstants.CHAT_WIDTH(),
     height = UIConstants.CHAT_HEIGHT(),
     buttons_table = rows,
-    onCloseWidget = function(dialog)
-      TextViewer.onCloseWidget(dialog)
-      if keyboard_visible and UIManager:isWidgetShown(composer) then composer:onShowKeyboard() end
-    end,
   }
+  setComposerOverlay(viewer, composer, keyboard_visible, function(new_composer)
+    return ChatGPTViewer.showRequestOptions(selection, nearby, included, apply, new_composer, book, regenerate)
+  end)
   UIManager:show(viewer)
+  return viewer
 end
 
 function ChatGPTViewer.showPartialResponse(partial, retry, composer, edit)
@@ -3030,31 +3063,44 @@ function ChatGPTViewer.showPartialResponse(partial, retry, composer, edit)
     width = UIConstants.CHAT_WIDTH(),
     height = UIConstants.CHAT_HEIGHT(),
     buttons_table = { buttons },
-    onCloseWidget = function(dialog)
-      TextViewer.onCloseWidget(dialog)
-      if keyboard_visible and UIManager:isWidgetShown(composer) then composer:onShowKeyboard() end
-    end,
   }
+  setComposerOverlay(viewer, composer, keyboard_visible, function(new_composer)
+    return ChatGPTViewer.showPartialResponse(partial, retry, new_composer, edit)
+  end)
   UIManager:show(viewer)
+  return viewer
 end
 
 function ChatGPTViewer:showReplyFailure(err, partial)
+  if self._reply_failure_dialog then UIManager:close(self._reply_failure_dialog) end
   local function retry() self.onAskQuestion(self, self.reply_draft) end
+  local dialog
   if partial then
-    ChatGPTViewer.showPartialResponse(partial, retry, nil, function() self:askAnotherQuestion() end)
-    return
+    dialog = ChatGPTViewer.showPartialResponse(partial, retry, nil, function() self:askAnotherQuestion() end)
+  else
+    dialog = showChoiceDialog(_("Failed to get response") .. "\n" .. (err or _("Unknown error")), {
+      { text = _("Edit question…"), callback = function() self:askAnotherQuestion() end },
+      { text = _("Retry"), callback = retry },
+    }, self.width - 2 * Size.margin.default)
   end
-  showChoiceDialog(_("Failed to get response") .. "\n" .. (err or _("Unknown error")), {
-    { text = _("Edit question…"), callback = function() self:askAnotherQuestion() end },
-    { text = _("Retry"), callback = retry },
-  }, self.width - 2 * Size.margin.default)
+
+  self._reply_failure_dialog = dialog
+  self._visible_reply_failure = { err = err, partial = partial }
+  local onCloseWidget = dialog.onCloseWidget
+  dialog.onCloseWidget = function(closed)
+    if self._reply_failure_dialog == closed then
+      self._reply_failure_dialog = nil
+      self._visible_reply_failure = nil
+    end
+    onCloseWidget(closed)
+  end
 end
 
 function ChatGPTViewer:showAttachedPassage(composer, can_apply)
   local features = self.configuration.features or {}
   local apply
   if can_apply then
-    apply = function(enabled) self.include_reply_nearby = enabled end
+    apply = function(enabled, dialog) dialog._assistant_reply_owner.include_reply_nearby = enabled end
   end
   ChatGPTViewer.showRequestOptions(self.original_highlighted_text, features._compose_nearby_text
     or features._original_context, self.include_reply_nearby, apply, composer, features.book_metadata)
@@ -3109,6 +3155,7 @@ function ChatGPTViewer:askAnotherQuestion()
       end
     end,
     onCloseWidget = function(dialog)
+      ChatGPTViewer.closeComposerOverlay(dialog)
       local draft = dialog:getInputText()
       self.reply_draft = draft ~= "" and draft or nil
       self._reply_dialog = nil
@@ -3116,6 +3163,7 @@ function ChatGPTViewer:askAnotherQuestion()
     end,
   }
   self._reply_dialog = input_dialog
+  input_dialog._assistant_reply_owner = self
   input_dialog._input_widget._frame_textwidget.color = Blitbuffer.COLOR_GRAY
   UIManager:show(input_dialog)
   if self.reply_cursor then input_dialog._input_widget:moveCursorToCharPos(self.reply_cursor) end
@@ -3124,8 +3172,14 @@ function ChatGPTViewer:askAnotherQuestion()
 end
 
 function ChatGPTViewer:onCloseWidget()
+  if _G.ActiveChatViewer == self and not self._recreating then
+    _G.ActiveChatViewer = nil
+  end
   if self._reply_dialog then
     UIManager:close(self._reply_dialog)
+  end
+  if self._reply_failure_dialog then
+    UIManager:close(self._reply_failure_dialog)
   end
   if self._actions_menu then
     UIManager:close(self._actions_menu)
@@ -4806,16 +4860,12 @@ function ChatGPTViewer:_handleScreenChange()
   -- Capture current state before closing
   local state = self:captureState()
 
-  -- Close current viewer
+  -- Keep the conversation owner while the window is off screen. A reply
+  -- can complete before the new window is laid out.
   UIManager:close(self)
-  if _G.ActiveChatViewer == self then
-    _G.ActiveChatViewer = nil
-  end
-
-  -- Schedule recreation with enough delay for screen dimensions to update
-  -- Use 0.2s to ensure Screen:getWidth()/getHeight() return new values
   UIManager:scheduleIn(0.2, function()
-    self._recreate_func(state)
+    self._recreate_func(state, self)
+    self._recreating = nil
   end)
 
   return true
@@ -4836,6 +4886,10 @@ end
 function ChatGPTViewer:captureState()
   local bar = self.scroll_text_w and self.scroll_text_w.v_scroll_bar
   local scroll_ratio = bar and bar.low > 0 and (bar.low + bar.high) / 2 or 0
+  local reply = self._reply_dialog
+  local overlay = reply and reply._assistant_overlay
+  local keyboard_visible = reply and reply:isKeyboardVisible()
+  if overlay then keyboard_visible = overlay._assistant_keyboard_visible end
 
   return {
     title = self.title,
@@ -4849,11 +4903,14 @@ function ChatGPTViewer:captureState()
     _vocab_word_added = self._vocab_word_added,
     original_history = self.original_history,
     original_highlighted_text = self.original_highlighted_text,
+    assistant_turn_count = self._message_history and self._message_history:getAssistantTurnCount(),
     hide_highlighted_text = self.hide_highlighted_text,
-    reply_draft = self._reply_dialog and self._reply_dialog:getInputText() or self.reply_draft,
-    reply_cursor = self._reply_dialog and self._reply_dialog._input_widget.charpos or self.reply_cursor,
-    reply_open = self._reply_dialog ~= nil,
-    reply_keyboard = self._reply_dialog and self._reply_dialog:isKeyboardVisible(),
+    reply_draft = reply and reply:getInputText() or self.reply_draft,
+    reply_cursor = reply and reply._input_widget.charpos or self.reply_cursor,
+    reply_open = reply ~= nil,
+    reply_keyboard = keyboard_visible,
+    reply_overlay = overlay,
+    reply_failure = self._visible_reply_failure,
     include_reply_nearby = self.include_reply_nearby,
     _display_override = self._display_override,
     session_web_search_override = self.session_web_search_override,

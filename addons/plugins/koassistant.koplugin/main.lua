@@ -3666,8 +3666,10 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
 
   -- Get configured actions for dictionary popup
   -- Filter out actions requiring open book if no book is open (should always be true for dictionary)
-  local has_open_book = self.ui and self.ui.document ~= nil
-  local document_path = has_open_book and self.ui.document.file
+  local reader = self.ui
+  local document = reader and reader.document
+  local has_open_book = document ~= nil
+  local document_path = document and document.file
   local popup_actions = self.action_service:getDictionaryPopupActionObjects(has_open_book, document_path)
   if #popup_actions == 0 then
     return  -- No actions configured
@@ -3736,6 +3738,10 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
         else
           -- Ensure network is available
           NetworkMgr:runWhenOnline(function()
+            if document then
+              local ReaderUI = require("apps/reader/readerui")
+              if self_ref.ui ~= reader or ReaderUI.instance ~= reader or reader.document ~= document then return end
+            end
             -- Make sure we're using the latest configuration
             self_ref:updateConfigFromSettings()
             -- Get effective dictionary language
@@ -9269,30 +9275,31 @@ function AskGPT:registerHighlightMenuActions()
         text = ActionService.getActionDisplayText(fresh_action, cur_features) .. " (KOA)",
         enabled = Device:hasClipboard(),
         callback = function()
-          -- Capture text and extract context BEFORE closing highlight overlay
-          local selected_text = reader_highlight_instance.selected_text.text
+          -- Keep the selection tied to its source while networking is pending.
+          local ReaderUI = require("apps/reader/readerui")
+          local reader = self.ui
+          local document = reader and reader.document
+          local selected = reader_highlight_instance.selected_text
+          if not document or ReaderUI.instance ~= reader or not selected or not selected.text then return end
+          local selected_text = selected.text
           local context_mode = cur_features.dictionary_context_mode or "none"
           local available_mode = context_mode ~= "none" and context_mode or "sentence"
           local nearby = Dialogs.extractSurroundingContext(
-            self.ui, selected_text, available_mode, cur_features.dictionary_context_chars
+            reader, selected_text, available_mode, cur_features.dictionary_context_chars
           )
           local context = context_mode ~= "none" and nearby or ""
 
           -- Capture full selection data for "Save to Note" feature (before onClose clears it)
-          local selection_data = nil
-          if reader_highlight_instance.selected_text then
-            local st = reader_highlight_instance.selected_text
-            selection_data = {
-              text = st.text,
-              pos0 = st.pos0,
-              pos1 = st.pos1,
-              sboxes = st.sboxes,
-              pboxes = st.pboxes,
-              ext = st.ext,
-              drawer = st.drawer or "lighten",
-              color = st.color or "yellow",
-            }
-          end
+          local selection_data = {
+            text = selected_text,
+            pos0 = selected.pos0,
+            pos1 = selected.pos1,
+            sboxes = selected.sboxes,
+            pboxes = selected.pboxes,
+            ext = selected.ext,
+            drawer = selected.drawer or "lighten",
+            color = selected.color or "yellow",
+          }
 
           -- Close highlight overlay to prevent darkening on saved highlights
           reader_highlight_instance:onClose()
@@ -9303,6 +9310,7 @@ function AskGPT:registerHighlightMenuActions()
             self:executeQuickAction(fresh_action, selected_text, context, selection_data, nearby, available_mode)
           else
             NetworkMgr:runWhenOnline(function()
+              if self.ui ~= reader or ReaderUI.instance ~= reader or reader.document ~= document then return end
               self:updateConfigFromSettings()
               -- Pass extracted context and selection data to executeQuickAction
               self:executeQuickAction(fresh_action, selected_text, context, selection_data, nearby, available_mode)

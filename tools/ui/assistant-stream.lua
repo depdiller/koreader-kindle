@@ -22,6 +22,8 @@ return function(reader, _, output, finish)
         { response = body, cancel = "waiting", error = "Request cancelled by user." },
         { response = body .. "\n\n", cancel = "content", partial = "fixture", error = "Request cancelled by user." },
         { response = body .. "\n\n", cancel = "content", manual_scroll = true, partial = "fixture", error = "Request cancelled by user." },
+        { response = body .. "\n\n", cancel = "content", rotate = true, partial = "fixture", error = "Request cancelled by user." },
+        { response = body .. "\n\n", cancel = "content", close_dialog = true, partial = "fixture", error = "Request cancelled by user." },
     }
     local scheduleIn = UIManager.scheduleIn
     local tasks, saw_display_task
@@ -85,6 +87,9 @@ return function(reader, _, output, finish)
         end)
         if case.cancel then
             local retries = 0
+            local original_rotation
+            local original_width, original_height
+            local dialog
             local function stop()
                 if completed then return end
                 if case.cancel == "content" and not saw_display_task then
@@ -97,9 +102,25 @@ return function(reader, _, output, finish)
                     return
                 end
                 local success, problem = xpcall(function()
-                    local dialog = UIManager:getTopmostVisibleWidget()
+                    dialog = dialog or UIManager:getTopmostVisibleWidget()
                     UIManager:forceRePaint()
                     local screen = Device.screen
+                    if case.rotate and not original_rotation then
+                        original_rotation = screen:getRotationMode()
+                        original_width, original_height = screen:getWidth(), screen:getHeight()
+                        UIManager:broadcastEvent(Event:new("SetRotationMode", (original_rotation + 1) % 4))
+                        assert(screen:getWidth() ~= original_width, "Screen did not rotate")
+                        UIManager:nextTick(stop)
+                        return
+                    end
+                    if case.rotate then
+                        assert(UIManager:isWidgetShown(dialog) and _G.KOAssistantStreaming, "Rotation interrupted the stream")
+                        local frame = dialog.dialog_frame.dimen
+                        assert(frame.w <= screen:getWidth() and frame.h <= screen:getHeight(),
+                            ("Stream frame %dx%d retained its %dx%d layout after rotation to %dx%d"):format(
+                                frame.w, frame.h, original_width, original_height, screen:getWidth(), screen:getHeight()))
+                        screen:shot(output .. "/stream-actions-rotated.png")
+                    end
                     local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
                     local function tap(button)
                         local box = button.dimen
@@ -132,7 +153,10 @@ return function(reader, _, output, finish)
                     for _, button in ipairs(row) do
                         assert(button.dimen.w >= minimum and button.dimen.h >= minimum)
                     end
-                    tap(stop)
+                    if case.close_dialog then UIManager:close(dialog) else tap(stop) end
+                    if case.rotate then
+                        UIManager:broadcastEvent(Event:new("SetRotationMode", original_rotation))
+                    end
                 end, debug.traceback)
                 if not success then done(false, problem) end
             end
