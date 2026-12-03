@@ -999,11 +999,9 @@ local function checkDictionaryToolbar(popup, output, scene, saved)
     assert(vocab.text == (saved and _("View card") or _("Add to Vocabulary")) and not vocab.did_truncation_tweaks)
     assert(vocab.label_container.dimen.w >= vocab.label_widget:getSize().w and not vocab.label_widget:isTruncated(),
         "The Vocabulary label lacks horizontal space")
-    if more then
-        local center = vocab.dimen.x + vocab.frame._padding_left + vocab.label_container.dimen.w / 2
-        local pane = popup.dict_frame.dimen
-        assert(math.abs(center - (pane.x + pane.w / 2)) <= 1, "Vocabulary label is off the center of the toolbar")
-    end
+    local center = vocab.dimen.x + vocab.frame._padding_left + vocab.label_container.dimen.w / 2
+    assert(math.abs(center - (vocab.dimen.x + vocab.dimen.w / 2)) <= 1,
+        "Vocabulary label is off the center of its button")
     assert(not not popup._vocabulary_badge_visible == not not saved, "In Vocabulary visibility is incorrect")
     return vocab, ai
 end

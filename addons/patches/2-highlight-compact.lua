@@ -20,6 +20,7 @@ local Windows = require("kindle_dialog_ownership")
 local EXCLUDED_BUTTONS = {
     ["05_wikipedia"] = true,
     ["09_view_html"] = true,
+    ["12_generate_qr_code"] = true,
 }
 
 local orig_init = ReaderHighlight.init
@@ -512,21 +513,12 @@ function ReaderHighlight:onShowHighlightMenu(index)
     inner = math.min(max_inner, math.max(inner, text_width - separator))
     local rows = Layout.iconRows(primary, icon_width, icon_height, columns)
 
-    local function appendToolRow(row)
-        Layout.fit(row, inner)
-        local previous = row[#row - 1]
-        if previous and previous.text and not previous.icon and row[#row] == ai_button and ai_button.compact_trigger then
-            -- Mark the boundary between the two text actions without dividing the icon toolbar.
-            previous.no_vertical_sep = false
-        end
-        rows[#rows + 1] = row
-    end
-
     local row, used = {}, 0
     for _, action in ipairs(tools) do
         local width, height = Layout.measure(action, target)
         if #row > 0 and used + separator + width > inner then
-            appendToolRow(row)
+            Layout.fit(row, inner)
+            rows[#rows + 1] = row
             row, used = {}, 0
         end
         if width > inner or (action.text and action.text:find("\n", 1, true)) then
@@ -541,7 +533,10 @@ function ReaderHighlight:onShowHighlightMenu(index)
             row[#row + 1] = action
         end
     end
-    if #row > 0 then appendToolRow(row) end
+    if #row > 0 then
+        Layout.fit(row, inner)
+        rows[#rows + 1] = row
+    end
     showHighlightDialog(self, index, rows, inner + frame)
 end
 

@@ -707,25 +707,15 @@ local function run_cycle()
         local ai = assert(shown.buttontable:getButtonById("highlight_ai"))
         local ai_box = ai.dimen
         assert(ai.text == "AI…" and ai_box.w <= shown:getContentSize().w, "AI trigger overflows the main bar")
-        local ai_font_size = menu == "defaults" and 18 or 16
-        assert(not ai.text_font_bold and ai.text_font_size == ai_font_size and not ai.did_truncation_tweaks,
+        assert(not ai.text_font_bold and ai.text_font_size == 16 and not ai.did_truncation_tweaks,
             "The AI label should match the controls in its row")
         if menu == "defaults" then
-            local qr, copy = grid[#grid][1], grid[first_icon_row][#grid[first_icon_row]]
-            local qr_spec = shown.buttons[#grid][1]
-            local center = qr.dimen.x + qr.frame._padding_left + qr.label_container.dimen.w / 2
-            assert(qr.text == "Generate QR code" and qr.text_font_size == ai.text_font_size
-                and not qr.text_font_bold and not qr.label_widget:isTruncated(), "QR label typography")
-            assert(math.abs(center - (qr.dimen.x + qr.dimen.w / 2)) <= 1, "QR label is off the center of its button")
-            assert(qr.dimen.x == first.x and ai_box.x == copy.dimen.x and ai_box.w == copy.dimen.w
-                and not qr_spec.no_vertical_sep,
-                "QR and AI should form two visible buttons on the icon grid")
-            checkActionHit(qr_spec, qr)
+            assert(type(highlight._highlight_buttons["12_generate_qr_code"]) == "function",
+                "The full profile should load QR Clipboard to exercise the selection toolbar")
         end
-        if menu == "four-actions" then
-            assert(#grid == 1 and ai_box.y == first.y and ai_box.h == first.h and ai_box.w == first.w,
-                "The six book actions and AI do not share one row")
-        end
+        assert(#grid == 1 and #grid[1] == #expected_icons + 1 and ai_box.y == first.y
+            and ai_box.h == first.h and ai_box.w == first.w,
+            "The toolbar should show only the six book actions and AI in one row")
         repaint("ai-menu", function() tapButton(ai_box) end)
         local submenu = checkSubmenu(shown, selection, "AI submenu")
         local menu_box = submenu:getContentSize()
