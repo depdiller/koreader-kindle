@@ -183,25 +183,36 @@ return function(reader, _, output, finish)
         end
         local dialog, co = open()
         shot("pdf-password")
-        dialog.buttons[2][1].callback()
+        local target = require("kindle_action_layout").target()
+        local keyboard = dialog._input_widget:getKeyboardDimen()
+        local input = dialog._input_widget.dimen
+        assert(input.h > 0 and input.y >= 0 and input.y + input.h <= screen:getHeight() - keyboard.h,
+            "The PDF password input must remain visible above the keyboard")
+        for _, row in ipairs(dialog.button_table.buttons_layout) do
+            for _, button in ipairs(row) do
+                assert(button.dimen.h >= target and button.dimen.y + button.dimen.h <= screen:getHeight() - keyboard.h,
+                    "The PDF password button must fit above the keyboard at the touch target size")
+            end
+        end
+        dialog.button_table:getButtonById("full_name").callback()
         local name_view = UIManager:getTopmostVisibleWidget()
         assert(name_view.text == basename and not dialog:isKeyboardVisible())
         shot("pdf-full-name")
         UIManager:close(name_view)
         assert(dialog:isKeyboardVisible(), "File details hid the password keyboard")
         dialog:setInputText("wrong")
-        dialog.buttons[1][2].callback()
+        dialog.button_table:getButtonById("unlock").callback()
         assert(ReaderUI.password_dialog == dialog and dialog:getInputText() == "" and dialog:isKeyboardVisible())
         assert(dialog.title:find("Incorrect password", 1, true))
         shot("pdf-error")
-        dialog.buttons[1][1].callback()
+        dialog.button_table:getButtonById("close").callback()
         assert(coroutine.status(co) == "dead" and not ReaderUI._coroutine)
         assert(not DocumentRegistry:getReferenceCount(filename))
         checkSimpleUI()
         shot("simple-ui-return")
 
         local previous, previous_coroutine = open()
-        previous.buttons[2][1].callback()
+        previous.button_table:getButtonById("full_name").callback()
         local previous_name = UIManager:getTopmostVisibleWidget()
         dialog, co = open()
         assert(coroutine.status(previous_coroutine) == "dead" and not UIManager:isWidgetShown(previous)
@@ -209,7 +220,7 @@ return function(reader, _, output, finish)
             and ReaderUI._coroutine == co,
             "Opening the same locked PDF again left the previous request and its reference live"
                 .. (library_uses_live_chooser and "" or "; Simple UI displays the old chooser after reinit"))
-        previous.buttons[1][1].callback()
+        previous.button_table:getButtonById("close").callback()
         assert(UIManager:isWidgetShown(dialog) and coroutine.status(co) == "suspended",
             "A stale Cancel closed the current password dialog")
         UIManager:close(dialog)
@@ -222,7 +233,7 @@ return function(reader, _, output, finish)
         assert(not ReaderUI.instance and UIManager:isWidgetShown(dialog),
             "A direct desktop or Android open must wait for the password")
         dialog:setInputText("valid")
-        dialog.buttons[1][2].callback()
+        dialog.button_table:getButtonById("unlock").callback()
         assert(ReaderUI.instance.document.file == filename and not ReaderUI._coroutine)
         shot("pdf-unlocked")
         ReaderUI.instance:onHome()

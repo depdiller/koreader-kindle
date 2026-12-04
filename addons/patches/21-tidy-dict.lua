@@ -162,9 +162,9 @@ local function compactDictButtons(dict, buttons, width)
     if navigable then add(next) end
     if #toolbar > 0 then result[#result + 1] = toolbar end
     for _, row in ipairs(result) do Layout.styleToolbar(row) end
-    if navigable and vocab and assistant then
-        vocab.width = vocab_width
-        return result, vocab_label_width
+    if navigable and assistant then
+        if vocab then vocab.width = vocab_width end
+        return result, vocab_label_width or 0
     end
     return result
 end
@@ -173,6 +173,16 @@ local function spaceDictionaryToolbar(button_table, vocab_label_width)
     local columns = button_table.buttons_layout[#button_table.buttons_layout]
     -- ButtonTable ends with the toolbar HorizontalGroup and a vertical span.
     local group = button_table.container[#button_table.container - 1]
+    if #columns == 3 then
+        local prev, assistant, next = unpack(columns)
+        local space = button_table.width - prev.dimen.w - assistant.dimen.w - next.dimen.w
+        local left = math.floor(space / 2)
+        group[2] = HorizontalSpan:new{ width = left }
+        group[4] = HorizontalSpan:new{ width = space - left }
+        group:resetLayout()
+        button_table.container._size = nil
+        return
+    end
     local prev, vocab, assistant, next = unpack(columns)
     -- The stock chevron path runs from x=14.17 to x=33.83 in its 48-unit viewBox.
     local prev_padding = (prev.dimen.w - math.floor(prev.icon_width * 19.67 / 48 + 0.5)) / 2

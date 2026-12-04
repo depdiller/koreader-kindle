@@ -94,9 +94,15 @@ return function(reader, point, output, finish)
                     if row[i].id == "translation_actions" and row[i + 1].id == "book_note" then
                         assert(row[i].no_vertical_sep == false,
                             "A note in the same row must have a boundary after the copy group")
+                        assert(more.dimen.w - more.label_widget:getSize().w >= 2 * math.ceil(minimum / 5),
+                            "Copy options has insufficient space next to the separator")
                     end
                 end
             end
+        end
+        local card = viewer.button_table:getButtonById("view_card")
+        if card and more then
+            assert(card.dimen.w < dock.w / 2, "View card pushes the other actions against the dock edge")
         end
         assert(preview.y >= 0 and dock.y + dock.h <= screen:getHeight())
         assert(dock:notIntersectWith(body) and dock:notIntersectWith(preview) and body:notIntersectWith(preview),

@@ -7668,6 +7668,7 @@ end
 local _FocusManager = require("ui/widget/focusmanager")
 -- Keep the denser, multi-row Quick Settings and Quick Actions above 8.5 mm.
 local QUICK_PANEL_TOUCH_MM = 8.5
+local QUICK_PANEL_FONT_SIZE = 18
 
 local TitledButtonDialog = _FocusManager:extend{}
 
@@ -7711,7 +7712,7 @@ function TitledButtonDialog:init()
   if layout then
     for _, row in ipairs(self.buttons) do
       local button = row[1]
-      if #row == 1 and ActionGrid.labelWidth(button.text, false, button.align) > content_width then
+      if #row == 1 and ActionGrid.labelWidth(button.text, false, button.align, button.font_size) > content_width then
         button.width = content_width
         layout.wrapLabel(button, 3)
       end
@@ -7728,7 +7729,7 @@ function TitledButtonDialog:init()
   self.title_bar = TitleBar:new{
     width = buttontable_width,
     title = self.title or "",
-    title_face = Font:getFace("infofont"),
+    title_face = Font:getFace("infofont", 20),
     left_icon = self.left_icon or "appbar.settings",
     left_icon_tap_callback = self.left_icon_tap_callback or function() end,
     close_callback = function() self:onClose() end,
@@ -8207,7 +8208,7 @@ function AskGPT:onKOAssistantAISettings(on_close_callback, scroll_offset)
   end
 
   local max_width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
-  local rows, width = ActionGrid.layout(all_buttons, max_width, QUICK_PANEL_TOUCH_MM)
+  local rows, width = ActionGrid.layout(all_buttons, max_width, QUICK_PANEL_TOUCH_MM, QUICK_PANEL_FONT_SIZE)
   dialog = TitledButtonDialog:new{
     title = _("Quick Settings"),
     width = math.min(max_width, math.max(width, Screen:scaleBySize(245))),
@@ -8359,7 +8360,7 @@ function AskGPT:onKOAssistantQuickActions()
   end
 
   local max_width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
-  local rows, width = ActionGrid.layout(buttons, max_width, QUICK_PANEL_TOUCH_MM)
+  local rows, width = ActionGrid.layout(buttons, max_width, QUICK_PANEL_TOUCH_MM, QUICK_PANEL_FONT_SIZE)
   dialog = TitledButtonDialog:new{
     title = _("Quick Actions"),
     width = math.min(max_width, math.max(width, Screen:scaleBySize(245))),

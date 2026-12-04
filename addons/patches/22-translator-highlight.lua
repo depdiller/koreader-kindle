@@ -212,8 +212,10 @@ function TranslationView:makeDockRows()
         end
     end
 
+    local dock_label_padding = math.ceil(Layout.target() / 5)
     local more = Layout.compactTrigger{
         id = "translation_actions", text = _("Copy options…"),
+        label_padding = dock_label_padding,
         callback = function()
             self:showActions(extras, self.button_table:getButtonById("translation_actions").dimen)
         end,
@@ -233,6 +235,7 @@ function TranslationView:makeDockRows()
     if not self.selected_translation and self.vocabulary_saved and openCard then
         local view = {
             id = "view_card", text = _("View card"), font_size = 18, font_bold = true,
+            compact_trigger = true, label_padding = dock_label_padding,
             callback = function()
                 openCard(context.word, self, readSource(context))
             end,

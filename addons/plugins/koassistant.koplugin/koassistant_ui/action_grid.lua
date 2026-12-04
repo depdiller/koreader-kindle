@@ -25,10 +25,10 @@ function ActionGrid.buttonHeight(touch_mm)
     return math.max(Screen:scaleBySize(26), ActionGrid.target(touch_mm) - 2 * Size.padding.buttontable)
 end
 
-function ActionGrid.labelWidth(text, bold, align)
+function ActionGrid.labelWidth(text, bold, align, font_size)
     local label = TextWidget:new{
         text = text,
-        face = Font:getFace(Button.text_font_face, Button.text_font_size),
+        face = Font:getFace(Button.text_font_face, font_size or Button.text_font_size),
         bold = bold == true,
     }
     local padding = align == "left" and Size.padding.large or Size.padding.button
@@ -38,7 +38,7 @@ function ActionGrid.labelWidth(text, bold, align)
 end
 
 -- Preserve command order and pair adjacent actions when both labels fit at normal size.
-function ActionGrid.layout(buttons, max_width, touch_mm)
+function ActionGrid.layout(buttons, max_width, touch_mm, font_size)
     local frame_padding = 2 * (Size.border.window + Size.padding.button)
     local min_cell = Screen:scaleBySize(112)
     local widths = {}
@@ -46,7 +46,9 @@ function ActionGrid.layout(buttons, max_width, touch_mm)
     for i, button in ipairs(buttons) do
         button.height = height
         button.font_bold = false
-        widths[i] = math.max(min_cell, ActionGrid.labelWidth(button.text, false, button.align) + 2 * Size.margin.default)
+        button.font_size = button.font_size or font_size
+        local label_width = ActionGrid.labelWidth(button.text, false, button.align, button.font_size)
+        widths[i] = math.max(min_cell, label_width + 2 * Size.margin.default)
     end
 
     local rows, asymmetric, inner_width = {}, {}, 0

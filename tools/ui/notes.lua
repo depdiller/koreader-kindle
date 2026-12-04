@@ -308,6 +308,7 @@ return function(reader, point, output, finish)
         tap(more)
         local menu = UIManager:getTopmostVisibleWidget()
         assert(menu:getButtonById("remove_note_text"), "More did not open the highlight note actions")
+        stage("note-viewer-highlight-actions")
         UIManager:close(menu)
         UIManager:close(highlight_note)
         local persisted_note = ordinary.note

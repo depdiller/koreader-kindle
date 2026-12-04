@@ -72,6 +72,14 @@ local function run(reader, output)
 
     local categories = assert(browser.menu)
     assert(categories.item_table[1].text == _("Current State"))
+    if not baseline then
+        local boundary = categories.item_group[1]
+        assert(boundary.entry.separator and boundary.line_color == categories.section_line_color
+            and not categories.item_group[2].entry.separator
+            and categories.item_group[2].line_color == categories.line_color
+            and categories.section_line_color ~= categories.line_color,
+            "X-Ray should distinguish the boundary between categories and tools")
+    end
     tap(categories.item_group[1])
     local viewer = assert(browser._detail_viewer)
     local inner = viewer.scroll_text_w.text_widget

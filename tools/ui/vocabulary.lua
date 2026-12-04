@@ -752,12 +752,9 @@ local function checkReviewLookupOwner(reader, output, finish)
                     child:onHoldClose()
                     assert(UIManager:getTopmostVisibleWidget() == words)
                     UIManager:forceRePaint()
-                    tapCenter(widgetAction(words, "⋯").dimen)
-                    local menu = assert(words._review_source_menu)
-                    UIManager:forceRePaint()
-                    tapCenter(assert(menu:getButtonById("view_in_book")).dimen)
+                    tapCenter(widgetAction(words, "View in book").dimen)
                     local review_passage = assert(words._book_passage)
-                    assert(review_passage.close_button and not UIManager:isWidgetShown(menu))
+                    assert(review_passage.close_button)
                     waitForPassage(review_passage, function()
                         UIManager:forceRePaint()
                         Device.screen:shot(output .. "/vocabulary-review-book-passage.png")
@@ -772,7 +769,7 @@ local function checkReviewLookupOwner(reader, output, finish)
                             and words.review_index == index and words.review_revealed
                             and words.review_stats.total == 1 and reader.rolling.xpointer == position,
                             "Return did not restore the revealed review card")
-                        assert(not pcall(widgetAction, words, "⋯"),
+                        assert(not pcall(widgetAction, words, "View in book"),
                             "Review kept the source action after a replacement was detected")
                         UIManager:forceRePaint()
                         Device.screen:shot(output .. "/vocabulary-review-after-passage.png")
@@ -935,27 +932,17 @@ local function checkVocabularyMenu(reader, output)
     assert(#widget.layout == 2 and #footer == 1 and footer[1] == answer
         and answer.frame.bordersize > 0 and answer.dimen.h >= minimum,
         "Show answer should be the only bottom action in Review")
-    local source_button = widgetAction(widget, "⋯")
+    local source_button = widgetAction(widget, "View in book")
     assert(source_button.dimen.w >= minimum and source_button.dimen.h >= minimum
+        and not source_button.did_truncation_tweaks
         and source_button.dimen.y >= quote.dimen.y + quote.dimen.h
         and source_button.dimen.y + source_button.dimen.h <= answer.dimen.y,
-        "The source menu should share the book attribution row and leave the footer clear")
-    tapCenter(source_button.dimen)
-    local source_menu = assert(widget._review_source_menu)
-    local go = assert(source_menu:getButtonById("view_in_book"))
-    UIManager:forceRePaint()
-    local frame = widget[1][1].dimen
-    local menu_box = source_menu.movable.dimen
-    assert(menu_box.x > frame.x and menu_box.x + menu_box.w < frame.x + frame.w
-        and menu_box.y >= source_button.dimen.y + source_button.dimen.h
-        and menu_box.y + menu_box.h < answer.dimen.y,
-        "The source menu overlaps the frame, quote, or answer")
-    Device.screen:shot(output .. "/vocabulary-review-source-menu.png")
+        "View in book should share the attribution row and leave the footer clear")
     withUnavailableSource(reader, function()
         local queue, item = widget.review_queue, widget.review_item
-        go.callback()
+        tapCenter(source_button.dimen)
         dismissNotification("This passage is no longer available.")
-        assert(UIManager:getTopmostVisibleWidget() == widget and not widget._review_source_menu
+        assert(UIManager:getTopmostVisibleWidget() == widget and not widget._book_passage
             and not widget.review_revealed and not source_button.enabled
             and source_button.text == "" and widget.review_queue == queue and widget.review_item == item,
             "The missing file left Review or retained its source action")
@@ -1049,12 +1036,9 @@ local function checkVocabularyMenu(reader, output)
     local original_location = reader.rolling.xpointer
     local reviewed = vocabularyRow("Reader")
     local queue = widget.review_queue
-    tapCenter(widgetAction(widget, "⋯").dimen)
-    local passage_menu = assert(widget._review_source_menu)
-    UIManager:forceRePaint()
-    tapCenter(passage_menu:getButtonById("view_in_book").dimen)
+    tapCenter(widgetAction(widget, "View in book").dimen)
     local passage = assert(widget._book_passage)
-    assert(UIManager:getTopmostVisibleWidget() == passage and not UIManager:isWidgetShown(passage_menu)
+    assert(UIManager:getTopmostVisibleWidget() == passage
         and UIManager:isWidgetShown(widget), "Preview closed Review")
     passage:handleEvent(Event:new("Back"))
     assert(UIManager:getTopmostVisibleWidget() == widget and widget.review_queue == queue
@@ -1063,8 +1047,18 @@ local function checkVocabularyMenu(reader, output)
         "Closing an unfinished preview changed the review or reading position")
     widget:handleEvent(Event:new("Back"))
 
+    local search = widgetAction(widget, "Search words").dimen
     local filter = widgetAction(widget, "Filter books").dimen
-    tap(filter.x + math.floor(filter.w / 2), filter.y + math.floor(filter.h / 2))
+    local heading = widget.title_bar
+    for _, button in ipairs({ heading.left_button, heading.right_button }) do
+        assert(button.dimen:notIntersectWith(search) and button.dimen:notIntersectWith(filter),
+            "Title hit target overlaps Vocabulary toolbar")
+    end
+    tap(search.x + Size.padding.button, search.y + 1)
+    local search_dialog = assert(vocabularyInputDialog("Search words"))
+    assert(search_dialog:onCloseDialog(), "Could not close the Vocabulary search dialog")
+    UIManager:forceRePaint()
+    tap(filter.x + filter.w - Size.padding.button, filter.y + 1)
     local books = UIManager:getTopmostVisibleWidget()
     assert(books.title == "Filter words from books")
     UIManager:forceRePaint()
@@ -1386,9 +1380,13 @@ local function checkLocalizedToolbar(reader, output, finish)
         if #toolbar.buttons > 1 then
             assert(vocab.dimen.w == toolbar.width and vocab.dimen.y < ai.dimen.y,
                 "A longer localized action did not get a dedicated row")
-            assert(toolbar:getButtonById("prev_dict").dimen.y == ai.dimen.y
-                and toolbar:getButtonById("next_dict").dimen.y == ai.dimen.y,
+            local prev = toolbar:getButtonById("prev_dict").dimen
+            local next = toolbar:getButtonById("next_dict").dimen
+            assert(prev.y == ai.dimen.y and next.y == ai.dimen.y,
                 "The extra row split the Dictionary navigation")
+            assert(prev.x == vocab.dimen.x and next.x + next.w == vocab.dimen.x + vocab.dimen.w
+                and math.abs(2 * (ai.dimen.x - vocab.dimen.x) + ai.dimen.w - vocab.dimen.w) <= 1,
+                "Dictionary arrows should stay at the dock edges and AI should stay centered")
         end
         Device.screen:shot(output .. "/dictionary-navigation-ru.png")
         local original = vocab.dimen:copy()
@@ -1927,11 +1925,6 @@ return function(reader, point, output, finish)
             refresh_log:close()
             local excerpt_line = quote.text_widget.virtual_line_num
             assert(excerpt_line > 1, "The original excerpt did not scroll")
-            local source_menu_button = widgetAction(words, "⋯")
-            tapCenter(source_menu_button.dimen)
-            local quote_menu = assert(words._review_source_menu)
-            UIManager:close(quote_menu)
-            assert(quote.text_widget.virtual_line_num == excerpt_line, "The source menu reset quote scrolling")
             quote:scrollToRatio(1, false)
             local _, end_ratio = quote.text_widget:getVisibleHeightRatios()
             assert(end_ratio == 1, "The final line of the original excerpt cannot be reached")
@@ -1959,7 +1952,7 @@ return function(reader, point, output, finish)
             review:scrollToRatio(0)
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-back.png")
-            local source_button = widgetAction(words, "⋯")
+            local source_button = widgetAction(words, "View in book")
             local grades = words.layout[#words.layout]
             assert(#words.layout == 2 and #grades == 2
                 and source_button.dimen.y >= review.dimen.y + review.dimen.h

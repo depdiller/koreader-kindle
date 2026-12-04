@@ -384,6 +384,26 @@ function ReaderHighlight:onShowHighlightMenu(index)
             return dialog, position, blocked, connected, selection, use_backdrop
         end
         local dialog, position, blocked, connected, selection, use_backdrop = place(rows)
+        if selection > 0 and not has_wrapped_labels and #rows >= 3 and #rows <= 4 then
+            local line, width = {}, Size.line.medium * (#rows - 1)
+            for i, row in ipairs(rows) do
+                local item = util.tableDeepCopy(row[1])
+                item.align = "center"
+                item.label_padding = math.ceil(target / 5)
+                item.width = Layout.measure(item, target)
+                width = width + item.width
+                line[i] = item
+            end
+            if width <= max_inner then
+                local alternate, anchor, overlap, attached, selected, alternate_backdrop = place({ line }, width)
+                if attached and overlap == 0 and selected == 0 then
+                    dialog:free()
+                    showSubmenu(self, parent, alternate, anchor, alternate_backdrop)
+                    return
+                end
+                alternate:free()
+            end
+        end
         if not has_wrapped_labels and (blocked > 0 or selection > 0 or not connected) and #rows >= 2 and #rows <= 4 then
             -- A clipped vertical space can fit the same commands in two columns.
             local widths = { 0, 0 }

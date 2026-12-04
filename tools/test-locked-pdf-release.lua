@@ -37,6 +37,7 @@ package.loaded["gettext"] = function(text) return text end
 package.loaded["ffi/util"] = { template = function(text, value) return (text:gsub("%%1", value)) end }
 package.loaded["util"] = { splitFilePathName = function(file) return "", file end }
 package.loaded["ui/size"] = { padding = { large = 12 } }
+package.loaded["kindle_action_layout"] = { buttonHeight = function() return 61 end }
 package.loaded["ui/font"] = { getFace = noop }
 package.loaded["ui/widget/textwidget"] = {
     new = function(_, config)

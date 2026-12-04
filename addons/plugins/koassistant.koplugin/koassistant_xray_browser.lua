@@ -39,20 +39,28 @@ local XrayParser = require("koassistant_xray_parser")
 
 local XrayBrowser = {}
 
-local ChapterPicker = Menu:extend{ line_color = Blitbuffer.COLOR_WHITE }
+local SectionMenu = Menu:extend{
+    line_color = Blitbuffer.COLOR_LIGHT_GRAY,
+    section_line_color = Blitbuffer.COLOR_DARK_GRAY,
+}
 
-function ChapterPicker:updateItems(...)
+function SectionMenu:updateItems(...)
     Menu.updateItems(self, ...)
     for i = 1, #self.item_group - 1 do
         local row = self.item_group[i]
         if row.entry.separator then
-            row.line_color = Blitbuffer.COLOR_GRAY
-            if row._underline_container.color == Blitbuffer.COLOR_WHITE then
+            row.line_color = self.section_line_color
+            if row._underline_container.color ~= Blitbuffer.COLOR_BLACK then
                 row:onUnfocus()
             end
         end
     end
 end
+
+local ChapterPicker = SectionMenu:extend{
+    line_color = Blitbuffer.COLOR_WHITE,
+    section_line_color = Blitbuffer.COLOR_GRAY,
+}
 
 -- Forward declaration for mutual reference
 local dismissSearchReturnButton
@@ -1051,7 +1059,7 @@ function XrayBrowser:show(xray_data, metadata, ui, on_delete)
     self.current_title = title
 
     local self_ref = self
-    self.menu = Menu:new{
+    self.menu = SectionMenu:new{
         title = title,
         item_table = items,
         is_borderless = true,

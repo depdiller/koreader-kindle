@@ -139,6 +139,7 @@ local function project(reader)
             tostring(button.did_truncation_tweaks == true), tostring(button.label_widget.vertical_string_list ~= nil)))
         if not baseline then
             assert(not button.did_truncation_tweaks and not button.label_widget.line_with_ellipsis)
+            assert(button.label_widget.face.orig_size == 18, "Wrapped Quick Actions must use the panel's label size")
         end
     end
     measurements:close()

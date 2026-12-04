@@ -402,6 +402,10 @@ local function checkLongSelection()
     repaint("long-ai", function() tapButton(trigger) end)
     local submenu = checkSubmenu(dialog, selection, "Long selection AI submenu")
     local menu_box = measureSelection(selection, submenu, "highlight-long-ai", trigger)
+    if menu == "four-actions" then
+        assert(coveredSelection(menu_box, selection.sboxes) == 0,
+            "The three short AI actions fit without covering the long selection")
+    end
     local edge = menu_box:copy()
     local margin = Size.padding.small
     edge.x = trigger.x + trigger.w / 2 > screen:getWidth() / 2 and screen:getWidth() - edge.w - margin or margin
