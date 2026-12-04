@@ -2777,8 +2777,9 @@ function ChatGPTViewer:init()
   end
 
   local layout = package.loaded.kindle_action_layout
+  local chat_menu = chat_toolbar[4]
   if layout then
-    for _, trigger in ipairs({ chat_toolbar[4], more }) do
+    for _, trigger in ipairs({ chat_menu, more }) do
       trigger.font_size = 18
       trigger.label_padding = Size.padding.large
       layout.compactTrigger(trigger)
@@ -2850,11 +2851,17 @@ function ChatGPTViewer:init()
       -- Save changes label without rebuilding the toolbar.
       local save_width = self._language_control and ActionGrid.labelWidth(chat_toolbar[2].text)
         or math.max(ActionGrid.labelWidth(_("Save")), ActionGrid.labelWidth(_("Saved")), ActionGrid.labelWidth(_("Autosaved")))
-      local secondary_width = math.max(ActionGrid.labelWidth(chat_toolbar[4].text), ActionGrid.labelWidth(chat_toolbar[5].text))
+      local secondary_width = math.max(ActionGrid.labelWidth(chat_menu.text), ActionGrid.labelWidth(chat_toolbar[5].text))
       local sep = Size.line.medium
       local spare = toolbar_width - reply_width - save_width - 3 * secondary_width - 4 * sep
       if self._language_control and layout then
-        local actions = { chat_toolbar[3], chat_toolbar[2], chat_toolbar[1], chat_toolbar[4] }
+        local label = chat_menu.text
+        chat_menu.text, chat_menu.icon = nil, "appbar.menu"
+        chat_menu.label_padding = nil
+        chat_menu.hold_callback = function()
+          UIManager:show(Notification:new{ text = label })
+        end
+        local actions = { chat_toolbar[3], chat_toolbar[2], chat_toolbar[1], chat_menu }
         for _, row in ipairs(layout.toolbarRows(actions, toolbar_width)) do
           buttons[#buttons + 1] = row
         end
@@ -2900,7 +2907,9 @@ function ChatGPTViewer:init()
     for i, button in ipairs(row) do
       button.font_bold = button.font_bold == true
       local next_button = row[i + 1]
-      if not layout and button.id == "copy_chat" and button.icon and next_button and next_button.id == "vocab_add" then
+      if chat_menu.icon and next_button == chat_menu then
+        button.no_vertical_sep = false
+      elseif not layout and button.id == "copy_chat" and button.icon and next_button and next_button.id == "vocab_add" then
         button.no_vertical_sep = true
       end
     end

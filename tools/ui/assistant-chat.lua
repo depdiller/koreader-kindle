@@ -1770,13 +1770,13 @@ return function(reader, point, output, finish)
             and reply.dimen.w > toolbar:getButtonById("chat_actions").dimen.w)
         local save = toolbar:getButtonById("save_destinations")
         local more = toolbar:getButtonById("chat_actions")
-        local save_label, reply_label, more_label = save.label_widget, reply.label_widget, more.label_widget
-        assert(reply_label.face.size == save_label.face.size and reply_label.face.size == more_label.face.size
-            and reply_label.bold and not save_label.bold and not more_label.bold
-            and not reply_label:isTruncated() and not save_label:isTruncated() and not more_label:isTruncated(),
-            "Chat toolbar typography")
-        assert(more.dimen.w - more.label_widget:getSize().w >= 2 * Size.padding.large,
-            "Chat More lacks horizontal whitespace")
+        local save_label, reply_label = save.label_widget, reply.label_widget
+        assert(reply_label.face.size == save_label.face.size and reply_label.bold and not save_label.bold
+            and not reply_label:isTruncated() and not save_label:isTruncated(), "Chat toolbar typography")
+        local copy = toolbar:getButtonById("copy_chat")
+        assert(more.icon == "appbar.menu" and more.dimen.w == copy.dimen.w
+            and not toolbar.buttons[1][3].no_vertical_sep,
+            "Chat menu should match the Copy touch target and be separated from Reply")
         assert(more.dimen.y == save.dimen.y and more.dimen.y == reply.dimen.y,
             "Compact chat toolbar no longer fits on one row")
         tapButton(save)
@@ -1796,7 +1796,7 @@ return function(reader, point, output, finish)
             and viewer._actions_menu == destinations, "Outside tap must close only Notebook")
         tapButton(destinations:getButtonById("save_chat"))
         assert(saved and toolbar:getButtonById("save_destinations").text == "Save…")
-        assert(toolbar:getButtonById("chat_actions").text == "More…")
+        assert(toolbar:getButtonById("chat_actions").icon == "appbar.menu")
         tapButton(toolbar:getButtonById("copy_chat"))
         assert(UIManager:getTopmostVisibleWidget().text == translate("No chat to copy"))
         UIManager:close(UIManager:getTopmostVisibleWidget())
