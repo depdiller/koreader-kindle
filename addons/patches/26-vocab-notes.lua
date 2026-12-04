@@ -1,7 +1,9 @@
 local DataStorage = require("datastorage")
 local Event = require("ui/event")
+local ReaderUI = require("apps/reader/readerui")
 local SQ3 = require("lua-ljsqlite3/init")
 local JSON = require("json")
+local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local userpatch = require("userpatch")
 local util = require("util")
@@ -168,12 +170,25 @@ local function canLocate(reader, position)
     return false
 end
 
+local initReader = ReaderUI.init
+function ReaderUI:init(...)
+    -- The file at this path can change while the engine still holds the old book.
+    local path = self.document and self.document.file
+    if path and lfs.attributes(path, "mode") == "file" then
+        self._vocab_open_fingerprint = util.partialMD5(path)
+    end
+    return initReader(self, ...)
+end
+
 local function capture(word, text, reader, selection)
     local entry = { word = word, note = text, book_title = getBookTitle(reader) }
     local document = reader and reader.document
     if not document then return entry end
     local file = document.file
-    local fingerprint = file and util.partialMD5(file)
+    local fingerprint = reader._vocab_open_fingerprint
+    if not (file and fingerprint and lfs.attributes(file, "mode") == "file" and util.partialMD5(file) == fingerprint) then
+        fingerprint = nil
+    end
     if fingerprint then entry.book_identity = { file, fingerprint } end
     if not selection then return entry end
 
@@ -209,9 +224,21 @@ end
 local function resolveSource(card, reader)
     local source = readSource(card.source)
     local document = reader and reader.document
-    if source and document and document.file == source[1]
-            and util.partialMD5(document.file) == source[2] and canLocate(reader, source[3]) then
-        return source[3]
+    if not (source and document and document.file == source[1]
+            and reader._vocab_open_fingerprint == source[2]) then return end
+    local path = source[1]
+    local saved_attributes = lfs.attributes(path)
+    if not (saved_attributes and saved_attributes.mode == "file") then return end
+
+    local function sourceMatches()
+        local attributes = lfs.attributes(path)
+        return attributes and attributes.mode == "file"
+            and attributes.dev == saved_attributes.dev and attributes.ino == saved_attributes.ino
+            and attributes.size == saved_attributes.size and attributes.modification == saved_attributes.modification
+            and attributes.change == saved_attributes.change
+    end
+    if util.partialMD5(path) == source[2] and canLocate(reader, source[3]) and sourceMatches() then
+        return source[3], sourceMatches
     end
 end
 

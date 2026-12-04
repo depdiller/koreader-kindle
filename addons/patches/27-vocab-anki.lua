@@ -251,7 +251,9 @@ end
 
 local function passagePage(item, reader)
     if reader then
-        return Passage.pageFor(reader, package.loaded.vocab_notes.resolveSource(item, reader))
+        local position, source_matches = package.loaded.vocab_notes.resolveSource(item, reader)
+        local page, page_count = Passage.pageFor(reader, position)
+        return page, page_count, source_matches
     end
 end
 
@@ -259,11 +261,11 @@ local function passageUnavailable()
     UIManager:show(Notification:new{ text = _("This passage is no longer available.") })
 end
 
-local function viewInBook(item, reader, owner, source)
-    local page, page_count = passagePage(item, reader)
+local function viewInBook(item, reader, owner, source, on_source_lost)
+    local page, page_count, source_matches = passagePage(item, reader)
     if not page then return false end
     if source then source:onClose() end
-    Passage.show(owner, reader, page, page_count)
+    Passage.show(owner, reader, page, page_count, source_matches, on_source_lost)
     return true
 end
 
@@ -314,7 +316,14 @@ local function showSource(owner, item, reader)
             callback = function()
                 if viewInBook(item, reader, owner, viewer) then return end
                 commands[2] = nil
+                local previous = viewer.movable
+                local old_region = previous.dimen:copy()
                 viewer:reinit()
+                viewer.movable._moved_offset_x = previous._moved_offset_x
+                viewer.movable._moved_offset_y = previous._moved_offset_y
+                UIManager:setDirty("all", function()
+                    return "ui", old_region:combine(viewer.movable.dimen)
+                end)
                 passageUnavailable()
             end,
         })
@@ -340,10 +349,10 @@ local function showReviewSourceMenu(self, item, button)
         button:disable()
         button:setText("", button.width)
         UIManager:setDirty(self, "ui", button.dimen)
-        passageUnavailable()
     end
     if not passagePage(item, self.ui) then
         hideUnavailableAction()
+        passageUnavailable()
         return
     end
     local menu
@@ -351,8 +360,9 @@ local function showReviewSourceMenu(self, item, button)
         id = "view_in_book", text = _("View in book"),
         callback = function()
             Ownership.close(menu)
-            if self.review_item == item and not viewInBook(item, self.ui, self) then
+            if self.review_item == item and not viewInBook(item, self.ui, self, nil, hideUnavailableAction) then
                 hideUnavailableAction()
+                passageUnavailable()
             end
         end,
     }}, self.item_width)

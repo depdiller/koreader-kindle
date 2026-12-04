@@ -42,6 +42,7 @@ local function logWarning(_, message)
     table.insert(warnings, tostring(message))
 end
 preload("logger", { dbg = noop, warn = logWarning, err = logWarning })
+local source_inode = 1
 preload("libs/libkoreader-lfs", {
     mkdir = function(path)
         assert(ffi.C.mkdir(path, 0x1C0) == 0, "could not create fixture staging")
@@ -80,7 +81,11 @@ preload("libs/libkoreader-lfs", {
             return "file"
         end
     end,
-    attributes = function(path)
+    attributes = function(path, field)
+        if path == "/book.epub" or path == "/other.epub" then
+            local attributes = { mode = "file", dev = 1, ino = source_inode, size = 100, modification = 1, change = 1 }
+            return field and attributes[field] or attributes
+        end
         local file = io.open(path, "rb")
         if file then
             file:close()
@@ -676,6 +681,8 @@ preload("userpatch", {
     end,
 })
 preload("ui/event", {})
+local ReaderUI = { init = function() end }
+preload("apps/reader/readerui", ReaderUI)
 package.loaded.util.partialMD5 = function(path)
     if path == "/book.epub" then return "fixture-md5" end
     if path == "/other.epub" then return "other-md5" end
@@ -689,12 +696,20 @@ local reader = {
     document = { file = "/book.epub", isXPointerInDocument = function(_, pos) return pos == "/fixture" end },
     rolling = true, doc_props = { title = "Fixture", authors = "_AUTHOR" },
 }
+ReaderUI.init(reader)
 local selection = { text = "السياق", pos0 = "/fixture" }
 local long_text = ("длинное определение\nالسياق\n"):rep(300)
 local original = notes.capture("مفردة", long_text, reader, selection)
 assert(notes.saveDefinition(original))
 local read = assert(notes.getCard("مفردة"))
-assert(read.note == long_text and notes.resolveSource(read, reader) == "/fixture")
+local position, source_matches = notes.resolveSource(read, reader)
+assert(read.note == long_text and position == "/fixture" and source_matches())
+source_inode = 2
+assert(not source_matches(), "An open preview should reject a replacement at the saved path")
+source_inode = 1
+local stale_reader = { document = reader.document, rolling = true, _vocab_open_fingerprint = "other-md5" }
+assert(not notes.resolveSource(read, stale_reader), "The current on-disk book must also match the open document")
+assert(not notes.capture("مفردة", long_text, stale_reader, selection).source)
 assert(not notes.resolveSource(read, { document = { file = "/moved.epub" }, rolling = true }))
 withDatabase(DB.path, function(conn)
     conn:exec("UPDATE vocabulary SET due_time=1000, review_count=9, streak_count=4 WHERE source IS NOT NULL")
@@ -754,6 +769,7 @@ local other_reader = {
     document = { file = "/other.epub", isXPointerInDocument = function(_, pos) return pos == "/fixture" end },
     rolling = true, doc_props = { title = "Other book" },
 }
+ReaderUI.init(other_reader)
 local local_anchor = notes.capture(shared_word, shared_note, reader, selection)
 local remote_anchor = notes.capture(shared_word, shared_note, other_reader, selection)
 assert(local_anchor.source and remote_anchor.source and local_anchor.source ~= remote_anchor.source)

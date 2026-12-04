@@ -650,8 +650,18 @@ local function checkReviewLookupOwner(reader, output, finish)
             local position = reader.rolling.xpointer
             local history = #reader.link.location_stack
             local queue, index = words.review_queue, words.review_index
+            local opening_updates = {}
+            local original_log = dbg.v
+            dbg.v = function(self, message, update, ...)
+                if message == "triggering refresh" then opening_updates[#opening_updates + 1] = update end
+                return original_log(self, message, update, ...)
+            end
             viewerAction(source, "View in book").callback()
+            UIManager:forceRePaint()
+            dbg.v = original_log
             local passage = assert(nested_card._book_passage)
+            assert(#opening_updates == 1 and opening_updates[1].region == passage.dimen,
+                "The first frame must refresh over every pixel of the previously visible screen")
             assert(UIManager:getTopmostVisibleWidget() == passage and not UIManager:isWidgetShown(source)
                 and UIManager:isWidgetShown(child) and UIManager:isWidgetShown(lookup)
                 and UIManager:isWidgetShown(words), "Preview lost its owners")
@@ -677,6 +687,11 @@ local function checkReviewLookupOwner(reader, output, finish)
                 assert(close.w >= target and close.h >= target and close.y == following.dimen.y
                     and close.x >= nav_right and close.x + close.w + Size.padding.default <= passage.dimen.w,
                     "The close button should sit beside the pager without overlapping its touch targets")
+                local geometry = assert(io.open(output .. "/vocabulary-passage-geometry.tsv", "w"))
+                geometry:write("screen_w\tscreen_h\tpage_w\tpage_h\tfooter_top\tbutton_w\tbutton_h\n")
+                geometry:write(("%d\t%d\t%d\t%d\t%d\t%d\t%d\n"):format(passage.dimen.w, passage.dimen.h,
+                    passage.image:getWidth(), passage.image:getHeight(), passage.pager_top, close.w, close.h))
+                geometry:close()
                 tapCenter(passage.tap_backward)
                 local previous_page = reader.document:getPrevPage(initial_page)
                 assert(passage.page == (previous_page == 0 and initial_page or previous_page),
@@ -693,6 +708,10 @@ local function checkReviewLookupOwner(reader, output, finish)
                 G_reader_settings:saveSetting("page_turns_disable_tap", tap_setting)
                 G_reader_settings:saveSetting("page_turns_disable_swipe", swipe_setting)
                 assert(passage.page == next_page, "The next button must work with reading gestures disabled")
+                tapCenter(previous.dimen)
+                assert(passage.page == initial_page, "The previous arrow must work before the new page has painted")
+                tapCenter(following.dimen)
+                assert(passage.page == next_page)
                 waitForPassage(passage, function()
                     UIManager:forceRePaint()
                     Device.screen:shot(output .. "/vocabulary-book-passage-next.png")
@@ -706,12 +725,14 @@ local function checkReviewLookupOwner(reader, output, finish)
                     local function swipe(direction)
                         UIManager:sendEvent(Event:new("Gesture", {
                             ges = "swipe", direction = direction, time = time.now(),
-                            pos = Geom:new{ x = math.floor(passage.dimen.w / 2), y = math.floor(passage.dimen.h / 2) },
+                            pos = Geom:new{ x = math.floor(passage.dimen.w / 2), y = passage.pager_top + 1 },
                         }))
                     end
+                    G_reader_settings:saveSetting("page_turns_disable_swipe", true)
                     swipe("west")
-                    assert(passage.page == next_page, "Swiping left did not turn the page")
+                    assert(passage.page == next_page, "Swiping left must turn the preview even over the footer")
                     swipe("east")
+                    G_reader_settings:saveSetting("page_turns_disable_swipe", swipe_setting)
                     assert(passage.page == initial_page, "Swiping right did not turn back")
                     for page = initial_page + 1, reader.document:getPageCount() do
                         tapCenter(passage.tap_forward)
@@ -744,13 +765,15 @@ local function checkReviewLookupOwner(reader, output, finish)
                             tapCenter(review_passage.next_button.dimen)
                             assert(not review_passage.image and not review_passage.page_request
                                 and review_passage.status.text == "This passage is no longer available.",
-                                "The open preview kept browsing a missing file")
-                        end)
+                                "The open preview kept browsing the replaced book")
+                        end, true)
                         tapCenter(review_passage.close_button.dimen)
                         assert(UIManager:getTopmostVisibleWidget() == words and words.review_queue == queue
                             and words.review_index == index and words.review_revealed
                             and words.review_stats.total == 1 and reader.rolling.xpointer == position,
                             "Return did not restore the revealed review card")
+                        assert(not pcall(widgetAction, words, "⋯"),
+                            "Review kept the source action after a replacement was detected")
                         UIManager:forceRePaint()
                         Device.screen:shot(output .. "/vocabulary-review-after-passage.png")
                         words:onClose()
@@ -1007,12 +1030,17 @@ local function checkVocabularyMenu(reader, output)
     viewerAction(card, "Source details").callback()
     local details = UIManager:getTopmostVisibleWidget()
     local view = viewerAction(details, "View in book")
+    UIManager:forceRePaint()
+    details.movable:_moveBy(0, 20, true)
+    UIManager:forceRePaint()
+    local details_y = details.movable.dimen.y
     withUnavailableSource(reader, function()
         view.callback()
         dismissNotification("This passage is no longer available.")
+        UIManager:forceRePaint()
         assert(UIManager:getTopmostVisibleWidget() == details and #details.buttons_table[1] == 1
-            and details.text:find("【Reader】", 1, true),
-            "A replacement at the saved path should hide the action and leave the quote open")
+            and details.movable.dimen.y == details_y and details.text:find("【Reader】", 1, true),
+            "A replacement at the saved path should hide the action and leave the quote in place")
     end, true)
     details:onClose()
     card:onClose()

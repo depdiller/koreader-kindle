@@ -384,8 +384,13 @@ local function checkDefinitionVocabulary(reader, point, output)
         tapLabel(details, "Source details")
         local source_view = UIManager:getTopmostVisibleWidget()
         assert(source_view.title == "Source details" and not source_view.text:find("Renamed after the request", 1, true))
-        tapLabel(source_view, "Back")
-        assert(UIManager:getTopmostVisibleWidget() == details)
+        local reading_position = reader.rolling.xpointer
+        tapLabel(source_view, "View in book")
+        local passage = assert(details._book_passage)
+        assert(UIManager:getTopmostVisibleWidget() == passage and not UIManager:isWidgetShown(source_view))
+        passage:handleEvent(Event:new("Back"))
+        assert(UIManager:getTopmostVisibleWidget() == details and not details._book_passage
+            and reader.rolling.xpointer == reading_position)
         details:handleEvent(Event:new("Close"))
         UIManager:forceRePaint()
         assert(UIManager:getTopmostVisibleWidget() == reopened and _G.ActiveChatViewer == reopened
