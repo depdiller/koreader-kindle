@@ -66,7 +66,12 @@ return function(reader, point, output, finish)
         local body = viewer.textw.dimen
         local dock = viewer.button_table.dimen
         assert(body.y < preview.y, "Original appears before the translation")
-        assert(not source[1][1].bold, "Original text is emphasized in bold")
+        if not baseline then
+            local heading, quote = source[1][1], source[1][3]
+            assert((heading.face.is_real_bold or heading.bold)
+                and not (quote.face.is_real_bold or quote.bold),
+                "Only the heading of the original text should be bold")
+        end
         local copy = viewer.button_table:getButtonById("copy_translation")
         local selected_copy = viewer.button_table:getButtonById("copy_selection")
         assert(selected_copy and selected_copy.icon == "hl.copy" or copy and copy.text == "Copy translation",
