@@ -410,6 +410,15 @@ def main():
             raise ValueError(f"No AppImage checksum for {core['version']} on {platform.machine()}")
         output.mkdir(parents=True, exist_ok=False)
         exercise(args, output, core, source, digest)
+        if args.assistant_chat:
+            # Settings and artifact lists use a separate English profile, with no saved chat state.
+            settings = argparse.Namespace(**vars(args))
+            settings.assistant_chat = None
+            settings.legacy_russian_ui = False
+            settings.menu_design = "project"
+            settings_output = output / "menu-design"
+            settings_output.mkdir()
+            exercise(settings, settings_output, core, source, digest)
         if args.selection_results or args.translation:
             initial_page = (output / "result-before.png").read_bytes()
             for screenshot in sorted(output.glob("result-*.png")):

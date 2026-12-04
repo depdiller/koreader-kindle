@@ -88,6 +88,15 @@ local function project(reader)
     menu:backToUpperMenu()
     choose(menu, "Provider:")
     captureSection(menu, "provider", nil, "Quick setup: Local provider", layout)
+    choose(menu, "Quick setup: Local provider")
+    local presets = assert(UIManager:getTopmostVisibleWidget())
+    assert(presets.title == "Select local provider")
+    shot("local-provider-picker")
+    presets.buttons[1][1].callback()
+    local form = assert(UIManager:getTopmostVisibleWidget())
+    assert(form.title == "Add: LM Studio")
+    shot("local-provider-form")
+    UIManager:close(form)
     menu:backToUpperMenu()
     choose(menu, "Model:")
     captureSection(menu, "model", nil, "Add custom model", layout)
@@ -169,8 +178,10 @@ local function project(reader)
     local artifact_browser = require("koassistant_artifact_browser")
     local book = reader.document.file
     local book_title = "Fixture book"
-    local sections = { { key = "a", label = "Western charts" }, { key = "b", label = "Eastern charts" } }
-    local pinned = { { name = "Western charts" }, { name = "Eastern charts" } }
+    local west = "Northern Harbour Observatory records and navigation notes for the Western Atlas"
+    local east = "Northern Harbour Observatory records and navigation notes for the Eastern Atlas"
+    local sections = { { key = "a", label = west }, { key = "b", label = east }, { key = "c", label = "Soundings" } }
+    local pinned = { { name = west }, { name = east }, { name = "Soundings" } }
     local target = math.ceil(9.6 * (Device:getDeviceScreenDPI() or screen:getDPI()) / 25.4)
     local controls = assert(io.open(output .. "/artifacts.tsv", "w"))
     controls:write("screen\tlabel\twidth\theight\n")
