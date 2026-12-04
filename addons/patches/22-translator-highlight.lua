@@ -85,7 +85,13 @@ local OriginalViewer = Quote.viewer:extend{}
 
 function OriginalViewer:findDialog()
     TextViewer.findDialog(self)
-    Windows.track(self, UIManager:getTopmostVisibleWidget())
+    for widget in UIManager:topdown_widgets_iter() do
+        if widget == self then break end
+        if widget.getInputText then
+            Windows.track(self, widget)
+            break
+        end
+    end
 end
 
 function OriginalViewer:init(reinit)

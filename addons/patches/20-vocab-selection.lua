@@ -60,7 +60,9 @@ function Windows.showTextMenu(viewer, extra_actions, slot)
     end
     menu.layout = nil -- Rebuild focus from the updated button table.
     menu:reinit()
-    if viewer.titlebar.left_button then
+    if slot and viewer.titlebar.left_button then
+        Layout.attachTitleMenu(menu, viewer.titlebar, viewer)
+    elseif viewer.titlebar.left_button then
         Layout.attach(menu, viewer.titlebar.left_button.dimen, {
             prefer_down = true, parents = { viewer.titlebar.dimen },
         }, viewer)
