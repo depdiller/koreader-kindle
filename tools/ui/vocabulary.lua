@@ -919,7 +919,7 @@ local function checkVocabularyMenu(reader, output)
     UIManager:forceRePaint()
     local start = widgetAction(widget, "Start review")
     assert(start.dimen.w == widget.item_width and start.dimen.h >= minimum
-        and start.frame.bordersize == 0 and start.background ~= Blitbuffer.COLOR_WHITE
+        and start.frame.bordersize == 0 and start.frame.background == Blitbuffer.COLOR_WHITE and start.text_font_bold
         and start.detail == "1 card due" and not start.did_truncation_tweaks,
         "Words must present a full-width review action with a separate due count")
     start.callback()
@@ -935,7 +935,7 @@ local function checkVocabularyMenu(reader, output)
         "Review did not show the source book below the excerpt")
     local footer = widget.layout[#widget.layout]
     assert(#widget.layout == 2 and #footer == 1 and footer[1] == answer
-        and answer.frame.bordersize == 0 and answer.background == start.background
+        and answer.frame.bordersize == 0 and answer.frame.background == start.frame.background and answer.text_font_bold
         and answer.dimen.y == start.dimen.y and answer.dimen.h >= minimum,
         "Show answer should be the only bottom action in Review")
     local source_button = widgetAction(widget, "View in book")
@@ -1809,10 +1809,10 @@ return function(reader, point, output, finish)
                 end
             end
             assert(editor and editor:isKeyboardVisible() and editor:getInputText() == "Replacement")
-            local save = editor.button_table:getButtonById("vocab_primary")
-            assert(save.frame.background ~= Blitbuffer.COLOR_WHITE
+            local save = editor.button_table:getButtonById("save_definition")
+            assert(save.frame.background == Blitbuffer.COLOR_WHITE and save.text_font_bold
                 and (not save.label_widget.bgcolor or save.label_widget.bgcolor == save.frame.background),
-                "A wrapped Save definition label must use the same fill as its button")
+                "Save definition must be bold with a uniform white background")
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-definition-editor.png")
             editor:setInputText("Unsaved definition")
@@ -1887,6 +1887,8 @@ return function(reader, point, output, finish)
             Device.screen:shot(output .. "/vocabulary-long-headword-card.png")
             long_card:onClose()
             local search_action = widgetAction(words, "Search active")
+            assert(search_action.frame.background == Blitbuffer.COLOR_WHITE and search_action.text_font_bold,
+                "Active search must be marked by its label and weight")
             assert(not search_action.did_truncation_tweaks, "Search reduced its action font for a long query")
             Device.screen:shot(output .. "/vocabulary-long-search.png")
             search_action.callback()
@@ -2044,6 +2046,8 @@ return function(reader, point, output, finish)
                 and not again.did_truncation_tweaks and not grade.did_truncation_tweaks,
                 "Both ratings need equal targets, visible intervals and readable labels")
             for _, button in ipairs(grades) do
+                assert(button.frame.background == Blitbuffer.COLOR_WHITE and button.text_font_bold,
+                    "Ratings must share the white action style")
                 local labels = button.label_container[1]
                 assert(not labels[2]:isTruncated() and labels:getSize().h <= button.dimen.h,
                     ("%s (%s) does not fit its %d×%d button (labels: %d×%d)"):format(

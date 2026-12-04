@@ -212,7 +212,6 @@ local function touchTarget()
     return math.ceil(9.6 * (Device:getDeviceScreenDPI() or Screen:getDPI()) / 25.4)
 end
 
-local action_fill = Blitbuffer.COLOR_GRAY_E
 local action_rule_height = Size.line.medium
 
 local function actionRule(width)
@@ -222,22 +221,10 @@ local function actionRule(width)
     }
 end
 
-local function setActionFill(button)
-    button.background = action_fill
-    button.frame.background = action_fill
-    -- A wrapped Button label uses a TextBoxWidget with its own opaque background.
-    local label = button.label_widget
-    if label.bgcolor and label.bgcolor ~= action_fill then
-        label.bgcolor = action_fill
-        label:update()
-    end
-end
-
 local ActionButton = Button:extend{}
 
 function ActionButton:init()
     Button.init(self)
-    if self.background == action_fill then setActionFill(self) end
     if not self.detail then return end
     local space = self.label_container.dimen.h - self.label_widget:getSize().h
     local face = list_info_face
@@ -262,7 +249,6 @@ local function actionRow(width, height, specs)
             text = spec[1], detail = spec.detail, callback = spec[2], width = w, height = height,
             padding_v = 0, padding_h = Size.padding.button, margin = 0, bordersize = 0,
             radius = 0, text_font_size = 18, text_font_bold = bold,
-            background = bold and action_fill or Blitbuffer.COLOR_WHITE,
         }
         if i > 1 then
             table.insert(group, LineWidget:new{
@@ -274,18 +260,6 @@ local function actionRow(width, height, specs)
         table.insert(buttons, button)
     end
     return group, buttons
-end
-
-local function markPrimary(button_table, id)
-    local button = button_table:getButtonById(id or "vocab_primary")
-    if button then setActionFill(button) end
-end
-
-local VocabularyInput = InputDialog:extend{}
-
-function VocabularyInput:init()
-    InputDialog.init(self)
-    markPrimary(self.button_table)
 end
 
 local function nonempty(value)
@@ -371,7 +345,6 @@ function SourceView:init(reinit)
     else
         TextViewer.init(self, reinit)
     end
-    markPrimary(self.button_table)
     table.insert(self.frame[1], 2, header)
     self.frame[1]:resetLayout()
     self.book_heading = book[1]
@@ -388,7 +361,7 @@ local function showSource(owner, item, reader)
     }}
     if passagePage(item, reader) then
         table.insert(commands, {
-            id = "vocab_primary", text = _("View in book"), height = touchTarget(), font_bold = true,
+            text = _("View in book"), height = touchTarget(), font_bold = true,
             callback = function()
                 if viewInBook(item, reader, owner, viewer) then return end
                 commands[2] = nil
@@ -519,13 +492,13 @@ end
 
 local function editDefinition(owner, item, on_saved)
     local dialog
-    dialog = VocabularyInput:new{
+    dialog = InputDialog:new{
         title = _("Definition"), input = item.note or "", allow_newline = true,
         use_available_height = true, add_scroll_buttons = true,
         buttons = {{
             { id = "close", text = _("Cancel"), font_bold = false, height = touchTarget(),
                 callback = function() UIManager:close(dialog) end },
-            { id = "vocab_primary", text = _("Save definition"), height = touchTarget(), is_enter_default = true,
+            { id = "save_definition", text = _("Save definition"), height = touchTarget(), is_enter_default = true,
                 callback = function()
                     local text = dialog:getInputText()
                     if text == "" then return end
@@ -562,7 +535,6 @@ function CardView:init(reinit)
     local previous_frame = reinit and self.frame.dimen
     if reinit then self.frame:free() end
     TextViewer.init(self, reinit)
-    markPrimary(self.button_table)
     -- Keep the glyph size and expand its touch target.
     for _, button in ipairs({ self.titlebar.left_button, self.titlebar.right_button }) do
         local extra_height = touchTarget() - button:getSize().h
@@ -653,7 +625,6 @@ local function openCard(word, owner, reader, words)
     local actions = {
         { text = _("Source details"), callback = function() showSource(viewer, item, reader) end },
         {
-            id = "vocab_primary",
             text = item.note and item.note ~= "" and _("Edit definition") or _("Add definition"),
             font_bold = true, callback = function()
                 editDefinition(viewer, item, function()
@@ -1201,7 +1172,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 height_adjust = true, height_overflow_show_ellipsis = true,
                 auto_para_direction = true,
             })
-            markPrimary(dialog.buttontable, "edit_search")
             Windows.show(self, dialog)
         end
 
@@ -1232,11 +1202,11 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
 
         function vbw:_showWordsSearch(draft)
             local dialog
-            dialog = VocabularyInput:new{
+            dialog = InputDialog:new{
                 title = _("Search words"), input = draft or self._search_query or "",
                 buttons = {{
                     { id = "close", text = _("Cancel"), font_bold = false, callback = function() UIManager:close(dialog) end },
-                    { id = "vocab_primary", text = _("Search"), is_enter_default = true, callback = function()
+                    { text = _("Search"), is_enter_default = true, callback = function()
                         self:_setWordsSearch(dialog:getInputText(), dialog)
                     end },
                 }},
