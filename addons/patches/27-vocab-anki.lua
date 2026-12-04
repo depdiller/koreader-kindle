@@ -394,15 +394,21 @@ local function renderReviewContent(self, item, has_definition)
     local stack = VerticalGroup:new{ align = "left", VerticalSpan:new{ width = padding } }
     local attribution, source_button = reviewAttribution(self, item, book)
     local heading_h = padding
+    local answer = revealed and (has_definition and item.note or _("No definition saved"))
     if revealed or quote then
         local word = TextBoxWidget:new{
             text = item.word, face = card_word_face, width = self.item_width, auto_para_direction = true,
             height = math.floor(card_word_face.size * 2.6 + 0.5), height_adjust = true,
             height_overflow_show_ellipsis = true,
         }
-        heading_h = heading_h + word:getSize().h + padding
-        table.insert(stack, word)
-        table.insert(stack, VerticalSpan:new{ width = padding })
+        if revealed and word.line_with_ellipsis then
+            answer = item.word .. "\n\n" .. answer
+            word:free()
+        else
+            heading_h = heading_h + word:getSize().h + padding
+            table.insert(stack, word)
+            table.insert(stack, VerticalSpan:new{ width = padding })
+        end
     end
     local available = body_h - heading_h - padding - (attribution and attribution:getSize().h or 0)
     local content
@@ -410,7 +416,7 @@ local function renderReviewContent(self, item, has_definition)
         content = Quote.body(quote, self.item_width, available, self)
     else
         content = ScrollTextWidget:new{
-            text = revealed and (has_definition and item.note or _("No definition saved")) or item.word,
+            text = answer or item.word,
             face = revealed and card_note_face or card_word_face,
             width = self.item_width, height = available, auto_para_direction = true, dialog = self,
         }
@@ -1153,8 +1159,9 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             dialog = InputDialog:new{
                 title = _("Search words"), input = draft or self._search_query or "",
                 buttons = {{
-                    { id = "close", text = _("Cancel"), callback = function() UIManager:close(dialog) end },
-                    { text = _("Search"), is_enter_default = true, callback = function()
+                    { id = "close", text = _("Cancel"), height = Layout.buttonHeight(),
+                        callback = function() UIManager:close(dialog) end },
+                    { text = _("Search"), height = Layout.buttonHeight(), is_enter_default = true, callback = function()
                         self:_setWordsSearch(dialog:getInputText(), dialog)
                     end },
                 }},

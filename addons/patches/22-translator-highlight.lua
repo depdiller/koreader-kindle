@@ -23,6 +23,7 @@ local _ = require("gettext")
 local Layout = require("kindle_action_layout")
 local Quote = require("kindle_quote_style")
 local Windows = require("kindle_dialog_ownership")
+local TextMenus = require("vocab_windows")
 local saveVocabularySelection = package.loaded.vocab_selection
 local Screen = Device.screen
 
@@ -80,8 +81,35 @@ function TranslationView:showChild(child)
     Windows.show(self, child, "child")
 end
 
+local OriginalViewer = Quote.viewer:extend{}
+
+function OriginalViewer:findDialog()
+    TextViewer.findDialog(self)
+    Windows.track(self, UIManager:getTopmostVisibleWidget())
+end
+
+function OriginalViewer:init(reinit)
+    self.buttons_table = {{{
+        id = "find", text = _("Find"), height = Layout.buttonHeight(), font_bold = false,
+        callback = function()
+            if self._find_next then self:findCallback() else self:findDialog() end
+        end,
+        hold_callback = function() self:findDialog() end,
+    }}}
+    Quote.viewer.init(self, reinit)
+end
+
+function OriginalViewer:onShowMenu()
+    TextMenus.showTextMenu(self, {
+        { id = "start", text = _("Go to beginning"),
+            callback = function() self.scroll_text_w:scrollToTop() end },
+        { id = "end", text = _("Go to end"),
+            callback = function() self.scroll_text_w:scrollToBottom() end },
+    }, "text_menu")
+end
+
 function TranslationView:showOriginal()
-    local browser = Quote.viewer:new{
+    local browser = OriginalViewer:new{
         title = _("Original text"),
         text = self.context.original,
         text_type = "lookup",
@@ -169,7 +197,7 @@ function TranslationView:onShowMenu()
     end
     actions[#actions + 1] = {
         text = _("Text settings…"),
-        callback = function() TextViewer.onShowMenu(self) end,
+        callback = function() TextMenus.showTextMenu(self, nil, "child") end,
     }
     self:showActions(actions)
 end
