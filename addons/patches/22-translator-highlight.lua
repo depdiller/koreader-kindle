@@ -95,24 +95,12 @@ function OriginalViewer:findDialog()
 end
 
 function OriginalViewer:init(reinit)
-    self.buttons_table = {{{
-        id = "find", text = _("Find"), height = Layout.buttonHeight(), font_bold = false,
-        callback = function()
-            if self._find_next then self:findCallback() else self:findDialog() end
-        end,
-        hold_callback = function() self:findDialog() end,
-    }}}
     Quote.viewer.init(self, reinit)
     Layout.fitTitleMenuTarget(self.titlebar)
 end
 
 function OriginalViewer:onShowMenu()
-    TextMenus.showTextMenu(self, {
-        { id = "start", text = _("Go to beginning"),
-            callback = function() self.scroll_text_w:scrollToTop() end },
-        { id = "end", text = _("Go to end"),
-            callback = function() self.scroll_text_w:scrollToBottom() end },
-    }, "text_menu")
+    TextMenus.showTextMenu(self, nil, "text_menu")
 end
 
 function TranslationView:showOriginal()

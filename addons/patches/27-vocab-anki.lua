@@ -1160,9 +1160,8 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             dialog = InputDialog:new{
                 title = _("Search words"), input = draft or self._search_query or "",
                 buttons = {{
-                    { id = "close", text = _("Cancel"), height = Layout.buttonHeight(),
-                        callback = function() UIManager:close(dialog) end },
-                    { text = _("Search"), height = Layout.buttonHeight(), is_enter_default = true, callback = function()
+                    { id = "close", text = _("Cancel"), callback = function() UIManager:close(dialog) end },
+                    { text = _("Search"), is_enter_default = true, callback = function()
                         self:_setWordsSearch(dialog:getInputText(), dialog)
                     end },
                 }},

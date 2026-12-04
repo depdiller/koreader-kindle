@@ -161,15 +161,20 @@ return function(reader, point, output, finish)
         local child = UIManager:getTopmostVisibleWidget()
         assert(child ~= viewer and child.title == "Original text" and child.text == original)
         stage("translation-original-start")
+        local close
         if baseline then
             child:onShowMenu()
             stage("translation-original-menu")
             UIManager:getTopmostVisibleWidget():onClose()
             child.scroll_text_w:scrollToBottom()
         else
-            assert(#child.button_table.buttons_layout[1] == 1)
             local find = assert(child.button_table:getButtonById("find"))
-            assert(find.dimen.h >= minimum)
+            local top = assert(child.button_table:getButtonById("top"))
+            local bottom = assert(child.button_table:getButtonById("bottom"))
+            close = assert(findButton(child.button_table, "Close"))
+            local footer = child.button_table.buttons_layout[1]
+            assert(#footer == 4 and footer[1] == find and footer[2] == top and footer[3] == bottom and footer[4] == close)
+            assert(not top.enabled and bottom.enabled)
             find.callback()
             local search = require("kindle_dialog_ownership").lastChild(child)
             assert(search and search:isKeyboardVisible())
@@ -181,18 +186,22 @@ return function(reader, point, output, finish)
             assert(child._find_next, "The original viewer lost its next match")
             local notification = UIManager:getTopmostVisibleWidget()
             UIManager:close(notification)
-            local jumps, trigger = openMenu(child, "text_menu")
+            local menu, trigger = openMenu(child, "text_menu")
             local header = child.titlebar.dimen
-            assert(jumps.dimen.x == trigger.image.dimen.x and jumps.dimen.y == header.y + header.h + Size.padding.small,
+            assert(menu.dimen.x == trigger.image.dimen.x and menu.dimen.y == header.y + header.h + Size.padding.small,
                 "The full original menu is detached from the title-bar icon")
+            assert(#menu.buttons == 3 and menu:getButtonById("font_size"))
             stage("translation-original-menu")
-            jumps:getButtonById("start").callback()
+            menu:onClose()
+            top.callback()
             assert(child.scroll_text_w.text_widget:getVisibleHeightRatios() == 0)
-            assert(openMenu(child, "text_menu"):getButtonById("end")).callback()
+            assert(not top.enabled and bottom.enabled)
+            bottom.callback()
             assert(select(2, child.scroll_text_w.text_widget:getVisibleHeightRatios()) == 1)
+            assert(top.enabled and not bottom.enabled)
         end
         stage("translation-original")
-        child:onClose()
+        if close then close.callback() else child:onClose() end
         assert(UIManager:getTopmostVisibleWidget() == viewer)
 
         checkCopy(assert(viewer.button_table:getButtonById("copy_translation")), translation)

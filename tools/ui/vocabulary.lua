@@ -450,14 +450,6 @@ local function checkFilterRecovery(words, output)
     local first = findBook(books, first_title)
     local second = findBook(books, second_title)
     Device.screen:shot(output .. "/vocabulary-book-filter.png")
-    if not baseline then
-        local first_label = first[1][1][1][2][1]
-        local second_label = second[1][1][1][2][1]
-        assert(first_label:getFittedText():match("one$") and second_label:getFittedText():match("two$"),
-            "The two long book names lost their distinguishing endings")
-        assert(first.dimen.h >= target() and second.dimen.h >= target()
-            and books.footer_ok.dimen.h >= target() and books.footer_cancel.dimen.h >= target())
-    end
     tapCenter(first[1].dimen)
     UIManager:forceRePaint()
     tapCenter(findBook(books, second_title)[1].dimen)
@@ -1480,30 +1472,21 @@ local function checkConfiguredActions(reader, output, finish)
             metrics:write(("%s\t%d\t%d\t%d\t%d\n"):format(name, box.x, box.y, box.w, box.h))
         end
         metrics:close()
-        if not baseline then
-            assert(rect.h >= target() and rect.w >= target(), "Edit query touch target is too small")
-            tap(rect.x + 2, rect.y + rect.h - 2)
-            local editor = assert(popup.input_dialog)
-            assert(UIManager:isWidgetShown(editor) and editor:getInputText() == popup.word)
-            editor:onCloseDialog()
-        end
+        tapCenter(glyph)
+        local editor = assert(popup.input_dialog)
+        assert(UIManager:isWidgetShown(editor) and editor:getInputText() == popup.word)
+        editor:onCloseDialog()
         UIManager:forceRePaint()
         tapCenter(popup.dict_title.left_button.dimen)
         local results = UIManager:getTopmostVisibleWidget()
         assert(results ~= popup and #results.buttons == 2)
         UIManager:forceRePaint()
         Device.screen:shot(output .. "/dictionary-results.png")
-        if not baseline then
-            local title = popup.dict_title.dimen
-            assert(results.dimen.y >= title.y + title.h, "Dictionary results overlap the title bar")
-            local row = results.buttontable.buttons_layout[2]
-            assert(#row == 1 and row[1].dimen.h >= target() and row[1].text:find(popup.results[2].dict, 1, true))
-            tapCenter(row[1].dimen)
-            assert(popup.dict_index == 2 and not UIManager:isWidgetShown(results))
-            popup:changeDictionary(1)
-        else
-            results:onClose()
-        end
+        local row = results.buttontable.buttons_layout[2]
+        assert(#row == 2 and row[1].text == popup.results[2].word and row[2].text == popup.results[2].dict)
+        tapCenter(row[2].dimen)
+        assert(popup.dict_index == 2 and not UIManager:isWidgetShown(results))
+        popup:changeDictionary(1)
         UIManager:forceRePaint()
 
         local vocab, real_more = checkDictionaryToolbar(popup, output, "multiple")
@@ -1851,15 +1834,10 @@ return function(reader, point, output, finish)
             local search = vocabularyInputDialog("Search words")
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-search-editor.png")
-            if not baseline then
-                local actions = search.button_table.buttons_layout[1]
-                for _, action in ipairs(actions) do assert(action.dimen.h >= target()) end
-                local cancel = assert(search.button_table:getButtonById("close")).dimen
-                tap(cancel.x + cancel.w - 2, cancel.y + cancel.h - 2)
-                assert(not UIManager:isWidgetShown(search))
-                widgetAction(words, "Search words").callback()
-                search = vocabularyInputDialog("Search words")
-            end
+            tapCenter(assert(search.button_table:getButtonById("close")).dimen)
+            assert(not UIManager:isWidgetShown(search))
+            widgetAction(words, "Search words").callback()
+            search = vocabularyInputDialog("Search words")
             search:setInputText(long_word)
             failWordsRead(search.buttons[1][2].callback)
             dismissNotification("Couldn’t load your cards")

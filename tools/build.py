@@ -32,6 +32,7 @@ RUNTIME_OVERRIDES = {
         Path("koreader/frontend/docsettings.lua"),
         Path("koreader/frontend/util.lua"),
     ),
+    # Kept to reproduce earlier design-audit revisions via --ref.
     "reader-menu-widgets.patch": (
         Path("koreader/frontend/ui/widget/dictquicklookup.lua"),
         Path("koreader/frontend/ui/widget/sortwidget.lua"),

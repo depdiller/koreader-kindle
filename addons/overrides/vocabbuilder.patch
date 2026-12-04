@@ -587,7 +587,7 @@
  end
 
  function VocabularyBuilderWidget:onShowMenu()
-@@ -1808,30 +1746,34 @@
+@@ -1808,30 +1746,32 @@
 
 
  function VocabularyBuilderWidget:onShowFilter()
@@ -596,7 +596,6 @@
 +        vocabularyError(_("Unable to read Vocabulary."), book_data)
 +        return
 +    end
-+    local layout = package.loaded.kindle_action_layout
      local sort_items = {}
 -    local book_data = DB:selectBooks()
 -    local toggled = {}
@@ -607,7 +606,6 @@
 +        local original_filter = info.filter
          table.insert(sort_items, {
 +            id = info.id,
-+            truncate_left = true,
              text = info.name or "",
              callback = function()
                  info.filter = not info.filter
@@ -633,12 +631,10 @@
              end,
          })
      end
-@@ -1840,13 +1782,18 @@
+@@ -1840,13 +1780,16 @@
          title = _("Filter words from books"),
          item_table = sort_items,
          sort_disabled = true,
-+        item_height = layout and layout.target(),
-+        footer_button_height = layout and layout.target(),
 -        callback = function()
 -            if #toggled then
 -                DB:toggleBookFilter(toggled)
@@ -657,7 +653,7 @@
          end,
          show_parent = self
      }
-@@ -1861,10 +1808,11 @@
+@@ -1861,10 +1804,11 @@
          end
      end
 
@@ -671,7 +667,7 @@
      local dialog
      dialog = InputDialog:new {
          title = _("Change book title to:"),
-@@ -1882,31 +1830,26 @@
+@@ -1882,31 +1826,26 @@
                      text = _("Change title"),
                      is_enter_default = true,
                      callback = function()
@@ -716,7 +712,7 @@
      dialog:onShowKeyboard()
  end
 
-@@ -2046,44 +1989,62 @@
+@@ -2046,44 +1985,62 @@
  end
 
  function VocabBuilder:onDictButtonsReady(dict_popup, buttons)
@@ -809,7 +805,7 @@
      }})
  end
 
-@@ -2093,57 +2054,44 @@
+@@ -2093,57 +2050,44 @@
  end
 
  function VocabBuilder:onShowVocabBuilder()
