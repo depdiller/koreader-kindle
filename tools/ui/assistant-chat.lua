@@ -2052,7 +2052,7 @@ return function(reader, point, output, finish)
             original_highlighted_text = passage,
             configuration = {
                 features = { _assistant_passage_preview = true, render_markdown = true,
-                    _compose_nearby_text = "Nearby evidence. End of surrounding text." },
+                    _compose_nearby_text = "Nearby evidence <reader> & book. End of surrounding text." },
             },
             _plugin = {
                 getCombinedLanguages = function() return { "English", "Russian" } end,
@@ -2113,6 +2113,19 @@ return function(reader, point, output, finish)
         local context = UIManager:getTopmostVisibleWidget()
         assert(context.text:find("Last selected words.", 1, true))
         assert(context.text:find("End of surrounding text.", 1, true))
+        local context_scroll = context.scroll_text_w
+        local context_html = context_scroll.htmlbox_widget
+        assert(context_html.page_count > 1, "The complete source is not scrollable")
+        context_scroll:scrollToRatio(1)
+        assert(context_scroll.v_scroll_bar.high == 1)
+        local page = context_html.document:openPage(context_html.page_number)
+        local last_words = {}
+        for _, line in ipairs(page:getPageText()) do
+            for _, word in ipairs(line) do last_words[#last_words + 1] = word.word end
+        end
+        page:close()
+        assert(table.concat(last_words, " "):find("<reader> & book. End of surrounding text.", 1, true),
+            "The rendered source lost the last line or did not treat the quote as literal text")
         UIManager:close(context)
         UIManager:forceRePaint()
         assert(UIManager:getTopmostVisibleWidget() == long_viewer)

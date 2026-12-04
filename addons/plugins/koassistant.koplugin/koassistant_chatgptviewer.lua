@@ -10,6 +10,7 @@ Displays some text in a scrollable view.
 ]]
 local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
+local Button = require("ui/widget/button")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ButtonTable = require("ui/widget/buttontable")
 local CenterContainer = require("ui/widget/container/centercontainer")
@@ -20,6 +21,8 @@ local Geom = require("ui/geometry")
 local Font = require("ui/font")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local GestureRange = require("ui/gesturerange")
+local HorizontalGroup = require("ui/widget/horizontalgroup")
+local HorizontalSpan = require("ui/widget/horizontalspan")
 local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local InputDialog = require("ui/widget/inputdialog")
@@ -1278,6 +1281,30 @@ function ChatGPTViewer:showResponseLanguage()
     }
   end
   self:showShortMenu(self._titlebar.left_button.dimen, title, quick_choices, true)
+end
+
+local function splitNearbySelection(selection, nearby)
+  if not selection or selection == "" or not nearby then return end
+  -- The delimiters belong to the prompt. Format them only in the reader-facing copy.
+  local first, last = nearby:find(">>>" .. selection .. "<<<", 1, true)
+  if first then return nearby:sub(1, first - 1), nearby:sub(last + 1) end
+end
+
+local function markPassage(selection)
+  local quote = package.loaded.kindle_quote_style
+  return quote and quote.mark(selection) or "【" .. selection .. "】"
+end
+
+local function getPassagePreview(selection, nearby)
+  local before, after = splitNearbySelection(selection, nearby)
+  if before then
+    -- Keep the selection on screen even when the saved prefix spans many lines.
+    local chars = util.splitToChars(before:gsub("%s+", " "))
+    before = table.concat(chars, "", math.max(1, #chars - 31))
+    if #chars > 32 then before = before:gsub("^%S+%s+", "", 1) end
+    return (before .. markPassage(selection) .. after):gsub("%s+", " ")
+  end
+  return (selection:gsub("%s+", " "))
 end
 
 function ChatGPTViewer:init()
@@ -2882,17 +2909,22 @@ function ChatGPTViewer:init()
 
   local textw_height = self.height - titlebar:getHeight() - self.button_table:getSize().h
   local body = VerticalGroup:new{ titlebar }
+  self._passage_button = nil
   if features and features._assistant_passage_preview and self.original_highlighted_text
       and self.original_highlighted_text ~= "" then
     local quote = package.loaded.kindle_quote_style
-    local preview_width = self.width - 2 * self.text_padding
+    local tap_size = ActionGrid.target()
+    local gap = Size.padding.small
+    local preview_width = self.width - 2 * self.text_padding - tap_size - gap
+    local text = getPassagePreview(self.original_highlighted_text,
+      features._compose_nearby_text or features._original_context)
     local preview
     if quote then
-      preview = quote.preview(self.original_highlighted_text, preview_width, 2)
+      preview = quote.preview(text, preview_width, 2)
     else
       local face = Font:getFace("smallinfofont")
       preview = TextBoxWidget:new{
-        text = self.original_highlighted_text,
+        text = text,
         face = face,
         width = preview_width,
         height = 2 * math.floor(1.3 * face.size + 0.5),
@@ -2901,17 +2933,19 @@ function ChatGPTViewer:init()
         auto_para_direction = true,
       }
     end
-    local passage = ButtonTable:new{
-      width = preview_width,
-      buttons = {{{
-        text = self.title == _("Explain") and _("Read selected passage") or _("Read attached passage"),
-        id = "read_passage",
-        height = ActionGrid.buttonHeight(),
-        callback = function() self:showAttachedPassage() end,
-      }}},
+    self._passage_button = Button:new{
+      text = "⋯",
+      width = tap_size,
+      height = tap_size,
+      padding = 0,
+      bordersize = 0,
+      background = quote and quote.background or Blitbuffer.COLOR_WHITE,
+      text_font_size = 22,
+      callback = function() self:showAttachedPassage() end,
     }
-    self._passage_button = passage:getButtonById("read_passage")
-    local preview_group = VerticalGroup:new{ preview, passage }
+    local preview_group = HorizontalGroup:new{ align = "center",
+      preview, HorizontalSpan:new{ width = gap }, self._passage_button,
+    }
     local inset = quote and quote.panel(preview_group, self.text_padding) or FrameContainer:new{
       bordersize = 0, padding = self.text_padding, preview_group,
     }
@@ -3040,7 +3074,8 @@ end
 
 local function setOverlayReopen(viewer, reopen)
   viewer._assistant_reopen = function(new_owner)
-    local low, high = viewer.scroll_text_w.text_widget:getVisibleHeightRatios()
+    local bar = viewer.scroll_text_w.v_scroll_bar
+    local low, high = bar.low, bar.high
     local reopened = reopen(new_owner)
     if low > 0 then reopened.scroll_text_w:scrollToRatio(high == 1 and 1 or (low + high) / 2) end
   end
@@ -3060,34 +3095,66 @@ local function setComposerOverlay(viewer, composer, keyboard_visible, reopen)
   end
 end
 
+local RequestOptionsView = TextViewer:extend{}
+
+function RequestOptionsView:init(reinit)
+  -- Reuse the native title, controls and dismissal. Paginate the styled sections
+  -- together so long quotations can be read with one scrollbar.
+  local text = self.text
+  self.text = ""
+  TextViewer.init(self, reinit)
+  self.text = text
+  local plain = self.scroll_text_w
+  local scroll = ScrollHtmlWidget:new{
+    html_body = self.request_html,
+    css = [[
+@page { margin: 0; font-family: 'Noto Sans'; }
+body { margin: 0; line-height: 1.3; }
+h2 { font-size: 1em; font-weight: bold; margin: 0 0 0.3em; page-break-after: avoid; }
+p { margin: 0; }
+.request-section { margin: 0 0 0.85em; }
+.request-quote { background-color: #eee; color: #333; padding: 0.35em 0.55em; }
+]],
+    default_font_size = Screen:scaleBySize(self.text_font_size),
+    width = plain.width,
+    height = plain.height,
+    dialog = self,
+    highlight_text_selection = true,
+  }
+  plain:free()
+  self.scroll_text_w = scroll
+  self.textw[1] = scroll
+  self.frame[1][2].dimen.h = self.textw:getSize().h
+  self.frame[1]:resetLayout()
+end
+
 function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
   local composer = options.composer
   local keyboard_visible = composer and composer:isKeyboardVisible()
   if keyboard_visible then composer:onCloseKeyboard() end
-  local quote = package.loaded.kindle_quote_style
   local rows = {}
-  local sections = {}
+  local sections, html = {}, {}
+  local function addSection(title, body, is_quote)
+    sections[#sections + 1] = title .. "\n" .. body
+    html[#html + 1] = '<div class="request-section"><h2>' .. util.htmlEscape(title) .. '</h2>'
+      .. (is_quote and '<div class="request-quote">' or '')
+      .. '<p>' .. util.htmlEscape(body):gsub("\n", "<br/>") .. '</p>'
+      .. (is_quote and '</div>' or '') .. '</div>'
+  end
   local book = options.book
   if book and book.title then
-    sections[#sections + 1] = _("Book") .. "\n" .. book.title
-    if book.author and book.author ~= "" then sections[#sections + 1] = book.author end
+    local author = book.author and book.author ~= "" and "\n" .. book.author or ""
+    addSection(_("Book"), book.title .. author)
   end
   if selection and selection ~= "" then
-    sections[#sections + 1] = _("Selected passage") .. "\n" .. selection
+    addSection(_("Selected passage"), selection, true)
   end
   local has_nearby = nearby and nearby ~= ""
   local apply = has_nearby and options.apply
   local regenerate = has_nearby and options.regenerate
   if has_nearby then
-    local display_nearby = nearby
-    if quote and selection and selection ~= "" then
-      -- Retain the prompt's markers in the saved request and format only its displayed copy.
-      local first, last = nearby:find(">>>" .. selection .. "<<<", 1, true)
-      if first then
-        display_nearby = nearby:sub(1, first - 1) .. quote.mark(selection) .. nearby:sub(last + 1)
-      end
-    end
-    sections[#sections + 1] = _("Nearby text") .. "\n" .. display_nearby
+    local before, after = splitNearbySelection(selection, nearby)
+    addSection(_("Nearby text"), before and before .. markPassage(selection) .. after or nearby, true)
   end
   local viewer
   local function nearbyLabel()
@@ -3135,11 +3202,12 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
       end,
     }}
   end
-  local viewer_type = quote and ((selection and selection ~= "") or has_nearby) and quote.viewer or TextViewer
+  local viewer_type = #html > 0 and RequestOptionsView or TextViewer
   viewer = viewer_type:new{
     title = _("Request options"),
     show_menu = false,
     text = table.concat(sections, "\n\n"),
+    request_html = addHtmlBidiAttributes(table.concat(html), { use_starts_with_rtl = true }),
     width = UIConstants.CHAT_WIDTH(),
     height = UIConstants.CHAT_HEIGHT(),
     buttons_table = rows,

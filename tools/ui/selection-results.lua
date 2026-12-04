@@ -1,3 +1,4 @@
+local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
 local DictQuickLookup = require("ui/widget/dictquicklookup")
 local Event = require("ui/event")
@@ -250,16 +251,20 @@ return function(reader, point, output, finish, repaint)
             result = top()
             assert(result.text and result.text:find("AI fixture response.", 1, true), "Missing AI action result")
             if action[2] == "explain" then
-                local style = require("kindle_quote_style")
-                local read_passage = assert(result._passage_button)
+                local more = assert(result._passage_button)
                 UIManager:forceRePaint()
+                local target = require("koassistant_ui.action_grid").target()
+                assert(more.text == "⋯" and more.dimen.w >= target and more.dimen.h >= target,
+                    "The excerpt control must keep a full-size tap target")
                 Device.screen:shot(output .. "/explain-quote.png")
-                read_passage.callback()
+                tap(more)
                 local source = top()
                 local features = result.configuration.features
                 local stored = features._compose_nearby_text or features._original_context
                 assert(source.title == "Request options" and source.text:find("Selected passage\nReader", 1, true)
-                    and source.text:find("【Reader】", 1, true) and source.textw.background == style.background
+                    and source.text:find("【Reader】", 1, true)
+                    and source.frame.background == Blitbuffer.COLOR_WHITE
+                    and source.scroll_text_w.html_body:find('<h2>Nearby text</h2><div class="request-quote">', 1, true)
                     and stored:find(">>>Reader<<<", 1, true),
                     "Explain must format the visible source without changing the saved request")
                 UIManager:forceRePaint()
