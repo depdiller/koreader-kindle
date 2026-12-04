@@ -161,7 +161,6 @@ return function(reader, point, output, finish)
         local child = UIManager:getTopmostVisibleWidget()
         assert(child ~= viewer and child.title == "Original text" and child.text == original)
         stage("translation-original-start")
-        local close
         if baseline then
             child:onShowMenu()
             stage("translation-original-menu")
@@ -171,9 +170,10 @@ return function(reader, point, output, finish)
             local find = assert(child.button_table:getButtonById("find"))
             local top = assert(child.button_table:getButtonById("top"))
             local bottom = assert(child.button_table:getButtonById("bottom"))
-            close = assert(findButton(child.button_table, "Close"))
-            local footer = child.button_table.buttons_layout[1]
-            assert(#footer == 4 and footer[1] == find and footer[2] == top and footer[3] == bottom and footer[4] == close)
+            local close = assert(findButton(child.button_table, "Close"))
+            local footer = child.button_table.buttons
+            assert(#footer == 1 and #footer[1] == 4)
+            assert(find.dimen.x < top.dimen.x and top.dimen.x < bottom.dimen.x and bottom.dimen.x < close.dimen.x)
             assert(not top.enabled and bottom.enabled)
             find.callback()
             local search = require("kindle_dialog_ownership").lastChild(child)
@@ -193,15 +193,23 @@ return function(reader, point, output, finish)
             assert(#menu.buttons == 3 and menu:getButtonById("font_size"))
             stage("translation-original-menu")
             menu:onClose()
+            -- Search rebuilds the viewer and its button widgets.
+            top = assert(child.button_table:getButtonById("top"))
+            bottom = assert(child.button_table:getButtonById("bottom"))
+            bottom.callback()
+            assert(select(2, child.scroll_text_w.text_widget:getVisibleHeightRatios()) == 1)
+            assert(top.enabled and not bottom.enabled)
             top.callback()
             assert(child.scroll_text_w.text_widget:getVisibleHeightRatios() == 0)
             assert(not top.enabled and bottom.enabled)
             bottom.callback()
-            assert(select(2, child.scroll_text_w.text_widget:getVisibleHeightRatios()) == 1)
-            assert(top.enabled and not bottom.enabled)
         end
         stage("translation-original")
-        if close then close.callback() else child:onClose() end
+        if baseline then
+            child:onClose()
+        else
+            assert(findButton(child.button_table, "Close")).callback()
+        end
         assert(UIManager:getTopmostVisibleWidget() == viewer)
 
         checkCopy(assert(viewer.button_table:getButtonById("copy_translation")), translation)
