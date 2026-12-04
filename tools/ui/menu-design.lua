@@ -316,28 +316,28 @@ local function project(reader)
     artifactPicker("artifacts-wiki", function() artifact_browser:_showWikiGroupPopup(sections, book, plugin, book_title) end)
     artifactPicker("artifacts-pinned", function() artifact_browser:_showPinnedGroupPopup(pinned, book, book_title) end)
     controls:close()
+    local closed_artifact
     if not baseline then
         assert(not artifact_browser._cache_selector and not artifact_browser._section_group_dialog
             and not artifact_browser._wiki_group_dialog and not artifact_browser._pinned_group_dialog,
             "The artifact browser retained a closed picker")
-        local weak = setmetatable({}, { __mode = "v" })
+        closed_artifact = setmetatable({}, { __mode = "v" })
         local function checkLongArtifactName()
             local section = { key = "long-name", label = (west .. " "):rep(16) }
-            weak.section = section
+            closed_artifact.section = section
             artifact_browser:_showSectionXrayGroupPopup({ section }, book, book_title, plugin)
             local picker = UIManager:getTopmostVisibleWidget()
             UIManager:forceRePaint()
             assert(picker.buttontable.buttons_layout[1][1]:onHoldSelectButton())
             local title = UIManager:getTopmostVisibleWidget()
             assert(title ~= picker and title.text == section.label, "Hold did not reveal the full artifact title")
+            closed_artifact.picker = picker
+            closed_artifact.title = title
             UIManager:close(picker)
             assert(not UIManager:isWidgetShown(title) and not UIManager:isWidgetShown(picker),
                 "The full title survived dismissal of its picker")
         end
         checkLongArtifactName()
-        UIManager:forceRePaint()
-        collectgarbage("collect")
-        assert(not weak.section, "The closed artifact picker retained its cache entry")
     end
     local showCacheViewer = plugin.showCacheViewer
     local selected
@@ -352,6 +352,7 @@ local function project(reader)
     end
     plugin.showCacheViewer = showCacheViewer
     cache.getAvailableArtifactsWithPinned, cache.refreshIndex = available, refresh
+    return closed_artifact
 end
 
 local function wordPosition(reader)
@@ -427,12 +428,28 @@ local function run(remaining)
         UIManager:scheduleIn(0.1, function() run(remaining - 1) end)
         return
     end
-    local ok, err = xpcall(function()
+    local ok, result = xpcall(function()
         assert(reader and UIManager:getTopmostVisibleWidget() == reader, "Fixture book did not open")
-        if mode == "stock" then stock(reader) else project(reader) end
+        if mode == "stock" then stock(reader) else return project(reader) end
     end, debug.traceback)
-    print(ok and "KINDLE_UI_TEST_OK" or err)
-    UIManager:quit(ok and 0 or 1)
+    if not ok then
+        print(result)
+        UIManager:quit(1)
+        return
+    end
+    -- Wait until the callback stack and pending repaints have released the closed widgets.
+    UIManager:tickAfterNext(function()
+        collectgarbage("collect")
+        collectgarbage("collect")
+        local retained = result and next(result)
+        if retained then
+            print("A closed artifact picker retained its " .. retained)
+            UIManager:quit(1)
+        else
+            print("KINDLE_UI_TEST_OK")
+            UIManager:quit(0)
+        end
+    end)
 end
 
 UIManager:nextTick(function() run(100) end)
