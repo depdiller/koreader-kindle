@@ -2884,17 +2884,23 @@ function ChatGPTViewer:init()
   local body = VerticalGroup:new{ titlebar }
   if features and features._assistant_passage_preview and self.original_highlighted_text
       and self.original_highlighted_text ~= "" then
-    local face = Font:getFace("smallinfofont")
+    local quote = package.loaded.kindle_quote_style
     local preview_width = self.width - 2 * self.text_padding
-    local preview = TextBoxWidget:new{
-      text = self.original_highlighted_text,
-      face = face,
-      width = preview_width,
-      height = 2 * math.floor(1.3 * face.size + 0.5),
-      height_adjust = true,
-      height_overflow_show_ellipsis = true,
-      auto_para_direction = true,
-    }
+    local preview
+    if quote then
+      preview = quote.preview(self.original_highlighted_text, preview_width, 2)
+    else
+      local face = Font:getFace("smallinfofont")
+      preview = TextBoxWidget:new{
+        text = self.original_highlighted_text,
+        face = face,
+        width = preview_width,
+        height = 2 * math.floor(1.3 * face.size + 0.5),
+        height_adjust = true,
+        height_overflow_show_ellipsis = true,
+        auto_para_direction = true,
+      }
+    end
     local passage = ButtonTable:new{
       width = preview_width,
       buttons = {{{
@@ -2905,10 +2911,9 @@ function ChatGPTViewer:init()
       }}},
     }
     self._passage_button = passage:getButtonById("read_passage")
-    local inset = FrameContainer:new{
-      bordersize = 0,
-      padding = self.text_padding,
-      VerticalGroup:new{ preview, passage },
+    local preview_group = VerticalGroup:new{ preview, passage }
+    local inset = quote and quote.panel(preview_group, self.text_padding) or FrameContainer:new{
+      bordersize = 0, padding = self.text_padding, preview_group,
     }
     body[#body + 1] = inset
     textw_height = textw_height - inset:getSize().h
@@ -3059,6 +3064,7 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
   local composer = options.composer
   local keyboard_visible = composer and composer:isKeyboardVisible()
   if keyboard_visible then composer:onCloseKeyboard() end
+  local quote = package.loaded.kindle_quote_style
   local rows = {}
   local sections = {}
   local book = options.book
@@ -3073,7 +3079,15 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
   local apply = has_nearby and options.apply
   local regenerate = has_nearby and options.regenerate
   if has_nearby then
-    sections[#sections + 1] = _("Nearby text") .. "\n" .. nearby
+    local display_nearby = nearby
+    if quote and selection and selection ~= "" then
+      -- Retain the prompt's markers in the saved request and format only its displayed copy.
+      local first, last = nearby:find(">>>" .. selection .. "<<<", 1, true)
+      if first then
+        display_nearby = nearby:sub(1, first - 1) .. quote.mark(selection) .. nearby:sub(last + 1)
+      end
+    end
+    sections[#sections + 1] = _("Nearby text") .. "\n" .. display_nearby
   end
   local viewer
   local function nearbyLabel()
@@ -3121,7 +3135,8 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
       end,
     }}
   end
-  viewer = TextViewer:new{
+  local viewer_type = quote and ((selection and selection ~= "") or has_nearby) and quote.viewer or TextViewer
+  viewer = viewer_type:new{
     title = _("Request options"),
     show_menu = false,
     text = table.concat(sections, "\n\n"),

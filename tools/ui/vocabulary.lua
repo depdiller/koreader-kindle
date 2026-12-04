@@ -765,18 +765,42 @@ local function checkVocabularyMenu(reader, output)
     assert(widget._view_mode == "card" and widget.review_queue, "Vocabulary did not enter Review")
     UIManager:forceRePaint()
     Device.screen:shot(output .. "/vocabulary-review-front.png")
-    widgetAction(widget, "Source details")
-    local source_left, source_right = unpack(widget.layout[1])
     local answer = widgetAction(widget, "Show answer")
-    assert(source_left.dimen.x + source_left.dimen.w < source_right.dimen.x
-        and source_left.frame.bordersize > 0 and source_right.frame.bordersize > 0
-        and answer.frame.bordersize > source_left.frame.bordersize
-        and answer.dimen.y > source_left.dimen.y + source_left.dimen.h
-        and answer.dimen.h >= minimum and source_left.dimen.h >= minimum,
-        "Review needs separate, touch-sized source and answer buttons")
-    for _, button in ipairs(widget.layout[1]) do
-        assert(button.text ~= "Back to Words", "Active Review duplicates the Back control")
-    end
+    local front = widget.main_content[1][1]
+    local quote, attribution = front[4], front[5]
+    assert(quote[1].text:find("【Reader】", 1, true) and not quote[1].line_with_ellipsis,
+        "A short source excerpt should be complete and highlight the captured selection")
+    assert(attribution[2].text == "Test book" or attribution[2].text == "Test book - Test author",
+        "Review did not show the source book below the excerpt")
+    local footer = widget.layout[#widget.layout]
+    assert(#widget.layout == 2 and #footer == 1 and footer[1] == answer
+        and answer.frame.bordersize > 0 and answer.dimen.h >= minimum,
+        "Show answer should be the only bottom action in Review")
+    local source_button = widgetAction(widget, "⋯")
+    assert(source_button.dimen.w >= minimum and source_button.dimen.h >= minimum
+        and source_button.dimen.y >= quote.dimen.y + quote.dimen.h
+        and source_button.dimen.y + source_button.dimen.h <= answer.dimen.y,
+        "The source menu should share the book attribution row and leave the footer clear")
+    tapCenter(source_button.dimen)
+    local source_menu = assert(widget._review_source_menu)
+    local go = assert(source_menu:getButtonById("go_to_passage"))
+    UIManager:forceRePaint()
+    local frame = widget[1][1].dimen
+    local menu_box = source_menu.movable.dimen
+    assert(menu_box.x > frame.x and menu_box.x + menu_box.w < frame.x + frame.w
+        and menu_box.y >= source_button.dimen.y + source_button.dimen.h
+        and menu_box.y + menu_box.h < answer.dimen.y,
+        "The source menu overlaps the frame, quote, or answer")
+    Device.screen:shot(output .. "/vocabulary-review-source-menu.png")
+    local notes = package.loaded.vocab_notes
+    local resolve = notes.resolveSource
+    notes.resolveSource = function() end
+    local acted, err = pcall(go.callback)
+    notes.resolveSource = resolve
+    assert(acted, err)
+    dismissNotification("This passage is no longer available.")
+    assert(UIManager:getTopmostVisibleWidget() == widget and not widget._review_source_menu
+        and not widget.review_revealed, "A stale source left the Review card")
     widget:handleEvent(Event:new("Back"))
     assert(widget._view_mode == "list" and UIManager:isWidgetShown(widget),
         "System Back left Vocabulary from an active review")
@@ -788,6 +812,26 @@ local function checkVocabularyMenu(reader, output)
         "Skipping an undefined card changed review progress")
     widgetAction(widget, "Back to Words").callback()
     assert(widget._view_mode == "list" and widget._list_page == 1)
+
+    local open_review = widgetAction(widget, "Start review · 1 due")
+    notes.resolveSource = function() end
+    local opened, open_err = pcall(open_review.callback)
+    notes.resolveSource = resolve
+    assert(opened, open_err)
+    assert(#widget.layout == 1 and widget.main_content[1][1][4][1].text:find("【Reader】", 1, true),
+        "An unavailable passage should keep its saved quote and omit the menu")
+    widget:handleEvent(Event:new("Back"))
+
+    widgetAction(widget, "Start review · 1 due").callback()
+    local target_position = assert(notes.resolveSource(widget.review_item, reader))
+    tapCenter(widgetAction(widget, "⋯").dimen)
+    local passage_menu = assert(widget._review_source_menu)
+    UIManager:forceRePaint()
+    tapCenter(passage_menu:getButtonById("go_to_passage").dimen)
+    assert(not UIManager:isWidgetShown(widget) and not UIManager:isWidgetShown(passage_menu)
+        and reader.rolling.xpointer == target_position, "Review did not return to the saved book position")
+    reader:handleEvent(Event:new("ShowVocabBuilder"))
+    widget = UIManager:getTopmostVisibleWidget()
 
     local filter = widgetAction(widget, "Filter books").dimen
     tap(filter.x + math.floor(filter.w / 2), filter.y + math.floor(filter.h / 2))
@@ -1499,9 +1543,11 @@ return function(reader, point, output, finish)
             checkVocabularyBackdrop(words, output)
             widgetAction(words, "Search words")
             local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
-            local stmt = db:prepare("UPDATE vocabulary SET due_time=0, note=? WHERE word='Reader'")
+            local stmt = db:prepare("UPDATE vocabulary SET due_time=0, note=?, prev_context=?, next_context=? WHERE word='Reader'")
             local long_answer = ("Definition with extended notes.\n"):rep(60) .. "Definition end."
-            stmt:bind(long_answer):step()
+            local before = "Another Reader reads nearby. "
+            local after = (" More context from the selected passage.\n"):rep(36) .. "Final line of the saved excerpt."
+            stmt:bind(long_answer, before, after):step()
             stmt:close()
             stmt = db:prepare([[
                 INSERT INTO vocabulary (word, title_id, create_time, due_time, note, source)
@@ -1609,6 +1655,56 @@ return function(reader, point, output, finish)
             widgetAction(words, "Retry").callback()
             local current = assert(words.review_item)
             assert(current.note == long_answer and current.source == updated[7])
+            local quote = words.main_content[1][1][4][1]
+            assert(quote.text == before .. "【Reader】" .. after and quote.text_widget:getAllLineCount() > 36,
+                "The full excerpt should preserve paragraphs and mark the stored selection only")
+            UIManager:forceRePaint()
+            Device.screen:shot(output .. "/vocabulary-review-long-excerpt.png")
+            local quote_area = quote.dimen
+            local function swipeQuote(direction)
+                UIManager:sendEvent(Event:new("Gesture", {
+                    ges = "swipe", direction = direction,
+                    pos = Geom:new{ x = quote_area.x + math.floor(quote_area.w / 2),
+                        y = quote_area.y + math.floor(quote_area.h / 2) },
+                    time = time.now(),
+                }))
+                assert(words._view_mode == "card" and words.review_item == current and not words.review_revealed,
+                    "A swipe on the excerpt left the Review front")
+            end
+            swipeQuote("south")
+            UIManager:forceRePaint()
+            local refreshes = {}
+            local log = dbg.v
+            dbg.v = function(self, message, update, ...)
+                if message == "triggering refresh" then refreshes[#refreshes + 1] = update end
+                return log(self, message, update, ...)
+            end
+            local scrolled, scroll_error = pcall(function()
+                swipeQuote("north")
+                UIManager:forceRePaint()
+            end)
+            dbg.v = log
+            assert(scrolled, scroll_error)
+            assert(#refreshes == 1 and refreshes[1].region == quote_area
+                and (refreshes[1].mode == "partial" or refreshes[1].mode == "ui"),
+                "Scrolling the quote refreshed pixels outside the quote text")
+            local refresh_log = assert(io.open(output .. "/vocabulary-review-excerpt-refresh.tsv", "w"))
+            refresh_log:write("mode\tx\ty\tw\th\n")
+            refresh_log:write(("%s\t%d\t%d\t%d\t%d\n"):format(refreshes[1].mode,
+                quote_area.x, quote_area.y, quote_area.w, quote_area.h))
+            refresh_log:close()
+            local excerpt_line = quote.text_widget.virtual_line_num
+            assert(excerpt_line > 1, "The original excerpt did not scroll")
+            local source_menu_button = widgetAction(words, "⋯")
+            tapCenter(source_menu_button.dimen)
+            local quote_menu = assert(words._review_source_menu)
+            UIManager:close(quote_menu)
+            assert(quote.text_widget.virtual_line_num == excerpt_line, "The source menu reset quote scrolling")
+            quote:scrollToRatio(1, false)
+            local _, end_ratio = quote.text_widget:getVisibleHeightRatios()
+            assert(end_ratio == 1, "The final line of the original excerpt cannot be reached")
+            UIManager:forceRePaint()
+            Device.screen:shot(output .. "/vocabulary-review-excerpt-end.png")
             widgetAction(words, "Show answer").callback()
             assert(words.review_item == current, "Showing the answer discarded the current card")
             local review = words.main_content[1][1][4]
@@ -1629,18 +1725,14 @@ return function(reader, point, output, finish)
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-scroll.png")
             review:scrollToRatio(0)
-            assert(#words.layout[1] == 2, "Review with an original sentence duplicates the Back control")
-            local original_action = widgetAction(words, "Read source excerpt")
-            assert(not original_action.did_truncation_tweaks, "Review original sentence action shrank to fit")
-            original_action.callback()
-            assert(UIManager:getTopmostVisibleWidget().title == "Source excerpt")
-            UIManager:close(UIManager:getTopmostVisibleWidget())
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-back.png")
-            assert(original_action.dimen.y >= review.dimen.y + review.dimen.h,
-                "Source actions intrude into the Review answer")
-            assert(words.layout[2][1].dimen.y > original_action.dimen.y,
-                "The grading row is not below the source actions")
+            local source_button = widgetAction(words, "⋯")
+            local grades = words.layout[#words.layout]
+            assert(#words.layout == 2 and #grades == 2
+                and source_button.dimen.y >= review.dimen.y + review.dimen.h
+                and grades[1].dimen.y > source_button.dimen.y,
+                "The book attribution and grades must stay below the answer")
             local metrics = assert(io.open(output .. "/vocabulary-review-controls.tsv", "w"))
             metrics:write("label\tx\ty\tw\th\n")
             for _, row in ipairs(words.layout) do

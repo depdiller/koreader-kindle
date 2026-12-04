@@ -24,6 +24,7 @@ local T = require("ffi/util").template
 local util = require("util")
 local _ = require("gettext")
 local Layout = require("kindle_action_layout")
+local Quote = require("kindle_quote_style")
 local Windows = require("kindle_dialog_ownership")
 local saveVocabularySelection = package.loaded.vocab_selection
 local Screen = Device.screen
@@ -83,7 +84,7 @@ function TranslationView:showChild(child)
 end
 
 function TranslationView:showOriginal()
-    local browser = TextViewer:new{
+    local browser = Quote.viewer:new{
         title = _("Original text"),
         text = self.context.original,
         text_type = "lookup",
@@ -339,25 +340,12 @@ function TranslationView:init(reinit)
     local full_height = self.height
     local preview_padding = self.text_padding + self.text_margin
     local preview_width = self.width - 2 * preview_padding
-    local face = Font:getFace("x_smallinfofont", 17)
-    local source_color = Blitbuffer.COLOR_GRAY_3
-    local source_bg = Blitbuffer.COLOR_GRAY_E
-    local preview = TextBoxWidget:new{
-        text = self.context.original,
-        face = face,
-        fgcolor = source_color,
-        bgcolor = source_bg,
-        width = preview_width,
-        height = math.floor(face.size * 1.3 + 0.5) * 2,
-        height_adjust = true,
-        height_overflow_show_ellipsis = true,
-        auto_para_direction = true,
-        alignment = "left",
-    }
+    local face = Quote.face()
+    local preview = Quote.preview(self.context.original, preview_width, 2)
     local show_button = preview.line_with_ellipsis ~= nil
     local group = VerticalGroup:new{ align = "left" }
     if full_height >= Layout.target() * 5 then
-        group[#group + 1] = TextWidget:new{ text = _("Original text"), fgcolor = source_color, face = face }
+        group[#group + 1] = TextWidget:new{ text = _("Original text"), fgcolor = Quote.ink, face = face }
         group[#group + 1] = preview
     else
         preview:free()
@@ -378,7 +366,7 @@ function TranslationView:init(reinit)
         padding = preview_padding,
         padding_top = Size.padding.default,
         padding_bottom = Size.padding.default,
-        background = source_bg,
+        background = Quote.background,
         group,
     }
     local source_section = VerticalGroup:new{

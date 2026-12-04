@@ -43,12 +43,12 @@ local T = require("ffi/util").template
 local Windows = require("vocab_windows")
 local Ownership = require("kindle_dialog_ownership")
 local Layout = require("kindle_action_layout")
+local Quote = require("kindle_quote_style")
 
 local db_location = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
 
 local card_word_face = Font:getFace("tfont", 26)
 local card_note_face = Font:getFace("cfont", 20)
-local card_context_face = Font:getFace("cfont", 16)
 local empty_sub_face = Font:getFace("xx_smallinfofont")
 local subtitle_color = Blitbuffer.COLOR_GRAY_6
 
@@ -212,58 +212,157 @@ local function touchTarget()
     return math.ceil(9.6 * (Device:getDeviceScreenDPI() or Screen:getDPI()) / 25.4)
 end
 
-local function contextText(item)
-    local source = package.loaded.vocab_notes.decodeSource(item)
-    local quote = source and source[4] or (item.highlight ~= "" and item.highlight) or item.word
-    if (item.prev_context and item.prev_context ~= "") or (item.next_context and item.next_context ~= "") then
-        return (item.prev_context or "") .. " " .. quote .. " " .. (item.next_context or "")
-    end
-    return (source or (item.highlight and item.highlight ~= "")) and quote or nil
+local function nonempty(value)
+    return value and value ~= "" and value or nil
 end
 
-local function showText(owner, title, text, buttons)
-    local viewer
-    viewer = TextViewer:new{
-        title = title, text = text, text_type = "lookup",
-        buttons_table = buttons or {{{
-            text = _("Back"), height = touchTarget(), font_bold = false, callback = function() viewer:onClose() end,
-        }}},
-    }
-    Windows.attachTextMenu(viewer)
-    Windows.show(owner, viewer)
-    return viewer
+local function citation(item)
+    local source = package.loaded.vocab_notes.decodeSource(item)
+    local title = (source and nonempty(source[5])) or nonempty(item.book_title)
+    local selected = (source and nonempty(source[4])) or nonempty(item.highlight)
+    local before, after = nonempty(item.prev_context), nonempty(item.next_context)
+    if not (selected or before or after) then return nil, title, source end
+    local quote = Quote.mark(selected or item.word)
+    -- Capture includes its own boundary whitespace, but older rows can lack it.
+    if before then quote = before .. (before:match("%s$") and "" or " ") .. quote end
+    if after then quote = quote .. (after:match("^%s") and "" or " ") .. after end
+    return quote, title, source
+end
+
+local function passagePosition(item, reader)
+    if reader and reader.bookmark then
+        return package.loaded.vocab_notes.resolveSource(item, reader)
+    end
+end
+
+local function goToPassage(item, reader, on_navigate)
+    local position = passagePosition(item, reader)
+    if not position then
+        UIManager:show(Notification:new{ text = _("This passage is no longer available.") })
+        return
+    end
+    if reader.link then reader.link:addCurrentLocationToStack() end
+    on_navigate()
+    reader.bookmark:gotoBookmark(position)
 end
 
 local function showSource(owner, item, reader, on_navigate)
-    local notes = package.loaded.vocab_notes
-    local source = notes.decodeSource(item)
-    local position = notes.resolveSource(item, reader)
-    local source_title = source and source[5] ~= "" and source[5] or item.book_title
-    local parts = { source_title and source_title ~= "" and source_title or _("No book source") }
-    if source and source[6] ~= "" then table.insert(parts, source[6]) end
+    local quote, title, source = citation(item)
+    local parts = { title or _("No book source") }
+    if source and nonempty(source[6]) then table.insert(parts, source[6]) end
     if source and type(source[3]) == "number" then table.insert(parts, T(_("Page %1"), source[3])) end
     table.insert(parts, T(_("Word: %1"), item.word))
-    local quote = contextText(item)
     if quote then table.insert(parts, quote) end
     local viewer
     local commands = {{
         text = _("Back"), height = touchTarget(), font_bold = false, callback = function() viewer:onClose() end,
     }}
-    if position and reader.bookmark then
+    if passagePosition(item, reader) then
         table.insert(commands, {
-            text = _("Go to passage"), height = touchTarget(), font_bold = true, callback = function()
-                local valid_position = notes.resolveSource(item, reader)
-                if not valid_position then
-                    UIManager:show(Notification:new{ text = _("This passage is no longer available.") })
-                    return
-                end
-                if reader.link then reader.link:addCurrentLocationToStack() end
-                on_navigate()
-                reader.bookmark:gotoBookmark(valid_position)
-            end,
+            text = _("Go to passage"), height = touchTarget(), font_bold = true,
+            callback = function() goToPassage(item, reader, on_navigate) end,
         })
     end
-    viewer = showText(owner, _("Source details"), table.concat(parts, "\n\n"), { commands })
+    viewer = Quote.viewer:new{
+        title = _("Source details"), text = table.concat(parts, "\n\n"), text_type = "lookup",
+        buttons_table = { commands },
+    }
+    Windows.attachTextMenu(viewer)
+    Windows.show(owner, viewer)
+end
+
+local function showReviewSourceMenu(self, item, anchor)
+    if self._review_source_menu or self.review_item ~= item then return end
+    if not passagePosition(item, self.ui) then
+        self:_renderCurrentCard()
+        return
+    end
+    local menu
+    local buttons, width = Layout.menu({{
+        id = "go_to_passage", text = _("Go to passage"),
+        callback = function()
+            Ownership.close(menu)
+            if self.review_item == item then
+                goToPassage(item, self.ui, function() self:onClose() end)
+            end
+        end,
+    }}, self.item_width)
+    menu = ButtonDialog:new{ buttons = buttons, width = width }
+    local protected = {}
+    for _, button in ipairs(self.layout[#self.layout]) do
+        protected[#protected + 1] = button.dimen
+    end
+    Layout.attach(menu, anchor, { prefer_down = true, frames = { self[1][1].dimen }, protected = protected })
+    Ownership.show(self, menu, "_review_source_menu")
+end
+
+local function reviewAttribution(self, item, book)
+    local target = touchTarget()
+    local button
+    if passagePosition(item, self.ui) then
+        button = Button:new{
+            text = "⋯", width = target, height = target,
+            padding_v = 0, padding_h = 0, margin = 0, bordersize = 0,
+            text_font_size = 22,
+            callback = function() showReviewSourceMenu(self, item, button.dimen) end,
+        }
+    end
+    if not book and not button then return end
+    local label = TextWidget:new{
+        text = book or "", face = Quote.face(), fgcolor = subtitle_color,
+        max_width = self.item_width - (button and target or 0) - 2 * Size.padding.default,
+    }
+    if not button then
+        return FrameContainer:new{ bordersize = 0, padding = Size.padding.default, label }
+    end
+    local attribution = HorizontalGroup:new{ align = "center",
+        HorizontalSpan:new{ width = Size.padding.default },
+        label, HorizontalSpan:new{ width = self.item_width - label:getWidth() - target - Size.padding.default },
+        button,
+    }
+    return attribution, button
+end
+
+local function renderReviewContent(self, item, has_definition)
+    local quote, book = citation(item)
+    local revealed = self.review_revealed
+    local padding = Size.padding.default
+    local body_h = self._float_h - self.title_bar:getHeight() - touchTarget() - 2 * padding
+    local stack = VerticalGroup:new{ align = "left", VerticalSpan:new{ width = padding } }
+    local attribution, source_button = reviewAttribution(self, item, book)
+    local heading_h = padding
+    if revealed or quote then
+        local word = TextBoxWidget:new{
+            text = item.word, face = card_word_face, width = self.item_width, auto_para_direction = true,
+            height = math.floor(card_word_face.size * 2.6 + 0.5), height_adjust = true,
+            height_overflow_show_ellipsis = true,
+        }
+        heading_h = heading_h + word:getSize().h + padding
+        table.insert(stack, word)
+        table.insert(stack, VerticalSpan:new{ width = padding })
+    end
+    local available = body_h - heading_h - padding - (attribution and attribution:getSize().h or 0)
+    local content
+    if not revealed and quote then
+        content = Quote.body(quote, self.item_width, available, self)
+    else
+        content = ScrollTextWidget:new{
+            text = revealed and (has_definition and item.note or _("No definition saved")) or item.word,
+            face = revealed and card_note_face or card_word_face,
+            width = self.item_width, height = available, auto_para_direction = true, dialog = self,
+        }
+    end
+    table.insert(stack, content)
+    if attribution then table.insert(stack, attribution) end
+    local spare_height = body_h - stack:getSize().h
+    if spare_height > 0 then
+        table.insert(stack, VerticalSpan:new{ width = spare_height })
+        stack:resetLayout()
+    end
+    table.insert(self.main_content, CenterContainer:new{
+        dimen = Geom:new{ w = self._float_w, h = body_h }, stack,
+    })
+    return source_button
 end
 
 local function editDefinition(owner, item, on_saved)
@@ -583,6 +682,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
 
         -- Override _populateItems (dispatcher)
         function vbw:_populateItems()
+            Ownership.close(self._review_source_menu)
             self.main_content:clear()
             if self._main_group then self._main_group:resetLayout() end
             self.layout = {}
@@ -676,6 +776,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         end
 
         function vbw:_showState(title, text, buttons)
+            Ownership.close(self._review_source_menu)
             self.main_content:clear()
             if self._main_group then self._main_group:resetLayout() end
             self.layout = {}
@@ -729,6 +830,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 return
             end
             self.review_item = item
+            Ownership.close(self._review_source_menu)
             self.main_content:clear()
             if self._main_group then self._main_group:resetLayout() end
             self.layout = {}
@@ -736,18 +838,8 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             self.title_bar:setLeftIcon(BD.mirroredUILayout() and "chevron.right" or "chevron.left")
             self.title_bar:setTitle(T(_("Review · %1 of %2"), self.review_index, #self.review_queue), true)
 
-            local quote = contextText(item)
             local has_definition = item.note and item.note ~= ""
             local revealed = self.review_revealed
-            local body = revealed and (has_definition and item.note or _("No definition saved")) or item.word
-
-            local source_actions = {}
-            if quote then
-                table.insert(source_actions, { _("Read source excerpt"), function() showText(self, _("Source excerpt"), quote) end })
-            end
-            table.insert(source_actions, { _("Source details"), function()
-                showSource(self, item, self.ui, function() self:onClose() end)
-            end })
 
             local function refreshDefinition()
                 if self.review_item == item then
@@ -780,60 +872,8 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 }
             end
 
-            local body_h = self._float_h - self.title_bar:getHeight() - 2 * (touchTarget() + Size.padding.default)
-            local stack = VerticalGroup:new{ align = "left" }
-            local render_width = self.item_width
-            table.insert(stack, VerticalSpan:new{ width = Size.padding.default })
-            local heading_h = Size.padding.default
-            local preview
-            if not revealed and quote then
-                preview = TextBoxWidget:new{
-                    text = quote, face = card_context_face, width = render_width,
-                    auto_para_direction = true, height_adjust = true, height_overflow_show_ellipsis = true,
-                    height = 2 * math.floor(card_context_face.size * 1.3 + 0.5),
-                    fgcolor = subtitle_color,
-                }
-            end
-            if revealed then
-                local word = TextBoxWidget:new{
-                    text = item.word, face = card_word_face, width = render_width, auto_para_direction = true,
-                    height = math.floor(card_word_face.size * 2.6 + 0.5), height_adjust = true,
-                    height_overflow_show_ellipsis = true,
-                }
-                heading_h = heading_h + word:getSize().h + Size.padding.default
-                table.insert(stack, word)
-                table.insert(stack, VerticalSpan:new{ width = Size.padding.default })
-            end
-            local remaining = body_h - heading_h - Size.padding.default
-            local reader_height = remaining
-            if not revealed and preview then
-                local heading = TextBoxWidget:new{
-                    text = body, face = card_word_face, width = render_width, auto_para_direction = true,
-                    for_measurement_only = true,
-                }
-                local natural_height = heading:getAllLineCount() * heading:getLineHeight()
-                heading:free()
-                reader_height = math.min(remaining - preview:getSize().h - Size.padding.default, natural_height)
-            end
-            local words = ScrollTextWidget:new{
-                text = body, face = revealed and card_note_face or card_word_face,
-                width = render_width, height = math.max(card_word_face.size * 1.4, reader_height),
-                auto_para_direction = true, dialog = self,
-            }
-            table.insert(stack, words)
-            if preview then
-                table.insert(stack, VerticalSpan:new{ width = Size.padding.default })
-                table.insert(stack, preview)
-            end
-            local spare_height = body_h - stack:getSize().h
-            if spare_height > 0 then
-                table.insert(stack, VerticalSpan:new{ width = spare_height })
-                stack:resetLayout()
-            end
-            table.insert(self.main_content, CenterContainer:new{
-                dimen = Geom:new{ w = self._float_w, h = body_h }, stack,
-            })
-            self:_appendButtons(source_actions, 18, true)
+            local source_button = renderReviewContent(self, item, has_definition)
+            if source_button then table.insert(self.layout, { source_button }) end
             table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
             self:_appendButtons(actions, nil, true)
             table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })

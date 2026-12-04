@@ -15,15 +15,14 @@ local _ = require("gettext")
 local Button = require("ui/widget/button")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
-local Blitbuffer = require("ffi/blitbuffer")
-local Font = require("ui/font")
 local Layout = require("kindle_action_layout")
+local Quote = require("kindle_quote_style")
 local Windows = require("kindle_dialog_ownership")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
-local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextWidget = require("ui/widget/textwidget")
+local VerticalSpan = require("ui/widget/verticalspan")
 local VerticalGroup = require("ui/widget/verticalgroup")
 
 local function closeBookPassage(owner)
@@ -38,7 +37,7 @@ local function showBookPassage(passage, owner)
     if owner._book_passage_view then return end
     local keyboard = owner.isKeyboardVisible and owner:isKeyboardVisible()
     if keyboard then owner:onCloseKeyboard() end
-    local viewer = TextViewer:new{
+    local viewer = Quote.viewer:new{
         title = _("Book passage"),
         text = passage,
         alignment = "left",
@@ -49,7 +48,7 @@ local function showBookPassage(passage, owner)
                 and UIManager:isWidgetShown(owner) then
             owner:onShowKeyboard()
         end
-        return TextViewer.onCloseWidget(self)
+        return Quote.viewer.onCloseWidget(self)
     end
     Windows.show(owner, viewer, "_book_passage_view")
 end
@@ -80,8 +79,7 @@ function BookNoteViewer:init(reinit)
     local padding = Size.padding.large
     self.width = self.width or Screen:getWidth() - Screen:scaleBySize(30)
     local width = self.width - 2 * padding
-    local face = Font:getFace("x_smallinfofont", 17)
-    local secondary = Blitbuffer.COLOR_GRAY_3
+    local face = Quote.face()
     local page = TextWidget:new{ text = self.page_label, face = face, max_width = math.floor(width / 3) }
     local gap = Size.padding.large
     local book = TextWidget:new{
@@ -93,21 +91,14 @@ function BookNoteViewer:init(reinit)
     local passage = self.book_passage
     local needs_full_passage
     if passage and passage ~= "" then
-        local preview = TextBoxWidget:new{
-            text = passage,
-            width = width,
-            height = 2 * math.floor(1.3 * face.size + 0.5),
-            height_adjust = true,
-            height_overflow_show_ellipsis = true,
-            fgcolor = secondary,
-            line_height = 0.3,
-            face = face,
-            auto_para_direction = true,
-        }
-        local lines = preview:getAllLineCount()
-        needs_full_passage = lines > 2
-        vertical[2] = TextWidget:new{ text = _("Book passage"), face = face, fgcolor = secondary }
-        vertical[3] = preview
+        local inset = Size.padding.default
+        local preview = Quote.preview(passage, width - 2 * inset, 2)
+        needs_full_passage = preview.line_with_ellipsis ~= nil
+        vertical[2] = VerticalSpan:new{ width = inset }
+        vertical[3] = Quote.panel(VerticalGroup:new{ align = "left",
+            TextWidget:new{ text = _("Book passage"), face = face, fgcolor = Quote.ink },
+            preview,
+        }, inset)
     end
     local header = FrameContainer:new{ bordersize = 0, padding = padding, vertical }
     local full_height = self.height or Screen:getHeight() - Screen:scaleBySize(30)

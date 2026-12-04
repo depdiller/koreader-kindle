@@ -249,6 +249,24 @@ return function(reader, point, output, finish, repaint)
             complete = nil
             result = top()
             assert(result.text and result.text:find("AI fixture response.", 1, true), "Missing AI action result")
+            if action[2] == "explain" then
+                local style = require("kindle_quote_style")
+                local read_passage = assert(result._passage_button)
+                UIManager:forceRePaint()
+                Device.screen:shot(output .. "/explain-quote.png")
+                read_passage.callback()
+                local source = top()
+                local features = result.configuration.features
+                local stored = features._compose_nearby_text or features._original_context
+                assert(source.title == "Request options" and source.text:find("Selected passage\nReader", 1, true)
+                    and source.text:find("【Reader】", 1, true) and source.textw.background == style.background
+                    and stored:find(">>>Reader<<<", 1, true),
+                    "Explain must format the visible source without changing the saved request")
+                UIManager:forceRePaint()
+                Device.screen:shot(output .. "/explain-source.png")
+                source:onClose()
+                assert(top() == result, "Closing the source passage left Explain")
+            end
             closeResult("ai-" .. action[2], function() UIManager:close(result) end)
 
             pressAI(action[1])
