@@ -34,6 +34,22 @@ return function(reader, _, output, finish)
         assert(item.text == "Library layout")
         return item.sub_item_table
     end
+    local function captureLayoutMenu(fm)
+        for index, tab in ipairs(fm.menu.tab_item_table) do
+            for _, item in ipairs(tab) do
+                if item.id == "kindle_library_layout" then
+                    fm.menu:onShowMenu(index)
+                    local menu = fm.menu.menu_container[1]
+                    menu:onMenuSelect(item)
+                    assert(menu.item_table == item.sub_item_table)
+                    shot("library-layout-menu")
+                    menu:closeMenu()
+                    return
+                end
+            end
+        end
+        error("File browser settings tab not found")
+    end
     local function checkHistory(fm, file)
         fm.history:onShowHist()
         local history = fm.history.booklist_menu
@@ -133,6 +149,7 @@ return function(reader, _, output, finish)
         assert(modes[4].checked_func() and not modes[5].checked_func())
         assert(checkSimpleUI() == fm)
         shot("simple-ui-active")
+        captureLayoutMenu(fm)
         local browser = assert(PluginLoader:getPluginInstance("coverbrowser"))
         local manager = require("bookinfomanager")
         browser:setDisplayMode("mosaic_text")

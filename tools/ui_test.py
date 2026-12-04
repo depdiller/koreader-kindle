@@ -247,6 +247,7 @@ def exercise(args, output, core, source, digest):
             if key not in {"APPIMAGE", "KO_MULTIUSER", "FLATPAK", "UBUNTU_APPLICATION_ISOLATION"}
             and not key.startswith(("EMULATE_", "SDL_", "KO_"))
         }
+        env["KINDLE_DESIGN_BASELINE"] = "1"
         if legacy_russian_ui:
             env["KINDLE_LEGACY_RUSSIAN_UI"] = "1"
         if args.vocabulary:

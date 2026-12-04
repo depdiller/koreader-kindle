@@ -12,6 +12,9 @@ local UIManager = require("ui/uimanager")
 local time = require("ui/time")
 local Widget = require("ui/widget/widget")
 
+local baseline = os.getenv("KINDLE_DESIGN_BASELINE") == "1"
+local target = require("kindle_action_layout").target
+
 local function vocabularyRow(word)
     local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
     local query = db:prepare([[
@@ -412,7 +415,7 @@ local function failWordsRead(callback)
     assert(ok, err)
 end
 
-local function checkFilterRecovery(words)
+local function checkFilterRecovery(words, output)
     local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
     local source_id = assert(tonumber(db:rowexec("SELECT title_id FROM vocabulary WHERE word = 'Reader'")))
     local shared_prefix = ("A very long shared book title "):rep(12)
@@ -446,6 +449,15 @@ local function checkFilterRecovery(words)
     local books = openFilter()
     local first = findBook(books, first_title)
     local second = findBook(books, second_title)
+    Device.screen:shot(output .. "/vocabulary-book-filter.png")
+    if not baseline then
+        local first_label = first[1][1][1][2][1]
+        local second_label = second[1][1][1][2][1]
+        assert(first_label:getFittedText():match("one$") and second_label:getFittedText():match("two$"),
+            "The two long book names lost their distinguishing endings")
+        assert(first.dimen.h >= target() and second.dimen.h >= target()
+            and books.footer_ok.dimen.h >= target() and books.footer_cancel.dimen.h >= target())
+    end
     tapCenter(first[1].dimen)
     UIManager:forceRePaint()
     tapCenter(findBook(books, second_title)[1].dimen)
@@ -1459,6 +1471,39 @@ local function checkConfiguredActions(reader, output, finish)
             assertOnScreen(button.dimen)
         end
         Device.screen:shot(output .. "/dictionary-navigation.png")
+        local pencil = popup.dict_frame[1][3][1][2]
+        local rect = pencil.dimen
+        local glyph = pencil.image.dimen
+        local metrics = assert(io.open(output .. "/dictionary-pencil.tsv", "w"))
+        metrics:write("part\tx\ty\tw\th\n")
+        for name, box in pairs({ pencil = rect, glyph = glyph }) do
+            metrics:write(("%s\t%d\t%d\t%d\t%d\n"):format(name, box.x, box.y, box.w, box.h))
+        end
+        metrics:close()
+        if not baseline then
+            assert(rect.h >= target() and rect.w >= target(), "Edit query touch target is too small")
+            tap(rect.x + 2, rect.y + rect.h - 2)
+            local editor = assert(popup.input_dialog)
+            assert(UIManager:isWidgetShown(editor) and editor:getInputText() == popup.word)
+            editor:onCloseDialog()
+        end
+        UIManager:forceRePaint()
+        tapCenter(popup.dict_title.left_button.dimen)
+        local results = UIManager:getTopmostVisibleWidget()
+        assert(results ~= popup and #results.buttons == 2)
+        UIManager:forceRePaint()
+        Device.screen:shot(output .. "/dictionary-results.png")
+        if not baseline then
+            local row = results.buttontable.buttons_layout[2]
+            assert(#row == 1 and row[1].dimen.h >= target() and row[1].text:find(popup.results[2].dict, 1, true))
+            tapCenter(row[1].dimen)
+            assert(popup.dict_index == 2 and not UIManager:isWidgetShown(results))
+            popup:changeDictionary(1)
+        else
+            results:onClose()
+        end
+        UIManager:forceRePaint()
+
         local vocab, real_more = checkDictionaryToolbar(popup, output, "multiple")
         assert(real_more == more)
         local left, right = prev.dimen.x, next.dimen.x + next.dimen.w
@@ -1802,6 +1847,17 @@ return function(reader, point, output, finish)
             words:reloadItems()
             widgetAction(words, "Search words").callback()
             local search = vocabularyInputDialog("Search words")
+            UIManager:forceRePaint()
+            Device.screen:shot(output .. "/vocabulary-search-editor.png")
+            if not baseline then
+                local actions = search.button_table.buttons_layout[1]
+                for _, action in ipairs(actions) do assert(action.dimen.h >= target()) end
+                local cancel = assert(search.button_table:getButtonById("close")).dimen
+                tap(cancel.x + cancel.w - 2, cancel.y + cancel.h - 2)
+                assert(not UIManager:isWidgetShown(search))
+                widgetAction(words, "Search words").callback()
+                search = vocabularyInputDialog("Search words")
+            end
             search:setInputText(long_word)
             failWordsRead(search.buttons[1][2].callback)
             dismissNotification("Couldn’t load your cards")
@@ -1868,7 +1924,7 @@ return function(reader, point, output, finish)
             tapCenter(clear.dimen)
             assert(#words._list_items == 4 and words._list_page == 1 and words._search_query == nil,
                 "Clearing a failed search did not restore Words")
-            checkFilterRecovery(words)
+            checkFilterRecovery(words, output)
             local start_review = widgetAction(words, "Start review · 3 due")
             local open = SQ3.open
             local reads = 0
@@ -2017,6 +2073,24 @@ return function(reader, point, output, finish)
             Device.screen:shot(output .. "/vocabulary-no-due.png")
             widgetAction(words, "Back to Words").callback()
             local db_path = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
+            db = SQ3.open(db_path)
+            stmt = db:prepare("UPDATE vocabulary SET due_time=0, source=NULL WHERE word=?")
+            stmt:bind(long_word):step()
+            stmt:close()
+            db:close()
+            words:reloadItems()
+            widgetAction(words, "Start review · 1 due").callback()
+            assert(words.review_item.word == long_word)
+            widgetAction(words, "Show answer").callback()
+            local answer
+            for _, widget in ipairs(words.main_content[1][1]) do
+                if widget.text_widget then answer = widget break end
+            end
+            assert(answer and answer.text:find("Definition with extended notes.", 1, true))
+            if not baseline then assert(answer.text:find(long_word, 1, true), "Review lost the revealed headword") end
+            UIManager:forceRePaint()
+            Device.screen:shot(output .. "/vocabulary-review-long-word.png")
+            widgetAction(words, "Back to Words").callback()
             db = SQ3.open(db_path)
             db:exec("UPDATE title SET filter = 0")
             db:close()
