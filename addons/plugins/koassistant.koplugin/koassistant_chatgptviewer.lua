@@ -3103,6 +3103,7 @@ function RequestOptionsView:init(reinit)
   local text = self.text
   self.text = ""
   TextViewer.init(self, reinit)
+  self.key_events.ShowMenu = nil
   self.text = text
   local plain = self.scroll_text_w
   local scroll = ScrollHtmlWidget:new{
