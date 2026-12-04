@@ -222,10 +222,22 @@ local function actionRule(width)
     }
 end
 
+local function setActionFill(button)
+    button.background = action_fill
+    button.frame.background = action_fill
+    -- A wrapped Button label uses a TextBoxWidget with its own opaque background.
+    local label = button.label_widget
+    if label.bgcolor and label.bgcolor ~= action_fill then
+        label.bgcolor = action_fill
+        label:update()
+    end
+end
+
 local ActionButton = Button:extend{}
 
 function ActionButton:init()
     Button.init(self)
+    if self.background == action_fill then setActionFill(self) end
     if not self.detail then return end
     local space = self.label_container.dimen.h - self.label_widget:getSize().h
     local face = list_info_face
@@ -266,10 +278,7 @@ end
 
 local function markPrimary(button_table, id)
     local button = button_table:getButtonById(id or "vocab_primary")
-    if button then
-        button.background = action_fill
-        button.frame.background = action_fill
-    end
+    if button then setActionFill(button) end
 end
 
 local VocabularyInput = InputDialog:extend{}

@@ -959,6 +959,8 @@ local function checkVocabularyMenu(reader, output)
     widgetAction(widget, "Start review").callback()
     widgetAction(widget, "Show answer").callback()
     assert(widget.review_revealed)
+    UIManager:forceRePaint()
+    Device.screen:shot(output .. "/vocabulary-review-no-definition.png")
     widgetAction(widget, "Skip").callback()
     assert(widget._review_status == "done" and widget.review_stats.total == 0,
         "Skipping an undefined card changed review progress")
@@ -1807,6 +1809,10 @@ return function(reader, point, output, finish)
                 end
             end
             assert(editor and editor:isKeyboardVisible() and editor:getInputText() == "Replacement")
+            local save = editor.button_table:getButtonById("vocab_primary")
+            assert(save.frame.background ~= Blitbuffer.COLOR_WHITE
+                and (not save.label_widget.bgcolor or save.label_widget.bgcolor == save.frame.background),
+                "A wrapped Save definition label must use the same fill as its button")
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-definition-editor.png")
             editor:setInputText("Unsaved definition")
