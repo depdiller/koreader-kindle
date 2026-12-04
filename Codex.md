@@ -14,7 +14,7 @@ _Рабочая сборка KOReader для Kindle. Основная ветка
 | Локальная сборка ZIP, установка, проверка и откат на Kindle, GitHub-экспорт | [Сборка и откат](docs/deployment.md) |
 | Локальные тесты интерфейса, измерение перерисовок и критерии выпуска | [Проверка сборок](docs/testing.md) |
 | Раскладка Dictionary, кнопки KOAssistant и ревью экранов чтения | [Дизайн интерфейса](docs/ui-design.md) |
-| Обновление KOReader, KOAssistant, SimpleUI и Project: Title | [Манифест и обновление пакетов](docs/dependencies.md) |
+| Обновление KOReader, KOAssistant и SimpleUI | [Манифест и обновление пакетов](docs/dependencies.md) |
 | Базовая версия, проверки и публикация | [Карточка проекта](docs/tasks/koreader/state.md) |
 
 ## 🧩 Где изучать и менять код

@@ -61,7 +61,12 @@ function ArtifactBrowser:newPicker(title, buttons, named_entries)
         for _, row in ipairs(buttons) do row[1].height = height end
     end
 
-    local dialog = ButtonDialog:new{ title = title, buttons = buttons, width = width }
+    local dialog = ButtonDialog:new{
+        title = title,
+        use_info_style = not layout,
+        buttons = buttons,
+        width = width,
+    }
     if layout then
         layout.installWrappedLabels(dialog)
         layout.dismissOnViewportChange(dialog)

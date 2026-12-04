@@ -17,16 +17,6 @@
     "archive_sha256": "ea714ed9393174f7e0033be1956e4d394b9bb7fdada3ea1292e78f6be1ecdc6d",
     "baseline_tag": "koassistant-default-v0.19.1"
   },
-  "projecttitle": {
-    "version": "2025.10-v3.6",
-    "path": "runtime/plugins/projecttitle.koplugin",
-    "repository": "joshuacant/ProjectTitle",
-    "commit": "3b5c14a79f3de15e1d3be2ac51e9e01863805450",
-    "archive": "ProjectTitle-2025-10-v3-6.zip",
-    "archive_sha256": "43facc2ab56a4957532fa7536a4294eeeb1eaa6a29e1f40102f7034fbab80b87",
-    "requires_kindlehf": "v2025.10",
-    "tree_sha256": "1bb49df81e717041796108c07fc916babbbbfed694d72724cdeb302609a25212"
-  },
   "simpleui": {
     "version": "1.3.5",
     "path": "runtime/plugins/simpleui.koplugin",

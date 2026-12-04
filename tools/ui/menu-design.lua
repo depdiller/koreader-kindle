@@ -282,6 +282,9 @@ local function project(reader)
     local function artifactPicker(name, open)
         open()
         local picker = assert(UIManager:getTopmostVisibleWidget())
+        if not baseline and name ~= "artifacts-picker" and name ~= "artifacts-browser-picker" then
+            assert(not picker.use_info_style, "Named artifact lists need a visually distinct heading")
+        end
         shot(name)
         for _, row in ipairs(assert(picker.buttontable).buttons_layout) do
             local button = row[1]

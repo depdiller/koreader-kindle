@@ -184,7 +184,8 @@ def exercise(args, output, core, source, digest):
         if args.library:
             pins = (dependencies.read_lock(build.ROOT) if args.worktree
                     else json.loads(git("show", f"{source}:{dependencies.LOCK.as_posix()}")))
-            for name in ("simpleui", "projecttitle"):
+            optional_plugins = ("simpleui", "projecttitle") if "projecttitle" in pins else ("simpleui",)
+            for name in optional_plugins:
                 relative = Path(pins[name]["path"])
                 if args.worktree:
                     shutil.copytree(build.ROOT / relative, plugins / relative.name)
@@ -219,17 +220,23 @@ def exercise(args, output, core, source, digest):
         # later native migrations enabled to fill the rest of the test profile.
         migrated_core = "last_migration_date = 20210831, " if args.legacy_russian_ui else ""
         disabled_plugins = "plugins_disabled = { qrclipboard = true }, " if args.menu == "four-actions" else ""
+        legacy_library = ""
         if args.library:
-            disabled = {"simpleui": "projecttitle = true, ", "switch": "projecttitle = true, ",
-                        "projecttitle": "coverbrowser = true, ",
-                        "standard": "projecttitle = true, simpleui = true, ", "fallback": ""}[args.library_layout]
+            if "projecttitle" in pins:
+                disabled = {"simpleui": "projecttitle = true, ", "switch": "projecttitle = true, ",
+                            "projecttitle": "coverbrowser = true, ",
+                            "standard": "projecttitle = true, simpleui = true, ", "fallback": ""}[args.library_layout]
+            else:
+                disabled = "" if args.library_layout != "standard" else "simpleui = true, coverbrowser = true, "
+                if args.library_layout == "standard":
+                    legacy_library = "kindle_library_stock_coverbrowser_disabled = false, "
             disabled_plugins = f"plugins_disabled = {{ qrclipboard = true, {disabled}}}, "
         legacy_position = 'highlight_dialog_position = "center", ' if args.menu == "defaults" else ""
         (home / "settings.reader.lua").write_text(
             f'return {{ language = "{language}", color_rendering = false, '
             'highlight_action_on_single_word = true, default_highlight_action = "ask", '
             f'avoid_flashing_ui = {str(args.avoid_flashing_ui).lower()}, '
-            f'{migrated_core}{disabled_plugins}{legacy_position}footer = {{ time = false }} }}\n'
+            f'{migrated_core}{disabled_plugins}{legacy_library}{legacy_position}footer = {{ time = false }} }}\n'
         )
         fixture = workspace / "test-book.txt"
         fixture.write_text(
@@ -311,9 +318,15 @@ def exercise(args, output, core, source, digest):
             pdf = workspace / ("Title of an original illustrated edition " * 3 + "of the harbour charts.pdf")
             shutil.copyfile(ASSETS / "locked.pdf", pdf)
             env["KINDLE_LOCKED_PDF"] = str(pdf)
-            env["KINDLE_LIBRARY_SCENARIO"] = str(ASSETS / "library.lua")
+            scenario = ASSETS / "library.lua"
+            if "projecttitle" in pins and not args.worktree:
+                scenario = workspace / scenario.name
+                scenario.write_bytes(git("show", f"{source}:tools/ui/library.lua"))
+            elif args.library_layout in ("projecttitle", "fallback"):
+                raise ValueError(f"{args.library_layout} requires a historical ref with Project: Title")
+            env["KINDLE_LIBRARY_SCENARIO"] = str(scenario)
             env["KINDLE_LIBRARY_LAYOUT"] = args.library_layout
-            if args.library_layout in ("projecttitle", "switch"):
+            if "projecttitle" in pins and args.library_layout in ("projecttitle", "switch"):
                 # KO_HOME isolates the profile on desktop. On Kindle the bundled font tree
                 # is also where Project: Title installs its fonts.
                 (application / "fonts/source").symlink_to(home / "fonts/source", target_is_directory=True)
@@ -330,11 +343,12 @@ def exercise(args, output, core, source, digest):
                                   stderr=subprocess.STDOUT, timeout=args.timeout)
 
         if args.library and args.library_layout == "switch":
-            for stage in ("choose-projecttitle", "choose-simpleui", "verify-simpleui"):
+            initial_target = "choose-projecttitle" if "projecttitle" in pins else "choose-standard"
+            for stage in (initial_target, "choose-simpleui", "verify-simpleui"):
                 env["KINDLE_LIBRARY_SWITCH_STAGE"] = stage
                 result = launch()
                 # Project: Title may request a separate first-run migration restart.
-                if (stage == "choose-simpleui" and result.returncode == 85
+                if ("projecttitle" in pins and stage == "choose-simpleui" and result.returncode == 85
                         and not (output / (stage + ".png")).is_file()):
                     result = launch()
                 if stage != "verify-simpleui" and (
@@ -428,6 +442,14 @@ def main():
             switch_output.mkdir()
             log = switch_output / "run.log"
             exercise(switching, switch_output, core, source, digest)
+            pins = (dependencies.read_lock(build.ROOT) if args.worktree
+                    else json.loads(git("show", f"{source}:{dependencies.LOCK.as_posix()}")))
+            if "projecttitle" not in pins:
+                switching.library_layout = "standard"
+                legacy_output = output / "legacy-standard"
+                legacy_output.mkdir()
+                log = legacy_output / "run.log"
+                exercise(switching, legacy_output, core, source, digest)
         log = output / "run.log"
         if args.selection_results or args.translation:
             initial_page = (output / "result-before.png").read_bytes()

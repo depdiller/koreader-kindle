@@ -14,8 +14,7 @@ _Готовая сборка KindleHF с KOAssistant и нашими Lua-пат�
 
 ## 🧩 Дополнительный интерфейс
 
-- **Project: Title** подобран под версию KOReader в этом ZIP. Сначала отключи штатный Cover Browser в менеджере плагинов и перезапусти KOReader. Затем скопируй `optional-plugins/projecttitle.koplugin/` в `koreader/plugins/`, включи Project: Title и снова перезапусти KOReader.[^1]
-- **SimpleUI** находится в `optional-plugins/simpleui.koplugin/` и включает исправление минутного обновления часов. При обновлении скопируй эту папку в `koreader/plugins/`, заменив файлы прежней версии. Если оба плагина включены и Project: Title загружается, он управляет библиотекой. Чтобы использовать SimpleUI, отключи Project: Title в менеджере плагинов и перезапусти KOReader.[^2]
+- **SimpleUI** находится в `optional-plugins/simpleui.koplugin/` и включает исправление минутного обновления часов. При обновлении скопируй эту папку в `koreader/plugins/`, заменив файлы прежней версии.[^2]
 
 ## 📚 Исходники
 
@@ -23,5 +22,4 @@ _Готовая сборка KindleHF с KOAssistant и нашими Lua-пат�
 
 Исходники и изменения проекта хранятся в [репозитории полной сборки KOReader](https://github.com/depdiller/koreader-kindle). Версии KOReader и плагинов закреплены в файле `runtime/dependencies.json` в Git-теге выпуска.
 
-[^1]: Project: Title. [Установка и переключение Cover Browser](https://github.com/joshuacant/ProjectTitle/wiki/Installation).
 [^2]: SimpleUI. [Репозиторий проекта](https://github.com/doctorhetfield-cmd/simpleui.koplugin).
