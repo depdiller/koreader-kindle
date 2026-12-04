@@ -209,8 +209,8 @@ end
 local function resolveSource(card, reader)
     local source = readSource(card.source)
     local document = reader and reader.document
-    if source and document and document.file == source[1] and canLocate(reader, source[3])
-            and util.partialMD5(document.file) == source[2] then
+    if source and document and document.file == source[1]
+            and util.partialMD5(document.file) == source[2] and canLocate(reader, source[3]) then
         return source[3]
     end
 end

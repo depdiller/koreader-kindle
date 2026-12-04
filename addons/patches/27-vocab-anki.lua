@@ -255,14 +255,16 @@ local function passagePage(item, reader)
     end
 end
 
+local function passageUnavailable()
+    UIManager:show(Notification:new{ text = _("This passage is no longer available.") })
+end
+
 local function viewInBook(item, reader, owner, source)
     local page, page_count = passagePage(item, reader)
-    if not page then
-        UIManager:show(Notification:new{ text = _("This passage is no longer available.") })
-        return
-    end
+    if not page then return false end
     if source then source:onClose() end
     Passage.show(owner, reader, page, page_count)
+    return true
 end
 
 local SourceView = Quote.viewer:extend{}
@@ -309,7 +311,12 @@ local function showSource(owner, item, reader)
     if passagePage(item, reader) then
         table.insert(commands, {
             text = _("View in book"), height = touchTarget(), font_bold = true,
-            callback = function() viewInBook(item, reader, owner, viewer) end,
+            callback = function()
+                if viewInBook(item, reader, owner, viewer) then return end
+                commands[2] = nil
+                viewer:reinit()
+                passageUnavailable()
+            end,
         })
     end
     local probe = TitleBar:new{
@@ -327,10 +334,16 @@ local function showSource(owner, item, reader)
     Windows.show(owner, viewer)
 end
 
-local function showReviewSourceMenu(self, item, anchor)
+local function showReviewSourceMenu(self, item, button)
     if self._review_source_menu or self.review_item ~= item then return end
+    local function hideUnavailableAction()
+        button:disable()
+        button:setText("", button.width)
+        UIManager:setDirty(self, "ui", button.dimen)
+        passageUnavailable()
+    end
     if not passagePage(item, self.ui) then
-        self:_renderCurrentCard()
+        hideUnavailableAction()
         return
     end
     local menu
@@ -338,8 +351,8 @@ local function showReviewSourceMenu(self, item, anchor)
         id = "view_in_book", text = _("View in book"),
         callback = function()
             Ownership.close(menu)
-            if self.review_item == item then
-                viewInBook(item, self.ui, self)
+            if self.review_item == item and not viewInBook(item, self.ui, self) then
+                hideUnavailableAction()
             end
         end,
     }}, self.item_width)
@@ -348,7 +361,7 @@ local function showReviewSourceMenu(self, item, anchor)
     for _, button in ipairs(self.layout[#self.layout]) do
         protected[#protected + 1] = button.dimen
     end
-    Layout.attach(menu, anchor, { prefer_down = true, frames = { self[1][1].dimen }, protected = protected })
+    Layout.attach(menu, button.dimen, { prefer_down = true, frames = { self[1][1].dimen }, protected = protected })
     Ownership.show(self, menu, "_review_source_menu")
 end
 
@@ -360,7 +373,7 @@ local function reviewAttribution(self, item, book)
             text = "⋯", width = target, height = target,
             padding_v = 0, padding_h = 0, margin = 0, bordersize = 0,
             text_font_size = 22,
-            callback = function() showReviewSourceMenu(self, item, button.dimen) end,
+            callback = function() showReviewSourceMenu(self, item, button) end,
         }
     end
     if not book and not button then return end

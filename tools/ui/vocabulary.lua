@@ -576,10 +576,26 @@ local function checkVocabularyBackdrop(words, output)
         "Restoring the exposed background refreshed more than the covered area")
 end
 
+local function withUnavailableSource(reader, action, replace)
+    local file = reader.document.file
+    local backup = file .. ".passage-test"
+    assert(os.rename(file, backup))
+    local ok, err = xpcall(function()
+        if replace then
+            local replacement = assert(io.open(file, "wb"))
+            replacement:write("A different book at the saved path.")
+            replacement:close()
+        end
+        action()
+    end, debug.traceback)
+    assert(os.rename(backup, file))
+    assert(ok, err)
+end
+
 local function waitForPassage(view, on_ready, finish)
     local deadline = time.now() + time.s(12)
     local function step()
-        if view.image then
+        if view.image and not view.page_request then
             local ok, err = xpcall(on_ready, debug.traceback)
             if not ok then finish(false, err) end
         elseif not view.page_request or time.now() >= deadline then
@@ -644,14 +660,23 @@ local function checkReviewLookupOwner(reader, output, finish)
                 local area = passage.page_area
                 assert(passage.image:getWidth() <= area.w and passage.image:getHeight() <= area.h
                     and passage.dimen.w - (area.x + area.w) == area.x
-                    and passage.dimen.h - (area.y + area.h) == area.y - passage.header_height,
+                    and passage.pager_top - (area.y + area.h) == area.y,
                     "The rendered page must fit inside equal viewport margins")
+                local previous, following = passage.previous_button, passage.next_button
+                local target = require("kindle_action_layout").target()
+                assert(previous.dimen.h >= target and following.dimen.h >= target
+                    and previous.dimen.w >= target and following.dimen.w >= target
+                    and following.dimen.y >= area.y + area.h + Size.padding.default
+                    and following.dimen.y + following.dimen.h + Size.padding.default <= passage.dimen.h,
+                    "Page controls need a full touch target and clearance from the image and screen edge")
                 Device.screen:shot(output .. "/vocabulary-book-passage.png")
-                local close = passage.titlebar.right_button.dimen
+                local close = passage.close_button.dimen
                 local initial_page = passage.page
                 local next_page = reader.document:getNextPage(initial_page)
-                local target = require("kindle_action_layout").target()
-                assert(close.w >= target and close.h >= target and close.y + close.h <= passage.header_height)
+                local nav_right = math.max(previous.dimen.x + previous.dimen.w, following.dimen.x + following.dimen.w)
+                assert(close.w >= target and close.h >= target and close.y == following.dimen.y
+                    and close.x >= nav_right and close.x + close.w + Size.padding.default <= passage.dimen.w,
+                    "The close button should sit beside the pager without overlapping its touch targets")
                 tapCenter(passage.tap_backward)
                 local previous_page = reader.document:getPrevPage(initial_page)
                 assert(passage.page == (previous_page == 0 and initial_page or previous_page),
@@ -659,14 +684,25 @@ local function checkReviewLookupOwner(reader, output, finish)
                 if previous_page > 0 then
                     tapCenter(passage.tap_forward)
                 end
-                assert(passage.titlebar.title_widget.text == "Page " .. initial_page)
-                tapCenter(passage.tap_forward)
-                assert(passage.page == next_page, "The right tap zone did not turn the page")
+                assert(passage.page_label.text == "Page " .. initial_page)
+                local tap_setting = G_reader_settings:readSetting("page_turns_disable_tap")
+                local swipe_setting = G_reader_settings:readSetting("page_turns_disable_swipe")
+                G_reader_settings:saveSetting("page_turns_disable_tap", true)
+                G_reader_settings:saveSetting("page_turns_disable_swipe", true)
+                tapCenter(following.dimen)
+                G_reader_settings:saveSetting("page_turns_disable_tap", tap_setting)
+                G_reader_settings:saveSetting("page_turns_disable_swipe", swipe_setting)
+                assert(passage.page == next_page, "The next button must work with reading gestures disabled")
                 waitForPassage(passage, function()
                     UIManager:forceRePaint()
                     Device.screen:shot(output .. "/vocabulary-book-passage-next.png")
+                    assert(passage.page_label.text == "Page " .. next_page)
+                    tapCenter(previous.dimen)
+                    assert(passage.page == initial_page, "The previous button did not turn back")
+                    tapCenter(passage.tap_forward)
+                    assert(passage.page == next_page, "The forward tap zone did not turn the page")
                     tapCenter(passage.tap_backward)
-                    assert(passage.page == initial_page, "The left tap zone did not turn back")
+                    assert(passage.page == initial_page, "The backward tap zone did not turn back")
                     local function swipe(direction)
                         UIManager:sendEvent(Event:new("Gesture", {
                             ges = "swipe", direction = direction, time = time.now(),
@@ -700,11 +736,17 @@ local function checkReviewLookupOwner(reader, output, finish)
                     UIManager:forceRePaint()
                     tapCenter(assert(menu:getButtonById("view_in_book")).dimen)
                     local review_passage = assert(words._book_passage)
-                    assert(review_passage.titlebar.right_button and not UIManager:isWidgetShown(menu))
+                    assert(review_passage.close_button and not UIManager:isWidgetShown(menu))
                     waitForPassage(review_passage, function()
                         UIManager:forceRePaint()
                         Device.screen:shot(output .. "/vocabulary-review-book-passage.png")
-                        tapCenter(review_passage.titlebar.right_button.dimen)
+                        withUnavailableSource(reader, function()
+                            tapCenter(review_passage.next_button.dimen)
+                            assert(not review_passage.image and not review_passage.page_request
+                                and review_passage.status.text == "This passage is no longer available.",
+                                "The open preview kept browsing a missing file")
+                        end)
+                        tapCenter(review_passage.close_button.dimen)
                         assert(UIManager:getTopmostVisibleWidget() == words and words.review_queue == queue
                             and words.review_index == index and words.review_revealed
                             and words.review_stats.total == 1 and reader.rolling.xpointer == position,
@@ -886,15 +928,15 @@ local function checkVocabularyMenu(reader, output)
         and menu_box.y + menu_box.h < answer.dimen.y,
         "The source menu overlaps the frame, quote, or answer")
     Device.screen:shot(output .. "/vocabulary-review-source-menu.png")
-    local notes = package.loaded.vocab_notes
-    local resolve = notes.resolveSource
-    notes.resolveSource = function() end
-    local acted, err = pcall(go.callback)
-    notes.resolveSource = resolve
-    assert(acted, err)
-    dismissNotification("This passage is no longer available.")
-    assert(UIManager:getTopmostVisibleWidget() == widget and not widget._review_source_menu
-        and not widget.review_revealed, "A stale source left the Review card")
+    withUnavailableSource(reader, function()
+        local queue, item = widget.review_queue, widget.review_item
+        go.callback()
+        dismissNotification("This passage is no longer available.")
+        assert(UIManager:getTopmostVisibleWidget() == widget and not widget._review_source_menu
+            and not widget.review_revealed and not source_button.enabled
+            and source_button.text == "" and widget.review_queue == queue and widget.review_item == item,
+            "The missing file left Review or retained its source action")
+    end)
     widget:handleEvent(Event:new("Back"))
     assert(widget._view_mode == "list" and UIManager:isWidgetShown(widget),
         "System Back left Vocabulary from an active review")
@@ -919,6 +961,7 @@ local function checkVocabularyMenu(reader, output)
         {},
         { source = require("json").encode({ reader.document.file, "old-fingerprint", "",
             "Reader", "Test book", "Test author" }) },
+        { source = "{broken source" },
     }) do
         writeLegacy("Legacy definition", "A legacy", "keeps its context.", fixture.source)
         local saved = vocabularyRow("Reader")
@@ -943,6 +986,36 @@ local function checkVocabularyMenu(reader, output)
     end
     writeLegacy(original[3], original[4], original[5], original[7])
     db:close()
+
+    withUnavailableSource(reader, function()
+        assert(require("vocab_card")("Reader", widget, reader))
+        local card = UIManager:getTopmostVisibleWidget()
+        viewerAction(card, "Source details").callback()
+        local details = UIManager:getTopmostVisibleWidget()
+        assert(#details.buttons_table[1] == 1 and details.text:find("【Reader】", 1, true),
+            "An absent book should retain its saved quote and omit View in book")
+        details:onClose()
+        card:onClose()
+        widgetAction(widget, "Start review · 1 due").callback()
+        assert(#widget.layout == 1 and widget.main_content[1][1][4][1].text:find("【Reader】", 1, true),
+            "Review offered navigation for a missing book")
+        widget:handleEvent(Event:new("Back"))
+    end)
+
+    assert(require("vocab_card")("Reader", widget, reader))
+    local card = UIManager:getTopmostVisibleWidget()
+    viewerAction(card, "Source details").callback()
+    local details = UIManager:getTopmostVisibleWidget()
+    local view = viewerAction(details, "View in book")
+    withUnavailableSource(reader, function()
+        view.callback()
+        dismissNotification("This passage is no longer available.")
+        assert(UIManager:getTopmostVisibleWidget() == details and #details.buttons_table[1] == 1
+            and details.text:find("【Reader】", 1, true),
+            "A replacement at the saved path should hide the action and leave the quote open")
+    end, true)
+    details:onClose()
+    card:onClose()
 
     widgetAction(widget, "Start review · 1 due").callback()
     local original_location = reader.rolling.xpointer
