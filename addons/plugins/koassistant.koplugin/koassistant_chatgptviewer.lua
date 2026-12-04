@@ -1295,16 +1295,39 @@ local function markPassage(selection)
   return quote and quote.mark(selection) or "【" .. selection .. "】"
 end
 
-local function getPassagePreview(selection, nearby)
+local function newPassagePreview(quote, text, width)
+  if quote then return quote.preview(text, width, 2) end
+  local face = Font:getFace("smallinfofont")
+  return TextBoxWidget:new{
+    text = text,
+    face = face,
+    width = width,
+    height = 2 * math.floor(1.3 * face.size + 0.5),
+    height_adjust = true,
+    height_overflow_show_ellipsis = true,
+    auto_para_direction = true,
+  }
+end
+
+local function getPassagePreview(quote, selection, nearby, width, button_space)
   local before, after = splitNearbySelection(selection, nearby)
+  local text = util.trim((before and before .. markPassage(selection) .. after or selection):gsub("%s+", " "))
+  local preview = newPassagePreview(quote, text, width)
+  -- Older requests can carry a separate excerpt without selection markers.
+  local separate = not before and nearby and util.trim(nearby:gsub("%s+", " "))
+  if not preview.line_with_ellipsis and not (separate and separate ~= "" and separate ~= text) then
+    return preview
+  end
+
+  preview:free()
   if before then
     -- Keep the selection on screen even when the saved prefix spans many lines.
     local chars = util.splitToChars(before:gsub("%s+", " "))
     before = table.concat(chars, "", math.max(1, #chars - 31))
     if #chars > 32 then before = before:gsub("^%S+%s+", "", 1) end
-    return (before .. markPassage(selection) .. after):gsub("%s+", " ")
+    text = util.trim((before .. markPassage(selection) .. after):gsub("%s+", " "))
   end
-  return (selection:gsub("%s+", " "))
+  return newPassagePreview(quote, text, width - button_space), true
 end
 
 function ChatGPTViewer:init()
@@ -2915,37 +2938,25 @@ function ChatGPTViewer:init()
     local quote = package.loaded.kindle_quote_style
     local tap_size = ActionGrid.target()
     local gap = Size.padding.small
-    local preview_width = self.width - 2 * self.text_padding - tap_size - gap
-    local text = getPassagePreview(self.original_highlighted_text,
-      features._compose_nearby_text or features._original_context)
-    local preview
-    if quote then
-      preview = quote.preview(text, preview_width, 2)
-    else
-      local face = Font:getFace("smallinfofont")
-      preview = TextBoxWidget:new{
-        text = text,
-        face = face,
-        width = preview_width,
-        height = 2 * math.floor(1.3 * face.size + 0.5),
-        height_adjust = true,
-        height_overflow_show_ellipsis = true,
-        auto_para_direction = true,
+    local preview, has_more = getPassagePreview(quote, self.original_highlighted_text,
+      features._compose_nearby_text or features._original_context,
+      self.width - 2 * self.text_padding, tap_size + gap)
+    local preview_group = preview
+    if has_more then
+      self._passage_button = Button:new{
+        text = "⋯",
+        width = tap_size,
+        height = tap_size,
+        padding = 0,
+        bordersize = 0,
+        background = quote and quote.background or Blitbuffer.COLOR_WHITE,
+        text_font_size = 22,
+        callback = function() self:showAttachedPassage() end,
+      }
+      preview_group = HorizontalGroup:new{ align = "center",
+        preview, HorizontalSpan:new{ width = gap }, self._passage_button,
       }
     end
-    self._passage_button = Button:new{
-      text = "⋯",
-      width = tap_size,
-      height = tap_size,
-      padding = 0,
-      bordersize = 0,
-      background = quote and quote.background or Blitbuffer.COLOR_WHITE,
-      text_font_size = 22,
-      callback = function() self:showAttachedPassage() end,
-    }
-    local preview_group = HorizontalGroup:new{ align = "center",
-      preview, HorizontalSpan:new{ width = gap }, self._passage_button,
-    }
     local inset = quote and quote.panel(preview_group, self.text_padding) or FrameContainer:new{
       bordersize = 0, padding = self.text_padding, preview_group,
     }
