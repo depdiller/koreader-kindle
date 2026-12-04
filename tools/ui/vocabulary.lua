@@ -641,17 +641,21 @@ local function checkReviewLookupOwner(reader, output, finish)
                 and UIManager:isWidgetShown(words), "Preview lost its owners")
             waitForPassage(passage, function()
                 UIManager:forceRePaint()
-                assert(passage.image:getWidth() <= passage.dimen.w and passage.image:getHeight() <= passage.image_height)
+                assert(passage.image:getWidth() <= passage.image_width and passage.image:getHeight() <= passage.image_height)
                 Device.screen:shot(output .. "/vocabulary-book-passage.png")
-                local buttons = passage[1].buttons_layout[1]
+                local close = passage.titlebar.right_button.dimen
                 local initial_page = passage.page
-                assert(buttons[2].dimen.h >= require("kindle_action_layout").target())
-                tapCenter(buttons[3].dimen)
+                local target = require("kindle_action_layout").target()
+                assert(close.w >= target and close.h >= target and close.y + close.h <= passage.image_top)
+                UIManager:sendEvent(Event:new("Gesture", {
+                    ges = "swipe", direction = "west", time = time.now(),
+                    pos = Geom:new{ x = math.floor(passage.dimen.w / 2), y = math.floor(passage.dimen.h / 2) },
+                }))
                 assert(passage.page > initial_page, "The preview did not turn the page")
                 waitForPassage(passage, function()
                     UIManager:forceRePaint()
                     Device.screen:shot(output .. "/vocabulary-book-passage-next.png")
-                    tapCenter(buttons[2].dimen)
+                    tapCenter(close)
                     assert(UIManager:getTopmostVisibleWidget() == nested_card
                         and not UIManager:isWidgetShown(passage), "Return did not reveal the original card")
                     assert(reader.rolling.xpointer == position and #reader.link.location_stack == history,
@@ -668,12 +672,11 @@ local function checkReviewLookupOwner(reader, output, finish)
                     UIManager:forceRePaint()
                     tapCenter(assert(menu:getButtonById("view_in_book")).dimen)
                     local review_passage = assert(words._book_passage)
-                    assert(review_passage.return_label == "Back to review" and not UIManager:isWidgetShown(menu))
+                    assert(review_passage.titlebar.right_button and not UIManager:isWidgetShown(menu))
                     waitForPassage(review_passage, function()
                         UIManager:forceRePaint()
                         Device.screen:shot(output .. "/vocabulary-review-book-passage.png")
-                        local back = review_passage[1].buttons_layout[1][2]
-                        tapCenter(back.dimen)
+                        tapCenter(review_passage.titlebar.right_button.dimen)
                         assert(UIManager:getTopmostVisibleWidget() == words and words.review_queue == queue
                             and words.review_index == index and words.review_revealed
                             and words.review_stats.total == 1 and reader.rolling.xpointer == position,

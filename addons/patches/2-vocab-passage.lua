@@ -1,15 +1,15 @@
 local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
-local ButtonTable = require("ui/widget/buttontable")
 local Device = require("device")
 local Font = require("ui/font")
-local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local InputContainer = require("ui/widget/container/inputcontainer")
+local Size = require("ui/size")
 local TextWidget = require("ui/widget/textwidget")
+local TitleBar = require("ui/widget/titlebar")
 local UIManager = require("ui/uimanager")
-local Ownership = require("kindle_dialog_ownership")
 local Layout = require("kindle_action_layout")
+local Ownership = require("kindle_dialog_ownership")
 local _ = require("gettext")
 local T = require("ffi/util").template
 local Screen = Device.screen
@@ -22,25 +22,25 @@ local Passage = InputContainer:extend{
 
 function Passage:init()
     self.dimen = Screen:getSize()
-    local target = Layout.target()
-    local mirrored = BD.mirroredUILayout()
-    self[1] = ButtonTable:new{
-        width = self.dimen.w,
-        buttons = {{
-            { text = mirrored and "›" or "‹", width = target, height = Layout.buttonHeight(),
-                enabled_func = function() return self.document:getPrevPage(self.page) > 0 end,
-                callback = function() self:turn(-1) end },
-            { text = self.return_label, height = Layout.buttonHeight(), font_bold = true,
-                callback = function() self:onClose() end },
-            { text = mirrored and "‹" or "›", width = target, height = Layout.buttonHeight(),
-                enabled_func = function() return self.document:getNextPage(self.page) > 0 end,
-                callback = function() self:turn(1) end },
-        }},
+    self.titlebar = TitleBar:new{
+        fullscreen = true,
+        title = T(_("Page %1 of %2"), self.page, self.page_count),
+        close_callback = function() self:onClose() end,
         show_parent = self,
     }
-    self.page_label = TextWidget:new{ text = "", face = Font:getFace("x_smallinfofont") }
-    self.page_label_h = self.page_label:getSize().h
-    self.image_height = self.dimen.h - self[1]:getSize().h - self.page_label_h
+    self[1] = self.titlebar
+    local close = self.titlebar.right_button
+    local size, target = close:getSize(), Layout.target()
+    if size.w < target or size.h < target then
+        close.padding_left = close.padding_left + math.max(0, target - size.w)
+        close.padding_bottom = close.padding_bottom + math.max(0, target - size.h)
+        close:update()
+    end
+    self.border = Size.border.thin
+    local inset = Size.padding.small + self.border
+    self.image_top = math.max(self.titlebar:getHeight(), close:getSize().h)
+    self.image_width = self.dimen.w - 2 * inset
+    self.image_height = self.dimen.h - self.image_top - 2 * inset
     self.ges_events.Swipe = { GestureRange:new{ ges = "swipe", range = self.dimen } }
     self.ges_events.Tap = { GestureRange:new{ ges = "tap", range = self.dimen } }
     if Device:hasKeys() then
@@ -53,16 +53,20 @@ end
 
 function Passage:paintTo(bb, x, y)
     bb:paintRect(x, y, self.dimen.w, self.dimen.h, Blitbuffer.COLOR_WHITE)
+    local content_y = y + self.image_top
     if self.image then
         local w, h = self.image:getWidth(), self.image:getHeight()
-        bb:blitFrom(self.image, x + math.floor((self.dimen.w - w) / 2),
-            y + self.page_label_h + math.floor((self.image_height - h) / 2), 0, 0, w, h)
+        local image_x = x + math.floor((self.dimen.w - w) / 2)
+        local image_y = content_y + math.floor((self.dimen.h - self.image_top - h) / 2)
+        bb:blitFrom(self.image, image_x, image_y, 0, 0, w, h)
+        local border = self.border
+        bb:paintBorder(image_x - border, image_y - border, w + 2 * border, h + 2 * border,
+            border, Blitbuffer.COLOR_BLACK)
     elseif self.status then
         self.status:paintTo(bb, x + math.floor((self.dimen.w - self.status:getWidth()) / 2),
-            y + self.page_label_h + math.floor((self.image_height - self.status:getSize().h) / 2))
+            content_y + math.floor((self.dimen.h - self.image_top - self.status:getSize().h) / 2))
     end
-    self.page_label:paintTo(bb, x + math.floor((self.dimen.w - self.page_label:getWidth()) / 2), y)
-    self[1]:paintTo(bb, x, y + self.page_label_h + self.image_height)
+    self.titlebar:paintTo(bb, x, y)
 end
 
 function Passage:cancelPageRequest()
@@ -90,7 +94,7 @@ function Passage:loadPage(page)
         self.image = nil
     end
     self.page = page
-    self.page_label:setText(T(_("Page %1 of %2"), page, self.page_count))
+    self.titlebar:setTitle(T(_("Page %1 of %2"), page, self.page_count), true)
     self:setStatus(_("Loading…"))
     local function refresh()
         UIManager:setDirty(self, "ui", self.dimen)
@@ -107,7 +111,7 @@ function Passage:loadPage(page)
     end
     self.page_timeout = function() finish(nil) end
     UIManager:scheduleIn(15, self.page_timeout)
-    self.thumbnails:getPageThumbnail(page, self.dimen.w, self.image_height, batch, finish)
+    self.thumbnails:getPageThumbnail(page, self.image_width, self.image_height, batch, finish)
     refresh()
 end
 
@@ -133,7 +137,7 @@ function Passage:onSwipe(_, gesture)
 end
 
 function Passage:onTap(_, gesture)
-    if not self.image and not self.page_request and gesture.pos.y < self.page_label_h + self.image_height then
+    if not self.image and not self.page_request and gesture.pos.y >= self.image_top then
         self:loadPage(self.page)
     end
     return true
@@ -151,7 +155,6 @@ function Passage:onCloseWidget()
     self:cancelPageRequest()
     if self.image then self.image:free() end
     self:setStatus(nil)
-    self.page_label:free()
     self:free()
 end
 
@@ -164,10 +167,10 @@ local function pageFor(reader, position)
     if page and page >= 1 and page <= page_count then return page, page_count end
 end
 
-local function show(owner, reader, page, page_count, return_label)
+local function show(owner, reader, page, page_count)
     local view = Passage:new{
         thumbnails = reader.thumbnail, document = reader.document,
-        page = page, page_count = page_count, return_label = return_label,
+        page = page, page_count = page_count,
     }
     Ownership.show(owner, view, "_book_passage")
     view:loadPage(page)

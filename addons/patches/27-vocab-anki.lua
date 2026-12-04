@@ -255,14 +255,14 @@ local function passagePage(item, reader)
     end
 end
 
-local function viewInBook(item, reader, owner, return_label, source)
+local function viewInBook(item, reader, owner, source)
     local page, page_count = passagePage(item, reader)
     if not page then
         UIManager:show(Notification:new{ text = _("This passage is no longer available.") })
         return
     end
     if source then source:onClose() end
-    Passage.show(owner, reader, page, page_count, return_label)
+    Passage.show(owner, reader, page, page_count)
 end
 
 local SourceView = Quote.viewer:extend{}
@@ -309,7 +309,7 @@ local function showSource(owner, item, reader)
     if passagePage(item, reader) then
         table.insert(commands, {
             text = _("View in book"), height = touchTarget(), font_bold = true,
-            callback = function() viewInBook(item, reader, owner, _("Back to card"), viewer) end,
+            callback = function() viewInBook(item, reader, owner, viewer) end,
         })
     end
     local probe = TitleBar:new{
@@ -339,7 +339,7 @@ local function showReviewSourceMenu(self, item, anchor)
         callback = function()
             Ownership.close(menu)
             if self.review_item == item then
-                viewInBook(item, self.ui, self, _("Back to review"))
+                viewInBook(item, self.ui, self)
             end
         end,
     }}, self.item_width)
