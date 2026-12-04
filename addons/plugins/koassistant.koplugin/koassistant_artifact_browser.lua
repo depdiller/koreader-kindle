@@ -20,6 +20,7 @@ local Menu = require("ui/widget/menu")
 local Notification = require("ui/widget/notification")
 local PinnedManager = require("koassistant_pinned_manager")
 local Screen = require("device").screen
+local Size = require("ui/size")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local Constants = require("koassistant_constants")
@@ -28,12 +29,42 @@ local _ = require("koassistant_gettext")
 
 local ArtifactBrowser = {}
 
-function ArtifactBrowser:newPicker(title, buttons)
+function ArtifactBrowser:newPicker(title, buttons, named_entries)
     local height = ActionGrid.buttonHeight()
     for _, row in ipairs(buttons) do
         row[1].height = height
     end
-    return ButtonDialog:new{ title = title, buttons = buttons }
+
+    local layout = named_entries and package.loaded.kindle_action_layout
+    local width
+    if layout then
+        width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
+        local content_width = width - 2 * (Size.border.window + Size.padding.button)
+        for _, row in ipairs(buttons) do
+            local button = row[1]
+            button.align = "left"
+            button.font_bold = false
+            if layout.measure(button, layout.target()) > content_width then
+                button.width = content_width
+                if layout.wrapLabel(button, 3) then
+                    button.hold_callback = function()
+                        local TextViewer = require("ui/widget/textviewer")
+                        UIManager:show(TextViewer:new{ title = title, text = button.text })
+                    end
+                end
+                height = math.max(height, button.height)
+            end
+        end
+        -- ButtonDialog scrolls by full rows of equal height.
+        for _, row in ipairs(buttons) do row[1].height = height end
+    end
+
+    local dialog = ButtonDialog:new{ title = title, buttons = buttons, width = width }
+    if layout then
+        layout.installWrappedLabels(dialog)
+        layout.dismissOnViewportChange(dialog)
+    end
+    return dialog
 end
 
 --- Get book title and author from DocSettings metadata
@@ -862,7 +893,7 @@ function ArtifactBrowser:_showSectionXrayGroupPopup(sections, doc_path, doc_titl
         return
     end
 
-    self._section_group_dialog = self:newPicker(_("View Section X-Rays"), buttons)
+    self._section_group_dialog = self:newPicker(_("View Section X-Rays"), buttons, true)
     UIManager:show(self._section_group_dialog)
 end
 
@@ -911,7 +942,7 @@ function ArtifactBrowser:_showSectionGroupPopup(sections, doc_path, doc_title, A
 
     local group_title = ActionCache.SECTION_GROUP_NAMES[section_type]
         or (section_type .. " sections")
-    self._section_group_dialog = self:newPicker(group_title, buttons)
+    self._section_group_dialog = self:newPicker(group_title, buttons, true)
     UIManager:show(self._section_group_dialog)
 end
 
@@ -968,7 +999,7 @@ function ArtifactBrowser:_showWikiGroupPopup(wiki_entries, doc_path, AskGPT, doc
         return
     end
 
-    self._wiki_group_dialog = self:newPicker(_("AI Wiki Entries"), buttons)
+    self._wiki_group_dialog = self:newPicker(_("AI Wiki Entries"), buttons, true)
     UIManager:show(self._wiki_group_dialog)
 end
 
@@ -1051,7 +1082,7 @@ function ArtifactBrowser:_showPinnedGroupPopup(pinned_entries, doc_path, doc_tit
         return
     end
 
-    self._pinned_group_dialog = self:newPicker(_("Pinned Artifacts"), buttons)
+    self._pinned_group_dialog = self:newPicker(_("Pinned Artifacts"), buttons, true)
     UIManager:show(self._pinned_group_dialog)
 end
 

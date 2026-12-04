@@ -2007,11 +2007,16 @@ local LOCAL_PROVIDER_PRESETS = {
 function AskGPT:showLocalProviderPresets()
   local self_ref = self
   local ButtonDialog = require("ui/widget/buttondialog")
+  local Font = require("ui/font")
+  local TextBoxWidget = require("ui/widget/textboxwidget")
+  local height = ActionGrid.buttonHeight()
 
   local buttons = {}
   for _idx, preset in ipairs(LOCAL_PROVIDER_PRESETS) do
     table.insert(buttons, {{
       text = T("%1  (%2)", preset.name, T(_("port %1"), preset.port)),
+      height = height,
+      font_bold = false,
       callback = function()
         UIManager:close(self_ref._local_presets_dialog)
         self_ref:showAddCustomProviderDialog({
@@ -2024,17 +2029,27 @@ function AskGPT:showLocalProviderPresets()
   end
   table.insert(buttons, {{
     text = _("Cancel"),
+    height = height,
+    font_bold = false,
     callback = function()
       UIManager:close(self_ref._local_presets_dialog)
     end,
   }})
 
-  self._local_presets_dialog = ButtonDialog:new{
+  local dialog = ButtonDialog:new{
     title = _("Select local provider"),
-    info_text = _("Pre-fills name and URL. Change 'localhost' to your server's IP if needed."),
+    use_info_style = false,
     buttons = buttons,
   }
-  UIManager:show(self._local_presets_dialog)
+  dialog:addWidget(TextBoxWidget:new{
+    text = _("Pre-fills name and URL. Change 'localhost' to your server's IP if needed."),
+    width = dialog:getAddedWidgetAvailableWidth(),
+    face = Font:getFace("smallinfofont"),
+    auto_para_direction = true,
+    not_focusable = true,
+  })
+  self._local_presets_dialog = dialog
+  UIManager:show(dialog)
 end
 
 -- Helper: Show dialog to add a new custom provider

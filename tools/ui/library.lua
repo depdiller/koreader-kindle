@@ -50,21 +50,22 @@ return function(reader, _, output, finish)
         opened:onHome()
         return assert(FileManager.instance, "Returning from History did not restore the library")
     end
-    local function confirmLayoutRestart(fm, mode, stage)
-        mode.callback()
-        local prompt = assert(UIManager:getTopmostVisibleWidget())
-        assert(prompt ~= fm and prompt.ok_text == "Restart KOReader"
-            and mode.text_func():find("After restart", 1, true))
-        shot(stage)
-        local button = prompt.movable[1][1][3].buttons_layout[1][2]
+    local function tapRestartPrompt(prompt, id)
+        local button = assert(prompt:getButtonById(id))
+        assert(button.dimen.h >= require("kindle_action_layout").target() and not button.did_truncation_tweaks,
+            "Invalid library restart target: " .. button.text)
         UIManager:sendEvent(Event:new("Gesture", {
             ges = "tap",
             time = time.now(),
-            pos = Geom:new{
-                x = button.dimen.x + math.floor(button.dimen.w / 2),
-                y = button.dimen.y + math.floor(button.dimen.h / 2),
-            },
+            pos = Geom:new{ x = button.dimen.x + math.floor(button.dimen.w / 2), y = button.dimen.y + 2 },
         }))
+    end
+    local function confirmLayoutRestart(fm, mode, stage)
+        mode.callback()
+        local prompt = assert(UIManager:getTopmostVisibleWidget())
+        assert(prompt ~= fm and mode.text_func():find("After restart", 1, true))
+        shot(stage)
+        tapRestartPrompt(prompt, "restart")
         assert(UIManager._exit_code == 85, "Restart button did not exit KOReader for restart")
     end
 
@@ -141,7 +142,13 @@ return function(reader, _, output, finish)
         local display = assert(io.open(output .. "/library-reselect-grid.txt", "w"))
         display:write(manager:getSetting("filemanager_display_mode"), "\n")
         display:close()
+        assert(manager:getSetting("filemanager_display_mode") == "mosaic_text",
+            "Re-selecting Grid reset the current text mosaic")
+        browser:setDisplayMode(nil)
+        assert(modes[4].checked_func())
         modes[4].callback()
+        assert(not manager:getSetting("filemanager_display_mode"), "Re-selecting List reset the Classic file view")
+        browser:setDisplayMode("list_image_meta")
         local chooser_before_reinit = fm.file_chooser
         fm:reinit(directory, filename)
         assert(fm.file_chooser ~= chooser_before_reinit, "Reinit fixture did not build a new chooser")
@@ -167,9 +174,11 @@ return function(reader, _, output, finish)
             "Choosing Project: Title did not disable its conflicting browser for restart")
         local restart_prompt = UIManager:getTopmostVisibleWidget()
         if restart_prompt ~= fm then
-            assert(restart_prompt.ok_callback and restart_prompt.cancel_text == "Later")
             shot("simple-ui-pending")
-            UIManager:close(restart_prompt)
+            tapRestartPrompt(restart_prompt, "later")
+            assert(not UIManager:isWidgetShown(restart_prompt) and UIManager._exit_code ~= 85
+                and modes[2].text_func():find("After restart", 1, true),
+                "Later must dismiss the dialog and leave the chosen layout pending")
         end
         modes[1].callback()
         assert(modes[2].text_func() == "Project: Title")

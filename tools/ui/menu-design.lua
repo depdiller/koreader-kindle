@@ -2,6 +2,7 @@ local Device = require("device")
 local Event = require("ui/event")
 local Geom = require("ui/geometry")
 local UIManager = require("ui/uimanager")
+local time = require("ui/time")
 
 local output = assert(os.getenv("KINDLE_TEST_OUTPUT"))
 local mode = assert(os.getenv("KINDLE_MENU_DESIGN"))
@@ -11,6 +12,14 @@ local screen = Device.screen
 local function shot(name)
     UIManager:forceRePaint()
     screen:shot(output .. "/" .. name .. ".png")
+end
+
+local function tap(button)
+    local box = button.dimen
+    UIManager:sendEvent(Event:new("Gesture", {
+        ges = "tap", time = time.now(),
+        pos = Geom:new{ x = box.x + math.floor(box.w / 2), y = box.y + 2 },
+    }))
 end
 
 local function label(item)
@@ -95,7 +104,15 @@ local function project(reader)
     local presets = assert(UIManager:getTopmostVisibleWidget())
     assert(presets.title == "Select local provider")
     shot("local-provider-picker")
-    presets.buttons[1][1].callback()
+    if not baseline then
+        local hint = assert(presets._added_widgets and presets._added_widgets[1], "Missing URL guidance")
+        assert(hint.text:find("localhost", 1, true))
+        local target = require("kindle_action_layout").target()
+        for _, row in ipairs(presets.buttontable.buttons_layout) do
+            assert(row[1].dimen.h >= target, "Local provider preset has a small touch target")
+        end
+    end
+    tap(presets.buttontable.buttons_layout[1][1])
     local form
     for widget in UIManager:topdown_widgets_iter() do
         if widget.title == "Add: LM Studio" then form = widget break end
@@ -191,7 +208,7 @@ local function project(reader)
     local pinned = { { name = west }, { name = east }, { name = "Soundings" } }
     local target = math.ceil(9.6 * (Device:getDeviceScreenDPI() or screen:getDPI()) / 25.4)
     local controls = assert(io.open(output .. "/artifacts.tsv", "w"))
-    controls:write("screen\tlabel\twidth\theight\n")
+    controls:write("screen\tlabel\twidth\theight\tfont\twrapped\tshrunk\n")
     local function artifactPicker(name, open)
         open()
         local picker = assert(UIManager:getTopmostVisibleWidget())
@@ -199,9 +216,17 @@ local function project(reader)
         for _, row in ipairs(assert(picker.buttontable).buttons_layout) do
             local button = row[1]
             local box = button.dimen
-            controls:write(string.format("%s\t%s\t%d\t%d\n", name, button.text, box.w, box.h))
+            local label_widget = button.label_widget
+            local wrapped = label_widget.vertical_string_list ~= nil
+            controls:write(string.format("%s\t%s\t%d\t%d\t%d\t%s\t%s\n",
+                name, button.text, box.w, box.h, label_widget.face.orig_size,
+                tostring(wrapped), tostring(button.did_truncation_tweaks == true)))
             if not baseline then
                 assert(box.w >= target and box.h >= target, "Small artifact target: " .. button.text)
+                if button.text == west or button.text == east then
+                    assert(wrapped and not label_widget.line_with_ellipsis and not button.did_truncation_tweaks,
+                        "Artifact name must show its distinguishing suffix at normal size: " .. button.text)
+                end
             end
         end
         picker:onClose()
@@ -217,6 +242,18 @@ local function project(reader)
     artifactPicker("artifacts-wiki", function() artifact_browser:_showWikiGroupPopup(sections, book, plugin, book_title) end)
     artifactPicker("artifacts-pinned", function() artifact_browser:_showPinnedGroupPopup(pinned, book, book_title) end)
     controls:close()
+    local showCacheViewer = plugin.showCacheViewer
+    local selected
+    plugin.showCacheViewer = function(_, entry) selected = entry end
+    for i, section in ipairs(sections) do
+        artifact_browser:_showSectionGroupPopup(sections, book, book_title, plugin, "summary")
+        local picker = UIManager:getTopmostVisibleWidget()
+        UIManager:forceRePaint()
+        tap(picker.buttontable.buttons_layout[i][1])
+        assert(not UIManager:isWidgetShown(picker) and selected.key == section.key,
+            "Tapping an artifact opened a different result")
+    end
+    plugin.showCacheViewer = showCacheViewer
     cache.getAvailableArtifactsWithPinned, cache.refreshIndex = available, refresh
 end
 

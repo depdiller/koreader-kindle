@@ -1433,6 +1433,19 @@ local function checkMultiBookSave(reader, output, finish)
     local Browser = require("koassistant_chat_history_dialog")
     local history = History:new()
     local key = "__MULTI_BOOK_CHATS__"
+    local function captureExport(dialog, name, selected)
+        UIManager:forceRePaint()
+        Device.screen:shot(output .. "/" .. name .. ".png")
+        local target = require("kindle_action_layout").target()
+        local control
+        for _, row in ipairs(dialog.buttontable.buttons_layout) do
+            local button = row[1]
+            assert(button.dimen.h >= target and not button.did_truncation_tweaks,
+                "Invalid History Export target: " .. button.text)
+            if button.text == selected then control = button end
+        end
+        return control
+    end
     local answer = "Both books describe the same harbour from different perspectives."
     local books = {
         { title = "The First Harbour", authors = "First Author" },
@@ -1495,9 +1508,8 @@ local function checkMultiBookSave(reader, output, finish)
                 end
                 menu:onMenuSelect(assert(entry, "Compare books missing from History"))
                 invokeText(assert(Browser.current_options_dialog), "Export")
-                UIManager:forceRePaint()
-                Device.screen:shot(output .. "/chat-multi-book-history-export.png")
-                invokeText(assert(Browser.current_options_dialog), "Copy to Clipboard")
+                tapButton(assert(captureExport(Browser.current_options_dialog,
+                    "chat-multi-book-history-export", "Copy to Clipboard")))
                 local contents = Device.input.getClipboardText()
                 assert(contents:find("**Books:**", 1, true) and contents:find('1. "The First Harbour" by First Author', 1, true)
                     and contents:find('2. "The Second Harbour" by Second Author', 1, true)
@@ -1557,8 +1569,7 @@ local function checkMultiBookSave(reader, output, finish)
                         menu:onMenuSelect(entry)
                         invokeText(assert(Browser.current_options_dialog), "Export")
                         local content = assert(Browser.current_options_dialog)
-                        UIManager:forceRePaint()
-                        Device.screen:shot(output .. "/chat-history-export-content.png")
+                        captureExport(content, "chat-history-export-content")
                         UIManager:broadcastEvent(Event:new("SetRotationMode", rotation))
                         UIManager:scheduleIn(0.35, function()
                             stage(function()

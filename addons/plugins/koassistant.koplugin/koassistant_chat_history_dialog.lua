@@ -1,3 +1,4 @@
+local ActionGrid = require("koassistant_ui.action_grid")
 local ActionMenu = require("koassistant_ui.action_menu")
 local ChatActions = require("koassistant_ui.chat_actions")
 local Device = require("device")
@@ -1623,6 +1624,14 @@ function ChatHistoryDialog:showExportOptions(document_path, chat_id, chat_histor
     local self_ref = self
     local owner = self.current_menu
     keepHistoryExportOnResize(owner)
+    local function newStep(title, buttons)
+        local height = ActionGrid.buttonHeight()
+        for _, row in ipairs(buttons) do
+            row[1].height = height
+            row[1].font_bold = false
+        end
+        return ButtonDialog:new{ title = title, buttons = buttons }
+    end
     local function showStep(dialog, reopen)
         local on_close = dialog.onCloseWidget
         function dialog:onCloseWidget()
@@ -1737,10 +1746,7 @@ function ChatHistoryDialog:showExportOptions(document_path, chat_id, chat_histor
             },
         }
 
-        action_dialog = ButtonDialog:new{
-            title = _("Export Chat"),
-            buttons = buttons,
-        }
+        action_dialog = newStep(_("Export Chat"), buttons)
         showStep(action_dialog, function() showActionDialog(selected_content) end)
     end
 
@@ -1778,10 +1784,7 @@ function ChatHistoryDialog:showExportOptions(document_path, chat_id, chat_histor
             },
         })
 
-        content_dialog = ButtonDialog:new{
-            title = _("Export Content"),
-            buttons = buttons,
-        }
+        content_dialog = newStep(_("Export Content"), buttons)
         showStep(content_dialog, showContentDialog)
     end
 

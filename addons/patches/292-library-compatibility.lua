@@ -126,8 +126,9 @@ function PluginLoader:createPluginInstance(plugin, attr)
 end
 
 local FileManagerMenu = require("apps/filemanager/filemanagermenu")
-local ConfirmBox = require("ui/widget/confirmbox")
+local ButtonDialog = require("ui/widget/buttondialog")
 local Device = require("device")
+local Layout = require("kindle_action_layout")
 local T = require("ffi/util").template
 local library_order = require("ui/elements/filemanager_menu_order").filemanager_settings
 table.insert(library_order, 1, "kindle_library_layout")
@@ -150,12 +151,32 @@ local function makeLibraryMenu(filemanager)
         return "standard"
     end
     local function confirmRestart(label)
-        UIManager:show(ConfirmBox:new{
-            text = T(_("%1 will be active after restart."), label),
-            cancel_text = _("Later"),
-            ok_text = _("Restart KOReader"),
-            ok_callback = function() UIManager:restartKOReader() end,
-        })
+        local dialog
+        local height = Layout.buttonHeight()
+        dialog = ButtonDialog:new{
+            title = T(_("%1 will be active after restart."), label),
+            width_factor = 0.8,
+            modal = true,
+            buttons = {{
+                {
+                    text = _("Later"),
+                    id = "later",
+                    height = height,
+                    font_bold = false,
+                    callback = function() UIManager:close(dialog) end,
+                },
+                {
+                    text = _("Restart KOReader"),
+                    id = "restart",
+                    height = height,
+                    callback = function()
+                        UIManager:close(dialog)
+                        UIManager:restartKOReader()
+                    end,
+                },
+            }},
+        }
+        UIManager:show(dialog)
     end
 
     local items = {}
@@ -203,15 +224,17 @@ local function makeLibraryMenu(filemanager)
         local manager = require("bookinfomanager")
         items[#items].separator = true
         for _, mode in ipairs({ { _("List"), "list_image_meta" }, { _("Grid"), "mosaic_image" } }) do
+            local function isActive()
+                local current = manager:getSetting("filemanager_display_mode") or ""
+                local grid = current:match("^mosaic_") ~= nil
+                return grid == (mode[2] == "mosaic_image")
+            end
             items[#items + 1] = {
                 text = mode[1],
                 radio = true,
-                checked_func = function()
-                    local current = manager:getSetting("filemanager_display_mode") or ""
-                    local grid = current:match("^mosaic_") ~= nil
-                    return grid == (mode[2] == "mosaic_image")
-                end,
+                checked_func = isActive,
                 callback = function(menu)
+                    if isActive() then return end
                     browser:setDisplayMode(mode[2])
                     if menu then menu:updateItems() end
                 end,
