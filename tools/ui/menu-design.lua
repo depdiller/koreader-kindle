@@ -46,7 +46,7 @@ local function captureSection(menu, file, first, second, layout)
     layout:write(string.format("%s\t%d\t%d\t%d\t%d\t%s\n", file,
         #menu.item_table, from, to, menu.perpage, tostring(menu.item_table[from].separator == true)))
     shot(file)
-    if page ~= math.ceil(to / menu.perpage) then
+    if page < math.ceil(#menu.item_table / menu.perpage) then
         menu:onNextPage()
         shot(file .. "-continued")
     end
