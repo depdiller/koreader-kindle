@@ -402,7 +402,8 @@ local function renderReviewContent(self, item, has_definition)
             height_overflow_show_ellipsis = true,
         }
         if revealed and word.line_with_ellipsis then
-            answer = item.word .. "\n\n" .. answer
+            answer = TextBoxWidget.PTF_HEADER .. TextBoxWidget.PTF_BOLD_START
+                .. item.word .. TextBoxWidget.PTF_BOLD_END .. "\n\n" .. answer
             word:free()
         else
             heading_h = heading_h + word:getSize().h + padding

@@ -2087,7 +2087,11 @@ return function(reader, point, output, finish)
                 if widget.text_widget then answer = widget break end
             end
             assert(answer and answer.text:find("Definition with extended notes.", 1, true))
-            if not baseline then assert(answer.text:find(long_word, 1, true), "Review lost the revealed headword") end
+            if not baseline then
+                local text = answer.text_widget
+                assert(text.text:find(long_word, 1, true) and text._ptf_char_is_bold[1],
+                    "Review lost the visible heading for the full headword")
+            end
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-long-word.png")
             words:handleEvent(Event:new("Back"))
