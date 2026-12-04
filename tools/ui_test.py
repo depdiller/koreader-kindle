@@ -397,6 +397,7 @@ def main():
         parser.error("Use Linux or the Linux container described in docs/testing.md")
 
     output = args.output.absolute()
+    log = output / "run.log"
     try:
         if args.worktree:
             core = dependencies.read_lock(build.ROOT)["kindlehf"]
@@ -418,16 +419,18 @@ def main():
             settings.menu_design = "project"
             settings_output = output / "menu-design"
             settings_output.mkdir()
+            log = settings_output / "run.log"
             exercise(settings, settings_output, core, source, digest)
+            log = output / "run.log"
         if args.selection_results or args.translation:
             initial_page = (output / "result-before.png").read_bytes()
             for screenshot in sorted(output.glob("result-*.png")):
                 if screenshot.read_bytes() != initial_page:
                     raise ValueError(f"{screenshot.name} differs from the page before selection")
     except (OSError, ValueError, KeyError, struct.error, subprocess.SubprocessError) as error:
-        log = output / "run.log"
         if log.is_file():
             print(f"Log: {log}", file=sys.stderr)
+            print("\n".join(log.read_text(errors="replace").splitlines()[-25:]), file=sys.stderr)
         parser.exit(1, f"UI test failed: {error}\n")
 
     print(f"UI test passed: {args.profile}, {args.cycles} cycles, results in {output}")

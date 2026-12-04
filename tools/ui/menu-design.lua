@@ -76,6 +76,9 @@ local function project(reader)
     local menu = reader.menu.menu_container[1]
     choose(menu, "KOAssistant")
     shot("assistant-settings")
+    choose(menu, "Privacy & Data")
+    shot("privacy-data")
+    menu:backToUpperMenu()
     local layout = assert(io.open(output .. "/sections.tsv", "w"))
     layout:write("section\titems\tbefore\tafter\tper_page\tnative_separator\n")
     choose(menu, "Display Settings")
@@ -93,8 +96,12 @@ local function project(reader)
     assert(presets.title == "Select local provider")
     shot("local-provider-picker")
     presets.buttons[1][1].callback()
-    local form = assert(UIManager:getTopmostVisibleWidget())
-    assert(form.title == "Add: LM Studio")
+    local form
+    for widget in UIManager:topdown_widgets_iter() do
+        if widget.title == "Add: LM Studio" then form = widget break end
+    end
+    assert(form and form:getFields()[2] == "http://localhost:1234/v1/chat/completions",
+        "The local preset did not open its prefilled URL")
     shot("local-provider-form")
     UIManager:close(form)
     menu:backToUpperMenu()
