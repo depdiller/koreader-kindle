@@ -621,7 +621,7 @@ local function checkReviewLookupOwner(reader, output, finish)
         assert(reader:handleEvent(Event:new("ShowVocabBuilder")))
         local words = UIManager:getTopmostVisibleWidget()
         assert(words._view_mode == "list")
-        widgetAction(words, "Start review · 2 due").callback()
+        widgetAction(words, "Start review").callback()
         assert(words.review_item.word == "person")
         widgetAction(words, "Show answer").callback()
         local grade = words.layout[#words.layout][2]
@@ -870,7 +870,8 @@ local function checkVocabularyMenu(reader, output)
     assert(widget._view_mode == "list" and widget._list_pages == 1, "Expected a one-page Vocabulary List")
     local function listFooter()
         UIManager:forceRePaint()
-        return widget.main_content[#widget.main_content - 1][1]
+        return widget._list_pages == 1 and widget.layout[#widget.layout]
+            or widget.main_content[#widget.main_content - 1][1]
     end
     assert(widget.title_bar.title_widget.text == "Words (1)", "The title should show the list count")
     local initial_footer = listFooter()
@@ -916,11 +917,11 @@ local function checkVocabularyMenu(reader, output)
         "Cloud sync settings did not replace the Vocabulary menu")
     cloud:onClose()
     UIManager:forceRePaint()
-    local start = widgetAction(widget, "Start review · 1 due")
-    assert(start.dimen.w < widget.item_width and start.dimen.h >= minimum
-        and start.frame.bordersize > 0 and not start.did_truncation_tweaks
-        and widget.main_content[#widget.main_content - 1][1][1] == start,
-        "Single-page Words should end with a compact review button")
+    local start = widgetAction(widget, "Start review")
+    assert(start.dimen.w == widget.item_width and start.dimen.h >= minimum
+        and start.frame.bordersize == 0 and start.background ~= Blitbuffer.COLOR_WHITE
+        and start.detail == "1 card due" and not start.did_truncation_tweaks,
+        "Words must present a full-width review action with a separate due count")
     start.callback()
     assert(widget._view_mode == "card" and widget.review_queue, "Vocabulary did not enter Review")
     UIManager:forceRePaint()
@@ -934,7 +935,8 @@ local function checkVocabularyMenu(reader, output)
         "Review did not show the source book below the excerpt")
     local footer = widget.layout[#widget.layout]
     assert(#widget.layout == 2 and #footer == 1 and footer[1] == answer
-        and answer.frame.bordersize > 0 and answer.dimen.h >= minimum,
+        and answer.frame.bordersize == 0 and answer.background == start.background
+        and answer.dimen.y == start.dimen.y and answer.dimen.h >= minimum,
         "Show answer should be the only bottom action in Review")
     local source_button = widgetAction(widget, "View in book")
     assert(source_button.dimen.w >= minimum and source_button.dimen.h >= minimum
@@ -954,7 +956,7 @@ local function checkVocabularyMenu(reader, output)
     widget:handleEvent(Event:new("Back"))
     assert(widget._view_mode == "list" and UIManager:isWidgetShown(widget),
         "System Back left Vocabulary from an active review")
-    widgetAction(widget, "Start review · 1 due").callback()
+    widgetAction(widget, "Start review").callback()
     widgetAction(widget, "Show answer").callback()
     assert(widget.review_revealed)
     widgetAction(widget, "Skip").callback()
@@ -989,7 +991,7 @@ local function checkVocabularyMenu(reader, output)
             "A legacy card offered View in book without a saved position")
         details:onClose()
         card:onClose()
-        widgetAction(widget, "Start review · 1 due").callback()
+        widgetAction(widget, "Start review").callback()
         assert(#widget.layout == 1 and widget.main_content[1][1][4][1].text:find("【Reader】", 1, true),
             "Review must keep an old quote and hide the source menu")
         UIManager:forceRePaint()
@@ -1010,7 +1012,7 @@ local function checkVocabularyMenu(reader, output)
             "An absent book should retain its saved quote and omit View in book")
         details:onClose()
         card:onClose()
-        widgetAction(widget, "Start review · 1 due").callback()
+        widgetAction(widget, "Start review").callback()
         assert(#widget.layout == 1 and widget.main_content[1][1][4][1].text:find("【Reader】", 1, true),
             "Review offered navigation for a missing book")
         widget:handleEvent(Event:new("Back"))
@@ -1036,7 +1038,7 @@ local function checkVocabularyMenu(reader, output)
     details:onClose()
     card:onClose()
 
-    widgetAction(widget, "Start review · 1 due").callback()
+    widgetAction(widget, "Start review").callback()
     local original_location = reader.rolling.xpointer
     local reviewed = vocabularyRow("Reader")
     local queue = widget.review_queue
@@ -1054,9 +1056,18 @@ local function checkVocabularyMenu(reader, output)
     local search_button = widgetAction(widget, "Search words")
     local filter_button = widgetAction(widget, "Filter books")
     local search, filter = search_button.dimen, filter_button.dimen
-    assert(search_button.bordersize == Size.border.default and filter_button.bordersize == Size.border.default
-        and filter.x - search.x - search.w >= Size.padding.default,
-        "Search and Filter should be separate outlined actions")
+    assert(search_button.bordersize == 0 and filter_button.bordersize == 0
+        and math.abs(filter.x - search.x - search.w) == Size.line.medium
+        and search.w >= minimum and search.h >= minimum and filter.w >= minimum and filter.h >= minimum
+        and not search_button.did_truncation_tweaks and not filter_button.did_truncation_tweaks,
+        "The word tools should share an aligned bar with separate touch targets")
+    local controls = assert(io.open(output .. "/vocabulary-word-actions.tsv", "w"))
+    controls:write("label\tx\ty\tw\th\n")
+    for _, button in ipairs({ search_button, filter_button, start, answer }) do
+        local box = button.dimen
+        controls:write(("%s\t%d\t%d\t%d\t%d\n"):format(button.text, box.x, box.y, box.w, box.h))
+    end
+    controls:close()
     local heading = widget.title_bar
     for _, button in ipairs({ heading.left_button, heading.right_button }) do
         assert(button.dimen:notIntersectWith(search) and button.dimen:notIntersectWith(filter),
@@ -1258,8 +1269,18 @@ local function checkVocabularyMenu(reader, output)
     assert(widget._list_page == 2, "Next-page swipe did not reach the last page")
 
     local word = widget._list_items[#widget._list_items].word
-    widget._list_selected[word] = true
-    widget:_deleteSelectedItems()
+    widget:_toggleListSelection(widget._list_items[#widget._list_items])
+    UIManager:forceRePaint()
+    Device.screen:shot(output .. "/vocabulary-list-selected.png")
+    local actions = widget.layout[#widget.layout]
+    local clear = widgetAction(widget, "Clear selection")
+    local delete = widgetAction(widget, "Delete")
+    assert(#actions == 2 and clear.detail == "1 selected" and clear.dimen.y == delete.dimen.y
+        and delete.dimen.h >= minimum and clear.dimen.h >= minimum)
+    tapCenter(clear.dimen)
+    assert(not next(widget._list_selected) and widgetAction(widget, "Start review"))
+    widget:_toggleListSelection(widget._list_items[#widget._list_items])
+    tapCenter(widgetAction(widget, "Delete").dimen)
     local confirmation = UIManager:getTopmostVisibleWidget()
     confirmation.ok_callback()
     UIManager:close(confirmation)
@@ -1268,8 +1289,8 @@ local function checkVocabularyMenu(reader, output)
     Device.screen:shot(output .. "/vocabulary-list-after-delete.png")
     assert(not vocabularyRow(word) and widget._list_pages == 1 and widget._list_page == 1,
         "Deleting the last item did not return to the last valid page")
-    assert(initial_footer[1].text == "Start review · 1 due"
-        and final_footer[1] == widgetAction(widget, "Start review · 0 due"),
+    assert(initial_footer[1].detail == "1 card due" and final_footer[1].detail == "0 cards due"
+        and final_footer[1] == widgetAction(widget, "Start review"),
         "A one-page List has separate pagination or count")
     assert(not first[1].enabled and first[2].enabled and first[4].enabled and first[5].enabled,
         "First page disabled wraparound or offered a jump to itself")
@@ -1786,6 +1807,8 @@ return function(reader, point, output, finish)
                 end
             end
             assert(editor and editor:isKeyboardVisible() and editor:getInputText() == "Replacement")
+            UIManager:forceRePaint()
+            Device.screen:shot(output .. "/vocabulary-definition-editor.png")
             editor:setInputText("Unsaved definition")
             UIManager:close(reopened_card)
             assert(not UIManager:isWidgetShown(editor) and not editor:isKeyboardVisible()
@@ -1905,7 +1928,7 @@ return function(reader, point, output, finish)
             assert(#words._list_items == 4 and words._list_page == 1 and words._search_query == nil,
                 "Clearing a failed search did not restore Words")
             checkFilterRecovery(words, output)
-            local start_review = widgetAction(words, "Start review · 3 due")
+            local start_review = widgetAction(words, "Start review")
             local open = SQ3.open
             local reads = 0
             SQ3.open = function(path, mode)
@@ -2007,8 +2030,19 @@ return function(reader, point, output, finish)
                 end
             end
             metrics:close()
-            local grade = words.layout[#words.layout][2]
-            assert(grade.text:find("^Remembered"))
+            local minimum = math.ceil(9.6 * (Device:getDeviceScreenDPI() or Device.screen:getDPI()) / 25.4)
+            local again, grade = grades[1], grades[2]
+            assert(again.text == "Again" and again.detail and grade.text == "Remembered" and grade.detail
+                and again.dimen.y == grade.dimen.y and again.dimen.h == grade.dimen.h
+                and again.dimen.h >= minimum and math.abs(again.dimen.w - grade.dimen.w) <= 1
+                and not again.did_truncation_tweaks and not grade.did_truncation_tweaks,
+                "Both ratings need equal targets, visible intervals and readable labels")
+            for _, button in ipairs(grades) do
+                local labels = button.label_container[1]
+                assert(not labels[2]:isTruncated() and labels:getSize().h <= button.dimen.h,
+                    ("%s (%s) does not fit its %d×%d button (labels: %d×%d)"):format(
+                        button.text, button.detail, button.dimen.w, button.dimen.h, labels:getSize().w, labels:getSize().h))
+            end
             db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
             db:execsql([[
                 CREATE TRIGGER reject_review BEFORE UPDATE OF review_count ON vocabulary
@@ -2047,7 +2081,7 @@ return function(reader, point, output, finish)
             assert(tonumber(vocabularyRow("Next Review fixture")[9]) == 0 and words.review_stats.total == 1
                 and words._review_status == "done", "A concurrently rescheduled card was graded again")
             widgetAction(words, "Back to Words").callback()
-            widgetAction(words, "Start review · 0 due").callback()
+            widgetAction(words, "Start review").callback()
             assert(words._review_status == "empty" and words.title_bar.title_widget.text == "No cards due")
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-no-due.png")
@@ -2059,7 +2093,7 @@ return function(reader, point, output, finish)
             stmt:close()
             db:close()
             words:reloadItems()
-            widgetAction(words, "Start review · 1 due").callback()
+            widgetAction(words, "Start review").callback()
             assert(words.review_item.word == long_word)
             widgetAction(words, "Show answer").callback()
             local answer
