@@ -44,6 +44,7 @@ local Windows = require("vocab_windows")
 local Ownership = require("kindle_dialog_ownership")
 local Layout = require("kindle_action_layout")
 local Quote = require("kindle_quote_style")
+local Passage = require("kindle_vocab_passage")
 
 local db_location = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
 
@@ -229,43 +230,98 @@ local function citation(item)
     return quote, title, source
 end
 
-local function passagePosition(item, reader)
-    if reader and reader.bookmark then
-        return package.loaded.vocab_notes.resolveSource(item, reader)
+local function fitViewerHeight(self, maximum, inset, min_lines)
+    if #self.text > 2048 then return maximum end
+    local settings = G_reader_settings:readSetting("textviewer_text_types", {})
+    local lookup = settings[self.text_type] or self.text_types[self.text_type]
+    local face = Font:getFace(lookup.monospace_font and "smallinfont" or "x_smallinfofont", lookup.font_size)
+    local measure = TextBoxWidget:new{
+        text = self.text, face = face, auto_para_direction = true, for_measurement_only = true,
+        width = self.width - 2 * inset - ScrollTextWidget.scroll_bar_width - ScrollTextWidget.text_scroll_span,
+    }
+    local body_h = math.max(min_lines, measure:getAllLineCount()) * measure:getLineHeight() + 2 * inset
+    measure:free()
+    local dock = ButtonTable:new{
+        width = self.width - 2 * self.button_padding, buttons = self.buttons_table, zero_sep = true,
+    }
+    local height = self.title_height + body_h + dock:getSize().h
+    dock:free()
+    return math.min(maximum, height)
+end
+
+local function passagePage(item, reader)
+    if reader then
+        return Passage.pageFor(reader, package.loaded.vocab_notes.resolveSource(item, reader))
     end
 end
 
-local function goToPassage(item, reader, on_navigate)
-    local position = passagePosition(item, reader)
-    if not position then
+local function viewInBook(item, reader, owner, return_label, source)
+    local page, page_count = passagePage(item, reader)
+    if not page then
         UIManager:show(Notification:new{ text = _("This passage is no longer available.") })
         return
     end
-    if reader.link then reader.link:addCurrentLocationToStack() end
-    on_navigate()
-    reader.bookmark:gotoBookmark(position)
+    if source then source:onClose() end
+    Passage.show(owner, reader, page, page_count, return_label)
 end
 
-local function showSource(owner, item, reader, on_navigate)
+local SourceView = Quote.viewer:extend{}
+
+function SourceView:init(reinit)
+    local inset = self.text_padding + self.text_margin
+    local max_height = Screen:getHeight() - Screen:scaleBySize(30)
+    self.width = self.width or Screen:getWidth() - Screen:scaleBySize(30)
+    local width = self.width - 2 * inset
+    local face = Font:getFace("x_smallinfofont", 20)
+    local book = VerticalGroup:new{ align = "left",
+        TextBoxWidget:new{
+            text = self.book_title, width = width, face = face, bold = true, auto_para_direction = true,
+            height = math.floor(face.size * 2.6 + 0.5), height_adjust = true,
+            height_overflow_show_ellipsis = true,
+        },
+    }
+    if self.book_metadata ~= "" then
+        table.insert(book, TextWidget:new{
+            text = self.book_metadata, face = list_info_face, fgcolor = subtitle_color, max_width = width,
+        })
+    end
+    local header = FrameContainer:new{ padding = inset, bordersize = 0, book }
+    self.height = fitViewerHeight(self, max_height - header:getSize().h, inset, 1)
+    if self.has_quote then
+        Quote.viewer.init(self, reinit)
+    else
+        TextViewer.init(self, reinit)
+    end
+    table.insert(self.frame[1], 2, header)
+    self.frame[1]:resetLayout()
+    self.book_heading = book[1]
+end
+
+local function showSource(owner, item, reader)
     local quote, title, source = citation(item)
-    local parts = { title or _("No book source") }
-    if source and nonempty(source[6]) then table.insert(parts, source[6]) end
-    if source and type(source[3]) == "number" then table.insert(parts, T(_("Page %1"), source[3])) end
-    table.insert(parts, T(_("Word: %1"), item.word))
-    if quote then table.insert(parts, quote) end
+    local metadata = {}
+    if source and nonempty(source[6]) then table.insert(metadata, source[6]) end
+    if source and type(source[3]) == "number" then table.insert(metadata, T(_("Page %1"), source[3])) end
     local viewer
     local commands = {{
         text = _("Back"), height = touchTarget(), font_bold = false, callback = function() viewer:onClose() end,
     }}
-    if passagePosition(item, reader) then
+    if passagePage(item, reader) then
         table.insert(commands, {
-            text = _("Go to passage"), height = touchTarget(), font_bold = true,
-            callback = function() goToPassage(item, reader, on_navigate) end,
+            text = _("View in book"), height = touchTarget(), font_bold = true,
+            callback = function() viewInBook(item, reader, owner, _("Back to card"), viewer) end,
         })
     end
-    viewer = Quote.viewer:new{
-        title = _("Source details"), text = table.concat(parts, "\n\n"), text_type = "lookup",
-        buttons_table = { commands },
+    local probe = TitleBar:new{
+        title = _("Source details"), width = Screen:getWidth() - Screen:scaleBySize(30),
+        left_icon = "appbar.menu", close_callback = function() end,
+    }
+    local title_height = probe:getHeight()
+    probe:free()
+    viewer = SourceView:new{
+        title = _("Source details"), title_height = title_height, text = quote or _("No saved passage"),
+        has_quote = quote ~= nil, text_type = "lookup", buttons_table = { commands },
+        book_title = title or _("No book source"), book_metadata = table.concat(metadata, " · "),
     }
     Windows.attachTextMenu(viewer)
     Windows.show(owner, viewer)
@@ -273,17 +329,17 @@ end
 
 local function showReviewSourceMenu(self, item, anchor)
     if self._review_source_menu or self.review_item ~= item then return end
-    if not passagePosition(item, self.ui) then
+    if not passagePage(item, self.ui) then
         self:_renderCurrentCard()
         return
     end
     local menu
     local buttons, width = Layout.menu({{
-        id = "go_to_passage", text = _("Go to passage"),
+        id = "view_in_book", text = _("View in book"),
         callback = function()
             Ownership.close(menu)
             if self.review_item == item then
-                goToPassage(item, self.ui, function() self:onClose() end)
+                viewInBook(item, self.ui, self, _("Back to review"))
             end
         end,
     }}, self.item_width)
@@ -299,7 +355,7 @@ end
 local function reviewAttribution(self, item, book)
     local target = touchTarget()
     local button
-    if passagePosition(item, self.ui) then
+    if passagePage(item, self.ui) then
         button = Button:new{
             text = "⋯", width = target, height = target,
             padding_v = 0, padding_h = 0, margin = 0, bordersize = 0,
@@ -394,25 +450,6 @@ end
 
 local CardView = TextViewer:extend{}
 
-function CardView:fitHeight(maximum, inset)
-    if #self.text > 2048 then return maximum end
-    local settings = G_reader_settings:readSetting("textviewer_text_types", {})
-    local lookup = settings[self.text_type] or self.text_types[self.text_type]
-    local face = Font:getFace(lookup.monospace_font and "smallinfont" or "x_smallinfofont", lookup.font_size)
-    local measure = TextBoxWidget:new{
-        text = self.text, face = face, auto_para_direction = true, for_measurement_only = true,
-        width = self.width - 2 * inset - ScrollTextWidget.scroll_bar_width - ScrollTextWidget.text_scroll_span,
-    }
-    local body_h = math.max(3, measure:getAllLineCount()) * measure:getLineHeight() + 2 * inset
-    measure:free()
-    local dock = ButtonTable:new{
-        width = self.width - 2 * self.button_padding, buttons = self.buttons_table, zero_sep = true,
-    }
-    local height = self.title_height + body_h + dock:getSize().h
-    dock:free()
-    return math.min(maximum, height)
-end
-
 function CardView:init(reinit)
     local inset = self.text_padding + self.text_margin
     local schedule = FrameContainer:new{
@@ -424,7 +461,7 @@ function CardView:init(reinit)
         },
     }
     local available_h = self.max_frame_height - 2 * Size.border.window - schedule:getSize().h
-    self.height = self:fitHeight(available_h, inset)
+    self.height = fitViewerHeight(self, available_h, inset, 3)
     local previous_frame = reinit and self.frame.dimen
     if reinit then self.frame:free() end
     TextViewer.init(self, reinit)
@@ -476,19 +513,6 @@ local function openCard(word, owner, reader, words)
     local function refreshWords()
         if words and UIManager:isWidgetShown(words) then words:vocabularyCardChanged(word) end
     end
-    local function goToPassage()
-        viewer:onClose()
-        if words and UIManager:isWidgetShown(words) then words:onClose() end
-        if owner and UIManager:isWidgetShown(owner) then
-            if owner.onHoldClose then
-                owner:onHoldClose()
-            elseif owner.onClose then
-                owner:onClose()
-            else
-                UIManager:close(owner)
-            end
-        end
-    end
     local function confirmDelete()
         Windows.show(viewer, ConfirmBox:new{
             text = _("Delete this Vocabulary card?"), ok_text = _("Delete"),
@@ -529,7 +553,7 @@ local function openCard(word, owner, reader, words)
     local title_height = probe:getHeight()
     probe:free()
     local actions = {
-        { text = _("Source details"), callback = function() showSource(viewer, item, reader, goToPassage) end },
+        { text = _("Source details"), callback = function() showSource(viewer, item, reader) end },
         {
             text = item.note and item.note ~= "" and _("Edit definition") or _("Add definition"),
             font_bold = true, callback = function()

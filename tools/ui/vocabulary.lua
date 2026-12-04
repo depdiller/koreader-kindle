@@ -576,7 +576,22 @@ local function checkVocabularyBackdrop(words, output)
         "Restoring the exposed background refreshed more than the covered area")
 end
 
-local function checkReviewLookupOwner(reader, position, finish)
+local function waitForPassage(view, on_ready, finish)
+    local deadline = time.now() + time.s(12)
+    local function step()
+        if view.image then
+            local ok, err = xpcall(on_ready, debug.traceback)
+            if not ok then finish(false, err) end
+        elseif not view.page_request or time.now() >= deadline then
+            finish(false, "The book passage did not render")
+        else
+            UIManager:scheduleIn(0.05, step)
+        end
+    end
+    step()
+end
+
+local function checkReviewLookupOwner(reader, output, finish)
     local function openReviewLookup(on_ready)
         local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
         db:exec("UPDATE vocabulary SET due_time = " .. (os.time() + 7200))
@@ -616,27 +631,75 @@ local function checkReviewLookupOwner(reader, position, finish)
             local nested_card = UIManager:getTopmostVisibleWidget()
             viewerAction(nested_card, "Source details").callback()
             local source = UIManager:getTopmostVisibleWidget()
-            viewerAction(source, "Go to passage").callback()
-            assert(not UIManager:isWidgetShown(source) and not UIManager:isWidgetShown(nested_card)
-                and not UIManager:isWidgetShown(child) and not UIManager:isWidgetShown(lookup)
-                and not UIManager:isWidgetShown(words) and #DictQuickLookup.window_list == 0
-                and reader.rolling.xpointer == position, "A nested Review lookup still covers the book after Go to passage")
+            local position = reader.rolling.xpointer
+            local history = #reader.link.location_stack
+            local queue, index = words.review_queue, words.review_index
+            viewerAction(source, "View in book").callback()
+            local passage = assert(nested_card._book_passage)
+            assert(UIManager:getTopmostVisibleWidget() == passage and not UIManager:isWidgetShown(source)
+                and UIManager:isWidgetShown(child) and UIManager:isWidgetShown(lookup)
+                and UIManager:isWidgetShown(words), "Preview lost its owners")
+            waitForPassage(passage, function()
+                UIManager:forceRePaint()
+                assert(passage.image:getWidth() <= passage.dimen.w and passage.image:getHeight() <= passage.image_height)
+                Device.screen:shot(output .. "/vocabulary-book-passage.png")
+                local buttons = passage[1].buttons_layout[1]
+                local initial_page = passage.page
+                assert(buttons[2].dimen.h >= require("kindle_action_layout").target())
+                tapCenter(buttons[3].dimen)
+                assert(passage.page > initial_page, "The preview did not turn the page")
+                waitForPassage(passage, function()
+                    UIManager:forceRePaint()
+                    Device.screen:shot(output .. "/vocabulary-book-passage-next.png")
+                    tapCenter(buttons[2].dimen)
+                    assert(UIManager:getTopmostVisibleWidget() == nested_card
+                        and not UIManager:isWidgetShown(passage), "Return did not reveal the original card")
+                    assert(reader.rolling.xpointer == position and #reader.link.location_stack == history,
+                        "Preview moved the original reading position or changed history")
+                    assert(words.review_queue == queue and words.review_index == index
+                        and words.review_revealed and words.review_stats.total == 1,
+                        "Preview changed Review progress")
+                    nested_card:onClose()
+                    child:onHoldClose()
+                    assert(UIManager:getTopmostVisibleWidget() == words)
+                    UIManager:forceRePaint()
+                    tapCenter(widgetAction(words, "⋯").dimen)
+                    local menu = assert(words._review_source_menu)
+                    UIManager:forceRePaint()
+                    tapCenter(assert(menu:getButtonById("view_in_book")).dimen)
+                    local review_passage = assert(words._book_passage)
+                    assert(review_passage.return_label == "Back to review" and not UIManager:isWidgetShown(menu))
+                    waitForPassage(review_passage, function()
+                        UIManager:forceRePaint()
+                        Device.screen:shot(output .. "/vocabulary-review-book-passage.png")
+                        local back = review_passage[1].buttons_layout[1][2]
+                        tapCenter(back.dimen)
+                        assert(UIManager:getTopmostVisibleWidget() == words and words.review_queue == queue
+                            and words.review_index == index and words.review_revealed
+                            and words.review_stats.total == 1 and reader.rolling.xpointer == position,
+                            "Return did not restore the revealed review card")
+                        UIManager:forceRePaint()
+                        Device.screen:shot(output .. "/vocabulary-review-after-passage.png")
+                        words:onClose()
 
-            openReviewLookup(function(review, current_lookup, current_card, view_card)
-                deleteCard(current_card)
-                local confirmation = UIManager:getTopmostVisibleWidget()
-                assert(confirmation.text == "Delete this Vocabulary card?")
-                confirmation.ok_callback()
-                assert(not vocabularyRow("Reader") and not UIManager:isWidgetShown(confirmation)
-                    and UIManager:getTopmostVisibleWidget() == current_lookup
-                    and view_card.text == "Add to Vocabulary" and not current_lookup._vocabulary_saved,
-                    "Deleting a card did not update the lookup it was opened from")
-                assert(review._review_status == "done" and review.review_stats.total == 1 and review.review_stats.correct == 1,
-                    "Deleting the current card reset the review session")
-                current_lookup:onClose()
-                review:onClose()
-                finish(true)
-            end)
+                        openReviewLookup(function(review, current_lookup, current_card, view_card)
+                            deleteCard(current_card)
+                            local confirmation = UIManager:getTopmostVisibleWidget()
+                            assert(confirmation.text == "Delete this Vocabulary card?")
+                            confirmation.ok_callback()
+                            assert(not vocabularyRow("Reader") and not UIManager:isWidgetShown(confirmation)
+                                and UIManager:getTopmostVisibleWidget() == current_lookup
+                                and view_card.text == "Add to Vocabulary" and not current_lookup._vocabulary_saved,
+                                "Deleting a card did not update the lookup it was opened from")
+                            assert(review._review_status == "done" and review.review_stats.total == 1 and review.review_stats.correct == 1,
+                                "Deleting the current card reset the review session")
+                            current_lookup:onClose()
+                            review:onClose()
+                            finish(true)
+                        end)
+                    end, finish)
+                end, finish)
+            end, finish)
         end, finish)
     end)
 end
@@ -783,7 +846,7 @@ local function checkVocabularyMenu(reader, output)
         "The source menu should share the book attribution row and leave the footer clear")
     tapCenter(source_button.dimen)
     local source_menu = assert(widget._review_source_menu)
-    local go = assert(source_menu:getButtonById("go_to_passage"))
+    local go = assert(source_menu:getButtonById("view_in_book"))
     UIManager:forceRePaint()
     local frame = widget[1][1].dimen
     local menu_box = source_menu.movable.dimen
@@ -823,15 +886,22 @@ local function checkVocabularyMenu(reader, output)
     widget:handleEvent(Event:new("Back"))
 
     widgetAction(widget, "Start review · 1 due").callback()
-    local target_position = assert(notes.resolveSource(widget.review_item, reader))
+    local original_location = reader.rolling.xpointer
+    local reviewed = vocabularyRow("Reader")
+    local queue = widget.review_queue
     tapCenter(widgetAction(widget, "⋯").dimen)
     local passage_menu = assert(widget._review_source_menu)
     UIManager:forceRePaint()
-    tapCenter(passage_menu:getButtonById("go_to_passage").dimen)
-    assert(not UIManager:isWidgetShown(widget) and not UIManager:isWidgetShown(passage_menu)
-        and reader.rolling.xpointer == target_position, "Review did not return to the saved book position")
-    reader:handleEvent(Event:new("ShowVocabBuilder"))
-    widget = UIManager:getTopmostVisibleWidget()
+    tapCenter(passage_menu:getButtonById("view_in_book").dimen)
+    local passage = assert(widget._book_passage)
+    assert(UIManager:getTopmostVisibleWidget() == passage and not UIManager:isWidgetShown(passage_menu)
+        and UIManager:isWidgetShown(widget), "Preview closed Review")
+    passage:handleEvent(Event:new("Back"))
+    assert(UIManager:getTopmostVisibleWidget() == widget and widget.review_queue == queue
+        and widget.review_index == 1 and not widget.review_revealed and not widget._book_passage
+        and reader.rolling.xpointer == original_location and vocabularyRow("Reader")[9] == reviewed[9],
+        "Closing an unfinished preview changed the review or reading position")
+    widget:handleEvent(Event:new("Back"))
 
     local filter = widgetAction(widget, "Filter books").dimen
     tap(filter.x + math.floor(filter.w / 2), filter.y + math.floor(filter.h / 2))
@@ -1499,8 +1569,10 @@ return function(reader, point, output, finish)
             Device.screen:shot(output .. "/vocabulary-dictionary-card.png")
             viewerAction(card, "Source details").callback()
             local source = UIManager:getTopmostVisibleWidget()
-            assert(source.title == "Source details" and source.text:find("Test author", 1, true))
-            viewerAction(source, "Go to passage")
+            assert(source.title == "Source details" and source.book_metadata:find("Test author", 1, true)
+                and source.book_heading.bold and source.text:find("【Reader】", 1, true)
+                and source.textw.background ~= source.frame.background)
+            viewerAction(source, "View in book")
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-source.png")
             viewerAction(source, "Back").callback()
@@ -1816,13 +1888,16 @@ return function(reader, point, output, finish)
                 card = UIManager:getTopmostVisibleWidget()
                 viewerAction(card, "Source details").callback()
                 source = UIManager:getTopmostVisibleWidget()
-                viewerAction(source, "Go to passage").callback()
-                assert(not UIManager:isWidgetShown(source) and not UIManager:isWidgetShown(card)
-                    and not UIManager:isWidgetShown(child) and not UIManager:isWidgetShown(popup)
-                    and #DictQuickLookup.window_list == 0,
-                    "Go to passage from a nested dictionary left a dictionary over the book")
+                viewerAction(source, "View in book").callback()
+                local passage = assert(card._book_passage)
+                assert(UIManager:getTopmostVisibleWidget() == passage and not UIManager:isWidgetShown(source))
+                passage:handleEvent(Event:new("Back"))
+                assert(UIManager:getTopmostVisibleWidget() == card and UIManager:isWidgetShown(child)
+                    and UIManager:isWidgetShown(popup), "Preview lost the nested Dictionary chain")
+                card:onClose()
+                child:onHoldClose()
                 checkAmbiguousBookAliases(reader, notes)
-                checkReviewLookupOwner(reader, original.pos0, function(ok, err)
+                checkReviewLookupOwner(reader, output, function(ok, err)
                     if not ok then finish(ok, err); return end
                     checkSecondBookTitle(reader, finish)
                 end)
