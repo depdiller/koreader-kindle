@@ -20,7 +20,6 @@ local InputContainer = require("ui/widget/container/inputcontainer")
 local LineWidget = require("ui/widget/linewidget")
 local OverlapGroup = require("ui/widget/overlapgroup")
 local BottomContainer = require("ui/widget/container/bottomcontainer")
-local RightContainer = require("ui/widget/container/rightcontainer")
 local TitleBar = require("ui/widget/titlebar")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
@@ -213,6 +212,56 @@ local function touchTarget()
     return math.ceil(9.6 * (Device:getDeviceScreenDPI() or Screen:getDPI()) / 25.4)
 end
 
+local action_rule_height = Size.line.medium
+
+local function actionRule(width)
+    return LineWidget:new{
+        dimen = Geom:new{ w = width, h = action_rule_height },
+        background = Blitbuffer.COLOR_GRAY,
+    }
+end
+
+local ActionButton = Button:extend{}
+
+function ActionButton:init()
+    Button.init(self)
+    if not self.detail then return end
+    local space = self.label_container.dimen.h - self.label_widget:getSize().h
+    local face = list_info_face
+    if math.ceil(face.ftsize:getHeightAndAscender()) > space then
+        local size = TextWidget:getFontSizeToFitHeight("cfont", space, 0)
+        face = Font:getFace("cfont", size)
+    end
+    local detail = TextWidget:new{
+        text = self.detail, face = face, fgcolor = subtitle_color, padding = 0,
+        max_width = self.label_container.dimen.w,
+    }
+    self.label_container[1] = VerticalGroup:new{ align = "center", self.label_widget, detail }
+end
+
+local function actionRow(width, height, specs)
+    local group, buttons = HorizontalGroup:new{ align = "center" }, {}
+    local available = width - (#specs - 1) * action_rule_height
+    for i, spec in ipairs(specs) do
+        local bold = spec[3] == true
+        local w = math.floor(i * available / #specs) - math.floor((i - 1) * available / #specs)
+        local button = ActionButton:new{
+            text = spec[1], detail = spec.detail, callback = spec[2], width = w, height = height,
+            padding_v = 0, padding_h = Size.padding.button, margin = 0, bordersize = 0,
+            radius = 0, text_font_size = 18, text_font_bold = bold,
+        }
+        if i > 1 then
+            table.insert(group, LineWidget:new{
+                dimen = Geom:new{ w = action_rule_height, h = height - 2 * Size.padding.small },
+                background = Blitbuffer.COLOR_GRAY,
+            })
+        end
+        table.insert(group, button)
+        table.insert(buttons, button)
+    end
+    return group, buttons
+end
+
 local function nonempty(value)
     return value and value ~= "" and value or nil
 end
@@ -373,14 +422,20 @@ local function reviewAttribution(self, item, book)
     if not book and not button then return end
     local label = TextWidget:new{
         text = book or "", face = Quote.face(), fgcolor = subtitle_color,
-        max_width = self.item_width - (button and button.width or 0) - 2 * Size.padding.default,
+        max_width = self.item_width - (button and (button.width + action_rule_height) or 0) - 2 * Size.padding.default,
     }
     if not button then
         return FrameContainer:new{ bordersize = 0, padding = Size.padding.default, label }
     end
     local attribution = HorizontalGroup:new{ align = "center",
         HorizontalSpan:new{ width = Size.padding.default },
-        label, HorizontalSpan:new{ width = self.item_width - label:getWidth() - button.width - Size.padding.default },
+        label, HorizontalSpan:new{
+            width = self.item_width - label:getWidth() - button.width - Size.padding.default - action_rule_height,
+        },
+        LineWidget:new{
+            dimen = Geom:new{ w = action_rule_height, h = target - 2 * Size.padding.small },
+            background = Blitbuffer.COLOR_GRAY,
+        },
         button,
     }
     return attribution, button
@@ -390,7 +445,7 @@ local function renderReviewContent(self, item, has_definition)
     local quote, book = citation(item)
     local revealed = self.review_revealed
     local padding = Size.padding.default
-    local body_h = self._float_h - self._title_height - touchTarget() - 2 * padding
+    local body_h = self._float_h - self._title_height - touchTarget() - action_rule_height - 2 * padding
     local stack = VerticalGroup:new{ align = "left", VerticalSpan:new{ width = padding } }
     local attribution, source_button = reviewAttribution(self, item, book)
     local heading_h = padding
@@ -441,8 +496,9 @@ local function editDefinition(owner, item, on_saved)
         title = _("Definition"), input = item.note or "", allow_newline = true,
         use_available_height = true, add_scroll_buttons = true,
         buttons = {{
-            { id = "close", text = _("Cancel"), height = touchTarget(), callback = function() UIManager:close(dialog) end },
-            { text = _("Save definition"), height = touchTarget(), is_enter_default = true,
+            { id = "close", text = _("Cancel"), font_bold = false, height = touchTarget(),
+                callback = function() UIManager:close(dialog) end },
+            { id = "save_definition", text = _("Save definition"), height = touchTarget(), is_enter_default = true,
                 callback = function()
                     local text = dialog:getInputText()
                     if text == "" then return end
@@ -795,32 +851,17 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             end
         end
 
-        function vbw:_appendButtons(specs, font_size, outlined)
-            local buttons = HorizontalGroup:new{}
-            local layout_row = {}
-            local gap = outlined and Size.padding.default or 0
-            local width = math.floor((self.item_width - gap * (#specs - 1)) / #specs)
-            for index, spec in ipairs(specs) do
-                local border = outlined and (spec[3] and Size.border.thick or Size.border.default) or 0
-                local button = Button:new{
-                    text = spec[1], callback = spec[2], width = width, height = touchTarget() - 2 * border,
-                    hold_callback = spec.hold_callback,
-                    padding_v = 0, padding_h = Size.padding.small, margin = 0, bordersize = border,
-                    text_font_bold = spec[3] == true,
-                    text_font_size = font_size,
-                }
-                if index > 1 and gap > 0 then
-                    table.insert(buttons, HorizontalSpan:new{ width = gap })
-                end
-                table.insert(buttons, button)
-                table.insert(layout_row, button)
-            end
-            table.insert(self.layout, layout_row)
+        function vbw:_appendButtons(specs, height, rule_below)
+            local group, buttons = actionRow(self.item_width, height, specs)
+            local rule = actionRule(self.item_width)
+            local panel = VerticalGroup:new{ align = "center" }
+            if not rule_below then table.insert(panel, rule) end
+            table.insert(panel, group)
+            if rule_below then table.insert(panel, rule) end
+            table.insert(self.layout, buttons)
             table.insert(self.main_content, CenterContainer:new{
-                dimen = Geom:new{ w = self._float_w, h = buttons:getSize().h },
-                buttons,
+                dimen = Geom:new{ w = self._float_w, h = panel:getSize().h }, panel,
             })
-            return buttons:getSize().h
         end
 
         function vbw:_showState(title, text, buttons)
@@ -829,7 +870,8 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             self.layout = {}
             self:_showOverlayFooter(false)
             self.title_bar:setTitle(title, true)
-            local usable_h = self._float_h - self._title_height - touchTarget() - 2 * Size.padding.default
+            local usable_h = self._float_h - self._title_height - touchTarget() - action_rule_height
+                - 2 * Size.padding.default
             local body = text and text ~= "" and ScrollTextWidget:new{
                 text = text, face = empty_sub_face, auto_para_direction = true, dialog = self,
                 width = self.item_width, height = usable_h,
@@ -839,7 +881,8 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 body,
             })
             table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
-            self:_appendButtons(buttons, nil, true)
+            if #buttons == 1 then buttons[1][3] = true end
+            self:_appendButtons(buttons, touchTarget())
             table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
             UIManager:setDirty(self, function() return "ui", self.dimen end)
         end
@@ -859,7 +902,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 if loaded == nil then
                     logger.warn("Vocab Review: unable to read the current card", err)
                     self:_showReviewStatus(_("Couldn’t load your cards"), nil, {
-                        _("Retry"), function() self:_renderCurrentCard() end,
+                        _("Retry"), function() self:_renderCurrentCard() end, true,
                     })
                     return
                 end
@@ -912,16 +955,18 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     end })
                 end
             else
+                local again = reviewInterval(DB, item, false)
+                local remembered = reviewInterval(DB, item, true)
                 actions = {
-                    { T(_("Again · %1"), reviewInterval(DB, item, false)), function() self:_reviewAnswer(false, item) end, true },
-                    { T(_("Remembered · %1"), reviewInterval(DB, item, true)), function() self:_reviewAnswer(true, item) end, true },
+                    { _("Again"), function() self:_reviewAnswer(false, item) end, true, detail = again },
+                    { _("Remembered"), function() self:_reviewAnswer(true, item) end, true, detail = remembered },
                 }
             end
 
             local source_button = renderReviewContent(self, item, has_definition)
             if source_button then table.insert(self.layout, { source_button }) end
             table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
-            self:_appendButtons(actions, nil, true)
+            self:_appendButtons(actions, touchTarget())
             table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
             UIManager:setDirty(self, function() return "ui", self.dimen end)
         end
@@ -955,7 +1000,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             local counts, err = summary()
             if not counts then
                 logger.warn("Vocab Review: unable to read schedule", err)
-                self:_showReviewStatus(_("Couldn’t load the schedule"), nil, { _("Retry"), function() self:_showReviewComplete() end })
+                self:_showReviewStatus(_("Couldn’t load the schedule"), nil, { _("Retry"), function() self:_showReviewComplete() end, true })
                 return
             end
             local parts = {}
@@ -974,7 +1019,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         -- ===== LIST VIEW =====
 
         function vbw:_setupListLayout()
-            local total_h = self._float_h - self._title_height - touchTarget() - 2
+            local total_h = self._float_h - self._title_height - touchTarget() - action_rule_height
             local row_h = math.max(Screen:scaleBySize(68), touchTarget())
             local sep_h = Size.line.medium
             self._list_row_height = row_h
@@ -990,7 +1035,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 self._nav_button_w = math.min(math.max(Screen:scaleBySize(40), target_px), math.floor(self.item_width / 5))
                 self._nav_row_h = math.max(nav_probe:getSize().h, target_px)
                 nav_probe:free()
-                self._action_bar_h = self._action_btn_h + 2 * Size.line.medium + Size.padding.default + self._nav_row_h + Size.padding.default
+                self._action_bar_h = self._action_btn_h + action_rule_height + Size.padding.default + self._nav_row_h + Size.padding.default
             end
             local usable_h = total_h - self._action_bar_h
             self._list_items_per_page = math.max(1, math.floor(usable_h / (row_h + sep_h)))
@@ -1160,7 +1205,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             dialog = InputDialog:new{
                 title = _("Search words"), input = draft or self._search_query or "",
                 buttons = {{
-                    { id = "close", text = _("Cancel"), callback = function() UIManager:close(dialog) end },
+                    { id = "close", text = _("Cancel"), font_bold = false, callback = function() UIManager:close(dialog) end },
                     { text = _("Search"), is_enter_default = true, callback = function()
                         self:_setWordsSearch(dialog:getInputText(), dialog)
                     end },
@@ -1210,7 +1255,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             self:_appendButtons({
                 { search_label, function() self:_showWordsSearch() end, self._search_query ~= nil },
                 { _("Filter books"), function() self:onShowFilter() end },
-            }, nil, true)
+            }, touchTarget(), true)
 
             local content_w = self.item_width
             local idx_start = (self._list_page - 1) * self._list_items_per_page + 1
@@ -1238,76 +1283,30 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             local selected_count = 0
             for _ in pairs(self._list_selected) do selected_count = selected_count + 1 end
 
-            local border_w = Size.line.medium
-            local footer_h = self._action_btn_h + Size.padding.default
-            if selected_count > 0 then footer_h = footer_h + 2 * border_w end
+            local footer_h = self._action_btn_h + action_rule_height + Size.padding.default
             if self._list_pages > 1 then footer_h = footer_h + Size.padding.default + self._nav_row_h end
 
             local n_rows = idx_end - idx_start + 1
             local rows_h = n_rows * self._list_row_height + math.max(0, n_rows - 1) * self._list_sep_height
-            local total_content_h = self._float_h - self._title_height - touchTarget() - 2
+            local total_content_h = self._float_h - self._title_height - touchTarget() - action_rule_height
             local filler_h = math.max(0, total_content_h - rows_h - footer_h)
             if filler_h > 0 then
                 table.insert(self.main_content, VerticalSpan:new{ width = filler_h })
             end
 
-            local vsep_color = Blitbuffer.COLOR_DARK_GRAY
             if selected_count > 0 then
-                local n_btns = 2
-                local inner_w = content_w - 2 * border_w
-                local sep_total = (n_btns - 1) * Size.line.medium
-                local btn_w = math.floor((inner_w - sep_total) / n_btns)
-                local btn_h = self._action_btn_h
-                local delete_btn = Button:new{
-                    text = _("Delete"),
-                    width = btn_w, height = btn_h, padding_v = 0,
-                    bordersize = 0, radius = 0, margin = 0,
-                    callback = function() self:_deleteSelectedItems() end,
-                }
-                local desel_btn = Button:new{
-                    text = T(_("Clear · %1 selected"), selected_count),
-                    width = btn_w, height = btn_h, padding_v = 0,
-                    bordersize = 0, radius = 0, margin = 0,
-                    callback = function()
+                self:_appendButtons({
+                    { _("Delete"), function() self:_deleteSelectedItems() end },
+                    { _("Clear selection"), function()
                         self._list_selected = {}
                         self:_populateItems()
-                    end,
-                }
-                local vsep = function()
-                    return LineWidget:new{
-                        dimen = Geom:new{ w = Size.line.medium, h = btn_h },
-                        background = vsep_color,
-                    }
-                end
-                local action_frame = FrameContainer:new{
-                    width = content_w,
-                    padding = 0, margin = 0,
-                    bordersize = border_w, radius = 0,
-                    HorizontalGroup:new{ delete_btn, vsep(), desel_btn },
-                }
-                table.insert(self.main_content, CenterContainer:new{
-                    dimen = Geom:new{ w = center_w, h = action_frame:getSize().h },
-                    action_frame,
-                })
-                table.insert(self.layout, { delete_btn, desel_btn })
+                    end, detail = T(_("%1 selected"), selected_count) },
+                }, self._action_btn_h)
             else
-                local review_border = Size.border.thick
-                local review_btn = Button:new{
-                    text = T(_("Start review · %1 due"), counts.due),
-                    text_font_bold = true,
-                    height = self._action_btn_h - 2 * review_border,
-                    padding_v = 0, padding_h = Size.padding.large,
-                    max_width = content_w, bordersize = review_border,
-                    callback = function() self:_startReview() end,
-                }
-                table.insert(self.main_content, CenterContainer:new{
-                    dimen = Geom:new{ w = center_w, h = self._action_btn_h },
-                    RightContainer:new{
-                        dimen = Geom:new{ w = content_w, h = self._action_btn_h },
-                        review_btn,
-                    },
-                })
-                table.insert(self.layout, { review_btn })
+                self:_appendButtons({
+                    { _("Start review"), function() self:_startReview() end, true,
+                        detail = T(_.ngettext("%1 card due", "%1 cards due", counts.due), counts.due) },
+                }, self._action_btn_h)
             end
 
             -- Hide overlay footer entirely (line + buttons) so it doesn't overlap inline nav
@@ -1546,16 +1545,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             if self._actions_menu then return end
             local dialog
             local buttons = {}
-
-            table.insert(buttons, {
-                {
-                    text = _("Filter books"),
-                    callback = function()
-                        UIManager:close(dialog)
-                        self:onShowFilter()
-                    end,
-                },
-            })
 
             if self.getSaveContextButton then
                 table.insert(buttons, { self:getSaveContextButton(function() UIManager:close(dialog) end) })
