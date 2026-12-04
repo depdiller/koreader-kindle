@@ -238,20 +238,17 @@ return function(reader, point, output, finish)
             return previous.dimen.x - viewer.frame.dimen.x, following.dimen.x - viewer.frame.dimen.x
         end
         local previous_x, next_x = check_note_navigation(nav)
-        local title, page_label = nav.book_title, nav.page_label
-        local short_heading = nav.note_context[1][1][1]
-        assert(short_heading[1].text == title and short_heading[3].text == page_label,
-            "The quote must start with the book and its page")
-        nav.book_title = string.rep("Collected navigation charts of the Northern Harbour and its islands. ", 8)
-        nav.page_label = "Page 12345"
+        local quote = nav.note_context[1][1]
+        assert(#quote == 2 and quote[1].text == original and quote[1].line_with_ellipsis
+            and quote[2] == nav.passage_button_table, "The preview should contain only the quote and its full-view action")
+        local visible_lines = nav.scroll_text_w.text_widget:getVisLineCount()
+        annotations[1].text, nav.book_passage = "", ""
         nav:reinit()
-        stage("note-viewer-long-book-title")
-        local long_heading = nav.note_context[1][1][1]
-        assert(long_heading[1].lines_per_page == 2 and long_heading[1].line_with_ellipsis
-            and long_heading[2].text == nav.page_label and not long_heading[2]:isTruncated(),
-            "Long book title lost its page label or grew beyond two lines")
-        check_note_navigation(nav)
-        nav.book_title, nav.page_label = title, page_label
+        stage("note-viewer-without-passage")
+        assert(not nav.note_context and not nav.passage_button_table
+            and nav.scroll_text_w.text_widget:getVisLineCount() > visible_lines,
+            "An empty passage must leave its space to the note")
+        annotations[1].text, nav.book_passage = original, original
         nav:reinit()
         local position = reader.rolling.xpointer
         nav.scroll_text_w:scrollToBottom()
@@ -343,6 +340,9 @@ return function(reader, point, output, finish)
         local details = UIManager:getTopmostVisibleWidget()
         assert(TextViewer.new == text_new, "Transient Details constructor escaped")
         inspect(details, "bookmark-details-first")
+        local details_quote = details.note_context[1][1]
+        assert(#details_quote == 1 and details_quote[1].text == original,
+            "Bookmark details must show the quote without metadata")
         tap(assert(details.button_table:getButtonById("full_book_passage")))
         local details_passage = UIManager:getTopmostVisibleWidget()
         assert(details_passage.text == original and UIManager:isWidgetShown(details))

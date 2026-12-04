@@ -116,7 +116,7 @@ function ReaderBookmark:showBookmarkDetails(item_or_index)
             end
         end
         if item and (item.drawer or item.note) then
-            opts.book_title, opts.page_label = bookPassage.metadata(self.ui, item)
+            opts.book_title = (self.ui.doc_props or {}).display_title
             opts.book_passage = item.text_orig or item.text
             opts.text = item.note or ""
             opts.show_menu = false
