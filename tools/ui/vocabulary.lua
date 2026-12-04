@@ -641,20 +641,48 @@ local function checkReviewLookupOwner(reader, output, finish)
                 and UIManager:isWidgetShown(words), "Preview lost its owners")
             waitForPassage(passage, function()
                 UIManager:forceRePaint()
-                assert(passage.image:getWidth() <= passage.image_width and passage.image:getHeight() <= passage.image_height)
+                local area = passage.page_area
+                assert(passage.image:getWidth() <= area.w and passage.image:getHeight() <= area.h
+                    and passage.dimen.w - (area.x + area.w) == area.x
+                    and passage.dimen.h - (area.y + area.h) == area.y - passage.header_height,
+                    "The rendered page must fit inside equal viewport margins")
                 Device.screen:shot(output .. "/vocabulary-book-passage.png")
                 local close = passage.titlebar.right_button.dimen
                 local initial_page = passage.page
+                local next_page = reader.document:getNextPage(initial_page)
                 local target = require("kindle_action_layout").target()
-                assert(close.w >= target and close.h >= target and close.y + close.h <= passage.image_top)
-                UIManager:sendEvent(Event:new("Gesture", {
-                    ges = "swipe", direction = "west", time = time.now(),
-                    pos = Geom:new{ x = math.floor(passage.dimen.w / 2), y = math.floor(passage.dimen.h / 2) },
-                }))
-                assert(passage.page > initial_page, "The preview did not turn the page")
+                assert(close.w >= target and close.h >= target and close.y + close.h <= passage.header_height)
+                tapCenter(passage.tap_backward)
+                local previous_page = reader.document:getPrevPage(initial_page)
+                assert(passage.page == (previous_page == 0 and initial_page or previous_page),
+                    "The preview did not respect the start of the book")
+                if previous_page > 0 then
+                    tapCenter(passage.tap_forward)
+                end
+                assert(passage.titlebar.title_widget.text == "Page " .. initial_page)
+                tapCenter(passage.tap_forward)
+                assert(passage.page == next_page, "The right tap zone did not turn the page")
                 waitForPassage(passage, function()
                     UIManager:forceRePaint()
                     Device.screen:shot(output .. "/vocabulary-book-passage-next.png")
+                    tapCenter(passage.tap_backward)
+                    assert(passage.page == initial_page, "The left tap zone did not turn back")
+                    local function swipe(direction)
+                        UIManager:sendEvent(Event:new("Gesture", {
+                            ges = "swipe", direction = direction, time = time.now(),
+                            pos = Geom:new{ x = math.floor(passage.dimen.w / 2), y = math.floor(passage.dimen.h / 2) },
+                        }))
+                    end
+                    swipe("west")
+                    assert(passage.page == next_page, "Swiping left did not turn the page")
+                    swipe("east")
+                    assert(passage.page == initial_page, "Swiping right did not turn back")
+                    for page = initial_page + 1, reader.document:getPageCount() do
+                        tapCenter(passage.tap_forward)
+                        assert(passage.page == page, "The preview skipped a page before the end of the book")
+                    end
+                    tapCenter(passage.tap_forward)
+                    assert(passage.page == reader.document:getPageCount(), "The preview went past the end of the book")
                     tapCenter(close)
                     assert(UIManager:getTopmostVisibleWidget() == nested_card
                         and not UIManager:isWidgetShown(passage), "Return did not reveal the original card")
@@ -879,14 +907,42 @@ local function checkVocabularyMenu(reader, output)
     widgetAction(widget, "Back to Words").callback()
     assert(widget._view_mode == "list" and widget._list_page == 1)
 
-    local open_review = widgetAction(widget, "Start review · 1 due")
-    notes.resolveSource = function() end
-    local opened, open_err = pcall(open_review.callback)
-    notes.resolveSource = resolve
-    assert(opened, open_err)
-    assert(#widget.layout == 1 and widget.main_content[1][1][4][1].text:find("【Reader】", 1, true),
-        "An unavailable passage should keep its saved quote and omit the menu")
-    widget:handleEvent(Event:new("Back"))
+    local original = assert(vocabularyRow("Reader"))
+    local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
+    local function writeLegacy(note, previous, following, source)
+        local stmt = db:prepare("UPDATE vocabulary SET note = ?, prev_context = ?, next_context = ?, source = ? WHERE word = 'Reader'")
+        stmt:bind(note, previous, following, source):step()
+        stmt:close()
+        widget:reloadItems()
+    end
+    for _, fixture in ipairs({
+        {},
+        { source = require("json").encode({ reader.document.file, "old-fingerprint", "",
+            "Reader", "Test book", "Test author" }) },
+    }) do
+        writeLegacy("Legacy definition", "A legacy", "keeps its context.", fixture.source)
+        local saved = vocabularyRow("Reader")
+        assert(require("vocab_card")("Reader", widget, reader))
+        local card = UIManager:getTopmostVisibleWidget()
+        assert(card.text == "Legacy definition")
+        viewerAction(card, "Source details").callback()
+        local details = UIManager:getTopmostVisibleWidget()
+        assert(details.text:find("【Reader】", 1, true) and #details.buttons_table[1] == 1
+            and details.buttons_table[1][1].text == "Back",
+            "A legacy card offered View in book without a saved position")
+        details:onClose()
+        card:onClose()
+        widgetAction(widget, "Start review · 1 due").callback()
+        assert(#widget.layout == 1 and widget.main_content[1][1][4][1].text:find("【Reader】", 1, true),
+            "Review must keep an old quote and hide the source menu")
+        UIManager:forceRePaint()
+        Device.screen:shot(output .. "/vocabulary-review-legacy-source.png")
+        widget:handleEvent(Event:new("Back"))
+        local reopened = vocabularyRow("Reader")
+        for index = 1, 9 do assert(reopened[index] == saved[index], "Opening an old card modified the record") end
+    end
+    writeLegacy(original[3], original[4], original[5], original[7])
+    db:close()
 
     widgetAction(widget, "Start review · 1 due").callback()
     local original_location = reader.rolling.xpointer
