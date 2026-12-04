@@ -316,6 +316,20 @@ local function project(reader)
     artifactPicker("artifacts-wiki", function() artifact_browser:_showWikiGroupPopup(sections, book, plugin, book_title) end)
     artifactPicker("artifacts-pinned", function() artifact_browser:_showPinnedGroupPopup(pinned, book, book_title) end)
     controls:close()
+    local showCacheViewer = plugin.showCacheViewer
+    local selected
+    plugin.showCacheViewer = function(_, entry) selected = entry end
+    for i, section in ipairs(sections) do
+        artifact_browser:_showSectionGroupPopup(sections, book, book_title, plugin, "summary")
+        local picker = UIManager:getTopmostVisibleWidget()
+        UIManager:forceRePaint()
+        tap(picker.buttontable.buttons_layout[i][1])
+        assert(not UIManager:isWidgetShown(picker) and selected.key == section.key,
+            "Tapping an artifact opened a different result")
+    end
+    plugin.showCacheViewer = showCacheViewer
+    cache.getAvailableArtifactsWithPinned, cache.refreshIndex = available, refresh
+
     local closed_artifact
     if not baseline then
         assert(not artifact_browser._cache_selector and not artifact_browser._section_group_dialog
@@ -339,19 +353,6 @@ local function project(reader)
         end
         checkLongArtifactName()
     end
-    local showCacheViewer = plugin.showCacheViewer
-    local selected
-    plugin.showCacheViewer = function(_, entry) selected = entry end
-    for i, section in ipairs(sections) do
-        artifact_browser:_showSectionGroupPopup(sections, book, book_title, plugin, "summary")
-        local picker = UIManager:getTopmostVisibleWidget()
-        UIManager:forceRePaint()
-        tap(picker.buttontable.buttons_layout[i][1])
-        assert(not UIManager:isWidgetShown(picker) and selected.key == section.key,
-            "Tapping an artifact opened a different result")
-    end
-    plugin.showCacheViewer = showCacheViewer
-    cache.getAvailableArtifactsWithPinned, cache.refreshIndex = available, refresh
     return closed_artifact
 end
 
@@ -437,8 +438,13 @@ local function run(remaining)
         UIManager:quit(1)
         return
     end
-    -- Wait until the callback stack and pending repaints have released the closed widgets.
     UIManager:tickAfterNext(function()
+        if result then
+            -- A scheduled callback can run before the queued refreshes release closed widgets.
+            UIManager:forceRePaint()
+            -- Compiled LuaJIT traces can keep otherwise unreachable fixtures alive.
+            jit.flush()
+        end
         collectgarbage("collect")
         collectgarbage("collect")
         local retained = result and next(result)
