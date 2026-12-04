@@ -2956,6 +2956,11 @@ function ChatGPTViewer:init()
       preview_group = HorizontalGroup:new{ align = "center",
         preview, HorizontalSpan:new{ width = gap }, self._passage_button,
       }
+      if self.button_table.layout then
+        -- The quote is above the toolbar. Preserve the current toolbar focus.
+        table.insert(self.button_table.layout, 1, { self._passage_button })
+        self.button_table.selected.y = self.button_table.selected.y + 1
+      end
     end
     local inset = quote and quote.panel(preview_group, self.text_padding) or FrameContainer:new{
       bordersize = 0, padding = self.text_padding, preview_group,
@@ -3106,7 +3111,23 @@ local function setComposerOverlay(viewer, composer, keyboard_visible, reopen)
   end
 end
 
+local function clearTextHighlight(viewer)
+  local scroll = viewer.scroll_text_w
+  local inner = scroll and (scroll.htmlbox_widget or scroll.text_widget)
+  if inner and inner.clearHighlight and inner:clearHighlight() then
+    inner:redrawHighlight()
+  end
+end
+
 local RequestOptionsView = TextViewer:extend{}
+
+function RequestOptionsView:handleTextSelection(text)
+  clearTextHighlight(self)
+  if Device:hasClipboard() then
+    Device.input.setClipboardText(text)
+    UIManager:show(Notification:new{ text = _("Copied to clipboard.") })
+  end
+end
 
 function RequestOptionsView:init(reinit)
   -- Reuse the native title, controls and dismissal. Paginate the styled sections
@@ -3967,17 +3988,7 @@ function ChatGPTViewer:showTextSelectionPopup(text)
   })
 end
 
---- Clear text selection highlight from the scroll widget
-function ChatGPTViewer:clearTextHighlight()
-  if not self.scroll_text_w then return end
-  -- ScrollHtmlWidget uses htmlbox_widget, ScrollTextWidget uses text_widget
-  local inner = self.scroll_text_w.htmlbox_widget or self.scroll_text_w.text_widget
-  if inner and inner.clearHighlight then
-    if inner:clearHighlight() then
-      inner:redrawHighlight()
-    end
-  end
-end
+ChatGPTViewer.clearTextHighlight = clearTextHighlight
 
 --- Shared text selection popup builder. Used by ChatGPTViewer and X-Ray browser.
 --- @param text string Selected text

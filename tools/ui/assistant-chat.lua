@@ -2122,6 +2122,35 @@ return function(reader, point, output, finish)
         local context_scroll = context.scroll_text_w
         local context_html = context_scroll.htmlbox_widget
         assert(context_html.page_count > 1, "The complete source is not scrollable")
+        local first_page = context_html.document:openPage(1)
+        local first_point, last_point
+        for _, line in ipairs(first_page:getPageText()) do
+            if line[1].word == "A" and line[2] and line[2].word == "long" and line[3] then
+                local function point(word)
+                    return Geom:new{
+                        x = context_html.dimen.x + math.floor((word.x0 + word.x1) / 2),
+                        y = context_html.dimen.y + math.floor((word.y0 + word.y1) / 2),
+                    }
+                end
+                first_point, last_point = point(line[1]), point(line[3])
+                break
+            end
+        end
+        first_page:close()
+        assert(first_point and last_point, "The fixture quote is missing from the first source page")
+        local copied
+        local native_copy = Device.input.setClipboardText
+        Device.input.setClipboardText = function(text) copied = text end
+        UIManager:sendEvent(Event:new("Gesture", { ges = "hold", pos = first_point, time = time.now() }))
+        UIManager:sendEvent(Event:new("Gesture", { ges = "hold_pan", pos = last_point, time = time.now() }))
+        UIManager:sendEvent(Event:new("Gesture", { ges = "hold_release", pos = last_point, time = time.now() }))
+        Device.input.setClipboardText = native_copy
+        local toast = UIManager:getTopmostVisibleWidget()
+        assert(copied == "A long selected" and toast ~= context, "The selected words were not copied")
+        local copied_notice = require("koassistant_gettext")("Copied to clipboard.")
+        assert(toast.text == copied_notice and not context_html.highlight_rects,
+            "Copying the source should clear its selection and acknowledge the copied text")
+        UIManager:close(toast)
         context_scroll:scrollToRatio(1)
         assert(context_scroll.v_scroll_bar.high == 1)
         local page = context_html.document:openPage(context_html.page_number)
@@ -2135,6 +2164,20 @@ return function(reader, point, output, finish)
         UIManager:close(context)
         UIManager:forceRePaint()
         assert(UIManager:getTopmostVisibleWidget() == long_viewer)
+        local Key = require("device/key")
+        UIManager:sendEvent(Event:new("KeyPress", Key:new("Up", {})))
+        assert(long_viewer.button_table:getFocusItem() == long_viewer._passage_button
+            and long_viewer._passage_button.frame.invert, "D-pad focus should reach the quote button")
+        UIManager:forceRePaint()
+        screen:shot(output .. "/explain-quote-key-focus.png")
+        UIManager:sendEvent(Event:new("KeyPress", Key:new("Press", {})))
+        local keyed_context = UIManager:getTopmostVisibleWidget()
+        assert(keyed_context ~= long_viewer and keyed_context.title == require("koassistant_gettext")("Request options"),
+            "D-pad confirmation did not open the full quote")
+        UIManager:close(keyed_context)
+        assert(UIManager:getTopmostVisibleWidget() == long_viewer
+            and long_viewer.button_table:getFocusItem() == long_viewer._passage_button,
+            "Closing the full quote should return focus to Explain")
         local html = long_viewer.scroll_text_w.htmlbox_widget
         assert(html.page_count > 1)
         local words = {}
