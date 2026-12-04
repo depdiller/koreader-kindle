@@ -109,7 +109,7 @@ return function(reader, point, output, finish)
         UIManager:close(notification)
     end
 
-    local function openMenu(viewer)
+    local function openMenu(viewer, slot)
         UIManager:forceRePaint()
         local trigger = viewer.titlebar.left_button
         local box = trigger.dimen
@@ -117,7 +117,7 @@ return function(reader, point, output, finish)
         UIManager:sendEvent(Event:new("Gesture", { ges = "tap", time = time.now(), pos = Geom:new{
             x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h / 2),
         } }))
-        local menu = assert(viewer.child)
+        local menu = assert(viewer[slot or "child"])
         assert(UIManager:getTopmostVisibleWidget() == menu)
         UIManager:forceRePaint()
         return menu, trigger
@@ -181,13 +181,14 @@ return function(reader, point, output, finish)
             assert(child._find_next, "The original viewer lost its next match")
             local notification = UIManager:getTopmostVisibleWidget()
             UIManager:close(notification)
-            child:onShowMenu()
+            local jumps, trigger = openMenu(child, "text_menu")
+            local header = child.titlebar.dimen
+            assert(jumps.dimen.x == trigger.image.dimen.x and jumps.dimen.y == header.y + header.h + Size.padding.small,
+                "The full original menu is detached from the title-bar icon")
             stage("translation-original-menu")
-            local jumps = assert(child.text_menu)
             jumps:getButtonById("start").callback()
             assert(child.scroll_text_w.text_widget:getVisibleHeightRatios() == 0)
-            child:onShowMenu()
-            assert(child.text_menu:getButtonById("end")).callback()
+            assert(openMenu(child, "text_menu"):getButtonById("end")).callback()
             assert(select(2, child.scroll_text_w.text_widget:getVisibleHeightRatios()) == 1)
         end
         stage("translation-original")
