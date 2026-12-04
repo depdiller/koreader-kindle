@@ -116,8 +116,15 @@ local function capturePanelManagers(plugin)
     utilities:onMenuHold(first)
     local move = UIManager:getTopmostVisibleWidget()
     shot("panel-utilities-move")
-    assert(not move.buttontable.buttons_layout[1][1].enabled)
-    tap(move.buttontable.buttons_layout[1][2])
+    local arrows = move.buttontable.buttons_layout[1]
+    local target = require("kindle_action_layout").target()
+    assert(not arrows[1].enabled and arrows[2].enabled)
+    if not baseline then
+        for _, button in ipairs(arrows) do
+            assert(button.dimen.w >= target and button.dimen.h >= target, "Small reorder target")
+        end
+    end
+    tap(arrows[2])
     local moved = UIManager:getTopmostVisibleWidget()
     shot("panel-utilities-moved")
     assert(plugin.action_service:getQaUtilitiesOrder()[2] == original_order, "Utility order did not change")
