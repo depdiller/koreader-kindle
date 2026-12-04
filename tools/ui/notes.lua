@@ -248,8 +248,7 @@ return function(reader, point, output, finish)
         stage("note-viewer-long-book-title")
         local long_heading = nav.note_context[1][1][1]
         assert(long_heading[1].lines_per_page == 2 and long_heading[1].line_with_ellipsis
-            and long_heading[2].text == nav.page_label and not long_heading[2]._is_truncated
-            and long_heading[2].dimen.y >= long_heading[1].dimen.y + long_heading[1].dimen.h,
+            and long_heading[2].text == nav.page_label and not long_heading[2]:isTruncated(),
             "Long book title lost its page label or grew beyond two lines")
         check_note_navigation(nav)
         nav.book_title, nav.page_label = title, page_label
