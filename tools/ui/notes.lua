@@ -223,6 +223,18 @@ return function(reader, point, output, finish)
         local nav = UIManager:getTopmostVisibleWidget()
         assert(nav.text == annotations[1].note)
         inspect(nav, "note-viewer-first")
+        local function check_note_navigation(viewer)
+            local buttons = viewer.button_table
+            local rows = viewer.buttons_table
+            local row = buttons.buttons_layout[#buttons.buttons_layout - #rows + 1]
+            local previous = buttons:getButtonById("previous_note")
+            local following = buttons:getButtonById("next_note")
+            assert(#rows == 2 and row[1] == previous and row[#row] == following
+                and row[2] == buttons:getButtonById("edit_book_note"),
+                "Previous and Next must flank the main actions on a two-row dock")
+            return previous.dimen.x - viewer.frame.dimen.x, following.dimen.x - viewer.frame.dimen.x
+        end
+        local previous_x, next_x = check_note_navigation(nav)
         local position = reader.rolling.xpointer
         nav.scroll_text_w:scrollToBottom()
         local scrolled = nav.scroll_text_w.text_widget.virtual_line_num
@@ -259,10 +271,29 @@ return function(reader, point, output, finish)
         local next_nav = UIManager:getTopmostVisibleWidget()
         assert(next_nav.text == annotations[2].note and not UIManager:isWidgetShown(nav), "Next did not replace viewer")
         inspect(next_nav, "note-viewer-next")
+        local short_previous_x, short_next_x = check_note_navigation(next_nav)
+        assert(short_previous_x == previous_x and short_next_x == next_x,
+            "The arrows moved horizontally when the next note had a shorter passage")
         phase = "note-previous-tap"
         tap(assert(next_nav.button_table:getButtonById("previous_note")), 2)
         assert(UIManager:getTopmostVisibleWidget().text == annotations[1].note, "Previous did not return to first note")
         local returned = UIManager:getTopmostVisibleWidget()
+        local secondary = returned._note_buttons[1][#returned._note_buttons[1]]
+        local padding = secondary.label_padding
+        secondary.label_padding = math.ceil(screen:getWidth() / 2)
+        returned:reinit()
+        secondary.label_padding = padding
+        inspect(returned, "note-viewer-overflow")
+        check_note_navigation(returned)
+        tap(assert(returned.button_table:getButtonById("book_note_actions")))
+        local overflow = UIManager:getTopmostVisibleWidget()
+        assert(overflow:getButtonById("remove_book_note") and overflow:getButtonById("full_book_passage"))
+        tap(overflow:getButtonById("full_book_passage"))
+        local full_from_overflow = UIManager:getTopmostVisibleWidget()
+        assert(full_from_overflow.text == original and UIManager:isWidgetShown(returned))
+        full_from_overflow:onClose()
+        assert(UIManager:getTopmostVisibleWidget() == returned)
+        returned:reinit()
         UIManager:forceRePaint()
         tap(returned.button_table:getButtonById("remove_book_note"))
         local pending_confirmation = UIManager:getTopmostVisibleWidget()
@@ -271,6 +302,21 @@ return function(reader, point, output, finish)
         assert(not UIManager:isWidgetShown(pending_confirmation)
             and UIManager:getTopmostVisibleWidget() == reader and #annotations == 2,
             "Closing the note viewer left its confirmation covering the book")
+
+        local bidi = require("ui/bidi")
+        bidi.invert()
+        highlight:showChooseHighlightDialog({ 1, 2 })
+        local mirrored = UIManager:getTopmostVisibleWidget()
+        inspect(mirrored, "note-viewer-rtl")
+        local rtl_previous = mirrored.button_table:getButtonById("previous_note")
+        local rtl_next = mirrored.button_table:getButtonById("next_note")
+        assert(rtl_previous.icon == "chevron.right" and rtl_next.icon == "chevron.left"
+            and rtl_previous.dimen.x > rtl_next.dimen.x, "RTL did not mirror the note arrows")
+        tap(rtl_next)
+        local mirrored_next = UIManager:getTopmostVisibleWidget()
+        assert(mirrored_next.text == annotations[2].note, "Next did not advance in RTL")
+        mirrored_next:onClose()
+        bidi.resetInvert()
 
         bookmark:showBookmarkDetails(1)
         local details = UIManager:getTopmostVisibleWidget()
@@ -317,7 +363,12 @@ return function(reader, point, output, finish)
         local ordinary = annotations[assert(highlight:saveHighlightFormatted(false))]
         highlight:clear()
         ordinary.note = "Text stored on an ordinary highlight."
-        highlight:showHighlightNoteOrDialog(1)
+        stage("book-before-highlight-note")
+        local mark = assert(highlight:getHighlightVisibleBoxes(1))[1]
+        assert(highlight:onTap(nil, { pos = Geom:new{
+            x = mark.x + math.floor(mark.w / 2),
+            y = mark.y + math.floor(mark.h / 2),
+        } }), "Tapping the saved highlight did not open its note")
         local highlight_note = UIManager:getTopmostVisibleWidget()
         local more = assert(highlight_note.button_table:getButtonById("book_note_actions"))
         assert(highlight_note.text == ordinary.note)
@@ -328,7 +379,9 @@ return function(reader, point, output, finish)
         local menu = UIManager:getTopmostVisibleWidget()
         assert(menu:getButtonById("remove_note_text"), "More did not open the highlight note actions")
         stage("note-viewer-highlight-actions")
-        tap(menu:getButtonById("highlight_menu"))
+        local edit_highlight = assert(menu:getButtonById("highlight_menu"))
+        assert(edit_highlight.text == require("gettext")("Edit highlight…"))
+        tap(edit_highlight)
         local stock_menu = assert(highlight_note._highlight_menu)
         assert(stock_menu.name == "edit_highlight_dialog" and UIManager:getTopmostVisibleWidget() == stock_menu)
         stage("note-viewer-native-highlight-menu")
