@@ -1,3 +1,4 @@
+local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
 local DictQuickLookup = require("ui/widget/dictquicklookup")
 local Event = require("ui/event")
@@ -249,6 +250,27 @@ return function(reader, point, output, finish, repaint)
             complete = nil
             result = top()
             assert(result.text and result.text:find("AI fixture response.", 1, true), "Missing AI action result")
+            if action[2] == "explain" then
+                assert(not result._passage_button, "A complete excerpt should not show an expander")
+                UIManager:forceRePaint()
+                Device.screen:shot(output .. "/explain-quote.png")
+                tap(assert(result.button_table:getButtonById("chat_actions")))
+                UIManager:forceRePaint()
+                tap(assert(top():getButtonById("request_options")))
+                local source = top()
+                local features = result.configuration.features
+                local stored = features._compose_nearby_text or features._original_context
+                assert(source.title == "Request options" and not source.text:find("Selected passage", 1, true)
+                    and source.text:find("【Reader】", 1, true)
+                    and source.frame.background == Blitbuffer.COLOR_WHITE
+                    and source.scroll_text_w.html_body:find('<h2>Nearby text</h2><div class="request-quote">', 1, true)
+                    and stored:find(">>>Reader<<<", 1, true),
+                    "Explain must display the original selection once without changing the saved request")
+                UIManager:forceRePaint()
+                Device.screen:shot(output .. "/explain-source.png")
+                source:onClose()
+                assert(top() == result, "Closing the source passage left Explain")
+            end
             closeResult("ai-" .. action[2], function() UIManager:close(result) end)
 
             pressAI(action[1])
@@ -258,6 +280,31 @@ return function(reader, point, output, finish, repaint)
             gesture("tap", point)
             assertCleared("Tap after failed " .. action[1])
         end
+
+        local original_context = rawget(highlight, "getSelectedWordContext")
+        local last_words = "and returns to the library."
+        highlight.getSelectedWordContext = function()
+            return "A ", (" walks through the city and along the river"):rep(10) .. " " .. last_words
+        end
+        local launched, problem = pcall(pressAI, "Explain")
+        highlight.getSelectedWordContext = original_context
+        assert(launched, problem)
+        assert(complete, "Missing Explain request with a long excerpt")(true, "AI fixture response.")
+        complete = nil
+        result = top()
+        local more = assert(result._passage_button, "A clipped excerpt needs an expander")
+        UIManager:forceRePaint()
+        local target = require("koassistant_ui.action_grid").target()
+        assert(more.text == "⋯" and more.dimen.w >= target and more.dimen.h >= target,
+            "The excerpt control must keep a full-size tap target")
+        Device.screen:shot(output .. "/explain-quote-overflow.png")
+        tap(more)
+        local long_source = top()
+        assert(long_source.title == "Request options" and long_source.text:find(last_words, 1, true),
+            "Expanding the excerpt must reveal its end")
+        long_source:onClose()
+        assert(top() == result, "Closing a long excerpt left Explain")
+        closeResult("ai-explain-overflow", function() result:onClose() end)
 
         local bypass_features = {}
         for key, value in pairs(original_features or {}) do bypass_features[key] = value end

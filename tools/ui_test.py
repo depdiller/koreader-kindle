@@ -229,7 +229,9 @@ def exercise(args, output, core, source, digest):
             "A Reader opens a book to check how the highlight menu looks.\n\n"
             "Anchorage marks the beginning of a longer passage.\n"
             + "The old navigation chart records the currents and rocks along the coast.\n" * 7
-            + "Harbour marks the end of the passage.\n",
+            + "Harbour marks the end of the passage.\n"
+            + ("\nThe lighthouse keeper records the weather and checks the lamp.\n" * 24
+               if args.vocabulary == "definition" else ""),
             encoding="utf-8",
         )
 

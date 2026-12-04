@@ -384,8 +384,13 @@ local function checkDefinitionVocabulary(reader, point, output)
         tapLabel(details, "Source details")
         local source_view = UIManager:getTopmostVisibleWidget()
         assert(source_view.title == "Source details" and not source_view.text:find("Renamed after the request", 1, true))
-        tapLabel(source_view, "Back")
-        assert(UIManager:getTopmostVisibleWidget() == details)
+        local reading_position = reader.rolling.xpointer
+        tapLabel(source_view, "View in book")
+        local passage = assert(details._book_passage)
+        assert(UIManager:getTopmostVisibleWidget() == passage and not UIManager:isWidgetShown(source_view))
+        passage:handleEvent(Event:new("Back"))
+        assert(UIManager:getTopmostVisibleWidget() == details and not details._book_passage
+            and reader.rolling.xpointer == reading_position)
         details:handleEvent(Event:new("Close"))
         UIManager:forceRePaint()
         assert(UIManager:getTopmostVisibleWidget() == reopened and _G.ActiveChatViewer == reopened
@@ -1765,15 +1770,18 @@ return function(reader, point, output, finish)
             and reply.dimen.w > toolbar:getButtonById("chat_actions").dimen.w)
         local save = toolbar:getButtonById("save_destinations")
         local more = toolbar:getButtonById("chat_actions")
-        local save_label, reply_label, more_label = save.label_widget, reply.label_widget, more.label_widget
-        assert(reply_label.face.size == save_label.face.size and reply_label.face.size == more_label.face.size
-            and reply_label.bold and not save_label.bold and not more_label.bold
-            and not reply_label:isTruncated() and not save_label:isTruncated() and not more_label:isTruncated(),
-            "Chat toolbar typography")
-        assert(more.dimen.w - more.label_widget:getSize().w >= 2 * Size.padding.large,
-            "Chat More lacks horizontal whitespace")
-        assert(more.dimen.y == save.dimen.y and more.dimen.y == reply.dimen.y,
+        local save_label, reply_label = save.label_widget, reply.label_widget
+        assert(reply_label.face.size == save_label.face.size and reply_label.bold and not save_label.bold
+            and not reply_label:isTruncated() and not save_label:isTruncated(), "Chat toolbar typography")
+        local copy = toolbar:getButtonById("copy_chat")
+        assert(more.icon == "appbar.menu" and more.dimen.w == copy.dimen.w,
+            "Chat menu should match the Copy touch target")
+        assert(copy.dimen.y == more.dimen.y and more.dimen.y == save.dimen.y and more.dimen.y == reply.dimen.y,
             "Compact chat toolbar no longer fits on one row")
+        local row = toolbar.buttons[1]
+        for i = 1, #row - 1 do
+            assert(not row[i].no_vertical_sep, "Chat toolbar needs a separator after " .. row[i].id)
+        end
         tapButton(save)
         local destinations = UIManager:getTopmostVisibleWidget()
         screen:shot(output .. "/chat-save-menu.png")
@@ -1791,7 +1799,7 @@ return function(reader, point, output, finish)
             and viewer._actions_menu == destinations, "Outside tap must close only Notebook")
         tapButton(destinations:getButtonById("save_chat"))
         assert(saved and toolbar:getButtonById("save_destinations").text == "Save…")
-        assert(toolbar:getButtonById("chat_actions").text == "More…")
+        assert(toolbar:getButtonById("chat_actions").icon == "appbar.menu")
         tapButton(toolbar:getButtonById("copy_chat"))
         assert(UIManager:getTopmostVisibleWidget().text == translate("No chat to copy"))
         UIManager:close(UIManager:getTopmostVisibleWidget())
@@ -2052,7 +2060,7 @@ return function(reader, point, output, finish)
             original_highlighted_text = passage,
             configuration = {
                 features = { _assistant_passage_preview = true, render_markdown = true,
-                    _compose_nearby_text = "Nearby evidence. End of surrounding text." },
+                    _compose_nearby_text = ">>>A long selected line... Nearby evidence <reader> & book. End of surrounding text." },
             },
             _plugin = {
                 getCombinedLanguages = function() return { "English", "Russian" } end,
@@ -2111,11 +2119,68 @@ return function(reader, point, output, finish)
         UIManager:forceRePaint()
         tapButton(long_viewer._passage_button)
         local context = UIManager:getTopmostVisibleWidget()
-        assert(context.text:find("Last selected words.", 1, true))
+        assert(context.text:find("Selected passage\n" .. passage, 1, true),
+            "An incomplete nearby excerpt must keep the original selection in full")
         assert(context.text:find("End of surrounding text.", 1, true))
+        local context_scroll = context.scroll_text_w
+        local context_html = context_scroll.htmlbox_widget
+        assert(context_html.page_count > 1, "The complete source is not scrollable")
+        local first_page = context_html.document:openPage(1)
+        local first_point, last_point
+        for _, line in ipairs(first_page:getPageText()) do
+            if line[1].word == "A" and line[2] and line[2].word == "long" and line[3] then
+                local function point(word)
+                    return Geom:new{
+                        x = context_html.dimen.x + math.floor((word.x0 + word.x1) / 2),
+                        y = context_html.dimen.y + math.floor((word.y0 + word.y1) / 2),
+                    }
+                end
+                first_point, last_point = point(line[1]), point(line[3])
+                break
+            end
+        end
+        first_page:close()
+        assert(first_point and last_point, "The fixture quote is missing from the first source page")
+        local copied
+        local native_copy = Device.input.setClipboardText
+        Device.input.setClipboardText = function(text) copied = text end
+        UIManager:sendEvent(Event:new("Gesture", { ges = "hold", pos = first_point, time = time.now() }))
+        UIManager:sendEvent(Event:new("Gesture", { ges = "hold_pan", pos = last_point, time = time.now() }))
+        UIManager:sendEvent(Event:new("Gesture", { ges = "hold_release", pos = last_point, time = time.now() }))
+        Device.input.setClipboardText = native_copy
+        local toast = UIManager:getTopmostVisibleWidget()
+        assert(copied == "A long selected" and toast ~= context, "The selected words were not copied")
+        local copied_notice = require("koassistant_gettext")("Copied to clipboard.")
+        assert(toast.text == copied_notice and not context_html.highlight_rects,
+            "Copying the source should clear its selection and acknowledge the copied text")
+        UIManager:close(toast)
+        context_scroll:scrollToRatio(1)
+        assert(context_scroll.v_scroll_bar.high == 1)
+        local page = context_html.document:openPage(context_html.page_number)
+        local last_words = {}
+        for _, line in ipairs(page:getPageText()) do
+            for _, word in ipairs(line) do last_words[#last_words + 1] = word.word end
+        end
+        page:close()
+        assert(table.concat(last_words, " "):find("<reader> & book. End of surrounding text.", 1, true),
+            "The rendered source lost the last line or did not treat the quote as literal text")
         UIManager:close(context)
         UIManager:forceRePaint()
         assert(UIManager:getTopmostVisibleWidget() == long_viewer)
+        local Key = require("device/key")
+        UIManager:sendEvent(Event:new("KeyPress", Key:new("Up", {})))
+        assert(long_viewer.button_table:getFocusItem() == long_viewer._passage_button
+            and long_viewer._passage_button.frame.invert, "D-pad focus should reach the quote button")
+        UIManager:forceRePaint()
+        screen:shot(output .. "/explain-quote-key-focus.png")
+        UIManager:sendEvent(Event:new("KeyPress", Key:new("Press", {})))
+        local keyed_context = UIManager:getTopmostVisibleWidget()
+        assert(keyed_context ~= long_viewer and keyed_context.title == require("koassistant_gettext")("Request options"),
+            "D-pad confirmation did not open the full quote")
+        UIManager:close(keyed_context)
+        assert(UIManager:getTopmostVisibleWidget() == long_viewer
+            and long_viewer.button_table:getFocusItem() == long_viewer._passage_button,
+            "Closing the full quote should return focus to Explain")
         local html = long_viewer.scroll_text_w.htmlbox_widget
         assert(html.page_count > 1)
         local words = {}
