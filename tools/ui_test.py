@@ -421,7 +421,14 @@ def main():
             settings_output.mkdir()
             log = settings_output / "run.log"
             exercise(settings, settings_output, core, source, digest)
-            log = output / "run.log"
+        if args.library and args.library_layout == "simpleui":
+            switching = argparse.Namespace(**vars(args))
+            switching.library_layout = "switch"
+            switch_output = output / "restart"
+            switch_output.mkdir()
+            log = switch_output / "run.log"
+            exercise(switching, switch_output, core, source, digest)
+        log = output / "run.log"
         if args.selection_results or args.translation:
             initial_page = (output / "result-before.png").read_bytes()
             for screenshot in sorted(output.glob("result-*.png")):
