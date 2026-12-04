@@ -2907,7 +2907,7 @@ function ChatGPTViewer:init()
     for i, button in ipairs(row) do
       button.font_bold = button.font_bold == true
       local next_button = row[i + 1]
-      if chat_menu.icon and next_button == chat_menu then
+      if chat_menu.icon and next_button and (button == chat_toolbar[3] or next_button == chat_menu) then
         button.no_vertical_sep = false
       elseif not layout and button.id == "copy_chat" and button.icon and next_button and next_button.id == "vocab_add" then
         button.no_vertical_sep = true

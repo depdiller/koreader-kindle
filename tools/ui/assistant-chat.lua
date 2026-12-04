@@ -1774,11 +1774,14 @@ return function(reader, point, output, finish)
         assert(reply_label.face.size == save_label.face.size and reply_label.bold and not save_label.bold
             and not reply_label:isTruncated() and not save_label:isTruncated(), "Chat toolbar typography")
         local copy = toolbar:getButtonById("copy_chat")
-        assert(more.icon == "appbar.menu" and more.dimen.w == copy.dimen.w
-            and not toolbar.buttons[1][3].no_vertical_sep,
-            "Chat menu should match the Copy touch target and be separated from Reply")
-        assert(more.dimen.y == save.dimen.y and more.dimen.y == reply.dimen.y,
+        assert(more.icon == "appbar.menu" and more.dimen.w == copy.dimen.w,
+            "Chat menu should match the Copy touch target")
+        assert(copy.dimen.y == more.dimen.y and more.dimen.y == save.dimen.y and more.dimen.y == reply.dimen.y,
             "Compact chat toolbar no longer fits on one row")
+        local row = toolbar.buttons[1]
+        for i = 1, #row - 1 do
+            assert(not row[i].no_vertical_sep, "Chat toolbar needs a separator after " .. row[i].id)
+        end
         tapButton(save)
         local destinations = UIManager:getTopmostVisibleWidget()
         screen:shot(output .. "/chat-save-menu.png")
