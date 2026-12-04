@@ -104,48 +104,97 @@ function TranslationView:addBookNote(text)
     end
 end
 
-function TranslationView:showActions(actions, anchor)
+function TranslationView:showActions(actions)
     local menu
-    local items = {}
+    local rows = {}
+    local gap = Size.margin.default
+    local max_width = math.min(self.width - 2 * gap, Screen:scaleBySize(340))
+    local frame_padding = 2 * (Size.border.window + Size.padding.button)
+    local available = max_width - frame_padding
+    local width = 0
     for _, action in ipairs(actions) do
-        items[#items + 1] = {
-            text = action.text, align = "left",
+        local item = {
+            id = action.id, text = action.text, align = "left", font_size = 18, font_bold = false,
             callback = function()
                 UIManager:close(menu)
                 action.callback()
             end,
         }
+        local measured = Layout.measure(item, Layout.target())
+        width = math.min(available, math.max(width, measured))
+        rows[#rows + 1] = { item }
     end
-    local gap = Size.margin.default
-    local rows, width = Layout.menu(items, math.min(self.width - 2 * gap, Screen:scaleBySize(340)))
-    menu = ButtonDialog:new{ width = width, buttons = rows }
+    for _, row in ipairs(rows) do
+        if not Layout.fit(row, width) then
+            row[1].width = width
+            Layout.wrapLabel(row[1], 3)
+        end
+    end
+    menu = ButtonDialog:new{ width = width + frame_padding, buttons = rows }
     Layout.installWrappedLabels(menu)
     local frame = self.frame.dimen
-    Layout.attach(menu, anchor, {
-        parents = { self.button_table.dimen },
+    local titlebar = self.titlebar
+    Layout.attach(menu, titlebar.left_button.dimen, {
+        parents = { titlebar.dimen },
         selection = Layout.textSelection(self.scroll_text_w.text_widget),
         keep_selection_visible = true,
+        prefer_down = true,
         viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
     }, self)
     self:showChild(menu)
+end
+
+function TranslationView:onShowMenu()
+    if self.child then return end
+    local context = self.context
+    local actions = {}
+    local openCard = package.loaded.vocab_card
+    if self.vocabulary_saved and openCard then
+        actions[#actions + 1] = {
+            id = "view_card", text = _("View card"),
+            callback = function() openCard(context.word, self, readSource(context)) end,
+        }
+    end
+    local reader = readSource(context)
+    if sourceAnnotation(context, reader) or (not context.annotation_index and resultSelection(context, reader)) then
+        actions[#actions + 1] = {
+            id = "book_note", text = _("Add note…"),
+            callback = function() self:addBookNote(context.translation) end,
+        }
+    end
+    if Device:hasClipboard() then
+        actions[#actions + 1] = { text = _("Copy original"), callback = function() copy(context.original) end }
+        actions[#actions + 1] = {
+            text = _("Copy original and translation"),
+            callback = function() copy(context.original .. "\n\n" .. context.translation) end,
+        }
+        if context.details ~= "" then
+            actions[#actions + 1] = {
+                text = _("Copy all with details"),
+                callback = function() copy(context.original .. "\n\n" .. self.text) end,
+            }
+        end
+    end
+    actions[#actions + 1] = {
+        text = _("Text settings…"),
+        callback = function() TextViewer.onShowMenu(self) end,
+    }
+    self:showActions(actions)
 end
 
 function TranslationView:refreshVocabularyAction()
     local notes = package.loaded.vocab_notes
     local saved = notes and self.context.word and notes.hasWord(self.context.word)
     if saved == nil then return end
-    if saved ~= self.vocabulary_saved then
-        self.vocabulary_saved = saved
-        if self.button_table then self:updateDock() end
-    end
+    self.vocabulary_saved = saved
 end
 
 function TranslationView:makeDockRows()
     local context = self.context
     local note
     local reader = readSource(context)
-    if sourceAnnotation(context, reader)
-            or (not context.annotation_index and resultSelection(context, reader)) then
+    if self.selected_translation and (sourceAnnotation(context, reader)
+            or (not context.annotation_index and resultSelection(context, reader))) then
         note = {
             id = "book_note",
             text = _("Add note…"),
@@ -153,7 +202,7 @@ function TranslationView:makeDockRows()
         }
     end
 
-    local actions, extras = {}, {}
+    local actions = {}
     if self.selected_translation then
         local selected = self.selected_translation
         if Device:hasClipboard() then
@@ -202,38 +251,9 @@ function TranslationView:makeDockRows()
                 id = "copy_translation", text = _("Copy translation"),
                 callback = function() copy(context.translation) end,
             }
-            extras[#extras + 1] = { text = _("Copy original"), callback = function() copy(context.original) end }
-            extras[#extras + 1] = {
-                text = _("Copy original and translation"),
-                callback = function() copy(context.original .. "\n\n" .. context.translation) end,
-            }
-            if context.details ~= "" then
-                extras[#extras + 1] = {
-                    text = _("Copy all with details"),
-                    callback = function() copy(context.original .. "\n\n" .. self.text) end,
-                }
-            end
         end
     end
 
-    if #extras > 0 then
-        actions[#actions + 1] = {
-            id = "translation_actions", text = _("Copy options…"),
-            callback = function()
-                self:showActions(extras, self.button_table:getButtonById("translation_actions").dimen)
-            end,
-        }
-    end
-    local openCard = package.loaded.vocab_card
-    if not self.selected_translation and self.vocabulary_saved and openCard then
-        table.insert(actions, 1, {
-            id = "view_card", text = _("View card"),
-            callback = function()
-                openCard(context.word, self, readSource(context))
-            end,
-        })
-    end
-    if not self.selected_translation and note then actions[#actions + 1] = note end
     if #actions == 0 then
         actions[1] = { text = _("Close"), callback = function() self:onClose() end }
     end
@@ -243,33 +263,14 @@ function TranslationView:makeDockRows()
         if not self.selected_translation then action.label_padding = math.ceil(Layout.target() / 4) end
     end
     local width = self.width - 2 * self.button_padding
-    local function fitDock(row)
-        if not Layout.fit(row, width) then return end
-        if self.selected_translation or #row == 1 then return row end
-        local target = Layout.target()
-        local available = width - (#row - 1) * Size.line.medium
-        local column = math.floor(available / #row)
-        for _, action in ipairs(row) do
-            if Layout.measure(action, target) > column then return row end
-        end
-        for i, action in ipairs(row) do
-            action.width = math.floor(i * available / #row) - math.floor((i - 1) * available / #row)
-        end
-        return row
-    end
-    if fitDock(actions) then return { actions } end
-    if not self.selected_translation and #actions == 4 then
-        local copy = { actions[2], actions[3] }
-        local other = { actions[1], actions[4] }
-        if fitDock(copy) and fitDock(other) then return { copy, other } end
-    end
+    if Layout.fit(actions, width) then return { actions } end
     local second = { table.remove(actions) }
-    if fitDock(actions) and fitDock(second) then return { actions, second } end
+    if #actions > 0 and Layout.fit(actions, width) and Layout.fit(second, width) then return { actions, second } end
     actions[#actions + 1] = second[1]
     local rows = {}
     for _, action in ipairs(actions) do
         local row = { action }
-        fitDock(row)
+        Layout.fit(row, width)
         rows[#rows + 1] = row
     end
     return rows
@@ -399,6 +400,7 @@ function TranslationView:init(reinit)
     self.text = self.display_text or text
     self.height = self:fitHeight(self.text, full_height - original:getSize().h)
     TextViewer.init(self, reinit)
+    Layout.fitTitleMenuTarget(self.titlebar)
     self.text = text
     self.height = full_height
     local contents = self.frame[1]

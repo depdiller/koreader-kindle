@@ -135,6 +135,16 @@ function Layout.buttonHeight()
     return Layout.target() - 2 * Size.padding.buttontable
 end
 
+function Layout.fitTitleMenuTarget(titlebar)
+    local button = titlebar.left_button
+    local extra = Layout.target() - button.dimen.h
+    if extra > 0 then
+        -- TitleBar extends the hit area below the icon without moving its glyph.
+        button.padding_bottom = button.padding_bottom + extra
+        button:update()
+    end
+end
+
 -- A group of one action keeps the action's own label, state and callback.
 function Layout.actionOrMenu(actions, menu)
     if #actions <= 1 then return actions[1] end

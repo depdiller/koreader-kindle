@@ -12,8 +12,8 @@ local BD = require("ui/bidi")
 local T = require("ffi/util").template
 local _ = require("gettext")
 
-local Button = require("ui/widget/button")
 local ButtonDialog = require("ui/widget/buttondialog")
+local ButtonTable = require("ui/widget/buttontable")
 local ConfirmBox = require("ui/widget/confirmbox")
 local Layout = require("kindle_action_layout")
 local PagePreview = require("kindle_vocab_passage")
@@ -85,57 +85,41 @@ local function centerNoteActions(left, right, width)
     end
 end
 
-function BookNoteViewer:navigationRows(actions, source)
-    local previous, next_note = unpack(self.note_navigation)
-    local edit = actions[1]
-    local page = #actions == 3 and actions[2] or nil
-    local secondary = actions[#actions]
+function BookNoteViewer:primaryRow(actions)
+    local edit, page = unpack(actions)
     local width = self.width - 2 * self.button_padding
-    local primary = page and { previous, edit, page, next_note } or { previous, edit, next_note }
-    self._note_overflow = {}
-    if Layout.fit(primary, width) then
-        edit.no_vertical_sep = page == nil
+    local previous, next_note
+    if self.note_navigation then previous, next_note = unpack(self.note_navigation) end
+    local row = { edit, page }
+    if previous then
+        row = page and { previous, edit, page, next_note } or { previous, edit, next_note }
+    end
+    edit.no_vertical_sep = page == nil
+    self._note_overflow = nil
+    if Layout.fit(row, width) then
         if page then
-            centerNoteActions(edit, page, width - previous.width - next_note.width - 2 * Size.line.medium)
+            edit.no_vertical_sep = false
+            centerNoteActions(edit, page,
+                previous and width - previous.width - next_note.width - 2 * Size.line.medium or width)
         end
-        local secondary_row = source and { source, secondary } or { secondary }
-        if Layout.fit(secondary_row, width) then
-            secondary_row[1].no_vertical_sep = false
-            if source then
-                centerNoteActions(source, secondary, width)
-            else
-                secondary.width = width
-            end
-            return { primary, secondary_row }
-        end
-        page = nil -- Already available in the first row.
-    else
-        primary = { previous, edit, next_note }
-        edit.no_vertical_sep = true
-        if not Layout.fit(primary, width) then
-            previous.width, next_note.width = Layout.target(), Layout.target()
-            edit.width = width - previous.width - next_note.width - 2 * Size.line.medium
-            Layout.wrapLabel(edit, 2)
-            Layout.styleToolbar(primary)
-        end
+        return row
     end
-    local overflow = self._note_overflow
-    local more = self.note_more
-    local secondary_row = page and { page, more } or { more }
-    if page and not Layout.fit(secondary_row, width) then
-        overflow[#overflow + 1] = page
-        secondary_row = { more }
+
+    self._note_overflow = page
+    row = previous and { previous, edit, next_note } or { edit }
+    if not Layout.fit(row, width) then
+        local side_width = Layout.target()
+        if previous then previous.width, next_note.width = side_width, side_width end
+        edit.width = previous and width - 2 * (side_width + Size.line.medium) or width
+        Layout.wrapLabel(edit, 2)
+        Layout.styleToolbar(row)
     end
-    secondary_row[1].no_vertical_sep = false
-    if #secondary_row == 1 then
-        Layout.fit(secondary_row, width)
-        more.width = width
-    else
-        centerNoteActions(page, more, width)
-    end
-    if source then overflow[#overflow + 1] = source end
-    if secondary ~= more then overflow[#overflow + 1] = secondary end
-    return { primary, secondary_row }
+    return row
+end
+
+function BookNoteViewer:onShowMenu()
+    if self.note_menu then return self.note_menu() end
+    return TextViewer.onShowMenu(self)
 end
 
 function BookNoteViewer:paintTo(bb, x, y)
@@ -158,7 +142,9 @@ function BookNoteViewer:paintTo(bb, x, y)
         end
         UIManager:nextTick(self._sync_note)
     end
-    TextViewer.paintTo(self, bb, x, y)
+    -- The stock highlight toolbar belongs over the book page. Keep the note's
+    -- scroll and identity in the stack so dismissing it reveals the same note.
+    if not self._highlight_menu then TextViewer.paintTo(self, bb, x, y) end
 end
 
 function BookNoteViewer:init(reinit)
@@ -167,27 +153,31 @@ function BookNoteViewer:init(reinit)
     self.width = self.width or Screen:getWidth() - Screen:scaleBySize(30)
     local width = self.width - 2 * padding
     local face = Quote.face()
-    local page = TextWidget:new{ text = self.page_label, face = face, max_width = math.floor(width / 3) }
+    local metadata_ink = self.note_menu and Quote.ink or nil
+    local page = TextWidget:new{
+        text = self.page_label, face = face, fgcolor = metadata_ink, max_width = math.floor(width / 3),
+    }
     local gap = Size.padding.large
     local book = TextWidget:new{
         text = self.book_title,
         face = face,
+        fgcolor = metadata_ink,
         max_width = width - page:getWidth() - gap,
     }
-    vertical[1] = HorizontalGroup:new{ book, HorizontalSpan:new{ width = gap }, page }
+    local metadata = HorizontalGroup:new{ book, HorizontalSpan:new{ width = gap }, page }
     local passage = self.book_passage
+    local passage_panel, quote
     local needs_full_passage
     if passage and passage ~= "" then
         local inset = Size.padding.default
         local preview = Quote.preview(passage, width - 2 * inset, 2)
         needs_full_passage = preview.line_with_ellipsis ~= nil
-        vertical[2] = VerticalSpan:new{ width = inset }
-        vertical[3] = Quote.panel(VerticalGroup:new{ align = "left",
+        quote = VerticalGroup:new{ align = "left",
             TextWidget:new{ text = _("Book passage"), face = face, fgcolor = Quote.ink },
             preview,
-        }, inset)
+        }
+        passage_panel = Quote.panel(quote, inset)
     end
-    local header = FrameContainer:new{ bordersize = 0, padding = padding, vertical }
     local full_height = self.height or Screen:getHeight() - Screen:scaleBySize(30)
     local rows = self._note_buttons or self.buttons_table
     self._note_buttons = rows
@@ -202,8 +192,17 @@ function BookNoteViewer:init(reinit)
             callback = function() showBookPassage(passage, self) end,
         }
     end
-    if self.note_navigation then
-        self.buttons_table = self:navigationRows(rows[1], source)
+    if self.note_menu then
+        self.buttons_table = { self:primaryRow(rows[1]) }
+        self.passage_button_table = nil
+        if source then
+            source.align = "left"
+            self.passage_button_table = ButtonTable:new{
+                width = width - 2 * Size.padding.default,
+                buttons = { { source } },
+            }
+            quote[#quote + 1] = self.passage_button_table
+        end
     elseif source then
         self.buttons_table = {}
         for i, row in ipairs(rows) do self.buttons_table[i] = row end
@@ -216,13 +215,22 @@ function BookNoteViewer:init(reinit)
             self.buttons_table[#rows + 1] = { source }
         end
     end
-    self.height = full_height - header:getSize().h
+    vertical[1] = metadata
+    if passage_panel then
+        vertical[2] = VerticalSpan:new{ width = Size.padding.default }
+        vertical[3] = passage_panel
+        if self.note_menu then vertical[1], vertical[3] = vertical[3], vertical[1] end
+    end
+    local context = FrameContainer:new{ bordersize = 0, padding = padding, vertical }
+    self.note_context = context
+    self.height = full_height - context:getSize().h
     TextViewer.init(self, reinit)
-    if self.note_navigation then
+    if self.note_menu then
+        Layout.fitTitleMenuTarget(self.titlebar)
         Layout.installWrappedLabels{ buttons = self.buttons_table, buttontable = self.button_table }
     end
     self.height = full_height
-    table.insert(self.frame[1], 2, header)
+    table.insert(self.frame[1], self.note_menu and 3 or 2, context)
     self.frame[1]:resetLayout()
 end
 
@@ -327,6 +335,28 @@ function ReaderHighlight:showHighlightNoteOrDialog(index)
     return orig_showHighlightNoteOrDialog(self, index)
 end
 
+local original_showHighlightDialog = ReaderHighlight.showHighlightDialog
+function ReaderHighlight:showHighlightDialog(index)
+    local previous = UIManager:getTopmostVisibleWidget()
+    original_showHighlightDialog(self, index)
+    local menu = UIManager:getTopmostVisibleWidget()
+    if not menu or menu == previous or menu.name ~= "edit_highlight_dialog" then return end
+    local item = self.ui.annotation.annotations[index]
+    for window in UIManager:topdown_widgets_iter() do
+        if window.note_menu and window.annotation_item == item then
+            -- Style → Highlight menu can reopen the same toolbar from the native flow.
+            Windows.track(window, menu, "_highlight_menu")
+            local close = menu.onCloseWidget
+            function menu:onCloseWidget()
+                close(self)
+                if not Windows.isClosing(window) then window:onShow() end
+            end
+            UIManager:setDirty(self.dialog, "partial", window.frame.dimen)
+            break
+        end
+    end
+end
+
 function ReaderHighlight:_showNavigableNote(noted, nav_idx)
     local index = noted[nav_idx]
     local annotations = self.ui.annotation.annotations
@@ -358,7 +388,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
     end
     local function showMore()
         if textviewer._note_actions then return end
-        local trigger = textviewer.button_table:getButtonById("book_note_actions")
+        local titlebar = textviewer.titlebar
         local dialog
         local buttons = {}
         local function add(id, text, callback)
@@ -374,7 +404,8 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
                 end,
             } }
         end
-        for _, action in ipairs(textviewer._note_overflow or {}) do
+        local action = textviewer._note_overflow
+        if action then
             add(action.id, action.text, action.callback)
         end
         if item.drawer ~= "none" then
@@ -382,13 +413,11 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
                 local current = currentIndex()
                 if not current then return end
                 self:showHighlightDialog(current)
-                local menu = UIManager:getTopmostVisibleWidget()
-                if menu and menu.name == "edit_highlight_dialog" then
-                    Windows.track(textviewer, menu, "_highlight_menu")
-                end
             end)
             add("remove_note_text", _("Remove note text…"), function() remove(true) end)
             add("remove_annotation", _("Remove annotation…"), function() remove(false) end)
+        else
+            add("remove_book_note", _("Remove note…"), function() remove(false) end)
         end
         local gap = Size.margin.default
         dialog = ButtonDialog:new{
@@ -397,8 +426,11 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             buttons = buttons,
         }
         local frame = textviewer.frame.dimen
-        Layout.attach(dialog, trigger.dimen, {
-            parents = { textviewer.button_table.dimen },
+        local body = textviewer.scroll_text_w.text_widget
+        Layout.attach(dialog, titlebar.left_button.dimen, {
+            parents = { titlebar.dimen },
+            protected = { { x = body.dimen.x, y = body.dimen.y, w = body.dimen.w, h = body.line_height_px } },
+            prefer_down = true,
             viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
         }, textviewer)
         Windows.show(textviewer, dialog, "_note_actions")
@@ -436,24 +468,12 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
         end
     end
     local width = math.floor(math.min(self.screen_w, self.screen_h) * 0.9)
-    local dock_width = width - 2 * TextViewer.button_padding
-    local more = Layout.compactTrigger{
-        text = _("More…"), id = "book_note_actions", font_size = Button.text_font_size, callback = showMore,
-    }
-    local secondary = item.drawer == "none"
-        and { text = _("Remove note…"), id = "remove_book_note", callback = function() remove(false) end }
-        or more
-    secondary.label_padding = math.ceil(Layout.target() / 5)
-    secondary.height = button_height
-    secondary.font_bold = false
     local actions = {
         { text = _("Edit note"), id = "edit_book_note", height = button_height, font_bold = true, callback = edit },
     }
     if previewPage() then
         actions[#actions + 1] = { text = _("View page"), id = "view_note_page", font_bold = false, callback = showPage }
     end
-    actions[#actions + 1] = secondary
-    local rows = { actions }
     local navigation
     if total > 1 then
         local function go(step)
@@ -466,22 +486,9 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             { icon = BD.mirroredUILayout() and "chevron.left" or "chevron.right", id = "next_note",
                 height = button_height, callback = function() go(1) end },
         }
-    else
-        if not Layout.fit(actions, dock_width) then
-            table.remove(actions)
-            Layout.fit(actions, dock_width)
-            rows[#rows + 1] = Layout.fit({ secondary }, dock_width) or { secondary }
-        end
-        for _, row in ipairs(rows) do Layout.styleToolbar(row) end
-        for i = 1, #actions - 1 do
-            if actions[i].id == "view_note_page" or actions[i + 1].id == "view_note_page" then
-                actions[i].no_vertical_sep = false
-            end
-        end
     end
     textviewer = BookNoteViewer:new{
         title = total == 1 and _("Book note") or T(_("Book note · %1 of %2"), nav_idx, total),
-        show_menu = false,
         text = item.note,
         book_title = book,
         page_label = page,
@@ -502,9 +509,9 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             end
             return self:_getDialogAnchor(textviewer, current)
         end,
-        buttons_table = rows,
+        buttons_table = { actions },
         note_navigation = navigation,
-        note_more = more,
+        note_menu = showMore,
     }
     UIManager:show(textviewer)
 end

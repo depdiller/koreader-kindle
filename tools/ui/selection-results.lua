@@ -216,8 +216,12 @@ return function(reader, point, output, finish, repaint)
         assertCleared("Pending Wi-Fi")
         assert(deferred, "Translate did not defer the request")()
         result = top()
-        assert(result.context and result.context.original == "Reader" and result.button_table:getButtonById("book_note"),
-            "Deferred Translate lost its source actions")
+        assert(result.context and result.context.original == "Reader")
+        UIManager:forceRePaint()
+        tap(result.titlebar.left_button)
+        local translate_menu = assert(result.child)
+        assert(translate_menu:getButtonById("book_note"), "Deferred Translate lost its source actions")
+        assert(translate_menu:onClose() and top() == result)
         closeResult("translate-after-wifi", function() result:onClose() end)
 
         deferred = nil
