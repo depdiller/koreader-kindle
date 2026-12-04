@@ -3147,14 +3147,15 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
     local author = book.author and book.author ~= "" and "\n" .. book.author or ""
     addSection(_("Book"), book.title .. author)
   end
-  if selection and selection ~= "" then
+  local before, after = splitNearbySelection(selection, nearby)
+  -- A stored context can be missing or cut inside the selection.
+  if not before and selection and selection ~= "" then
     addSection(_("Selected passage"), selection, true)
   end
   local has_nearby = nearby and nearby ~= ""
   local apply = has_nearby and options.apply
   local regenerate = has_nearby and options.regenerate
   if has_nearby then
-    local before, after = splitNearbySelection(selection, nearby)
     addSection(_("Nearby text"), before and before .. markPassage(selection) .. after or nearby, true)
   end
   local viewer

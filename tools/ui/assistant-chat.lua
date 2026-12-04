@@ -2052,7 +2052,7 @@ return function(reader, point, output, finish)
             original_highlighted_text = passage,
             configuration = {
                 features = { _assistant_passage_preview = true, render_markdown = true,
-                    _compose_nearby_text = "Nearby evidence <reader> & book. End of surrounding text." },
+                    _compose_nearby_text = ">>>A long selected line... Nearby evidence <reader> & book. End of surrounding text." },
             },
             _plugin = {
                 getCombinedLanguages = function() return { "English", "Russian" } end,
@@ -2111,7 +2111,8 @@ return function(reader, point, output, finish)
         UIManager:forceRePaint()
         tapButton(long_viewer._passage_button)
         local context = UIManager:getTopmostVisibleWidget()
-        assert(context.text:find("Last selected words.", 1, true))
+        assert(context.text:find("Selected passage\n" .. passage, 1, true),
+            "An incomplete nearby excerpt must keep the original selection in full")
         assert(context.text:find("End of surrounding text.", 1, true))
         local context_scroll = context.scroll_text_w
         local context_html = context_scroll.htmlbox_widget

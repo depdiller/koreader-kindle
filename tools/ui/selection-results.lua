@@ -261,12 +261,12 @@ return function(reader, point, output, finish, repaint)
                 local source = top()
                 local features = result.configuration.features
                 local stored = features._compose_nearby_text or features._original_context
-                assert(source.title == "Request options" and source.text:find("Selected passage\nReader", 1, true)
+                assert(source.title == "Request options" and not source.text:find("Selected passage", 1, true)
                     and source.text:find("【Reader】", 1, true)
                     and source.frame.background == Blitbuffer.COLOR_WHITE
                     and source.scroll_text_w.html_body:find('<h2>Nearby text</h2><div class="request-quote">', 1, true)
                     and stored:find(">>>Reader<<<", 1, true),
-                    "Explain must format the visible source without changing the saved request")
+                    "Explain must display the original selection once without changing the saved request")
                 UIManager:forceRePaint()
                 Device.screen:shot(output .. "/explain-source.png")
                 source:onClose()
