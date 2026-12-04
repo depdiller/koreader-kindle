@@ -80,6 +80,67 @@ local function captureDialog(file, open, layout)
     dialog:onClose()
 end
 
+local function pickButton(dialog, text)
+    for _, row in ipairs(dialog.buttontable.buttons_layout) do
+        for _, button in ipairs(row) do
+            if button.text == text then
+                tap(button)
+                return
+            end
+        end
+    end
+    error("Could not find button " .. text)
+end
+
+local function capturePanelManagers(plugin)
+    plugin:onKOAssistantQuickActions()
+    local function openManager(text)
+        local panel = UIManager:getTopmostVisibleWidget()
+        UIManager:forceRePaint()
+        tap(panel.title_bar.left_button)
+        local chooser = UIManager:getTopmostVisibleWidget()
+        UIManager:forceRePaint()
+        pickButton(chooser, text)
+        local manager = UIManager:getTopmostVisibleWidget()
+        assert(manager.item_table and manager ~= chooser)
+        return manager
+    end
+    local actions = openManager("Panel Actions")
+    shot("panel-actions-manager")
+    actions:onClose()
+    local utilities = openManager("Panel Utilities")
+    shot("panel-utilities-manager")
+    local original_order = plugin.action_service:getQaUtilitiesOrder()[1]
+    local first = assert(utilities.item_table[2])
+    assert(first.util_id == original_order)
+    utilities:onMenuHold(first)
+    local move = UIManager:getTopmostVisibleWidget()
+    shot("panel-utilities-move")
+    assert(not move.buttontable.buttons_layout[1][1].enabled)
+    tap(move.buttontable.buttons_layout[1][2])
+    local moved = UIManager:getTopmostVisibleWidget()
+    shot("panel-utilities-moved")
+    assert(plugin.action_service:getQaUtilitiesOrder()[2] == original_order, "Utility order did not change")
+    moved:onClose()
+    utilities:onLeftButtonTap()
+    local settings = UIManager:getTopmostVisibleWidget()
+    UIManager:forceRePaint()
+    pickButton(settings, "Reset to defaults")
+    local reset = UIManager:getTopmostVisibleWidget()
+    assert(reset.text:find("Reset QA", 1, true))
+    shot("panel-utilities-reset")
+    reset:onClose()
+    assert(plugin.action_service:getQaUtilitiesOrder()[2] == original_order, "Closing reset changed order")
+    utilities:onClose()
+    UIManager:getTopmostVisibleWidget():onClose()
+
+    plugin:onKOAssistantAISettings()
+    local sort = openManager("Sort Items")
+    shot("panel-settings-manager")
+    sort:onClose()
+    UIManager:getTopmostVisibleWidget():onClose()
+end
+
 local function project(reader)
     reader.menu:onShowMenu(4)
     local menu = reader.menu.menu_container[1]
@@ -188,6 +249,7 @@ local function project(reader)
     shot("quick-actions-long")
     quick:onClose()
     service.getQuickActions, service.getAction = get_actions, get_action
+    capturePanelManagers(plugin)
 
     local cache = require("koassistant_action_cache")
     local available, refresh = cache.getAvailableArtifactsWithPinned, cache.refreshIndex
