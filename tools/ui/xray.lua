@@ -60,6 +60,7 @@ end
 
 local function run(reader, output)
     local screen = Device.screen
+    local baseline = os.getenv("KINDLE_DESIGN_BASELINE") == "1"
     local Browser = require("koassistant_xray_browser")
     local _ = require("koassistant_gettext")
     local browser = setmetatable({}, { __index = Browser })
@@ -71,6 +72,14 @@ local function run(reader, output)
 
     local categories = assert(browser.menu)
     assert(categories.item_table[1].text == _("Current State"))
+    if not baseline then
+        local boundary = categories.item_group[1]
+        assert(boundary.entry.separator and boundary.line_color == categories.section_line_color
+            and not categories.item_group[2].entry.separator
+            and categories.item_group[2].line_color == categories.line_color
+            and categories.section_line_color ~= categories.line_color,
+            "X-Ray should distinguish the boundary between categories and tools")
+    end
     tap(categories.item_group[1])
     local viewer = assert(browser._detail_viewer)
     local inner = viewer.scroll_text_w.text_widget
@@ -337,6 +346,75 @@ local function run(reader, output)
     UIManager:close(viewer)
     assert(UIManager:getTopmostVisibleWidget() == categories and not UIManager:isWidgetShown(connections_dialog),
         "The connections dialog outlived its Details")
+    UIManager:close(categories)
+
+    local long_names = {
+        "Archivist of the Northern Harbour Observatory and Guardian of the Western Charts",
+        "Archivist of the Northern Harbour Observatory and Guardian of the Eastern Charts",
+    }
+    browser:show({ type = "fiction", characters = {
+        { name = "Harbour Master", description = ("Readers study the harbour charts. "):rep(30), connections = long_names },
+        { name = long_names[1], description = "Studies the western charts." },
+        { name = long_names[2], description = "Studies the eastern charts." },
+    }}, { title = "Fixture", enable_emoji = false }, reader)
+    UIManager:forceRePaint()
+    categories = assert(browser.menu)
+    tap(categories.item_group[1])
+    tap(categories.item_group[1])
+    viewer = assert(browser._detail_viewer)
+    assert(viewer.scroll_text_w.text_widget.lines_per_page >= 3)
+    screen:shot(output .. "/xray-long-names-detail.png")
+    open_connections = viewer.button_table:getButtonById("connections")
+    if open_connections then
+        tap(open_connections)
+        connections_dialog = assert(viewer._assistant_submenu)
+        for i, name in ipairs(long_names) do
+            local button = assert(connections_dialog:getButtonById("connection_" .. i))
+            assert(button.text == name and not button.did_truncation_tweaks
+                and not button.label_widget.line_with_ellipsis, "A connection name is cut")
+            checkTarget("long-connections", "name-" .. i, tapRange(button))
+        end
+        screen:shot(output .. "/xray-long-names-list.png")
+        tap(assert(connections_dialog:getButtonById("connection_2")))
+        viewer = assert(browser._detail_viewer)
+        assert(viewer.title:find("Eastern Charts", 1, true))
+        tap(assert(viewer.button_table:getButtonById("back")))
+        viewer = assert(browser._detail_viewer)
+        assert(viewer.title:find("Harbour Master", 1, true))
+    else
+        assert(baseline, "Long names in a narrow dock did not move to a list")
+        checkTarget("long-connections-inline", "name-1", tapRange(assert(viewer.button_table:getButtonById("connection_1"))))
+    end
+    viewer:onClose()
+    local toc = reader.toc.toc
+    reader.toc.toc = {
+        { title = "Harbour", depth = 1, page = 1 },
+        { title = "Western charts", depth = 2, page = 2 },
+        { title = "Observatory", depth = 1, page = 3 },
+    }
+    browser.coverage_page = 1
+    browser.is_complete = false
+    local function chapterShot(name)
+        local container = assert(UIManager:getTopmostVisibleWidget())
+        local menu = assert(container[1])
+        assert(menu.item_group[2].entry.separator and not menu.item_group[3].entry.separator)
+        if not baseline then
+            local Blitbuffer = require("ffi/blitbuffer")
+            assert(menu.item_group[2].line_color == Blitbuffer.COLOR_GRAY
+                and menu.item_group[3].line_color == Blitbuffer.COLOR_WHITE)
+        end
+        UIManager:forceRePaint()
+        screen:shot(output .. "/" .. name .. ".png")
+        UIManager:close(container)
+    end
+    browser:showChapterPicker("all")
+    chapterShot("xray-mention-chapters")
+    browser:_showFlatChapterPicker({
+        { title = "Pages 1–2", start_page = 1, end_page = 2 },
+        { title = "Pages 3–4", start_page = 3, end_page = 4, unread = true },
+    }, "all")
+    chapterShot("xray-mention-page-ranges")
+    reader.toc.toc = toc
     UIManager:close(categories)
 
     geometry:close()

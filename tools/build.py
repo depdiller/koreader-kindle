@@ -32,6 +32,11 @@ RUNTIME_OVERRIDES = {
         Path("koreader/frontend/docsettings.lua"),
         Path("koreader/frontend/util.lua"),
     ),
+    # Kept to reproduce earlier design-audit revisions via --ref.
+    "reader-menu-widgets.patch": (
+        Path("koreader/frontend/ui/widget/dictquicklookup.lua"),
+        Path("koreader/frontend/ui/widget/sortwidget.lua"),
+    ),
     "cover-screenshot.patch": (
         Path("koreader/frontend/apps/filemanager/filemanagerbookinfo.lua"),
         Path("koreader/frontend/ui/widget/screenshoter.lua"),
@@ -170,7 +175,8 @@ def main():
                 dependencies.verify(sources, packages, commit)
                 runtime = Path(packages["kindlehf"]["path"])
                 plugin = Path(packages["koassistant"]["path"])
-                optional_plugins = [Path(packages[name]["path"]) for name in ("projecttitle", "simpleui")]
+                optional_plugins = [Path(packages[name]["path"])
+                                    for name in ("projecttitle", "simpleui") if name in packages]
             except (OSError, ValueError, KeyError) as error:
                 parser.error(str(error))
 
@@ -215,7 +221,9 @@ def main():
             simpleui_override = addons / "overrides/simpleui-clock.patch"
             if simpleui_override.is_file():
                 apply_patch(simpleui_override, optional)
-            shutil.copy2(sources / DISTRIBUTION / "ProjectTitle-LICENSE", optional)
+            legacy_license = sources / DISTRIBUTION / "ProjectTitle-LICENSE"
+            if legacy_license.is_file():
+                shutil.copy2(legacy_license, optional)
             shutil.copy2(sources / DISTRIBUTION / "README-KINDLE.md", stage)
 
         if args.package:

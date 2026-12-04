@@ -5,6 +5,7 @@ local FrameContainer = require("ui/widget/container/framecontainer")
 local ScrollTextWidget = require("ui/widget/scrolltextwidget")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextViewer = require("ui/widget/textviewer")
+local TextWidget = require("ui/widget/textwidget")
 
 local Quote = {
     ink = Blitbuffer.COLOR_GRAY_3,
@@ -13,6 +14,10 @@ local Quote = {
 
 function Quote.face()
     return Font:getFace("x_smallinfofont", 17)
+end
+
+function Quote.heading(text)
+    return TextWidget:new{ text = text, face = Quote.face(), bold = true, auto_para_direction = true }
 end
 
 function Quote.mark(text)

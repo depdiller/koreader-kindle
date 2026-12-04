@@ -18,48 +18,61 @@ local Layout = require("kindle_action_layout")
 local Ownership = require("kindle_dialog_ownership")
 local Windows = { track = Ownership.track, show = Ownership.show }
 
+function Windows.showTextMenu(viewer, extra_actions, slot)
+    if UIManager:getTopmostVisibleWidget() ~= viewer then return end
+    TextViewer.onShowMenu(viewer)
+    local menu = UIManager:getTopmostVisibleWidget()
+    if getmetatable(menu) ~= ButtonDialog then return end
+    -- The native first action replaces the menu with a font-size editor.
+    local font_size = menu.buttons[1][1]
+    local open_font_size = font_size.callback
+    font_size.id = "font_size"
+    font_size.callback = function()
+        open_font_size()
+        local editor = UIManager:getTopmostVisibleWidget()
+        if getmetatable(editor) == require("ui/widget/spinwidget") then
+            Windows.track(viewer, editor)
+        end
+    end
+    local height = Layout.buttonHeight()
+    for _, row in ipairs(menu.buttons) do
+        local action = row[1]
+        if slot and action.checked_func then
+            local changeSetting = action.callback
+            action.callback = function()
+                UIManager:close(menu)
+                changeSetting()
+            end
+        end
+        action.font_size = 18
+        action.font_bold = false
+        action.height = height
+    end
+    for _, action in ipairs(extra_actions or {}) do
+        table.insert(menu.buttons, {{
+            id = action.id, text = action.text, align = "left",
+            font_size = 18, font_bold = false, height = height,
+            callback = function()
+                UIManager:close(menu)
+                action.callback()
+            end,
+        }})
+    end
+    menu.layout = nil -- Rebuild focus from the updated button table.
+    menu:reinit()
+    if slot and viewer.titlebar.left_button then
+        Layout.attachTitleMenu(menu, viewer.titlebar, viewer)
+    elseif viewer.titlebar.left_button then
+        Layout.attach(menu, viewer.titlebar.left_button.dimen, {
+            prefer_down = true, parents = { viewer.titlebar.dimen },
+        }, viewer)
+    end
+    Windows.track(viewer, menu, slot)
+end
+
 function Windows.attachTextMenu(viewer, extra_action)
     function viewer:onShowMenu()
-        if UIManager:getTopmostVisibleWidget() ~= self then return end
-        TextViewer.onShowMenu(self)
-        local menu = UIManager:getTopmostVisibleWidget()
-        if getmetatable(menu) ~= ButtonDialog then return end
-        -- The native first action replaces the menu with a font-size editor.
-        local font_size = menu.buttons[1][1]
-        local open_font_size = font_size.callback
-        font_size.id = "font_size"
-        font_size.callback = function()
-            open_font_size()
-            local editor = UIManager:getTopmostVisibleWidget()
-            if getmetatable(editor) == require("ui/widget/spinwidget") then
-                Windows.track(self, editor)
-            end
-        end
-        if extra_action then
-            table.insert(menu.buttons, {{
-                text = extra_action.text, align = extra_action.align,
-                callback = function()
-                    UIManager:close(menu)
-                    extra_action.callback()
-                end,
-            }})
-        end
-        local height = Layout.buttonHeight()
-        for _, row in ipairs(menu.buttons) do
-            for _, action in ipairs(row) do
-                action.font_size = 18
-                action.font_bold = false
-                action.height = height
-            end
-        end
-        menu.layout = nil -- Rebuild focus from the updated button table.
-        menu:reinit()
-        if self.titlebar.left_button then
-            Layout.attach(menu, self.titlebar.left_button.dimen, {
-                prefer_down = true, parents = { self.titlebar.dimen },
-            }, self)
-        end
-        Windows.track(self, menu)
+        Windows.showTextMenu(self, extra_action and { extra_action })
     end
 end
 

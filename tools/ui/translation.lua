@@ -16,6 +16,8 @@ local function findButton(table, label)
 end
 
 return function(reader, point, output, finish)
+    local Quote = require("kindle_quote_style")
+    local baseline = os.getenv("KINDLE_DESIGN_BASELINE") == "1"
     local screen = Device.screen
     local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
     local highlight = reader.highlight
@@ -64,27 +66,28 @@ return function(reader, point, output, finish)
         local body = viewer.textw.dimen
         local dock = viewer.button_table.dimen
         assert(body.y < preview.y, "Original appears before the translation")
-        assert(not source[1][1].bold, "Original text is emphasized in bold")
-        assert((viewer.button_table:getButtonById("copy_translation")
-            or viewer.button_table:getButtonById("copy_selection")).icon == "hl.copy",
-            "The familiar copy icon was lost")
-        local more = viewer.button_table:getButtonById("translation_actions")
-        local copy = viewer.button_table:getButtonById("copy_translation")
-        if more and copy and more.dimen.y < copy.dimen.y + copy.dimen.h
-                and copy.dimen.y < more.dimen.y + more.dimen.h then
-            assert(more.dimen.y == copy.dimen.y and more.dimen.h == copy.dimen.h,
-                "The Copy icon and Copy options do not share the dock height")
+        if not baseline then
+            local heading, quote = source[1][1], source[1][3]
+            assert((heading.face.is_real_bold or heading.bold)
+                and not (quote.face.is_real_bold or quote.bold),
+                "Only the heading of the original text should be bold")
         end
-        assert(not more or (not viewer.selected_translation and more.text == "Copy options…" and not more.did_truncation_tweaks),
-            "Translator selection should expose its actions directly")
+        local copy = viewer.button_table:getButtonById("copy_translation")
+        local selected_copy = viewer.button_table:getButtonById("copy_selection")
+        assert(selected_copy and selected_copy.icon == "hl.copy" or copy and copy.text == "Copy translation",
+            "The copy action did not match its context")
         local note = viewer.button_table:getButtonById("book_note")
-        assert(not note or note.icon == "hl.note")
+        assert(not note or (viewer.selected_translation and note.icon == "hl.note"))
         local lookup = viewer.button_table:getButtonById("lookup_selection")
         assert(not lookup or lookup.icon == "hl.dict")
-        local source_section = viewer.frame[1][#viewer.frame[1] - 1]
-        local divider_height = source_section[1]:getSize().h
-        assert(divider_height > 0 and preview.y - divider_height >= body.y + body.h,
-            "Original text has no visual boundary")
+        if not baseline then
+            assert(viewer.frame[1][#viewer.frame[1] - 1] == source and source.background == Quote.background,
+                "The original should meet the translation with its shaded background")
+        end
+        if not viewer.selected_translation then
+            assert(#viewer.button_table.buttons == 1 and #viewer.button_table.buttons[1] == 1)
+            assert(copy.dimen.w - copy.label_widget:getSize().w >= 2 * math.ceil(minimum / 4))
+        end
         assert(preview.y >= 0 and dock.y + dock.h <= screen:getHeight())
         assert(dock:notIntersectWith(body) and dock:notIntersectWith(preview) and body:notIntersectWith(preview),
             "Original, translation and actions overlap")
@@ -104,6 +107,20 @@ return function(reader, point, output, finish)
         local notification = UIManager:getTopmostVisibleWidget()
         assert(notification.text == "Copied to clipboard.")
         UIManager:close(notification)
+    end
+
+    local function openMenu(viewer, slot)
+        UIManager:forceRePaint()
+        local trigger = viewer.titlebar.left_button
+        local box = trigger.dimen
+        assert(box.w >= minimum and box.h >= minimum)
+        UIManager:sendEvent(Event:new("Gesture", { ges = "tap", time = time.now(), pos = Geom:new{
+            x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h / 2),
+        } }))
+        local menu = assert(viewer[slot or "child"])
+        assert(UIManager:getTopmostVisibleWidget() == menu)
+        UIManager:forceRePaint()
+        return menu, trigger
     end
 
     local function selectWord(viewer)
@@ -132,53 +149,96 @@ return function(reader, point, output, finish)
         checkDock(viewer)
         assert(not viewer.button_table:getButtonById("book_note"), "Detached translation offers a book note")
         local preview = viewer.original_preview[1]
-        assert(preview[2].line_with_ellipsis and preview[2].lines_per_page == 2)
+        assert(preview[1].text == "Original text" and preview[1].fgcolor ~= preview[3].fgcolor
+            and preview[3].line_with_ellipsis and preview[3].lines_per_page == 2)
         local body = viewer.scroll_text_w.text_widget
         assert(body:getAllLineCount() > body:getVisLineCount(), "Long translation lost scrollable space")
         viewer.scroll_text_w:scrollToBottom()
         assert(select(2, body:getVisibleHeightRatios()) == 1, "The end of the translation is unreachable")
         viewer.scroll_text_w:scrollToTop()
-        local open_original = assert(findButton(preview[3], "Read full original…"))
+        local open_original = assert(findButton(preview[4], "Read full original…"))
         open_original.callback()
         local child = UIManager:getTopmostVisibleWidget()
         assert(child ~= viewer and child.title == "Original text" and child.text == original)
         stage("translation-original-start")
-        child.scroll_text_w:scrollToBottom()
+        if baseline then
+            child:onShowMenu()
+            stage("translation-original-menu")
+            UIManager:getTopmostVisibleWidget():onClose()
+            child.scroll_text_w:scrollToBottom()
+        else
+            local find = assert(child.button_table:getButtonById("find"))
+            local top = assert(child.button_table:getButtonById("top"))
+            local bottom = assert(child.button_table:getButtonById("bottom"))
+            local close = assert(findButton(child.button_table, "Close"))
+            local footer = child.button_table.buttons
+            assert(#footer == 1 and #footer[1] == 4)
+            assert(find.dimen.x < top.dimen.x and top.dimen.x < bottom.dimen.x and bottom.dimen.x < close.dimen.x)
+            assert(not top.enabled and bottom.enabled)
+            find.callback()
+            local search = require("kindle_dialog_ownership").lastChild(child)
+            assert(search and search:isKeyboardVisible())
+            search:setInputText("from the source")
+            assert(findButton(search.button_table, "Find first")).callback()
+            assert(child._find_next and child.button_table:getButtonById("find").text == "Find next")
+            UIManager:close(UIManager:getTopmostVisibleWidget())
+            child.button_table:getButtonById("find").callback()
+            assert(child._find_next, "The original viewer lost its next match")
+            local notification = UIManager:getTopmostVisibleWidget()
+            UIManager:close(notification)
+            local menu, trigger = openMenu(child, "text_menu")
+            local header = child.titlebar.dimen
+            assert(menu.dimen.x == trigger.image.dimen.x and menu.dimen.y == header.y + header.h + Size.padding.small,
+                "The full original menu is detached from the title-bar icon")
+            assert(#menu.buttons == 3 and menu:getButtonById("font_size"))
+            stage("translation-original-menu")
+            menu:onClose()
+            -- Search rebuilds the viewer and its button widgets.
+            top = assert(child.button_table:getButtonById("top"))
+            bottom = assert(child.button_table:getButtonById("bottom"))
+            bottom.callback()
+            assert(select(2, child.scroll_text_w.text_widget:getVisibleHeightRatios()) == 1)
+            assert(top.enabled and not bottom.enabled)
+            top.callback()
+            assert(child.scroll_text_w.text_widget:getVisibleHeightRatios() == 0)
+            assert(not top.enabled and bottom.enabled)
+            bottom.callback()
+        end
         stage("translation-original")
-        child:onClose()
+        if baseline then
+            child:onClose()
+        else
+            assert(findButton(child.button_table, "Close")).callback()
+        end
         assert(UIManager:getTopmostVisibleWidget() == viewer)
 
         checkCopy(assert(viewer.button_table:getButtonById("copy_translation")), translation)
         local function checkMore(label, value)
-            local trigger = viewer.button_table:getButtonById("translation_actions")
-            assert(trigger.label_widget.face.orig_size == 16 and not trigger.label_widget.bold
-                and not trigger.did_truncation_tweaks)
-            assert(viewer.button_table:getButtonById("copy_translation").dimen.w
-                == require("kindle_action_layout").target(), "Translate Copy grew past a toolbar slot")
-            trigger.callback()
-            UIManager:forceRePaint()
-            local menu = UIManager:getTopmostVisibleWidget()
+            local menu, trigger = openMenu(viewer)
             local popup = menu.dimen
             local button = trigger.dimen
-            local gap = math.max(button.y - popup.y - popup.h, popup.y - button.y - button.h)
+            local glyph, header = trigger.image.dimen, viewer.titlebar.dimen
             local geometry = assert(io.open(output .. "/translation-more-anchor.tsv", "w"))
             geometry:write("part\tx\ty\tw\th\n")
-            for name, rect in pairs({ dialog = popup, trigger = button, dock = viewer.button_table.dimen,
+            for name, rect in pairs({ dialog = popup, trigger = button, glyph = glyph, header = header,
+                    dock = viewer.button_table.dimen,
                     owner = viewer.frame.dimen }) do
                 geometry:write(("%s\t%d\t%d\t%d\t%d\n"):format(name, rect.x, rect.y, rect.w, rect.h))
             end
             geometry:close()
             local size = require("ui/size")
-            assert(gap >= 0 and gap <= size.padding.small + size.border.window + size.padding.button,
-                ("Translate More opened %d px from its button"):format(gap))
-            assert(popup.x < button.x + button.w and popup.x + popup.w > button.x,
-                "Translate More did not align with its button")
+            assert(popup.x == glyph.x and popup.y == header.y + header.h + size.padding.small,
+                "The Translate menu is detached from the title-bar icon")
             local frame = viewer.frame.dimen
             local clearance = require("kindle_action_layout").frameClearance()
             assert(popup.x >= frame.x + clearance and popup.x + popup.w <= frame.x + frame.w - clearance
                 and popup.y >= frame.y + clearance and popup.y + popup.h <= frame.y + frame.h - clearance,
                 "Translate menu crosses the result window border")
             stage("translation-more")
+            for _, row in ipairs(menu.buttontable.buttons_layout) do
+                assert(#row == 1 and row[1].dimen.h >= minimum and not row[1].did_truncation_tweaks,
+                    "Translate commands should be readable in one column")
+            end
             assert(not findButton(menu.buttontable, "Copy translation"),
                 "More repeats the primary Copy translation command")
             checkCopy(assert(findButton(menu.buttontable, label)), value)
@@ -187,20 +247,20 @@ return function(reader, point, output, finish)
         checkMore("Copy original", original)
         checkMore("Copy original and translation", original .. "\n\n" .. translation)
         checkMore("Copy all with details", original .. "\n\n" .. translation .. "\n\n" .. details)
-        assert(viewer.button_table:getButtonById("translation_actions")).callback()
-        UIManager:forceRePaint()
-        local outside_menu = assert(viewer.child)
+        local outside_menu = openMenu(viewer)
         UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{ x = 1, y = 1 } }))
         assert(not UIManager:isWidgetShown(outside_menu) and not viewer.child
             and UIManager:getTopmostVisibleWidget() == viewer, "Outside tap did not dismiss only Translator More")
-        assert(viewer.button_table:getButtonById("translation_actions")).callback()
-        local obsolete_menu = assert(viewer.child)
+        local obsolete_menu = openMenu(viewer)
         viewer:reinit()
         assert(not UIManager:isWidgetShown(obsolete_menu) and not viewer.child
             and UIManager:getTopmostVisibleWidget() == viewer, "Translator kept its old More menu after relayout")
         UIManager:forceRePaint()
         selectWord(viewer)
         stage("translation-selection")
+        local selection_menu = openMenu(viewer)
+        assert(selection_menu:onClose() and viewer.selected_translation == "Fixture",
+            "Opening the title menu discarded the translation selection")
         assert(not viewer.button_table:getButtonById("save_definition"), "Long source was offered as a headword")
         local function scrollSelection(gesture, direction)
             local scroll = viewer.scroll_text_w
@@ -228,8 +288,10 @@ return function(reader, point, output, finish)
         standalone = false
         viewer = open("Reader")
         assert(viewer.context.selection == highlight.selected_text)
-        assert(viewer.original_preview[1][3] == nil, "Short original displays an unnecessary full-view command")
-        local note = assert(viewer.button_table:getButtonById("book_note"), "Verified source cannot be added to a book note")
+        assert(viewer.original_preview[1][4] == nil, "Short original displays an unnecessary full-view command")
+        checkDock(viewer)
+        stage("translation-with-note")
+        local note = assert(openMenu(viewer):getButtonById("book_note"), "Verified source cannot be added to a book note")
         note.callback()
         local editor
         for widget in UIManager:topdown_widgets_iter() do
@@ -256,8 +318,12 @@ return function(reader, point, output, finish)
         UIManager:forceRePaint()
         checkDock(viewer)
         stage("translation-saved")
-        local view_card = assert(viewer.button_table:getButtonById("view_card"), "Translate has no View card after saving")
-        view_card.callback()
+        local function viewCard()
+            local menu = openMenu(viewer)
+            stage("translation-saved-menu")
+            assert(menu:getButtonById("view_card"), "Translate has no View card after saving").callback()
+        end
+        viewCard()
         local card = UIManager:getTopmostVisibleWidget()
         assert(card ~= viewer and card._kindle_dialog_owner == viewer)
         stage("translation-card")
@@ -285,11 +351,11 @@ return function(reader, point, output, finish)
             x = close.x + math.floor(close.w / 2), y = close.y + math.floor(close.h / 2),
         } }))
         assert(UIManager:getTopmostVisibleWidget() == viewer, "Closing View card did not return to Translate")
-        view_card.callback()
+        viewCard()
         UIManager:getTopmostVisibleWidget():handleEvent(Event:new("Close"))
         assert(UIManager:getTopmostVisibleWidget() == viewer, "Back from View card did not return to Translate")
         assert(#reader.annotation.annotations == 0, "Saving a definition created a book note")
-        view_card.callback()
+        viewCard()
         card = UIManager:getTopmostVisibleWidget()
         card:onShowMenu()
         local menu = UIManager:getTopmostVisibleWidget()
@@ -297,8 +363,10 @@ return function(reader, point, output, finish)
         local confirmation = UIManager:getTopmostVisibleWidget()
         assert(confirmation.text == "Delete this Vocabulary card?")
         confirmation.ok_callback()
-        assert(UIManager:getTopmostVisibleWidget() == viewer and not viewer.button_table:getButtonById("view_card")
-            and not require("vocab_notes").hasWord("Reader"), "Translate kept View card after deletion")
+        assert(UIManager:getTopmostVisibleWidget() == viewer and not require("vocab_notes").hasWord("Reader"))
+        local after_delete = openMenu(viewer)
+        assert(not after_delete:getButtonById("view_card"), "Translate kept View card after deletion")
+        assert(after_delete:onClose())
         viewer:onClose()
         assert(not highlight.highlight_dialog and not highlight.selected_text)
 
@@ -325,7 +393,26 @@ return function(reader, point, output, finish)
         assert(short_body.text:find("Mōsugu ame ga yamu.", 1, true))
         checkDock(viewer)
         stage("translation-short")
-        viewer:onClose()
+        assert(findButton(openMenu(viewer).buttontable, "Text settings…")).callback()
+        local text_settings = UIManager:getTopmostVisibleWidget()
+        assert(text_settings ~= viewer and findButton(text_settings.buttontable, "Justify"))
+        stage("translation-text-settings")
+        if baseline then
+            text_settings:onClose()
+            viewer:onClose()
+        else
+            assert(viewer.child == text_settings and text_settings.dimen.y >= viewer.titlebar.dimen.y + viewer.titlebar.dimen.h)
+            findButton(text_settings.buttontable, "Monospace font").callback()
+            assert(viewer.monospace_font and not UIManager:isWidgetShown(text_settings))
+            assert(findButton(openMenu(viewer).buttontable, "Text settings…")).callback()
+            text_settings = assert(viewer.child)
+            findButton(text_settings.buttontable, "Monospace font").callback()
+            assert(not viewer.monospace_font)
+            assert(findButton(openMenu(viewer).buttontable, "Text settings…")).callback()
+            text_settings = assert(viewer.child)
+            UIManager:close(viewer)
+            assert(not UIManager:isWidgetShown(text_settings), "Text settings remain after closing Translate")
+        end
         translation, natural_short = long_translation, false
         viewer = open(original)
         viewer:showOriginal()
@@ -333,8 +420,7 @@ return function(reader, point, output, finish)
         UIManager:close(viewer)
         assert(not UIManager:isWidgetShown(original_view), "Closing Translator left the original viewer on screen")
         viewer = open(original)
-        viewer.button_table:getButtonById("translation_actions").callback()
-        local copy_menu = UIManager:getTopmostVisibleWidget()
+        local copy_menu = openMenu(viewer)
         UIManager:close(viewer)
         assert(not UIManager:isWidgetShown(copy_menu), "Closing Translator left its copy menu on screen")
         print("KINDLE_TRANSLATION_DOCK_OK")

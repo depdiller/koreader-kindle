@@ -1889,11 +1889,7 @@ function AskGPT:buildProviderMenu(simplified)
 
   -- Add management options (only in full mode, not quick settings)
   if not simplified then
-    table.insert(items, {
-      text = "────────────────────",
-      enabled = false,
-      callback = function() end,
-    })
+    if items[#items] then items[#items].separator = true end
 
     -- Add local provider preset option
     table.insert(items, {
@@ -2011,11 +2007,16 @@ local LOCAL_PROVIDER_PRESETS = {
 function AskGPT:showLocalProviderPresets()
   local self_ref = self
   local ButtonDialog = require("ui/widget/buttondialog")
+  local Font = require("ui/font")
+  local TextBoxWidget = require("ui/widget/textboxwidget")
+  local height = ActionGrid.buttonHeight()
 
   local buttons = {}
   for _idx, preset in ipairs(LOCAL_PROVIDER_PRESETS) do
     table.insert(buttons, {{
       text = T("%1  (%2)", preset.name, T(_("port %1"), preset.port)),
+      height = height,
+      font_bold = false,
       callback = function()
         UIManager:close(self_ref._local_presets_dialog)
         self_ref:showAddCustomProviderDialog({
@@ -2028,17 +2029,27 @@ function AskGPT:showLocalProviderPresets()
   end
   table.insert(buttons, {{
     text = _("Cancel"),
+    height = height,
+    font_bold = false,
     callback = function()
       UIManager:close(self_ref._local_presets_dialog)
     end,
   }})
 
-  self._local_presets_dialog = ButtonDialog:new{
+  local dialog = ButtonDialog:new{
     title = _("Select local provider"),
-    info_text = _("Pre-fills name and URL. Change 'localhost' to your server's IP if needed."),
+    use_info_style = false,
     buttons = buttons,
   }
-  UIManager:show(self._local_presets_dialog)
+  dialog:addWidget(TextBoxWidget:new{
+    text = _("Pre-fills name and URL. Change 'localhost' to your server's IP if needed."),
+    width = dialog:getAddedWidgetAvailableWidth(),
+    face = Font:getFace("smallinfofont", 18),
+    auto_para_direction = true,
+    not_focusable = true,
+  })
+  self._local_presets_dialog = dialog
+  UIManager:show(dialog)
 end
 
 -- Helper: Show dialog to add a new custom provider
@@ -2210,12 +2221,6 @@ function AskGPT:showManageCustomProvidersMenu()
       end,
     }})
   end
-
-  -- Add remove all option
-  table.insert(buttons, {{
-    text = "────────────────────",
-    enabled = false,
-  }})
 
   table.insert(buttons, {{
     text = T(_("Remove all (%1)"), #custom_providers),
@@ -2471,11 +2476,7 @@ function AskGPT:buildModelMenu(simplified)
 
   -- Add management options (only in full mode)
   if not simplified then
-    -- Add separator before actions
-    table.insert(items, {
-      text = "────────────",
-      enabled = false,
-    })
+    if items[#items] then items[#items].separator = true end
 
     -- Add custom model input option (now saves to list)
     table.insert(items, {
@@ -4089,6 +4090,7 @@ function AskGPT:viewCache(parent_dialog)
   end
 
   local ActionCache = require("koassistant_action_cache")
+  local ArtifactBrowser = require("koassistant_artifact_browser")
   local file = self.ui.document.file
 
   local caches = ActionCache.getAvailableArtifactsWithPinned(file, nil, self.ui.document)
@@ -4129,7 +4131,6 @@ function AskGPT:viewCache(parent_dialog)
       text = display,
       callback = function()
         if cache.is_section_group or cache.is_wiki_group or cache.is_pinned_group then
-          local ArtifactBrowser = require("koassistant_artifact_browser")
           local props = self_ref.ui and self_ref.ui.doc_props
           local book_title = props and (props.display_title or props.title)
           local selector = self_ref._cache_selector
@@ -4168,10 +4169,7 @@ function AskGPT:viewCache(parent_dialog)
     end,
   }})
 
-  self._cache_selector = ButtonDialog:new{
-    title = _("View Artifacts"),
-    buttons = buttons,
-  }
+  self._cache_selector = ArtifactBrowser:newPicker(_("View Artifacts"), buttons)
   UIManager:show(self._cache_selector)
 end
 
@@ -7685,6 +7683,8 @@ end
 local _FocusManager = require("ui/widget/focusmanager")
 -- Keep the denser, multi-row Quick Settings and Quick Actions above 8.5 mm.
 local QUICK_PANEL_TOUCH_MM = 8.5
+local QUICK_SETTINGS_FONT_SIZE = 18
+local QUICK_ACTIONS_FONT_SIZE = 16
 
 local TitledButtonDialog = _FocusManager:extend{}
 
@@ -7724,17 +7724,28 @@ function TitledButtonDialog:init()
   end
 
   local content_width = self.width - 2 * Size.border.window - 2 * Size.padding.button
+  local layout = package.loaded.kindle_action_layout
+  if layout then
+    for _, row in ipairs(self.buttons) do
+      local button = row[1]
+      if #row == 1 and ActionGrid.labelWidth(button.text, false, button.align, button.font_size) > content_width then
+        button.width = content_width
+        layout.wrapLabel(button, 3)
+      end
+    end
+  end
   self.buttontable = ButtonTable:new{
     buttons = self.buttons,
     width = content_width,
     show_parent = self,
   }
+  if layout then layout.installWrappedLabels(self) end
   local buttontable_width = self.buttontable:getSize().w
 
   self.title_bar = TitleBar:new{
     width = buttontable_width,
     title = self.title or "",
-    title_face = Font:getFace("infofont"),
+    title_face = Font:getFace("infofont", 20),
     left_icon = self.left_icon or "appbar.settings",
     left_icon_tap_callback = self.left_icon_tap_callback or function() end,
     close_callback = function() self:onClose() end,
@@ -8213,7 +8224,7 @@ function AskGPT:onKOAssistantAISettings(on_close_callback, scroll_offset)
   end
 
   local max_width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
-  local rows, width = ActionGrid.layout(all_buttons, max_width, QUICK_PANEL_TOUCH_MM)
+  local rows, width = ActionGrid.layout(all_buttons, max_width, QUICK_PANEL_TOUCH_MM, QUICK_SETTINGS_FONT_SIZE)
   dialog = TitledButtonDialog:new{
     title = _("Quick Settings"),
     width = math.min(max_width, math.max(width, Screen:scaleBySize(245))),
@@ -8365,7 +8376,7 @@ function AskGPT:onKOAssistantQuickActions()
   end
 
   local max_width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
-  local rows, width = ActionGrid.layout(buttons, max_width, QUICK_PANEL_TOUCH_MM)
+  local rows, width = ActionGrid.layout(buttons, max_width, QUICK_PANEL_TOUCH_MM, QUICK_ACTIONS_FONT_SIZE)
   dialog = TitledButtonDialog:new{
     title = _("Quick Actions"),
     width = math.min(max_width, math.max(width, Screen:scaleBySize(245))),
@@ -10444,10 +10455,6 @@ function AskGPT:_showCustomResetOptionsDialog(state)
       end,
     }},
     {{
-      text = "━━━━━━━━━━━━━━━━",
-      enabled = false,
-    }},
-    {{
       text = _("Reset Selected"),
       callback = function()
         UIManager:close(dialog)
@@ -10631,12 +10638,6 @@ function AskGPT:_showBackupOptionsDialog(backup_manager, notes, state)
     },
     {
       {
-        text = _("━━━━━━━━━━━━━━━━"),
-        enabled = false,
-      },
-    },
-    {
-      {
         text = _("Create Backup"),
         callback = function()
           UIManager:close(dialog)
@@ -10780,14 +10781,6 @@ function AskGPT:showRestoreBackupDialog()
       },
     })
   end
-
-  -- Add separator and cancel
-  table.insert(buttons, {
-    {
-      text = _("━━━━━━━━━━━━━━━━"),
-      enabled = false,
-    },
-  })
 
   dialog = ButtonDialog:new{
     title = T(_("Select backup to restore\n\nTotal: %1 backup(s)"), #backups),
@@ -10995,12 +10988,6 @@ function AskGPT:_showRestoreOptionsDialog(backup_manager, backup, manifest, stat
     },
     {
       {
-        text = _("━━━━━━━━━━━━━━━━"),
-        enabled = false,
-      },
-    },
-    {
-      {
         text = merge_mode and _("Mode: Merge with existing") or _("Mode: Replace existing"),
         callback = function()
           UIManager:close(dialog)
@@ -11013,12 +11000,6 @@ function AskGPT:_showRestoreOptionsDialog(backup_manager, backup, manifest, stat
             merge_mode = not merge_mode,
           })
         end,
-      },
-    },
-    {
-      {
-        text = _("━━━━━━━━━━━━━━━━"),
-        enabled = false,
       },
     },
     {
@@ -11168,14 +11149,6 @@ function AskGPT:showBackupListDialog()
       },
     })
   end
-
-  -- Add separator and total
-  table.insert(buttons, {
-    {
-      text = "━━━━━━━━━━━━━━━━",
-      enabled = false,
-    },
-  })
 
   dialog = ButtonDialog:new{
     title = T(_("Backups (%1)\n\nTotal size: %2"), #backups, backup_manager:_formatSize(total_size)),

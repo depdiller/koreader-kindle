@@ -343,60 +343,44 @@ local function showSource(owner, item, reader)
     Windows.show(owner, viewer)
 end
 
-local function showReviewSourceMenu(self, item, button)
-    if self._review_source_menu or self.review_item ~= item then return end
-    local function hideUnavailableAction()
-        button:disable()
-        button:setText("", button.width)
-        UIManager:setDirty(self, "ui", button.dimen)
-    end
-    if not passagePage(item, self.ui) then
-        hideUnavailableAction()
-        passageUnavailable()
-        return
-    end
-    local menu
-    local buttons, width = Layout.menu({{
-        id = "view_in_book", text = _("View in book"),
-        callback = function()
-            Ownership.close(menu)
-            if self.review_item == item and not viewInBook(item, self.ui, self, nil, hideUnavailableAction) then
-                hideUnavailableAction()
-                passageUnavailable()
-            end
-        end,
-    }}, self.item_width)
-    menu = ButtonDialog:new{ buttons = buttons, width = width }
-    local protected = {}
-    for _, button in ipairs(self.layout[#self.layout]) do
-        protected[#protected + 1] = button.dimen
-    end
-    Layout.attach(menu, button.dimen, { prefer_down = true, frames = { self[1][1].dimen }, protected = protected })
-    Ownership.show(self, menu, "_review_source_menu")
-end
-
 local function reviewAttribution(self, item, book)
     local target = touchTarget()
     local button
     if passagePage(item, self.ui) then
+        local text = _("View in book")
+        local font_size = 18
+        local padding = Size.padding.large
+        local label_width = Layout.measure({
+            text = text, font_size = font_size, font_bold = false, label_padding = padding,
+        }, target)
+        local function hideUnavailableAction()
+            button:disable()
+            button:setText("", button.width)
+            UIManager:setDirty(self, "ui", button.dimen)
+        end
         button = Button:new{
-            text = "⋯", width = target, height = target,
-            padding_v = 0, padding_h = 0, margin = 0, bordersize = 0,
-            text_font_size = 22,
-            callback = function() showReviewSourceMenu(self, item, button) end,
+            text = text, width = math.min(self.item_width - target, label_width), height = target,
+            padding_v = 0, padding_h = padding, margin = 0, bordersize = 0,
+            text_font_size = font_size, text_font_bold = false,
+            callback = function()
+                if self.review_item == item and not viewInBook(item, self.ui, self, nil, hideUnavailableAction) then
+                    hideUnavailableAction()
+                    passageUnavailable()
+                end
+            end,
         }
     end
     if not book and not button then return end
     local label = TextWidget:new{
         text = book or "", face = Quote.face(), fgcolor = subtitle_color,
-        max_width = self.item_width - (button and target or 0) - 2 * Size.padding.default,
+        max_width = self.item_width - (button and button.width or 0) - 2 * Size.padding.default,
     }
     if not button then
         return FrameContainer:new{ bordersize = 0, padding = Size.padding.default, label }
     end
     local attribution = HorizontalGroup:new{ align = "center",
         HorizontalSpan:new{ width = Size.padding.default },
-        label, HorizontalSpan:new{ width = self.item_width - label:getWidth() - target - Size.padding.default },
+        label, HorizontalSpan:new{ width = self.item_width - label:getWidth() - button.width - Size.padding.default },
         button,
     }
     return attribution, button
@@ -406,19 +390,26 @@ local function renderReviewContent(self, item, has_definition)
     local quote, book = citation(item)
     local revealed = self.review_revealed
     local padding = Size.padding.default
-    local body_h = self._float_h - self.title_bar:getHeight() - touchTarget() - 2 * padding
+    local body_h = self._float_h - self._title_height - touchTarget() - 2 * padding
     local stack = VerticalGroup:new{ align = "left", VerticalSpan:new{ width = padding } }
     local attribution, source_button = reviewAttribution(self, item, book)
     local heading_h = padding
+    local answer = revealed and (has_definition and item.note or _("No definition saved"))
     if revealed or quote then
         local word = TextBoxWidget:new{
             text = item.word, face = card_word_face, width = self.item_width, auto_para_direction = true,
             height = math.floor(card_word_face.size * 2.6 + 0.5), height_adjust = true,
             height_overflow_show_ellipsis = true,
         }
-        heading_h = heading_h + word:getSize().h + padding
-        table.insert(stack, word)
-        table.insert(stack, VerticalSpan:new{ width = padding })
+        if revealed and word.line_with_ellipsis then
+            answer = TextBoxWidget.PTF_HEADER .. TextBoxWidget.PTF_BOLD_START
+                .. item.word .. TextBoxWidget.PTF_BOLD_END .. "\n\n" .. answer
+            word:free()
+        else
+            heading_h = heading_h + word:getSize().h + padding
+            table.insert(stack, word)
+            table.insert(stack, VerticalSpan:new{ width = padding })
+        end
     end
     local available = body_h - heading_h - padding - (attribution and attribution:getSize().h or 0)
     local content
@@ -426,7 +417,7 @@ local function renderReviewContent(self, item, has_definition)
         content = Quote.body(quote, self.item_width, available, self)
     else
         content = ScrollTextWidget:new{
-            text = revealed and (has_definition and item.note or _("No definition saved")) or item.word,
+            text = answer or item.word,
             face = revealed and card_note_face or card_word_face,
             width = self.item_width, height = available, auto_para_direction = true, dialog = self,
         }
@@ -659,9 +650,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             width = inner_w,
             align = "center",
             title_face = Font:getFace("x_smalltfont"),
-            bottom_line_color = Blitbuffer.COLOR_LIGHT_GRAY,
-            with_bottom_line = true,
-            bottom_line_h_padding = padding,
+            bottom_v_padding = 0,
             left_icon = "appbar.menu",
             left_icon_tap_callback = function()
                 if vbw._view_mode == "list" then vbw:onShowMenu() else vbw:_backToWords() end
@@ -672,13 +661,26 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         }
 
         local target = touchTarget()
+        local hit_height = 0
         for _, button in ipairs({ vbw.title_bar.left_button, vbw.title_bar.right_button }) do
             local extra_height = target - button:getSize().h
             if extra_height > 0 then
                 button.padding_bottom = button.padding_bottom + extra_height
                 button:update()
             end
+            hit_height = math.max(hit_height, button:getSize().h)
         end
+        local title_gap = math.max(0, hit_height - vbw.title_bar:getHeight())
+        local title_panel = VerticalGroup:new{
+            vbw.title_bar,
+            VerticalSpan:new{ width = title_gap },
+            LineWidget:new{
+                dimen = Geom:new{ w = vbw.item_width, h = Size.line.thick },
+                background = Blitbuffer.COLOR_LIGHT_GRAY,
+            },
+            VerticalSpan:new{ width = Size.padding.default },
+        }
+        vbw._title_height = title_panel:getSize().h
         if vbw.key_events.Close then
             vbw.key_events.Back = vbw.key_events.Close
             vbw.key_events.Close = nil
@@ -729,7 +731,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
 
         -- Override _populateItems (dispatcher)
         function vbw:_populateItems()
-            Ownership.close(self._review_source_menu)
             self.main_content:clear()
             if self._main_group then self._main_group:resetLayout() end
             self.layout = {}
@@ -823,13 +824,12 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         end
 
         function vbw:_showState(title, text, buttons)
-            Ownership.close(self._review_source_menu)
             self.main_content:clear()
             if self._main_group then self._main_group:resetLayout() end
             self.layout = {}
             self:_showOverlayFooter(false)
             self.title_bar:setTitle(title, true)
-            local usable_h = self._float_h - self.title_bar:getHeight() - touchTarget() - 2 * Size.padding.default
+            local usable_h = self._float_h - self._title_height - touchTarget() - 2 * Size.padding.default
             local body = text and text ~= "" and ScrollTextWidget:new{
                 text = text, face = empty_sub_face, auto_para_direction = true, dialog = self,
                 width = self.item_width, height = usable_h,
@@ -877,7 +877,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 return
             end
             self.review_item = item
-            Ownership.close(self._review_source_menu)
             self.main_content:clear()
             if self._main_group then self._main_group:resetLayout() end
             self.layout = {}
@@ -975,7 +974,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         -- ===== LIST VIEW =====
 
         function vbw:_setupListLayout()
-            local total_h = self._float_h - self.title_bar:getHeight() - touchTarget() - 2
+            local total_h = self._float_h - self._title_height - touchTarget() - 2
             local row_h = math.max(Screen:scaleBySize(68), touchTarget())
             local sep_h = Size.line.medium
             self._list_row_height = row_h
@@ -1209,9 +1208,9 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
 
             local search_label = self._search_query and _("Search active") or _("Search words")
             self:_appendButtons({
-                { search_label, function() self:_showWordsSearch() end },
+                { search_label, function() self:_showWordsSearch() end, self._search_query ~= nil },
                 { _("Filter books"), function() self:onShowFilter() end },
-            })
+            }, nil, true)
 
             local content_w = self.item_width
             local idx_start = (self._list_page - 1) * self._list_items_per_page + 1
@@ -1246,7 +1245,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
 
             local n_rows = idx_end - idx_start + 1
             local rows_h = n_rows * self._list_row_height + math.max(0, n_rows - 1) * self._list_sep_height
-            local total_content_h = self._float_h - self.title_bar:getHeight() - touchTarget() - 2
+            local total_content_h = self._float_h - self._title_height - touchTarget() - 2
             local filler_h = math.max(0, total_content_h - rows_h - footer_h)
             if filler_h > 0 then
                 table.insert(self.main_content, VerticalSpan:new{ width = filler_h })
@@ -1650,7 +1649,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         vbw:_populateItems()
 
         local main_group = VerticalGroup:new{
-            vbw.title_bar,
+            title_panel,
             vbw.main_content,
         }
         vbw._main_group = main_group

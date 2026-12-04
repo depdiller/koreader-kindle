@@ -16,6 +16,12 @@ return function(reader, point, output, finish)
     local phase
     local refresh = assert(io.open(output .. "/notes-refresh.tsv", "w"))
     local geometry = assert(io.open(output .. "/notes-geometry.tsv", "w"))
+    local function done(ok, err)
+        dbg.v = original_verbose
+        refresh:close()
+        geometry:close()
+        finish(ok, err)
+    end
     refresh:write("phase\tmode\tx\ty\tw\th\n")
     geometry:write("state\trow\tcol\tlabel\tx\ty\tw\th\tsize_adjusted\tkeyboard_height\tvisible_lines\n")
     function dbg:v(message, update, ...)
@@ -54,6 +60,17 @@ return function(reader, point, output, finish)
         local buttons = window.button_table
         local layout = buttons.buttons_layout
         local up, down = buttons:getButtonById("up"), buttons:getButtonById("down")
+        if keyboard and up and down then
+            for _, row in ipairs(window.buttons) do
+                for i = 2, #row - 1 do
+                    if row[i].id == "up" and row[i + 1].id == "down" then
+                        assert(row[i - 1].no_vertical_sep == false,
+                            "There is no divider before the scroll group")
+                        assert(row[i].no_vertical_sep == true, "The scroll arrows are split into two groups")
+                    end
+                end
+            end
+        end
         local offset = #layout - #(window.buttons_table or window.buttons)
         for ri = offset + 1, #layout do
             local font_size
@@ -81,6 +98,7 @@ return function(reader, point, output, finish)
     end
 
     local function tap(button, x_offset, y_offset)
+        UIManager:forceRePaint()
         local box = button.dimen
         UIManager:sendEvent(Event:new("Gesture", {
             ges = "tap",
@@ -102,6 +120,89 @@ return function(reader, point, output, finish)
         for widget in UIManager:topdown_widgets_iter() do
             if widget._input_widget then return widget end
         end
+    end
+
+    local function check_details_lifecycle()
+        highlight:onHold(nil, { pos = point })
+        local index = assert(highlight:saveHighlightFormatted(false))
+        highlight:clear()
+        local items = reader.annotation.annotations
+        items[index].note = "First fixture note"
+        local second = require("util").tableDeepCopy(items[index])
+        second.note = "Second fixture note"
+        items[index + 1] = second
+
+        local function open_details()
+            highlight:showHighlightNoteOrDialog(index)
+            local note = UIManager:getTopmostVisibleWidget()
+            tap(note.titlebar.left_button)
+            tap(assert(UIManager:getTopmostVisibleWidget():getButtonById("highlight_menu")))
+            tap(assert(note._highlight_menu).buttontable.buttons_layout[1][5])
+            local details = UIManager:getTopmostVisibleWidget()
+            assert(details._kindle_dialog_owner == note, "Details did not belong to Book note")
+            return note, details
+        end
+
+        local note, details = open_details()
+        for _, column in ipairs({ 3, 2, 4 }) do
+            tap(viewer_button(details, 1, column))
+            local replacement = UIManager:getTopmostVisibleWidget()
+            assert(replacement._kindle_dialog_owner == note and not UIManager:isWidgetShown(details),
+                "Details lost its Book note during navigation")
+            details = replacement
+        end
+        tap(viewer_button(details, 4, 1))
+        assert(UIManager:getTopmostVisibleWidget() == reader and not UIManager:isWidgetShown(note),
+            "Go to bookmark left Book note covering the page")
+
+        note, details = open_details()
+        for _, action in ipairs({ { 2, 2 }, { 3, 2 } }) do
+            local row, column = action[1], action[2]
+            tap(viewer_button(details, row, column))
+            local editor = assert(find_editor())
+            assert(editor._kindle_dialog_owner == details and editor:isKeyboardVisible())
+            editor:setInputText(row == 2 and "Edited passage" or "Edited note", true)
+            tap(editor.button_table.buttons_layout[1][row])
+            local replacement = UIManager:getTopmostVisibleWidget()
+            assert(replacement._kindle_dialog_owner == note and not UIManager:isWidgetShown(details)
+                and not UIManager:isWidgetShown(editor) and not editor:isKeyboardVisible(),
+                "Saving from Details did not return to the same Book note context")
+            details = replacement
+            tap(viewer_button(details, row, column))
+            editor = assert(find_editor())
+            tap(editor.button_table:getButtonById("close"))
+            assert(UIManager:getTopmostVisibleWidget() == details and not editor:isKeyboardVisible())
+        end
+        assert(items[index].text == "Edited passage" and items[index].note == "Edited note")
+
+        tap(viewer_button(details, 3, 1))
+        local confirmation = UIManager:getTopmostVisibleWidget()
+        assert(confirmation.text == "Remove this bookmark?")
+        confirmation:onClose()
+        assert(UIManager:getTopmostVisibleWidget() == details and items[index].note == "Edited note")
+        tap(viewer_button(details, 3, 1))
+        confirmation = UIManager:getTopmostVisibleWidget()
+        UIManager:close(note)
+        assert(not UIManager:isWidgetShown(confirmation) and not UIManager:isWidgetShown(details)
+            and UIManager:getTopmostVisibleWidget() == reader, "Closing Book note left a stale confirmation")
+
+        for _, action in ipairs({ { 2, 2 }, { 3, 2 } }) do
+            note, details = open_details()
+            tap(viewer_button(details, action[1], action[2]))
+            local editor = assert(find_editor())
+            UIManager:close(details)
+            assert(UIManager:getTopmostVisibleWidget() == note and not UIManager:isWidgetShown(editor)
+                and not editor:isKeyboardVisible(), "Closing Details left an editor or keyboard on screen")
+            note:onClose()
+        end
+
+        note, details = open_details()
+        tap(viewer_button(details, 3, 1))
+        confirmation = UIManager:getTopmostVisibleWidget()
+        tap(confirmation.movable[1][1][3].buttons_layout[1][2])
+        assert(not UIManager:isWidgetShown(confirmation) and not UIManager:isWidgetShown(details)
+            and #items == 1 and items[1] == second, "Confirming removal did not remove the selected annotation")
+        if UIManager:isWidgetShown(note) then note:onClose() end
     end
 
     local function edit_new()
@@ -205,20 +306,62 @@ return function(reader, point, output, finish)
         local nav = UIManager:getTopmostVisibleWidget()
         assert(nav.text == annotations[1].note)
         inspect(nav, "note-viewer-first")
-        local remove_button = assert(nav.button_table:getButtonById("remove_book_note"))
-        assert(not nav.button_table:getButtonById("book_note_actions"))
+        local function check_note_navigation(viewer)
+            local buttons = viewer.button_table
+            local rows = viewer.buttons_table
+            local row = buttons.buttons_layout[#buttons.buttons_layout - #rows + 1]
+            local previous = buttons:getButtonById("previous_note")
+            local following = buttons:getButtonById("next_note")
+            assert(#rows == 1 and #row == 4 and row[1] == previous and row[#row] == following
+                and row[2] == buttons:getButtonById("edit_book_note"),
+                "Previous and Next must flank the two main actions in a single row")
+            assert(viewer.textw.dimen.y + viewer.textw.dimen.h <= viewer.note_context.dimen.y
+                and viewer.note_context.dimen.y + viewer.note_context.dimen.h <= buttons.dimen.y,
+                "Note text, book context and actions must appear in that order")
+            return previous.dimen.x - viewer.frame.dimen.x, following.dimen.x - viewer.frame.dimen.x
+        end
+        local previous_x, next_x = check_note_navigation(nav)
+        local quote = nav.note_context[1][1]
+        assert(#quote == 2 and quote[1].text == original and quote[1].line_with_ellipsis
+            and quote[2] == nav.passage_button_table, "The preview should contain only the quote and its full-view action")
+        local visible_lines = nav.scroll_text_w.text_widget:getVisLineCount()
+        annotations[1].text, nav.book_passage = "", ""
+        nav:reinit()
+        stage("note-viewer-without-passage")
+        assert(not nav.note_context and not nav.passage_button_table
+            and nav.scroll_text_w.text_widget:getVisLineCount() > visible_lines,
+            "An empty passage must leave its space to the note")
+        annotations[1].text, nav.book_passage = original, original
+        nav:reinit()
+        local position = reader.rolling.xpointer
+        nav.scroll_text_w:scrollToBottom()
+        local scrolled = nav.scroll_text_w.text_widget.virtual_line_num
+        tap(assert(nav.button_table:getButtonById("view_note_page")))
+        local preview = assert(nav._book_passage)
+        assert(preview.page == reader.document:getPageFromXPointer(annotations[1].pos0))
+        preview:handleEvent(Event:new("Back"))
+        assert(UIManager:getTopmostVisibleWidget() == nav and reader.rolling.xpointer == position
+            and nav.scroll_text_w.text_widget.virtual_line_num == scrolled and not nav._book_passage,
+            "Closing View page lost the note or reading position")
+        nav.scroll_text_w:scrollToTop()
+        UIManager:forceRePaint()
+        assert(not nav.button_table:getButtonById("remove_book_note"))
         assert(nav.button_table:getButtonById("edit_book_note").label_widget.bold,
             "Edit note lost its bold label")
-        tap(remove_button)
+        tap(nav.titlebar.left_button)
+        stage("note-viewer-note-only-actions")
+        tap(assert(UIManager:getTopmostVisibleWidget():getButtonById("remove_book_note")))
         local confirmation = UIManager:getTopmostVisibleWidget()
         assert(confirmation.text == "Remove this note?" and UIManager:isWidgetShown(nav))
         stage("note-actions")
         UIManager:close(confirmation)
         assert(UIManager:getTopmostVisibleWidget() == nav)
-        local source = assert(nav.button_table:getButtonById("full_book_passage"))
+        local source = assert(nav.passage_button_table:getButtonById("full_book_passage"))
+        assert(source.dimen.w >= threshold and source.dimen.h >= threshold)
         tap(source)
         local full = UIManager:getTopmostVisibleWidget()
         assert(full.text == original and UIManager:isWidgetShown(nav))
+        stage("note-viewer-full-passage")
         full:onClose()
         assert(UIManager:getTopmostVisibleWidget() == nav)
         phase = "note-next-tap"
@@ -229,12 +372,31 @@ return function(reader, point, output, finish)
         local next_nav = UIManager:getTopmostVisibleWidget()
         assert(next_nav.text == annotations[2].note and not UIManager:isWidgetShown(nav), "Next did not replace viewer")
         inspect(next_nav, "note-viewer-next")
+        local short_previous_x, short_next_x = check_note_navigation(next_nav)
+        assert(short_previous_x == previous_x and short_next_x == next_x,
+            "The arrows moved horizontally when the next note had a shorter passage")
         phase = "note-previous-tap"
         tap(assert(next_nav.button_table:getButtonById("previous_note")), 2)
         assert(UIManager:getTopmostVisibleWidget().text == annotations[1].note, "Previous did not return to first note")
         local returned = UIManager:getTopmostVisibleWidget()
+        local page_action = returned._note_buttons[1][2]
+        local padding = page_action.label_padding
+        page_action.label_padding = math.ceil(screen:getWidth() / 2)
+        returned:reinit()
+        inspect(returned, "note-viewer-overflow")
+        assert(#returned.buttons_table == 1 and #returned.buttons_table[1] == 3)
+        tap(returned.titlebar.left_button)
+        local overflow = UIManager:getTopmostVisibleWidget()
+        assert(overflow:getButtonById("remove_book_note") and overflow:getButtonById("view_note_page"))
+        tap(overflow:getButtonById("view_note_page"))
+        assert(returned._book_passage)
+        returned._book_passage:handleEvent(Event:new("Back"))
+        assert(UIManager:getTopmostVisibleWidget() == returned)
+        page_action.label_padding = padding
+        returned:reinit()
         UIManager:forceRePaint()
-        tap(returned.button_table:getButtonById("remove_book_note"))
+        tap(returned.titlebar.left_button)
+        tap(assert(UIManager:getTopmostVisibleWidget():getButtonById("remove_book_note")))
         local pending_confirmation = UIManager:getTopmostVisibleWidget()
         assert(pending_confirmation.text == "Remove this note?" and UIManager:isWidgetShown(returned))
         UIManager:close(returned)
@@ -242,10 +404,28 @@ return function(reader, point, output, finish)
             and UIManager:getTopmostVisibleWidget() == reader and #annotations == 2,
             "Closing the note viewer left its confirmation covering the book")
 
+        local bidi = require("ui/bidi")
+        bidi.invert()
+        highlight:showChooseHighlightDialog({ 1, 2 })
+        local mirrored = UIManager:getTopmostVisibleWidget()
+        inspect(mirrored, "note-viewer-rtl")
+        local rtl_previous = mirrored.button_table:getButtonById("previous_note")
+        local rtl_next = mirrored.button_table:getButtonById("next_note")
+        assert(rtl_previous.icon == "chevron.right" and rtl_next.icon == "chevron.left"
+            and rtl_previous.dimen.x > rtl_next.dimen.x, "RTL did not mirror the note arrows")
+        tap(rtl_next)
+        local mirrored_next = UIManager:getTopmostVisibleWidget()
+        assert(mirrored_next.text == annotations[2].note, "Next did not advance in RTL")
+        mirrored_next:onClose()
+        bidi.resetInvert()
+
         bookmark:showBookmarkDetails(1)
         local details = UIManager:getTopmostVisibleWidget()
         assert(TextViewer.new == text_new, "Transient Details constructor escaped")
         inspect(details, "bookmark-details-first")
+        local details_quote = details.note_context[1][1]
+        assert(#details_quote == 1 and details_quote[1].text == original,
+            "Bookmark details must show the quote without metadata")
         tap(assert(details.button_table:getButtonById("full_book_passage")))
         local details_passage = UIManager:getTopmostVisibleWidget()
         assert(details_passage.text == original and UIManager:isWidgetShown(details))
@@ -287,18 +467,116 @@ return function(reader, point, output, finish)
         local ordinary = annotations[assert(highlight:saveHighlightFormatted(false))]
         highlight:clear()
         ordinary.note = "Text stored on an ordinary highlight."
-        highlight:showHighlightNoteOrDialog(1)
+        stage("book-before-highlight-note")
+        local mark = assert(highlight:getHighlightVisibleBoxes(1))[1]
+        assert(highlight:onTap(nil, { pos = Geom:new{
+            x = mark.x + math.floor(mark.w / 2),
+            y = mark.y + math.floor(mark.h / 2),
+        } }), "Tapping the saved highlight did not open its note")
         local highlight_note = UIManager:getTopmostVisibleWidget()
-        local more = assert(highlight_note.button_table:getButtonById("book_note_actions"))
+        local more = assert(highlight_note.titlebar.left_button)
         assert(highlight_note.text == ordinary.note)
         inspect(highlight_note, "note-viewer-highlight")
+        assert(more.dimen.w >= threshold and more.dimen.h >= threshold)
         assert(highlight_note.button_table:getButtonById("edit_book_note").label_widget.bold,
             "Edit highlight note lost its bold label")
         tap(more)
         local menu = UIManager:getTopmostVisibleWidget()
         assert(menu:getButtonById("remove_note_text"), "More did not open the highlight note actions")
-        UIManager:close(menu)
-        UIManager:close(highlight_note)
+        stage("note-viewer-highlight-actions")
+        local glyph, header = more.image.dimen, highlight_note.titlebar.dimen
+        local gap = require("ui/size").padding.small
+        assert(menu.dimen.x == glyph.x and menu.dimen.y == header.y + header.h + gap,
+            "The note menu is detached from the title-bar icon")
+        local edit_highlight = assert(menu:getButtonById("highlight_menu"))
+        assert(edit_highlight.text == require("gettext")("Edit highlight…"))
+        phase = "note-viewer-native-highlight-menu"
+        tap(edit_highlight)
+        local stock_menu = assert(highlight_note._highlight_menu)
+        assert(stock_menu.name == "edit_highlight_dialog" and UIManager:getTopmostVisibleWidget() == stock_menu)
+        stage("note-viewer-native-highlight-menu")
+        local frames = assert(io.open(output .. "/notes-highlight-frames.tsv", "w"))
+        frames:write("part\tx\ty\tw\th\n")
+        for name, rect in pairs({ menu = stock_menu.movable.dimen, note = highlight_note.frame.dimen }) do
+            frames:write(("%s\t%d\t%d\t%d\t%d\n"):format(name, rect.x, rect.y, rect.w, rect.h))
+        end
+        frames:close()
+        -- Visual comparison with both surfaces present and only one outline.
+        local toolbar_frame = stock_menu.movable[1]
+        local outline = toolbar_frame.color
+        highlight_note.paintTo = TextViewer.paintTo
+        toolbar_frame.color = require("ffi/blitbuffer").COLOR_WHITE
+        UIManager:setDirty("all", "partial", highlight_note.frame.dimen)
+        stage("note-viewer-highlight-border-only")
+        highlight_note.paintTo, toolbar_frame.color = nil, outline
+        phase = "note-viewer-returned"
+        stock_menu:handleEvent(Event:new("Close"))
+        assert(UIManager:getTopmostVisibleWidget() == highlight_note)
+        stage("note-viewer-returned")
+
+        local short_note = ordinary.note
+        ordinary.note = string.rep(short_note .. "\n", 40)
+        highlight_note.text = ordinary.note
+        highlight_note:reinit()
+        highlight_note.scroll_text_w:scrollToBottom()
+        stage("note-viewer-before-scrolled-highlight")
+        local line = highlight_note.scroll_text_w.text_widget.virtual_line_num
+        assert(line > 1)
+        tap(highlight_note.titlebar.left_button)
+        tap(UIManager:getTopmostVisibleWidget():getButtonById("highlight_menu"))
+        assert(highlight_note._highlight_menu == UIManager:getTopmostVisibleWidget())
+        stage("note-viewer-scrolled-highlight-menu")
+        UIManager:sendEvent(Event:new("Gesture", { ges = "tap", time = time.now(), pos = Geom:new{ x = 1, y = 1 } }))
+        assert(UIManager:getTopmostVisibleWidget() == highlight_note and not highlight_note._highlight_menu
+            and highlight_note.scroll_text_w.text_widget.virtual_line_num == line,
+            "Dismissing Edit highlight lost the note or its scroll position")
+        stage("note-viewer-returned-scrolled-highlight")
+        ordinary.note, highlight_note.text = short_note, short_note
+        highlight_note:reinit()
+        UIManager:forceRePaint()
+        more = highlight_note.titlebar.left_button
+
+        tap(more)
+        tap(UIManager:getTopmostVisibleWidget():getButtonById("highlight_menu"))
+        tap(assert(highlight_note._highlight_menu).buttontable.buttons_layout[1][2])
+        local style = UIManager:getTopmostVisibleWidget()
+        local back_to_highlight
+        for _, row in ipairs(style.buttontable.buttons_layout) do
+            for _, button in ipairs(row) do
+                if button.text == "Highlight menu" then back_to_highlight = button end
+            end
+        end
+        tap(assert(back_to_highlight))
+        local reopened = assert(highlight_note._highlight_menu)
+        assert(reopened == UIManager:getTopmostVisibleWidget() and reopened ~= stock_menu)
+        reopened:onClose()
+        assert(UIManager:getTopmostVisibleWidget() == highlight_note)
+
+        tap(more)
+        tap(UIManager:getTopmostVisibleWidget():getButtonById("highlight_menu"))
+        UIManager:forceRePaint()
+        tap(assert(highlight_note._highlight_menu).buttontable.buttons_layout[1][4])
+        local native_editor = assert(find_editor())
+        assert(native_editor:getInputText() == ordinary.note)
+        UIManager:forceRePaint()
+        tap(native_editor.button_table:getButtonById("close"), 2)
+        assert(UIManager:getTopmostVisibleWidget() == highlight_note and not native_editor:isKeyboardVisible())
+
+        tap(more)
+        tap(UIManager:getTopmostVisibleWidget():getButtonById("highlight_menu"))
+        tap(assert(highlight_note._highlight_menu).buttontable.buttons_layout[1][5])
+        local native_details = UIManager:getTopmostVisibleWidget()
+        assert(native_details ~= highlight_note and native_details._kindle_dialog_owner == highlight_note)
+        native_details:onClose()
+        assert(UIManager:getTopmostVisibleWidget() == highlight_note)
+
+        UIManager:forceRePaint()
+        tap(more)
+        tap(UIManager:getTopmostVisibleWidget():getButtonById("remove_note_text"))
+        local cancel_remove = UIManager:getTopmostVisibleWidget()
+        assert(cancel_remove.text == "Remove the note text and keep the highlight?")
+        cancel_remove:onClose()
+        assert(UIManager:getTopmostVisibleWidget() == highlight_note and highlight_note.text == ordinary.note)
         local persisted_note = ordinary.note
         local original_writer = highlight.writePdfAnnotation
         highlight.writePdfAnnotation = function(self, action, item, contents)
@@ -317,9 +595,55 @@ return function(reader, point, output, finish)
         assert(not unrelated.screen_margin and unrelated.width < screen:getWidth() * 0.9,
             "Unrelated InputDialog inherited note margins")
         unrelated:onCloseWidget()
+        return highlight_note
     end, debug.traceback)
-    dbg.v = original_verbose
-    refresh:close()
-    geometry:close()
-    finish(ok, err)
+    if not ok then return done(false, err) end
+    local note = err
+    -- The page preview uses the same asynchronous ReaderThumbnail renderer as Vocabulary.
+    local started, preview_or_error = xpcall(function()
+        reader.annotation.annotations[1].note = note.text
+        UIManager:forceRePaint()
+        tap(assert(note.button_table:getButtonById("view_note_page")))
+        return assert(note._book_passage)
+    end, debug.traceback)
+    if not started then return done(false, preview_or_error) end
+    local preview = preview_or_error
+    local deadline = time.now() + time.s(12)
+    local function await_page()
+        if preview.image and not preview.page_request then
+            local edited = "Updated through the native Highlight menu."
+            local ready, reason = xpcall(function()
+                stage("note-viewer-page")
+                tap(preview.close_button)
+                assert(UIManager:getTopmostVisibleWidget() == note and not note._book_passage)
+                stage("note-viewer-page-returned")
+                tap(note.titlebar.left_button)
+                tap(UIManager:getTopmostVisibleWidget():getButtonById("highlight_menu"))
+                tap(assert(note._highlight_menu).buttontable.buttons_layout[1][4])
+                local editor = assert(find_editor())
+                editor:setInputText(edited, true)
+                tap(editor.button_table.buttons_layout[1][3])
+                UIManager:forceRePaint()
+            end, debug.traceback)
+            if not ready then return done(false, reason) end
+            UIManager:nextTick(function()
+                done(xpcall(function()
+                    assert(UIManager:getTopmostVisibleWidget() == note and note.text == edited,
+                        "Saving from Highlight menu did not update the same Book note")
+                    tap(note.titlebar.left_button)
+                    tap(UIManager:getTopmostVisibleWidget():getButtonById("remove_annotation"))
+                    local confirmation = UIManager:getTopmostVisibleWidget()
+                    tap(confirmation.movable[1][1][3].buttons_layout[1][2])
+                    assert(#reader.annotation.annotations == 0 and not UIManager:isWidgetShown(note)
+                        and UIManager:getTopmostVisibleWidget() == reader)
+                    phase = nil
+                    check_details_lifecycle()
+                end, debug.traceback))
+            end)
+            return
+        end
+        if not preview.page_request or time.now() >= deadline then return done(false, "Book note page failed to render") end
+        UIManager:scheduleIn(0.05, await_page)
+    end
+    await_page()
 end

@@ -15,6 +15,8 @@ local ModelConstraints = require("model_constraints")
 local SystemPrompts = require("prompts/system_prompts")
 local Actions = require("prompts/actions")
 local ActionService = require("action_service")
+local ActionGrid = require("koassistant_ui.action_grid")
+local Size = require("ui/size")
 local Constants = require("koassistant_constants")
 
 local PromptsManager = {}
@@ -5583,7 +5585,7 @@ function PromptsManager:showQsItemsManager(restore_page, on_close_callback)
 end
 
 -- Shared hold options for ordered items — persistent ↑/↓ arrows.
--- No title, shrinks to fit. Tap outside to dismiss (calls dismiss_fn).
+-- A compact two-button panel. Tap outside to dismiss (calls dismiss_fn).
 -- reshow_fn(item_id): refreshes parent menu in-place and re-shows this dialog.
 -- dismiss_fn: called when user taps outside to close (e.g. unbold item).
 function PromptsManager:showOrderItemOptions(item_id, index, total, move_fn, reshow_fn, dismiss_fn)
@@ -5591,11 +5593,15 @@ function PromptsManager:showOrderItemOptions(item_id, index, total, move_fn, res
 
     local at_top = index <= 1
     local at_bottom = index >= total
+    local height = ActionGrid.buttonHeight()
+    local cell_width = ActionGrid.target()
     self.order_options_dialog = ButtonDialog:new{
+        width = 2 * (cell_width + Size.border.window + Size.padding.button) + Size.line.medium,
         buttons = { {
             {
                 text = "\u{2191}",
                 enabled = not at_top,
+                height = height,
                 callback = function()
                     move_fn(item_id, "up")
                     UIManager:close(self.order_options_dialog)
@@ -5605,6 +5611,7 @@ function PromptsManager:showOrderItemOptions(item_id, index, total, move_fn, res
             {
                 text = "\u{2193}",
                 enabled = not at_bottom,
+                height = height,
                 callback = function()
                     move_fn(item_id, "down")
                     UIManager:close(self.order_options_dialog)
@@ -5612,7 +5619,6 @@ function PromptsManager:showOrderItemOptions(item_id, index, total, move_fn, res
                 end,
             },
         } },
-        shrink_unneeded_width = true,
         tap_close_callback = dismiss_fn,
     }
     UIManager:show(self.order_options_dialog)

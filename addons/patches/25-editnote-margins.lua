@@ -1,6 +1,7 @@
 local logger = require("logger")
 logger.info("Applying edit-note margins patch")
 
+local ConfirmBox = require("ui/widget/confirmbox")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
 local TextViewer = require("ui/widget/textviewer")
@@ -11,6 +12,7 @@ local UIManager = require("ui/uimanager")
 local _ = require("gettext")
 local Screen = Device.screen
 local Layout = require("kindle_action_layout")
+local Windows = require("kindle_dialog_ownership")
 local bookPassage = require("kindle_book_passage")
 
 local NoteInputDialog = InputDialog:extend{}
@@ -18,7 +20,10 @@ local NoteInputDialog = InputDialog:extend{}
 function NoteInputDialog:onCloseWidget()
     bookPassage.close(self)
     bookPassage.closeConfirmation(self)
-    return InputDialog.onCloseWidget(self)
+    InputDialog.onCloseWidget(self)
+    local discard = self.discard_draft
+    self.discard_draft = nil
+    if discard then discard() end
 end
 
 function NoteInputDialog:init()
@@ -64,13 +69,16 @@ function NoteInputDialog:_addScrollButtons(nav_bar)
         Layout.compactTrigger(button)
         button.width = self._note_target
     end
-    Layout.styleToolbar(row)
     if source_row then actions[#actions + 1] = source_row[1] end
     if Layout.fit(actions, row_width - #arrows * (self._note_target + Size.line.medium)) then
         for _, button in ipairs(arrows) do actions[#actions + 1] = button end
-        Layout.styleToolbar(actions)
-        self.buttons[1] = actions
+        row = actions
+        self.buttons[1] = row
         self.buttons[2] = nil
+    end
+    Layout.styleToolbar(row)
+    if #arrows > 0 and #row > #arrows then
+        row[#row - #arrows].no_vertical_sep = false
     end
 end
 
@@ -89,9 +97,21 @@ local orig_showBookmarkDetails = ReaderBookmark.showBookmarkDetails
 function ReaderBookmark:showBookmarkDetails(item_or_index)
     local bm_menu = self.bookmark_menu and self.bookmark_menu[1]
     local item = bm_menu and item_or_index or self.ui.annotation.annotations[item_or_index]
+    local top = UIManager:getTopmostVisibleWidget()
+    local note = not bm_menu and top and (top.note_menu and top or top._kindle_dialog_owner)
+    if note and not note.note_menu then note = nil end
+    local details
     local orig_new = TextViewer.new
     TextViewer.new = function(cls, opts)
         TextViewer.new = orig_new
+        if note then
+            local go_to_bookmark = opts.buttons_table[4][1]
+            local go = go_to_bookmark.callback
+            go_to_bookmark.callback = function()
+                go()
+                note:onClose()
+            end
+        end
         local target = Layout.target()
         local button_height = target - 2 * Size.padding.buttontable
         for _, row in ipairs(opts.buttons_table) do
@@ -100,21 +120,34 @@ function ReaderBookmark:showBookmarkDetails(item_or_index)
                 button.font_bold = false
             end
         end
+        local actions = opts.buttons_table[3]
+        local remove = actions[1]
+        local open = remove.callback
+        remove.callback = function()
+            open()
+            local confirmation = UIManager:getTopmostVisibleWidget()
+            if getmetatable(confirmation) == ConfirmBox then
+                local confirm = confirmation.ok_callback
+                confirmation.ok_callback = function()
+                    -- Native confirmation closes itself after removing the annotation and its Details.
+                    Windows.detach(confirmation)
+                    return confirm()
+                end
+                Windows.track(details, confirmation)
+            end
+        end
         if item and (item.drawer or item.note) then
-            opts.book_title, opts.page_label = bookPassage.metadata(self.ui, item)
+            opts.book_title = (self.ui.doc_props or {}).display_title
             opts.book_passage = item.text_orig or item.text
             opts.text = item.note or ""
             opts.show_menu = false
             opts.passage_replaces_close = true
             opts.alignment = "left"
             opts.auto_para_direction = true
-            local actions = opts.buttons_table[3]
-            local remove = actions[1]
             actions[2].font_bold = true
             local width = opts.width or Screen:getWidth() - Screen:scaleBySize(30)
             local dock_width = width - 2 * TextViewer.button_padding
             if item.note and item.drawer == "none" and remove.enabled then
-                local details
                 local function removeNote()
                     UIManager:close(details)
                     self:removeItem(item, not bm_menu and item_or_index)
@@ -132,20 +165,50 @@ function ReaderBookmark:showBookmarkDetails(item_or_index)
                         ok_callback = removeNote,
                     })
                 end
-                Layout.fit(actions, dock_width)
-                details = orig_new(bookPassage.viewer, opts)
-                return details
             elseif item.note then
                 remove.text = _("Remove annotation…")
             end
             Layout.fit(actions, dock_width)
-            return orig_new(bookPassage.viewer, opts)
+            cls = bookPassage.viewer
         end
-        return orig_new(cls, opts)
+        details = orig_new(cls, opts)
+        return details
     end
     local ok, result = pcall(orig_showBookmarkDetails, self, item_or_index)
     TextViewer.new = orig_new
     if not ok then error(result, 0) end
+    if details then
+        details.note_editor_owner = true
+        Windows.track(note or self.ui, details)
+    end
+    return result
+end
+
+local orig_editHighlightedText = ReaderBookmark.editHighlightedText
+function ReaderBookmark:editHighlightedText(item_or_index, caller_callback)
+    local details = UIManager:getTopmostVisibleWidget()
+    if not (details and details.note_editor_owner) then
+        return orig_editHighlightedText(self, item_or_index, caller_callback)
+    end
+    local editor, saved
+    local orig_new = InputDialog.new
+    InputDialog.new = function(cls, opts)
+        InputDialog.new = orig_new
+        local save_button = opts.buttons[1][2]
+        local save = save_button.callback
+        save_button.callback = function()
+            saved = false
+            save()
+            -- Native Save closes the editor after calling back. Wait for that close before replacing its owner.
+            if saved then caller_callback() end
+        end
+        editor = orig_new(cls, opts)
+        return editor
+    end
+    local ok, result = pcall(orig_editHighlightedText, self, item_or_index, function() saved = true end)
+    InputDialog.new = orig_new
+    if not ok then error(result, 0) end
+    if editor then Windows.track(details, editor) end
     return result
 end
 
@@ -192,14 +255,31 @@ end
 local orig_setBookmarkNote = ReaderBookmark.setBookmarkNote
 function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, caller_callback)
     local remove_from_details = not is_new_note and getRemoveBookmarkCallback()
+    local top = UIManager:getTopmostVisibleWidget()
+    if top and top.name == "edit_highlight_dialog" then top = top._kindle_dialog_owner end
+    local owner = top and (top.note_menu or top.note_editor_owner) and top or self.ui
+    local dialog
     local orig_new = InputDialog.new
     InputDialog.new = function(_class, opts)
         InputDialog.new = orig_new
-        local dialog
+        local discard
         local index = self.bookmark_menu and self:getBookmarkItemIndex(item_or_index) or item_or_index
         local annotation = self.ui.annotation.annotations[index]
         if annotation then
             local row = opts.buttons[1]
+            if is_new_note then
+                -- Native Cancel only removes the temporary annotation on an explicit cancel.
+                -- Resolve it by identity even if another annotation moved its old index.
+                discard = function()
+                    for i, current in ipairs(self.ui.annotation.annotations) do
+                        if current == annotation then
+                            self:removeItemByIndex(i)
+                            break
+                        end
+                    end
+                end
+                row[1].callback = function() UIManager:close(dialog, "flashui") end
+            end
             local cancel = row[1].callback
             local save_button = row[3]
             local save = save_button.callback
@@ -216,9 +296,11 @@ function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, ca
             save_button.text = _("Save note")
             save_button.callback = function()
                 local function saveDraft()
+                    dialog.discard_draft = nil
                     local ok, err = pcall(save)
                     if ok then return end
                     if not UIManager:isWidgetShown(dialog) then error(err, 0) end
+                    dialog.discard_draft = discard
                     annotation.note = previous
                     logger.warn("Unable to save book note", err)
                     UIManager:show(InfoMessage:new{ text = _("Could not save this note. Your draft is still open.") })
@@ -241,11 +323,13 @@ function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, ca
             end
         end
         dialog = orig_new(NoteInputDialog, opts)
+        dialog.discard_draft = discard
         return dialog
     end
     local ok, err = pcall(orig_setBookmarkNote, self, item_or_index, is_new_note, new_note, caller_callback)
     InputDialog.new = orig_new
-    if not ok then error(err) end
+    if not ok then error(err, 0) end
+    if dialog then Windows.track(owner, dialog) end
 end
 
 local function snapshotNoteTargets(bookmark, rows)

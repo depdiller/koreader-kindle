@@ -135,6 +135,16 @@ function Layout.buttonHeight()
     return Layout.target() - 2 * Size.padding.buttontable
 end
 
+function Layout.fitTitleMenuTarget(titlebar)
+    local button = titlebar.left_button
+    local extra = Layout.target() - button.dimen.h
+    if extra > 0 then
+        -- TitleBar extends the hit area below the icon without moving its glyph.
+        button.padding_bottom = button.padding_bottom + extra
+        button:update()
+    end
+end
+
 -- A group of one action keeps the action's own label, state and callback.
 function Layout.actionOrMenu(actions, menu)
     if #actions <= 1 then return actions[1] end
@@ -531,6 +541,31 @@ function Layout.attach(dialog, trigger, options, owner)
     local position, blocked, _, _, use_backdrop = Layout.anchor(dialog.movable[1]:getSize(), trigger, options)
     Layout.attachAt(dialog, position, use_backdrop)
     return position, blocked
+end
+
+function Layout.attachTitleMenu(dialog, titlebar, owner, selection)
+    -- Stock TextViewer, Page Browser and Book Map align to the glyph, not the hit area.
+    local icon = titlebar.left_button.image.dimen
+    local frame = owner.frame.dimen
+    local box = dialog.movable[1]:getSize()
+    local clearance = Layout.frameClearance()
+    local left = frame.x + clearance
+    local right = frame.x + frame.w - clearance
+    local x = Bidi.mirroredUILayout() and icon.x + icon.w - box.w or icon.x
+    x = math.max(left, math.min(right - box.w, x))
+    local y = titlebar.dimen.y + titlebar.dimen.h + Size.padding.small
+    if y + box.h <= Screen:getHeight() - clearance
+            and Layout.overlapArea(x, y, box, selection or {}) == 0 then
+        Layout.attachAt(dialog, { x = x, y = y, w = box.w, h = 0 })
+        return
+    end
+    Layout.attach(dialog, icon, {
+        parents = { titlebar.dimen },
+        selection = selection,
+        keep_selection_visible = selection ~= nil,
+        prefer_down = true,
+        viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
+    }, owner)
 end
 
 package.loaded.kindle_action_layout = Layout

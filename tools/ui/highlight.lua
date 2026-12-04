@@ -402,6 +402,10 @@ local function checkLongSelection()
     repaint("long-ai", function() tapButton(trigger) end)
     local submenu = checkSubmenu(dialog, selection, "Long selection AI submenu")
     local menu_box = measureSelection(selection, submenu, "highlight-long-ai", trigger)
+    if menu == "four-actions" then
+        assert(coveredSelection(menu_box, selection.sboxes) == 0,
+            "The three short AI actions fit without covering the long selection")
+    end
     local edge = menu_box:copy()
     local margin = Size.padding.small
     edge.x = trigger.x + trigger.w / 2 > screen:getWidth() / 2 and screen:getWidth() - edge.w - margin or margin
@@ -871,6 +875,7 @@ local function step()
     local vocabulary_scenario = os.getenv("KINDLE_VOCABULARY_SCENARIO")
     local scenario = vocabulary_scenario or os.getenv("KINDLE_ASSISTANT_STREAM_SCENARIO")
         or os.getenv("KINDLE_ASSISTANT_CHAT_SCENARIO")
+        or os.getenv("KINDLE_LIFECYCLE_SCENARIO")
         or os.getenv("KINDLE_NOTES_SCENARIO") or os.getenv("KINDLE_LIBRARY_SCENARIO")
         or os.getenv("KINDLE_TRANSLATION_SCENARIO") or os.getenv("KINDLE_XRAY_SCENARIO")
         or os.getenv("KINDLE_PDF_SELECTION_SCENARIO") or os.getenv("KINDLE_EPUB_SELECTION_SCENARIO")

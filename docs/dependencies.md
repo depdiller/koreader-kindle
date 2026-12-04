@@ -24,7 +24,7 @@ python3 tools/dependencies.py verify-archive kindlehf builds/originals/koreader-
 git diff kindlehf-2025.10-2 main -- addons/ runtime/
 ```
 
-Команда `status --upstream` запрашивает последние опубликованные релизы через `gh`. Это кандидаты для проверки. При обновлении смотри release notes, требования к версии KOReader и к Cover Browser, изменения лицензий и API методов из [разбора патчей](patches.md). Например, Project: Title 3.6 заявлен для KOReader 2025.10, а 3.7 для 2026.03. На оригинале 2026.03 оба наших текстовых diff применяются, однако смешанная связка с Project: Title 3.6 несовместима по требованиям автора. [Релизы Project: Title](https://github.com/joshuacant/ProjectTitle/releases)
+Команда `status --upstream` запрашивает последние опубликованные релизы через `gh`. Это кандидаты для проверки. При обновлении смотри release notes, требования к версии KOReader и к Cover Browser, изменения лицензий и API методов из [разбора патчей](patches.md).
 
 ## 🛠️ Как обновить пакет
 

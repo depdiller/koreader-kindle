@@ -2,7 +2,7 @@ local UIManager = require("ui/uimanager")
 
 local Windows = {}
 
-local function detach(widget)
+function Windows.detach(widget)
     local owner = widget._kindle_dialog_owner
     if not owner then return end
     local children = owner._kindle_dialog_children
@@ -20,7 +20,7 @@ end
 
 function Windows.close(widget)
     if not widget then return end
-    detach(widget)
+    Windows.detach(widget)
     if UIManager:isWidgetShown(widget) then UIManager:close(widget) end
 end
 
@@ -48,7 +48,7 @@ local function watch(widget)
     function widget:onCloseWidget()
         if Windows.isClosing(self) then return end
         self._kindle_dialog_closing = true
-        detach(self)
+        Windows.detach(self)
         Windows.closeChildren(self)
         local result = close and close(self)
         self._kindle_dialog_closing = nil
@@ -59,7 +59,7 @@ end
 -- Track dialogs opened by native widgets as well as dialogs created by the caller.
 function Windows.track(owner, child, slot)
     if not owner then return end
-    detach(child)
+    Windows.detach(child)
     if slot then Windows.close(owner[slot]) end
     local children = owner._kindle_dialog_children or {}
     owner._kindle_dialog_children = children

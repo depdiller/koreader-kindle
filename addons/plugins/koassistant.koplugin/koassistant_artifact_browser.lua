@@ -10,7 +10,9 @@ Browser UI for viewing all documents with cached artifacts (X-Ray, Summary, Anal
 @module koassistant_artifact_browser
 ]]
 
+local ActionGrid = require("koassistant_ui/action_grid")
 local ActionCache = require("koassistant_action_cache")
+local Button = require("ui/widget/button")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local DocSettings = require("docsettings")
@@ -19,6 +21,7 @@ local Menu = require("ui/widget/menu")
 local Notification = require("ui/widget/notification")
 local PinnedManager = require("koassistant_pinned_manager")
 local Screen = require("device").screen
+local Size = require("ui/size")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local Constants = require("koassistant_constants")
@@ -26,6 +29,69 @@ local T = require("ffi/util").template
 local _ = require("koassistant_gettext")
 
 local ArtifactBrowser = {}
+
+function ArtifactBrowser:newPicker(title, buttons, named_entries)
+    local height = ActionGrid.buttonHeight()
+    for _, row in ipairs(buttons) do
+        row[1].height = height
+    end
+
+    local layout = named_entries and package.loaded.kindle_action_layout
+    local width
+    local dialog
+    if layout then
+        width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
+        local content_width = width - 2 * (Size.border.window + Size.padding.button)
+        for _, row in ipairs(buttons) do
+            local button = row[1]
+            button.align = "left"
+            button.font_size = Button.text_font_size
+            button.font_bold = false
+            if layout.measure(button, layout.target()) > content_width then
+                button.width = content_width
+                if layout.wrapLabel(button, 3) then
+                    button.hold_callback = function()
+                        local TextViewer = require("ui/widget/textviewer")
+                        local full_title = TextViewer:new{ title = title, text = button.text }
+                        local ownership = package.loaded.kindle_dialog_ownership
+                        if ownership then
+                            ownership.show(dialog, full_title, "_artifact_title")
+                        else
+                            UIManager:show(full_title)
+                        end
+                    end
+                end
+                height = math.max(height, button.height)
+            end
+        end
+        -- ButtonDialog scrolls by full rows of equal height.
+        for _, row in ipairs(buttons) do row[1].height = height end
+    end
+
+    dialog = ButtonDialog:new{
+        title = title,
+        use_info_style = not layout,
+        buttons = buttons,
+        width = width,
+    }
+    if layout then
+        layout.installWrappedLabels(dialog)
+        layout.dismissOnViewportChange(dialog)
+    end
+    return dialog
+end
+
+function ArtifactBrowser:_showPicker(slot, title, buttons, named_entries)
+    if self[slot] then UIManager:close(self[slot]) end
+    local dialog = self:newPicker(title, buttons, named_entries)
+    local on_close = dialog.onCloseWidget
+    dialog.onCloseWidget = function(closing)
+        if self[slot] == closing then self[slot] = nil end
+        return on_close(closing)
+    end
+    self[slot] = dialog
+    UIManager:show(dialog)
+end
 
 --- Get book title and author from DocSettings metadata
 --- @param doc_path string The document file path
@@ -353,11 +419,7 @@ function ArtifactBrowser:showArtifactSelector(doc_path, doc_title, opts)
         end,
     }})
 
-    self._cache_selector = ButtonDialog:new{
-        title = doc_title,
-        buttons = buttons,
-    }
-    UIManager:show(self._cache_selector)
+    self:_showPicker("_cache_selector", doc_title, buttons)
 end
 
 --- Show options for a document's artifacts (hold menu)
@@ -856,11 +918,7 @@ function ArtifactBrowser:_showSectionXrayGroupPopup(sections, doc_path, doc_titl
         return
     end
 
-    self._section_group_dialog = ButtonDialog:new{
-        title = _("View Section X-Rays"),
-        buttons = buttons,
-    }
-    UIManager:show(self._section_group_dialog)
+    self:_showPicker("_section_group_dialog", _("View Section X-Rays"), buttons, true)
 end
 
 --- Show popup listing individual section entries from a generic (non-X-Ray) section group.
@@ -908,11 +966,7 @@ function ArtifactBrowser:_showSectionGroupPopup(sections, doc_path, doc_title, A
 
     local group_title = ActionCache.SECTION_GROUP_NAMES[section_type]
         or (section_type .. " sections")
-    self._section_group_dialog = ButtonDialog:new{
-        title = group_title,
-        buttons = buttons,
-    }
-    UIManager:show(self._section_group_dialog)
+    self:_showPicker("_section_group_dialog", group_title, buttons, true)
 end
 
 --- Show popup listing individual wiki entries from a group entry (artifact browser context)
@@ -968,11 +1022,7 @@ function ArtifactBrowser:_showWikiGroupPopup(wiki_entries, doc_path, AskGPT, doc
         return
     end
 
-    self._wiki_group_dialog = ButtonDialog:new{
-        title = _("AI Wiki Entries"),
-        buttons = buttons,
-    }
-    UIManager:show(self._wiki_group_dialog)
+    self:_showPicker("_wiki_group_dialog", _("AI Wiki Entries"), buttons, true)
 end
 
 --- Show popup listing individual pinned entries from a group entry (artifact selector context)
@@ -1054,11 +1104,7 @@ function ArtifactBrowser:_showPinnedGroupPopup(pinned_entries, doc_path, doc_tit
         return
     end
 
-    self._pinned_group_dialog = ButtonDialog:new{
-        title = _("Pinned Artifacts"),
-        buttons = buttons,
-    }
-    UIManager:show(self._pinned_group_dialog)
+    self:_showPicker("_pinned_group_dialog", _("Pinned Artifacts"), buttons, true)
 end
 
 return ArtifactBrowser

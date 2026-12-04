@@ -34,6 +34,22 @@ return function(reader, _, output, finish)
         assert(item.text == "Library layout")
         return item.sub_item_table
     end
+    local function captureLayoutMenu(fm)
+        for index, tab in ipairs(fm.menu.tab_item_table) do
+            for _, item in ipairs(tab) do
+                if item.id == "kindle_library_layout" then
+                    fm.menu:onShowMenu(index)
+                    local menu = fm.menu.menu_container[1]
+                    menu:onMenuSelect(item)
+                    assert(menu.item_table == item.sub_item_table)
+                    shot("library-layout-menu")
+                    menu:closeMenu()
+                    return
+                end
+            end
+        end
+        error("File browser settings tab not found")
+    end
     local function checkHistory(fm, file)
         fm.history:onShowHist()
         local history = fm.history.booklist_menu
@@ -50,21 +66,22 @@ return function(reader, _, output, finish)
         opened:onHome()
         return assert(FileManager.instance, "Returning from History did not restore the library")
     end
-    local function confirmLayoutRestart(fm, mode, stage)
-        mode.callback()
-        local prompt = assert(UIManager:getTopmostVisibleWidget())
-        assert(prompt ~= fm and prompt.ok_text == "Restart KOReader"
-            and mode.text_func():find("After restart", 1, true))
-        shot(stage)
-        local button = prompt.movable[1][1][3].buttons_layout[1][2]
+    local function tapRestartPrompt(prompt, id)
+        local button = assert(prompt:getButtonById(id))
+        assert(button.dimen.h >= require("kindle_action_layout").target() and not button.did_truncation_tweaks,
+            "Invalid library restart target: " .. button.text)
         UIManager:sendEvent(Event:new("Gesture", {
             ges = "tap",
             time = time.now(),
-            pos = Geom:new{
-                x = button.dimen.x + math.floor(button.dimen.w / 2),
-                y = button.dimen.y + math.floor(button.dimen.h / 2),
-            },
+            pos = Geom:new{ x = button.dimen.x + math.floor(button.dimen.w / 2), y = button.dimen.y + 2 },
         }))
+    end
+    local function confirmLayoutRestart(fm, mode, stage)
+        mode.callback()
+        local prompt = assert(UIManager:getTopmostVisibleWidget())
+        assert(prompt ~= fm and mode.text_func():find("After restart", 1, true))
+        shot(stage)
+        tapRestartPrompt(prompt, "restart")
         assert(UIManager._exit_code == 85, "Restart button did not exit KOReader for restart")
     end
 
@@ -74,64 +91,87 @@ return function(reader, _, output, finish)
         local fm = assert(FileManager.instance)
         local modes = layoutMenu(fm)
         local layout = os.getenv("KINDLE_LIBRARY_LAYOUT") or "simpleui"
-        assert(modes[2].text_func():find("Project: Title", 1, true), "Installed Project: Title disappeared")
+        local simple, standard, list, grid = unpack(modes)
+        assert(#modes == 4 and standard.text_func():find("Standard KOReader", 1, true))
+        assert(list.text == "List" and grid.text == "Grid")
+        local browser = assert(PluginLoader:getPluginInstance("coverbrowser"))
+        assert(not browser.path:find("projecttitle", 1, true))
         if layout == "switch" then
             local flags = G_reader_settings:readSetting("plugins_disabled")
-            if switch_stage == "choose-projecttitle" then
-                assert(checkSimpleUI() == fm and modes[1].checked_func())
-                confirmLayoutRestart(fm, modes[2], switch_stage)
+            if switch_stage == "choose-standard" then
+                assert(checkSimpleUI() == fm and simple.checked_func())
+                confirmLayoutRestart(fm, standard, switch_stage)
             elseif switch_stage == "choose-simpleui" then
-                assert(modes[2].checked_func() and not fm._simpleui_plugin
-                    and flags.coverbrowser and flags.simpleui and not flags.projecttitle)
-                confirmLayoutRestart(fm, modes[1], switch_stage)
+                assert(standard.checked_func() and not fm._simpleui_plugin
+                    and not flags.coverbrowser and flags.simpleui)
+                confirmLayoutRestart(fm, simple, switch_stage)
             else
                 assert(switch_stage == "verify-simpleui")
-                assert(checkSimpleUI() == fm and modes[1].checked_func())
-                assert(not flags.coverbrowser and not flags.simpleui and flags.projecttitle
-                    and not G_reader_settings:has("kindle_library_stock_coverbrowser_disabled"))
+                assert(checkSimpleUI() == fm and simple.checked_func())
+                assert(not flags.coverbrowser and not flags.simpleui)
                 assert(checkHistory(fm, read_file) == checkSimpleUI())
                 shot("library-restart-complete")
             end
             return
         end
-        if layout == "projecttitle" or layout == "standard" then
-            local project = layout == "projecttitle"
-            local active, choice = project and 2 or 3, project and "Project: Title" or "Standard KOReader"
+        if layout == "standard" or layout == "legacy-manual" then
             local flags = G_reader_settings:readSetting("plugins_disabled")
-            assert(not fm._simpleui_plugin and modes[active].text_func() == choice .. " · Active now")
-            if project then
-                local browser = assert(PluginLoader:getPluginInstance("coverbrowser"))
-                assert(browser.path:match("/projecttitle%.koplugin$") and not flags.simpleui,
-                    "Project: Title must win only for the current process")
-                local _, disabled = PluginLoader:loadPlugins()
-                local suppressed
-                for _, plugin in ipairs(disabled) do
-                    if plugin.name == "simpleui" then suppressed = plugin break end
+            assert(not fm._simpleui_plugin and standard.text_func() == "Standard KOReader · Active now")
+            assert(not flags.coverbrowser
+                and not G_reader_settings:has("kindle_library_stock_coverbrowser_disabled"),
+                "Old Project: Title settings did not restore CoverBrowser")
+            if layout == "legacy-manual" then
+                assert(not flags.projecttitle and G_reader_settings:isTrue("kindle_library_legacy_projecttitle_migrated"))
+                local data = require("datastorage"):getDataDir()
+                local old_plugin = assert(io.open(data .. "/plugins/projecttitle.koplugin/main.lua", "rb"))
+                old_plugin:close()
+                flags.coverbrowser = true
+                local discovered = PluginLoader:_discover()
+                local stock_disabled
+                for _, plugin in ipairs(discovered) do
+                    assert(plugin.name ~= "projecttitle.koplugin", "The retired plugin is still discoverable")
+                    if plugin.name == "coverbrowser.koplugin" then stock_disabled = plugin.disabled end
                 end
-                assert(suppressed and suppressed.description:find("Project: Title", 1, true))
-                local top = UIManager:getTopmostVisibleWidget()
-                if top.text and top.text:find("Simple UI is inactive", 1, true) then UIManager:close(top) end
+                assert(stock_disabled and flags.coverbrowser, "Migration overrode a later CoverBrowser preference")
+                flags.coverbrowser = nil
+            else
+                assert(flags.projecttitle)
             end
             G_reader_settings:makeTrue("reverse_collate")
-            modes[5].callback()
-            assert(modes[5].checked_func())
+            grid.callback()
+            assert(grid.checked_func())
             shot("library-selected-layout")
             fm = checkHistory(fm, read_file)
-            modes = layoutMenu(fm)
-            assert(modes[active].checked_func() and modes[5].checked_func()
+            local _, active, _, current_grid = unpack(layoutMenu(fm))
+            assert(active.checked_func() and current_grid.checked_func()
                 and G_reader_settings:isTrue("reverse_collate"), "Returning changed library preferences")
             shot("library-return-from-history")
             return
         end
         checkSimpleUI()
-        assert(modes[1].text_func() == "Simple UI · Active now" and modes[1].checked_func())
-        assert(modes[4].text == "List" and modes[5].text == "Grid")
-        modes[5].callback()
-        assert(modes[5].checked_func() and not modes[4].checked_func())
-        modes[4].callback()
-        assert(modes[4].checked_func() and not modes[5].checked_func())
+        assert(simple.text_func() == "Simple UI · Active now" and simple.checked_func())
+        grid.callback()
+        assert(grid.checked_func() and not list.checked_func())
+        list.callback()
+        assert(list.checked_func() and not grid.checked_func())
         assert(checkSimpleUI() == fm)
         shot("simple-ui-active")
+        captureLayoutMenu(fm)
+        local manager = require("bookinfomanager")
+        browser:setDisplayMode("mosaic_text")
+        assert(grid.checked_func())
+        grid.callback()
+        shot("library-reselect-grid")
+        local display = assert(io.open(output .. "/library-reselect-grid.txt", "w"))
+        display:write(manager:getSetting("filemanager_display_mode"), "\n")
+        display:close()
+        assert(manager:getSetting("filemanager_display_mode") == "mosaic_text",
+            "Re-selecting Grid reset the current text mosaic")
+        browser:setDisplayMode(nil)
+        assert(list.checked_func())
+        list.callback()
+        assert(not manager:getSetting("filemanager_display_mode"), "Re-selecting List reset the Classic file view")
+        browser:setDisplayMode("list_image_meta")
         local chooser_before_reinit = fm.file_chooser
         fm:reinit(directory, filename)
         assert(fm.file_chooser ~= chooser_before_reinit, "Reinit fixture did not build a new chooser")
@@ -149,22 +189,24 @@ return function(reader, _, output, finish)
         assert(replacements == 1, "Simple UI replaced its bar " .. replacements
             .. " times for one menu close after reinit")
 
-        modes[2].callback()
-        assert(modes[2].text_func() == "Project: Title · After restart")
-        assert(modes[1].text_func() == "Simple UI · Active now" and modes[1].checked_func())
+        standard.callback()
+        assert(standard.text_func() == "Standard KOReader · After restart")
+        assert(simple.text_func() == "Simple UI · Active now" and simple.checked_func())
         local pending = G_reader_settings:readSetting("plugins_disabled")
-        assert(pending.simpleui and pending.coverbrowser and not pending.projecttitle,
-            "Choosing Project: Title did not disable its conflicting browser for restart")
+        assert(pending.simpleui and not pending.coverbrowser,
+            "Choosing Standard KOReader changed the CoverBrowser preference")
         local restart_prompt = UIManager:getTopmostVisibleWidget()
         if restart_prompt ~= fm then
-            assert(restart_prompt.ok_callback and restart_prompt.cancel_text == "Later")
             shot("simple-ui-pending")
-            UIManager:close(restart_prompt)
+            tapRestartPrompt(restart_prompt, "later")
+            assert(not UIManager:isWidgetShown(restart_prompt) and UIManager._exit_code ~= 85
+                and standard.text_func():find("After restart", 1, true),
+                "Later must dismiss the dialog and leave the chosen layout pending")
         end
-        modes[1].callback()
-        assert(modes[2].text_func() == "Project: Title")
+        simple.callback()
+        assert(standard.text_func() == "Standard KOReader")
         local restored = G_reader_settings:readSetting("plugins_disabled")
-        assert(not restored.simpleui and not restored.coverbrowser and restored.projecttitle,
+        assert(not restored.simpleui and not restored.coverbrowser,
             "Returning to Simple UI did not restore the browser setting")
         assert(checkSimpleUI() == fm)
 
@@ -183,25 +225,36 @@ return function(reader, _, output, finish)
         end
         local dialog, co = open()
         shot("pdf-password")
-        dialog.buttons[2][1].callback()
+        local target = require("kindle_action_layout").target()
+        local keyboard = dialog._input_widget:getKeyboardDimen()
+        local input = dialog._input_widget.dimen
+        assert(input.h > 0 and input.y >= 0 and input.y + input.h <= screen:getHeight() - keyboard.h,
+            "The PDF password input must remain visible above the keyboard")
+        for _, row in ipairs(dialog.button_table.buttons_layout) do
+            for _, button in ipairs(row) do
+                assert(button.dimen.h >= target and button.dimen.y + button.dimen.h <= screen:getHeight() - keyboard.h,
+                    "The PDF password button must fit above the keyboard at the touch target size")
+            end
+        end
+        dialog.button_table:getButtonById("full_name").callback()
         local name_view = UIManager:getTopmostVisibleWidget()
         assert(name_view.text == basename and not dialog:isKeyboardVisible())
         shot("pdf-full-name")
         UIManager:close(name_view)
         assert(dialog:isKeyboardVisible(), "File details hid the password keyboard")
         dialog:setInputText("wrong")
-        dialog.buttons[1][2].callback()
+        dialog.button_table:getButtonById("unlock").callback()
         assert(ReaderUI.password_dialog == dialog and dialog:getInputText() == "" and dialog:isKeyboardVisible())
         assert(dialog.title:find("Incorrect password", 1, true))
         shot("pdf-error")
-        dialog.buttons[1][1].callback()
+        dialog.button_table:getButtonById("close").callback()
         assert(coroutine.status(co) == "dead" and not ReaderUI._coroutine)
         assert(not DocumentRegistry:getReferenceCount(filename))
         checkSimpleUI()
         shot("simple-ui-return")
 
         local previous, previous_coroutine = open()
-        previous.buttons[2][1].callback()
+        previous.button_table:getButtonById("full_name").callback()
         local previous_name = UIManager:getTopmostVisibleWidget()
         dialog, co = open()
         assert(coroutine.status(previous_coroutine) == "dead" and not UIManager:isWidgetShown(previous)
@@ -209,7 +262,7 @@ return function(reader, _, output, finish)
             and ReaderUI._coroutine == co,
             "Opening the same locked PDF again left the previous request and its reference live"
                 .. (library_uses_live_chooser and "" or "; Simple UI displays the old chooser after reinit"))
-        previous.buttons[1][1].callback()
+        previous.button_table:getButtonById("close").callback()
         assert(UIManager:isWidgetShown(dialog) and coroutine.status(co) == "suspended",
             "A stale Cancel closed the current password dialog")
         UIManager:close(dialog)
@@ -222,17 +275,17 @@ return function(reader, _, output, finish)
         assert(not ReaderUI.instance and UIManager:isWidgetShown(dialog),
             "A direct desktop or Android open must wait for the password")
         dialog:setInputText("valid")
-        dialog.buttons[1][2].callback()
+        dialog.button_table:getButtonById("unlock").callback()
         assert(ReaderUI.instance.document.file == filename and not ReaderUI._coroutine)
         shot("pdf-unlocked")
         ReaderUI.instance:onHome()
         fm = checkSimpleUI()
         assert(checkHistory(fm, read_file) == checkSimpleUI())
-        assert(layoutMenu(FileManager.instance)[4].checked_func(), "History navigation lost the list preference")
+        assert(layoutMenu(FileManager.instance)[3].checked_func(), "History navigation lost the list preference")
         shot("library-return-from-history")
         assert(library_uses_live_chooser, "Simple UI displays the old chooser after reinit")
     end, debug.traceback)
-    if not ok or (switch_stage ~= "choose-projecttitle" and switch_stage ~= "choose-simpleui") then
+    if not ok or (switch_stage ~= "choose-standard" and switch_stage ~= "choose-simpleui") then
         finish(ok, err)
     end
 end

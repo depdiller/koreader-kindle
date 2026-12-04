@@ -12,6 +12,9 @@ local UIManager = require("ui/uimanager")
 local time = require("ui/time")
 local Widget = require("ui/widget/widget")
 
+local baseline = os.getenv("KINDLE_DESIGN_BASELINE") == "1"
+local target = require("kindle_action_layout").target
+
 local function vocabularyRow(word)
     local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
     local query = db:prepare([[
@@ -412,7 +415,7 @@ local function failWordsRead(callback)
     assert(ok, err)
 end
 
-local function checkFilterRecovery(words)
+local function checkFilterRecovery(words, output)
     local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
     local source_id = assert(tonumber(db:rowexec("SELECT title_id FROM vocabulary WHERE word = 'Reader'")))
     local shared_prefix = ("A very long shared book title "):rep(12)
@@ -446,6 +449,7 @@ local function checkFilterRecovery(words)
     local books = openFilter()
     local first = findBook(books, first_title)
     local second = findBook(books, second_title)
+    Device.screen:shot(output .. "/vocabulary-book-filter.png")
     tapCenter(first[1].dimen)
     UIManager:forceRePaint()
     tapCenter(findBook(books, second_title)[1].dimen)
@@ -752,12 +756,9 @@ local function checkReviewLookupOwner(reader, output, finish)
                     child:onHoldClose()
                     assert(UIManager:getTopmostVisibleWidget() == words)
                     UIManager:forceRePaint()
-                    tapCenter(widgetAction(words, "⋯").dimen)
-                    local menu = assert(words._review_source_menu)
-                    UIManager:forceRePaint()
-                    tapCenter(assert(menu:getButtonById("view_in_book")).dimen)
+                    tapCenter(widgetAction(words, "View in book").dimen)
                     local review_passage = assert(words._book_passage)
-                    assert(review_passage.close_button and not UIManager:isWidgetShown(menu))
+                    assert(review_passage.close_button)
                     waitForPassage(review_passage, function()
                         UIManager:forceRePaint()
                         Device.screen:shot(output .. "/vocabulary-review-book-passage.png")
@@ -772,7 +773,7 @@ local function checkReviewLookupOwner(reader, output, finish)
                             and words.review_index == index and words.review_revealed
                             and words.review_stats.total == 1 and reader.rolling.xpointer == position,
                             "Return did not restore the revealed review card")
-                        assert(not pcall(widgetAction, words, "⋯"),
+                        assert(not pcall(widgetAction, words, "View in book"),
                             "Review kept the source action after a replacement was detected")
                         UIManager:forceRePaint()
                         Device.screen:shot(output .. "/vocabulary-review-after-passage.png")
@@ -935,27 +936,17 @@ local function checkVocabularyMenu(reader, output)
     assert(#widget.layout == 2 and #footer == 1 and footer[1] == answer
         and answer.frame.bordersize > 0 and answer.dimen.h >= minimum,
         "Show answer should be the only bottom action in Review")
-    local source_button = widgetAction(widget, "⋯")
+    local source_button = widgetAction(widget, "View in book")
     assert(source_button.dimen.w >= minimum and source_button.dimen.h >= minimum
+        and not source_button.did_truncation_tweaks
         and source_button.dimen.y >= quote.dimen.y + quote.dimen.h
         and source_button.dimen.y + source_button.dimen.h <= answer.dimen.y,
-        "The source menu should share the book attribution row and leave the footer clear")
-    tapCenter(source_button.dimen)
-    local source_menu = assert(widget._review_source_menu)
-    local go = assert(source_menu:getButtonById("view_in_book"))
-    UIManager:forceRePaint()
-    local frame = widget[1][1].dimen
-    local menu_box = source_menu.movable.dimen
-    assert(menu_box.x > frame.x and menu_box.x + menu_box.w < frame.x + frame.w
-        and menu_box.y >= source_button.dimen.y + source_button.dimen.h
-        and menu_box.y + menu_box.h < answer.dimen.y,
-        "The source menu overlaps the frame, quote, or answer")
-    Device.screen:shot(output .. "/vocabulary-review-source-menu.png")
+        "View in book should share the attribution row and leave the footer clear")
     withUnavailableSource(reader, function()
         local queue, item = widget.review_queue, widget.review_item
-        go.callback()
+        tapCenter(source_button.dimen)
         dismissNotification("This passage is no longer available.")
-        assert(UIManager:getTopmostVisibleWidget() == widget and not widget._review_source_menu
+        assert(UIManager:getTopmostVisibleWidget() == widget and not widget._book_passage
             and not widget.review_revealed and not source_button.enabled
             and source_button.text == "" and widget.review_queue == queue and widget.review_item == item,
             "The missing file left Review or retained its source action")
@@ -1049,12 +1040,9 @@ local function checkVocabularyMenu(reader, output)
     local original_location = reader.rolling.xpointer
     local reviewed = vocabularyRow("Reader")
     local queue = widget.review_queue
-    tapCenter(widgetAction(widget, "⋯").dimen)
-    local passage_menu = assert(widget._review_source_menu)
-    UIManager:forceRePaint()
-    tapCenter(passage_menu:getButtonById("view_in_book").dimen)
+    tapCenter(widgetAction(widget, "View in book").dimen)
     local passage = assert(widget._book_passage)
-    assert(UIManager:getTopmostVisibleWidget() == passage and not UIManager:isWidgetShown(passage_menu)
+    assert(UIManager:getTopmostVisibleWidget() == passage
         and UIManager:isWidgetShown(widget), "Preview closed Review")
     passage:handleEvent(Event:new("Back"))
     assert(UIManager:getTopmostVisibleWidget() == widget and widget.review_queue == queue
@@ -1063,8 +1051,22 @@ local function checkVocabularyMenu(reader, output)
         "Closing an unfinished preview changed the review or reading position")
     widget:handleEvent(Event:new("Back"))
 
-    local filter = widgetAction(widget, "Filter books").dimen
-    tap(filter.x + math.floor(filter.w / 2), filter.y + math.floor(filter.h / 2))
+    local search_button = widgetAction(widget, "Search words")
+    local filter_button = widgetAction(widget, "Filter books")
+    local search, filter = search_button.dimen, filter_button.dimen
+    assert(search_button.bordersize == Size.border.default and filter_button.bordersize == Size.border.default
+        and filter.x - search.x - search.w >= Size.padding.default,
+        "Search and Filter should be separate outlined actions")
+    local heading = widget.title_bar
+    for _, button in ipairs({ heading.left_button, heading.right_button }) do
+        assert(button.dimen:notIntersectWith(search) and button.dimen:notIntersectWith(filter),
+            "Title hit target overlaps Vocabulary toolbar")
+    end
+    tap(search.x + Size.padding.button, search.y + 1)
+    local search_dialog = assert(vocabularyInputDialog("Search words"))
+    assert(search_dialog:onCloseDialog(), "Could not close the Vocabulary search dialog")
+    UIManager:forceRePaint()
+    tap(filter.x + filter.w - Size.padding.button, filter.y + 1)
     local books = UIManager:getTopmostVisibleWidget()
     assert(books.title == "Filter words from books")
     UIManager:forceRePaint()
@@ -1386,9 +1388,13 @@ local function checkLocalizedToolbar(reader, output, finish)
         if #toolbar.buttons > 1 then
             assert(vocab.dimen.w == toolbar.width and vocab.dimen.y < ai.dimen.y,
                 "A longer localized action did not get a dedicated row")
-            assert(toolbar:getButtonById("prev_dict").dimen.y == ai.dimen.y
-                and toolbar:getButtonById("next_dict").dimen.y == ai.dimen.y,
+            local prev = toolbar:getButtonById("prev_dict").dimen
+            local next = toolbar:getButtonById("next_dict").dimen
+            assert(prev.y == ai.dimen.y and next.y == ai.dimen.y,
                 "The extra row split the Dictionary navigation")
+            assert(prev.x == vocab.dimen.x and next.x + next.w == vocab.dimen.x + vocab.dimen.w
+                and math.abs(2 * (ai.dimen.x - vocab.dimen.x) + ai.dimen.w - vocab.dimen.w) <= 1,
+                "Dictionary arrows should stay at the dock edges and AI should stay centered")
         end
         Device.screen:shot(output .. "/dictionary-navigation-ru.png")
         local original = vocab.dimen:copy()
@@ -1457,6 +1463,32 @@ local function checkConfiguredActions(reader, output, finish)
             assertOnScreen(button.dimen)
         end
         Device.screen:shot(output .. "/dictionary-navigation.png")
+        local pencil = popup.dict_frame[1][3][1][2]
+        local rect = pencil.dimen
+        local glyph = pencil.image.dimen
+        local metrics = assert(io.open(output .. "/dictionary-pencil.tsv", "w"))
+        metrics:write("part\tx\ty\tw\th\n")
+        for name, box in pairs({ pencil = rect, glyph = glyph }) do
+            metrics:write(("%s\t%d\t%d\t%d\t%d\n"):format(name, box.x, box.y, box.w, box.h))
+        end
+        metrics:close()
+        tapCenter(glyph)
+        local editor = assert(popup.input_dialog)
+        assert(UIManager:isWidgetShown(editor) and editor:getInputText() == popup.word)
+        editor:onCloseDialog()
+        UIManager:forceRePaint()
+        tapCenter(popup.dict_title.left_button.dimen)
+        local results = UIManager:getTopmostVisibleWidget()
+        assert(results ~= popup and #results.buttons == 2)
+        UIManager:forceRePaint()
+        Device.screen:shot(output .. "/dictionary-results.png")
+        local row = results.buttontable.buttons_layout[2]
+        assert(#row == 2 and row[1].text == popup.results[2].word and row[2].text == popup.results[2].dict)
+        tapCenter(row[2].dimen)
+        assert(popup.dict_index == 2 and not UIManager:isWidgetShown(results))
+        popup:changeDictionary(1)
+        UIManager:forceRePaint()
+
         local vocab, real_more = checkDictionaryToolbar(popup, output, "multiple")
         assert(real_more == more)
         local left, right = prev.dimen.x, next.dimen.x + next.dimen.w
@@ -1800,6 +1832,12 @@ return function(reader, point, output, finish)
             words:reloadItems()
             widgetAction(words, "Search words").callback()
             local search = vocabularyInputDialog("Search words")
+            UIManager:forceRePaint()
+            Device.screen:shot(output .. "/vocabulary-search-editor.png")
+            tapCenter(assert(search.button_table:getButtonById("close")).dimen)
+            assert(not UIManager:isWidgetShown(search))
+            widgetAction(words, "Search words").callback()
+            search = vocabularyInputDialog("Search words")
             search:setInputText(long_word)
             failWordsRead(search.buttons[1][2].callback)
             dismissNotification("Couldn’t load your cards")
@@ -1866,7 +1904,7 @@ return function(reader, point, output, finish)
             tapCenter(clear.dimen)
             assert(#words._list_items == 4 and words._list_page == 1 and words._search_query == nil,
                 "Clearing a failed search did not restore Words")
-            checkFilterRecovery(words)
+            checkFilterRecovery(words, output)
             local start_review = widgetAction(words, "Start review · 3 due")
             local open = SQ3.open
             local reads = 0
@@ -1927,11 +1965,6 @@ return function(reader, point, output, finish)
             refresh_log:close()
             local excerpt_line = quote.text_widget.virtual_line_num
             assert(excerpt_line > 1, "The original excerpt did not scroll")
-            local source_menu_button = widgetAction(words, "⋯")
-            tapCenter(source_menu_button.dimen)
-            local quote_menu = assert(words._review_source_menu)
-            UIManager:close(quote_menu)
-            assert(quote.text_widget.virtual_line_num == excerpt_line, "The source menu reset quote scrolling")
             quote:scrollToRatio(1, false)
             local _, end_ratio = quote.text_widget:getVisibleHeightRatios()
             assert(end_ratio == 1, "The final line of the original excerpt cannot be reached")
@@ -1959,7 +1992,7 @@ return function(reader, point, output, finish)
             review:scrollToRatio(0)
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-back.png")
-            local source_button = widgetAction(words, "⋯")
+            local source_button = widgetAction(words, "View in book")
             local grades = words.layout[#words.layout]
             assert(#words.layout == 2 and #grades == 2
                 and source_button.dimen.y >= review.dimen.y + review.dimen.h
@@ -2020,6 +2053,28 @@ return function(reader, point, output, finish)
             Device.screen:shot(output .. "/vocabulary-no-due.png")
             widgetAction(words, "Back to Words").callback()
             local db_path = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
+            db = SQ3.open(db_path)
+            stmt = db:prepare("UPDATE vocabulary SET due_time=0, source=NULL WHERE word=?")
+            stmt:bind(long_word):step()
+            stmt:close()
+            db:close()
+            words:reloadItems()
+            widgetAction(words, "Start review · 1 due").callback()
+            assert(words.review_item.word == long_word)
+            widgetAction(words, "Show answer").callback()
+            local answer
+            for _, widget in ipairs(words.main_content[1][1]) do
+                if widget.text_widget then answer = widget break end
+            end
+            assert(answer and answer.text:find("Definition with extended notes.", 1, true))
+            if not baseline then
+                local text = answer.text_widget
+                assert(text.text:find(long_word, 1, true) and text._ptf_char_is_bold[1],
+                    "Review lost the visible heading for the full headword")
+            end
+            UIManager:forceRePaint()
+            Device.screen:shot(output .. "/vocabulary-review-long-word.png")
+            words:handleEvent(Event:new("Back"))
             db = SQ3.open(db_path)
             db:exec("UPDATE title SET filter = 0")
             db:close()

@@ -123,23 +123,27 @@ def exercise(args, output, core, source, digest):
         "library": args.library,
         "library_layout": args.library_layout if args.library else None,
         "translation": args.translation,
+        "lifecycle_cycles": args.lifecycle or None,
         "selection_results": args.selection_results or args.translation,
         "pdf_selection": args.pdf_selection,
         "epub_selection": args.epub_selection,
         "xray": args.xray,
         "legacy_russian_ui": legacy_russian_ui,
     }
+    if args.menu_design:
+        metadata["menu_design"] = args.menu_design
     (output / "profile.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
     with tempfile.TemporaryDirectory(prefix="koreader-ui-") as directory, (output / "run.log").open("wb") as log:
         workspace = Path(directory)
         staged = workspace / "overlay"
         selection = ["--worktree"] if args.worktree else ["--ref", source]
-        subprocess.run(
-            [sys.executable, str(build.ROOT / "tools/build.py"), *selection, "--addons-only",
-             "--with-koassistant", "--output", str(staged)],
-            stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180,
-        )
+        if args.menu_design != "stock":
+            subprocess.run(
+                [sys.executable, str(build.ROOT / "tools/build.py"), *selection, "--addons-only",
+                 "--with-koassistant", "--output", str(staged)],
+                stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180,
+            )
         staged = staged / "koreader"
 
         image = workspace / "koreader.AppImage"
@@ -169,15 +173,20 @@ def exercise(args, output, core, source, digest):
 
         home = workspace / "profile"
         home.mkdir()
-        for name in ("patches", "icons"):
-            shutil.copytree(staged / name, home / name)
+        if args.menu_design == "stock":
+            (home / "patches").mkdir()
+        else:
+            for name in ("patches", "icons"):
+                shutil.copytree(staged / name, home / name)
         plugins = home / "plugins"
         assistant = "koassistant.koplugin"
-        shutil.copytree(staged / "plugins" / assistant, plugins / assistant)
+        if args.menu_design != "stock":
+            shutil.copytree(staged / "plugins" / assistant, plugins / assistant)
         if args.library:
             pins = (dependencies.read_lock(build.ROOT) if args.worktree
                     else json.loads(git("show", f"{source}:{dependencies.LOCK.as_posix()}")))
-            for name in ("simpleui", "projecttitle"):
+            optional_plugins = ("simpleui", "projecttitle") if "projecttitle" in pins else ("simpleui",)
+            for name in optional_plugins:
                 relative = Path(pins[name]["path"])
                 if args.worktree:
                     shutil.copytree(build.ROOT / relative, plugins / relative.name)
@@ -186,6 +195,14 @@ def exercise(args, output, core, source, digest):
                     subprocess.run(["tar", "-xf", "-", "-C", str(plugins),
                                     "--strip-components", str(len(relative.parts) - 1)],
                                    input=archive, check=True)
+            if args.library_layout == "legacy-manual":
+                if "projecttitle" in pins:
+                    raise ValueError("legacy-manual requires a ref after the removal of Project: Title")
+                relative = Path("runtime/plugins/projecttitle.koplugin")
+                archive = git("archive", "d5eb81b^", relative.as_posix())
+                subprocess.run(["tar", "-xf", "-", "-C", str(plugins),
+                                "--strip-components", str(len(relative.parts) - 1)],
+                               input=archive, check=True)
             relative = Path("addons/overrides/simpleui-clock.patch")
             patch = ((build.ROOT / relative).read_bytes() if args.worktree
                      else git("show", f"{source}:{relative.as_posix()}"))
@@ -194,7 +211,7 @@ def exercise(args, output, core, source, digest):
         test_patch = home / "patches/299-ui-test.lua"
         if test_patch.exists():
             raise ValueError(f"Test patch would overwrite {test_patch.name}")
-        shutil.copyfile(ASSETS / "highlight.lua", test_patch)
+        shutil.copyfile(ASSETS / ("menu-design.lua" if args.menu_design else "highlight.lua"), test_patch)
         (home / "settings").mkdir()
         assistant_settings = home / "settings/koassistant_settings.lua"
         if args.menu == "four-actions":
@@ -212,17 +229,24 @@ def exercise(args, output, core, source, digest):
         # later native migrations enabled to fill the rest of the test profile.
         migrated_core = "last_migration_date = 20210831, " if args.legacy_russian_ui else ""
         disabled_plugins = "plugins_disabled = { qrclipboard = true }, " if args.menu == "four-actions" else ""
+        legacy_library = ""
         if args.library:
-            disabled = {"simpleui": "projecttitle = true, ", "switch": "projecttitle = true, ",
-                        "projecttitle": "coverbrowser = true, ",
-                        "standard": "projecttitle = true, simpleui = true, ", "fallback": ""}[args.library_layout]
+            if "projecttitle" in pins:
+                disabled = {"simpleui": "projecttitle = true, ", "switch": "projecttitle = true, ",
+                            "projecttitle": "coverbrowser = true, ",
+                            "standard": "projecttitle = true, simpleui = true, ", "fallback": ""}[args.library_layout]
+            else:
+                disabled = ("simpleui = true, coverbrowser = true, "
+                            if args.library_layout in ("standard", "legacy-manual") else "")
+                if args.library_layout == "standard":
+                    legacy_library = "kindle_library_stock_coverbrowser_disabled = false, "
             disabled_plugins = f"plugins_disabled = {{ qrclipboard = true, {disabled}}}, "
         legacy_position = 'highlight_dialog_position = "center", ' if args.menu == "defaults" else ""
         (home / "settings.reader.lua").write_text(
             f'return {{ language = "{language}", color_rendering = false, '
             'highlight_action_on_single_word = true, default_highlight_action = "ask", '
             f'avoid_flashing_ui = {str(args.avoid_flashing_ui).lower()}, '
-            f'{migrated_core}{disabled_plugins}{legacy_position}footer = {{ time = false }} }}\n'
+            f'{migrated_core}{disabled_plugins}{legacy_library}{legacy_position}footer = {{ time = false }} }}\n'
         )
         fixture = workspace / "test-book.txt"
         fixture.write_text(
@@ -275,11 +299,16 @@ def exercise(args, output, core, source, digest):
                 )
             env["KINDLE_VOCABULARY_MODE"] = args.vocabulary
             env["KINDLE_VOCABULARY_SCENARIO"] = str(ASSETS / "vocabulary.lua")
+        if args.menu_design:
+            env["KINDLE_MENU_DESIGN"] = args.menu_design
         if args.assistant_stream:
             env["KINDLE_ASSISTANT_STREAM_SCENARIO"] = str(ASSETS / "assistant-stream.lua")
         if args.assistant_chat:
             env["KINDLE_ASSISTANT_CHAT_SCENARIO"] = str(ASSETS / "assistant-chat.lua")
             env["KINDLE_ASSISTANT_CHAT_LANGUAGE"] = args.assistant_chat
+        if args.lifecycle:
+            env["KINDLE_LIFECYCLE_SCENARIO"] = str(ASSETS / "lifecycle.lua")
+            env["KINDLE_LIFECYCLE_CYCLES"] = str(args.lifecycle)
         if args.notes:
             env["KINDLE_NOTES_SCENARIO"] = str(ASSETS / "notes.lua")
         if args.translation:
@@ -302,9 +331,15 @@ def exercise(args, output, core, source, digest):
             pdf = workspace / ("Title of an original illustrated edition " * 3 + "of the harbour charts.pdf")
             shutil.copyfile(ASSETS / "locked.pdf", pdf)
             env["KINDLE_LOCKED_PDF"] = str(pdf)
-            env["KINDLE_LIBRARY_SCENARIO"] = str(ASSETS / "library.lua")
+            scenario = ASSETS / "library.lua"
+            if "projecttitle" in pins and not args.worktree:
+                scenario = workspace / scenario.name
+                scenario.write_bytes(git("show", f"{source}:tools/ui/library.lua"))
+            elif args.library_layout in ("projecttitle", "fallback"):
+                raise ValueError(f"{args.library_layout} requires a historical ref with Project: Title")
+            env["KINDLE_LIBRARY_SCENARIO"] = str(scenario)
             env["KINDLE_LIBRARY_LAYOUT"] = args.library_layout
-            if args.library_layout in ("projecttitle", "switch"):
+            if "projecttitle" in pins and args.library_layout in ("projecttitle", "switch"):
                 # KO_HOME isolates the profile on desktop. On Kindle the bundled font tree
                 # is also where Project: Title installs its fonts.
                 (application / "fonts/source").symlink_to(home / "fonts/source", target_is_directory=True)
@@ -321,11 +356,12 @@ def exercise(args, output, core, source, digest):
                                   stderr=subprocess.STDOUT, timeout=args.timeout)
 
         if args.library and args.library_layout == "switch":
-            for stage in ("choose-projecttitle", "choose-simpleui", "verify-simpleui"):
+            initial_target = "choose-projecttitle" if "projecttitle" in pins else "choose-standard"
+            for stage in (initial_target, "choose-simpleui", "verify-simpleui"):
                 env["KINDLE_LIBRARY_SWITCH_STAGE"] = stage
                 result = launch()
                 # Project: Title may request a separate first-run migration restart.
-                if (stage == "choose-simpleui" and result.returncode == 85
+                if ("projecttitle" in pins and stage == "choose-simpleui" and result.returncode == 85
                         and not (output / (stage + ".png")).is_file()):
                     result = launch()
                 if stage != "verify-simpleui" and (
@@ -339,10 +375,13 @@ def exercise(args, output, core, source, digest):
         result.check_returncode()
 
     if "KINDLE_UI_TEST_OK" not in (output / "run.log").read_text(errors="replace").splitlines():
-        raise ValueError("KOReader exited before finishing the highlight scenario")
-    png = (output / "highlight.png").read_bytes()
+        raise ValueError("KOReader exited before finishing the UI scenario")
+    frame = "assistant-settings" if args.menu_design == "project" else "highlight"
+    png = (output / (frame + ".png")).read_bytes()
     if png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", png[16:24]) != (width, height):
         raise ValueError("Screenshot dimensions differ from the selected profile")
+    if args.menu_design:
+        return
     if len((output / "memory.tsv").read_text().splitlines()) != args.cycles + 1:
         raise ValueError("Some cycles did not record memory measurements")
 
@@ -358,9 +397,13 @@ def main():
     parser.add_argument("--cycles", type=int, default=3)
     parser.add_argument("--avoid-flashing-ui", action="store_true", help="enable the KOReader setting")
     scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument("--menu-design", choices=("stock", "project"),
+                          help="capture the stock reader or the project's KOAssistant settings")
     scenario.add_argument("--assistant-chat", choices=("en", "ru"),
                           help="exercise the full KOAssistant chat and reply in this language")
     scenario.add_argument("--assistant-stream", action="store_true", help="exercise the KOAssistant stream with local responses")
+    scenario.add_argument("--lifecycle", type=int, metavar="ROUNDS",
+                          help="repeat window ownership and memory checks after the highlight test")
     scenario.add_argument("--notes", action="store_true", help="exercise book notes and the virtual keyboard")
     scenario.add_argument("--library", action="store_true", help="exercise Simple UI and a locked PDF")
     scenario.add_argument("--translation", action="store_true", help="exercise the Translator with fixed local text")
@@ -370,7 +413,7 @@ def main():
     scenario.add_argument("--pdf-selection", action="store_true", help="exercise multipage PDF selection")
     scenario.add_argument("--xray", action="store_true", help="exercise the X-Ray Details selection menu")
     scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")
-    parser.add_argument("--library-layout", choices=("simpleui", "projecttitle", "standard", "fallback", "switch"),
+    parser.add_argument("--library-layout", choices=("simpleui", "projecttitle", "standard", "fallback", "switch", "legacy-manual"),
                         default="simpleui", help="choose the initial layout or startup conflict for --library")
     parser.add_argument("--legacy-russian-ui", action="store_true",
                         help="seed a Russian interface in both legacy settings files")
@@ -379,10 +422,13 @@ def main():
     args = parser.parse_args()
     if args.cycles < 1 or args.timeout < 1:
         parser.error("--cycles and --timeout must be positive")
+    if args.lifecycle is not None and args.lifecycle < 1:
+        parser.error("--lifecycle must be positive")
     if platform.system() != "Linux":
         parser.error("Use Linux or the Linux container described in docs/testing.md")
 
     output = args.output.absolute()
+    log = output / "run.log"
     try:
         if args.worktree:
             core = dependencies.read_lock(build.ROOT)["kindlehf"]
@@ -396,15 +442,41 @@ def main():
             raise ValueError(f"No AppImage checksum for {core['version']} on {platform.machine()}")
         output.mkdir(parents=True, exist_ok=False)
         exercise(args, output, core, source, digest)
+        if args.assistant_chat:
+            # Settings and artifact lists use a separate English profile, with no saved chat state.
+            settings = argparse.Namespace(**vars(args))
+            settings.assistant_chat = None
+            settings.legacy_russian_ui = False
+            settings.menu_design = "project"
+            settings_output = output / "menu-design"
+            settings_output.mkdir()
+            log = settings_output / "run.log"
+            exercise(settings, settings_output, core, source, digest)
+        if args.library and args.library_layout == "simpleui":
+            switching = argparse.Namespace(**vars(args))
+            switching.library_layout = "switch"
+            switch_output = output / "restart"
+            switch_output.mkdir()
+            log = switch_output / "run.log"
+            exercise(switching, switch_output, core, source, digest)
+            pins = (dependencies.read_lock(build.ROOT) if args.worktree
+                    else json.loads(git("show", f"{source}:{dependencies.LOCK.as_posix()}")))
+            if "projecttitle" not in pins:
+                switching.library_layout = "standard"
+                legacy_output = output / "legacy-standard"
+                legacy_output.mkdir()
+                log = legacy_output / "run.log"
+                exercise(switching, legacy_output, core, source, digest)
+        log = output / "run.log"
         if args.selection_results or args.translation:
             initial_page = (output / "result-before.png").read_bytes()
             for screenshot in sorted(output.glob("result-*.png")):
                 if screenshot.read_bytes() != initial_page:
                     raise ValueError(f"{screenshot.name} differs from the page before selection")
     except (OSError, ValueError, KeyError, struct.error, subprocess.SubprocessError) as error:
-        log = output / "run.log"
         if log.is_file():
             print(f"Log: {log}", file=sys.stderr)
+            print("\n".join(log.read_text(errors="replace").splitlines()[-25:]), file=sys.stderr)
         parser.exit(1, f"UI test failed: {error}\n")
 
     print(f"UI test passed: {args.profile}, {args.cycles} cycles, results in {output}")
