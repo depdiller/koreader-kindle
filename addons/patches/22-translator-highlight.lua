@@ -71,7 +71,7 @@ local function copyButton(id, label, callback)
     return Layout.selectionIcon({ id = id, text = label, callback = callback }, "copy_selection")
 end
 
-local TranslationView = TextViewer:extend{}
+local TranslationView = TextViewer:extend{ note_editor_owner = true }
 
 function TranslationView:closeChild()
     Windows.close(self.child)
@@ -570,7 +570,7 @@ local function showDetailed(translator, context, source_lang, target_lang)
     local direction = T(_("%1 → %2"),
         translator:getLanguageName(detected_language, "?"),
         translator:getLanguageName(target_lang, "?"))
-    UIManager:show(TranslationView:new{
+    Windows.show(reader, TranslationView:new{
         title = T(_("Translation · %1"), direction),
         title_multilines = true,
         text = details == "" and translated or translated .. "\n\n" .. details,

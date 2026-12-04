@@ -19,7 +19,10 @@ local NoteInputDialog = InputDialog:extend{}
 function NoteInputDialog:onCloseWidget()
     bookPassage.close(self)
     bookPassage.closeConfirmation(self)
-    return InputDialog.onCloseWidget(self)
+    InputDialog.onCloseWidget(self)
+    local discard = self.discard_draft
+    self.discard_draft = nil
+    if discard then discard() end
 end
 
 function NoteInputDialog:init()
@@ -209,14 +212,31 @@ end
 local orig_setBookmarkNote = ReaderBookmark.setBookmarkNote
 function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, caller_callback)
     local remove_from_details = not is_new_note and getRemoveBookmarkCallback()
+    local top = UIManager:getTopmostVisibleWidget()
+    if top and top.name == "edit_highlight_dialog" then top = top._kindle_dialog_owner end
+    local owner = top and (top.note_menu or top.note_editor_owner) and top or self.ui
+    local dialog
     local orig_new = InputDialog.new
     InputDialog.new = function(_class, opts)
         InputDialog.new = orig_new
-        local dialog
+        local discard
         local index = self.bookmark_menu and self:getBookmarkItemIndex(item_or_index) or item_or_index
         local annotation = self.ui.annotation.annotations[index]
         if annotation then
             local row = opts.buttons[1]
+            if is_new_note then
+                -- Native Cancel only removes the temporary annotation on an explicit cancel.
+                -- Resolve it by identity even if another annotation moved its old index.
+                discard = function()
+                    for i, current in ipairs(self.ui.annotation.annotations) do
+                        if current == annotation then
+                            self:removeItemByIndex(i)
+                            break
+                        end
+                    end
+                end
+                row[1].callback = function() UIManager:close(dialog, "flashui") end
+            end
             local cancel = row[1].callback
             local save_button = row[3]
             local save = save_button.callback
@@ -233,9 +253,11 @@ function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, ca
             save_button.text = _("Save note")
             save_button.callback = function()
                 local function saveDraft()
+                    dialog.discard_draft = nil
                     local ok, err = pcall(save)
                     if ok then return end
                     if not UIManager:isWidgetShown(dialog) then error(err, 0) end
+                    dialog.discard_draft = discard
                     annotation.note = previous
                     logger.warn("Unable to save book note", err)
                     UIManager:show(InfoMessage:new{ text = _("Could not save this note. Your draft is still open.") })
@@ -258,11 +280,13 @@ function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, ca
             end
         end
         dialog = orig_new(NoteInputDialog, opts)
+        dialog.discard_draft = discard
         return dialog
     end
     local ok, err = pcall(orig_setBookmarkNote, self, item_or_index, is_new_note, new_note, caller_callback)
     InputDialog.new = orig_new
-    if not ok then error(err) end
+    if not ok then error(err, 0) end
+    if dialog then Windows.track(owner, dialog) end
 end
 
 local function snapshotNoteTargets(bookmark, rows)

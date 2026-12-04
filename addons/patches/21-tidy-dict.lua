@@ -2,6 +2,7 @@ local logger = require("logger")
 logger.info("Applying tidy dictionary patch")
 
 local DictQuickLookup = require("ui/widget/dictquicklookup")
+local ReaderDictionary = require("apps/reader/modules/readerdictionary")
 local ButtonTable = require("ui/widget/buttontable")
 local UIManager = require("ui/uimanager")
 local Device = require("device")
@@ -246,6 +247,17 @@ function DictQuickLookup:onClose(keep_selection)
     return result
 end
 
+local original_showDict = ReaderDictionary.showDict
+function ReaderDictionary:showDict(...)
+    local previous = self.dict_window
+    original_showDict(self, ...)
+    local window = self.dict_window
+    if window and window ~= previous then
+        window._kindle_lookup_source = self
+        if not window.is_wiki and self.ui.document then Windows.track(self.ui, window) end
+    end
+end
+
 local orig_onCloseWidget = DictQuickLookup.onCloseWidget
 function DictQuickLookup:onCloseWidget()
     local close_callback
@@ -261,6 +273,9 @@ function DictQuickLookup:onCloseWidget()
     end
     if self._vocabulary_status then self._vocabulary_status:free() end
     local result = orig_onCloseWidget(self)
+    local source = self._kindle_lookup_source
+    if source and source.dict_window == self then source.dict_window = nil end
+    self._kindle_lookup_source = nil
     if close_callback then
         local ok, err = pcall(close_callback)
         if not ok then logger.warn("Dictionary close callback failed:", err) end
@@ -304,6 +319,7 @@ function DictQuickLookup:init()
     end
     local hold_release = self.ges_events and self.ges_events.HoldReleaseText
     if self.is_wiki or self.is_wiki_fullpage or not hold_release then return end
+    self.note_editor_owner = true
 
     local word = self.lookup_word_text
     local status = TextWidget:new{ text = _("In Vocabulary"), face = Font:getFace("cfont", 15) }

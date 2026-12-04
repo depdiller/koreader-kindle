@@ -1,6 +1,7 @@
 local logger = require("logger")
 logger.info("Applying highlight navigation patch")
 
+local ReaderUI = require("apps/reader/readerui")
 local ReaderHighlight = require("apps/reader/modules/readerhighlight")
 local Device = require("device")
 local Screen = Device.screen
@@ -67,6 +68,13 @@ end
 
 local function noteButtonHeight()
     return Layout.buttonHeight()
+end
+
+local original_closeReader = ReaderUI.onClose
+function ReaderUI:onClose(full_refresh)
+    -- Cancel document-owned dialogs while the document and its annotations are still available.
+    Windows.closeChildren(self)
+    return original_closeReader(self, full_refresh)
 end
 
 local BookNoteViewer = TextViewer:extend{}
@@ -320,6 +328,22 @@ function ReaderHighlight:showHighlightDialog(index)
     end
 end
 
+local function trackHighlightChild(open)
+    return function(self, ...)
+        local toolbar = UIManager:getTopmostVisibleWidget()
+        local owner = toolbar and toolbar.name == "edit_highlight_dialog" and toolbar._kindle_dialog_owner
+        open(self, ...)
+        if not owner then return end
+        local child = UIManager:getTopmostVisibleWidget()
+        if child and child ~= toolbar then Windows.track(owner, child) end
+    end
+end
+
+-- The native toolbar closes after each of these calls. Its replacements belong to Book note.
+ReaderHighlight.showHighlightStyleDialog = trackHighlightChild(ReaderHighlight.showHighlightStyleDialog)
+ReaderHighlight.showHighlightColorDialog = trackHighlightChild(ReaderHighlight.showHighlightColorDialog)
+ReaderHighlight.onShowHighlightMenu = trackHighlightChild(ReaderHighlight.onShowHighlightMenu)
+
 function ReaderHighlight:_showNavigableNote(noted, nav_idx)
     local index = noted[nav_idx]
     local annotations = self.ui.annotation.annotations
@@ -466,7 +490,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
         note_navigation = navigation,
         note_menu = showMore,
     }
-    UIManager:show(textviewer)
+    Windows.show(self.ui, textviewer)
 end
 
 logger.info("Highlight navigation patch applied successfully")

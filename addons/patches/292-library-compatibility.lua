@@ -1,9 +1,13 @@
 local PluginLoader = require("pluginloader")
 local UIManager = require("ui/uimanager")
+local sha256 = require("ffi/sha2").sha256
 local _ = require("gettext")
 
 local installed = { standard = true }
 local stock_browser_preference = "kindle_library_stock_coverbrowser_disabled"
+local manual_migration = "kindle_library_legacy_projecttitle_migrated"
+-- main.lua from the optional Project: Title 2025.10-v3.6 distributed with KindleHF.
+local legacy_projecttitle_sha256 = "d0ee38248c1792f8dae2ac629c8dd1d721c9d695bb51949757b2757f1c3b8209"
 
 -- Earlier builds disabled CoverBrowser when Project: Title was selected.
 if G_reader_settings:has(stock_browser_preference) then
@@ -15,15 +19,45 @@ if G_reader_settings:has(stock_browser_preference) then
     G_reader_settings:flush()
 end
 
-local load = PluginLoader._load
-function PluginLoader:_load(discovered)
-    for _, entry in ipairs(discovered) do
+local function isLegacyProjectTitle(entry)
+    if entry.name ~= "projecttitle.koplugin" then return false end
+    local file = io.open(entry.path .. "/main.lua", "rb")
+    if not file then return false end
+    local source = file:read("*a")
+    file:close()
+    return source and sha256(source) == legacy_projecttitle_sha256
+end
+
+local discover = PluginLoader._discover
+local function discoverLibraryPlugins(loader)
+    local discovered = discover(loader)
+    local manual_projecttitle
+    for i = #discovered, 1, -1 do
+        local entry = discovered[i]
         if entry.name == "simpleui.koplugin" then
             installed.simpleui = true
-            break
+        elseif isLegacyProjectTitle(entry) then
+            manual_projecttitle = manual_projecttitle or not entry.disabled
+            table.remove(discovered, i)
         end
     end
-    return load(self, discovered)
+    return discovered, manual_projecttitle
+end
+
+function PluginLoader:_discover()
+    local discovered, manual_projecttitle = discoverLibraryPlugins(self)
+    if manual_projecttitle and not G_reader_settings:isTrue(manual_migration) then
+        -- The previous release told users to disable CoverBrowser in Plugin management.
+        local disabled = G_reader_settings:readSetting("plugins_disabled") or {}
+        if disabled.coverbrowser then
+            disabled.coverbrowser = nil
+            G_reader_settings:saveSetting("plugins_disabled", disabled)
+            discovered = discoverLibraryPlugins(self)
+        end
+        G_reader_settings:makeTrue(manual_migration)
+        G_reader_settings:flush()
+    end
+    return discovered
 end
 
 local FileManager = require("apps/filemanager/filemanager")

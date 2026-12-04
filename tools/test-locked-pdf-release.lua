@@ -29,10 +29,13 @@ package.loaded["ui/widget/inputdialog"] = InputDialog
 package.loaded["ui/uimanager"] = UIManager
 package.loaded["logger"] = { err = error }
 package.loaded["ui/widget/textviewer"] = {}
-package.loaded["device"] = { screen = {
+local device = { screen = {
     getWidth = function() return 600 end,
     getHeight = function() return 800 end,
+    getSize = function() return { w = 600, h = 800 } end,
 } }
+package.loaded["device"] = device
+package.loaded["ui/widget/infomessage"] = { new = function(_, config) return config end }
 package.loaded["gettext"] = function(text) return text end
 package.loaded["ffi/util"] = { template = function(text, value) return (text:gsub("%%1", value)) end }
 package.loaded["util"] = { splitFilePathName = function(file) return "", file end }
@@ -54,6 +57,11 @@ load_method("document/document.lua", "Document", "close",
 load_method("apps/reader/readerui.lua", "ReaderUI", "unlockDocumentWithPassword",
     { ReaderUI = ReaderUI, InputDialog = InputDialog, UIManager = UIManager,
       logger = { dbg = noop }, _ = function(text) return text end })
+load_method("apps/reader/readerui.lua", "ReaderUI", "doShowReader",
+    { ReaderUI = ReaderUI, DocumentRegistry = registry, UIManager = UIManager,
+      Screen = device.screen, logger = { info = noop } })
+load_method("apps/reader/readerui.lua", "ReaderUI", "closeDocument", { ReaderUI = ReaderUI })
+load_method("apps/reader/readerui.lua", "ReaderUI", "onCloseWidget", { ReaderUI = ReaderUI, logger = { dbg = noop } })
 load_method("ui/widget/inputdialog.lua", "InputDialog", "onCloseDialog", { InputDialog = InputDialog })
 load_method("ui/widget/inputdialog.lua", "InputDialog", "_backupRestoreButtons", { InputDialog = InputDialog })
 
@@ -86,14 +94,17 @@ if arg[1] ~= "--baseline" then
 end
 
 local native_closes
-local function new_document(other_refs)
-    refs = 1 + other_refs
+local function reset_document(references)
+    refs = references
     native_closes = 0
     document = setmetatable({
         file = target,
         is_open = true,
         _document = { close = function() native_closes = native_closes + 1 end },
     }, { __index = Document })
+end
+local function new_document(other_refs)
+    reset_document(1 + other_refs)
     local reader = setmetatable({}, { __index = ReaderUI })
     local outcome = {}
     reader._coroutine = coroutine.create(function()
@@ -135,6 +146,53 @@ assert(outcome.finished and outcome.success and refs == 1 and native_closes == 0
     "Unlock must keep the document alive for the new reader")
 document:close()
 assert(refs == 0 and native_closes == 1)
+
+function registry:openDocument(file)
+    assert(file == target)
+    refs = refs + 1
+    return document
+end
+
+local function fail_reader_open(already_released)
+    reset_document(already_released and 1 or 0)
+    document.is_locked = true
+    local reported_error, displayed_error, library_opened, ignore_input, input_delay
+    package.loaded["logger"].err = function(message) reported_error = message end
+    UIManager.show = function(_, widget)
+        if widget.text then displayed_error = widget.text end
+    end
+    device.setIgnoreInput = function(_, ignore) ignore_input = ignore end
+    device.input = { inhibitInputUntil = function(_, delay) input_delay = delay end }
+    ReaderUI.showFileManager = function(_, file) library_opened = file end
+    ReaderUI.new = function(_, config)
+        if not already_released then error("reader initialization failed") end
+        config.doc_props = { display_title = "Locked PDF" }
+        ReaderUI.instance = setmetatable(config, { __index = ReaderUI })
+        return ReaderUI.instance
+    end
+    device.screen.setWindowTitle = function()
+        local opened_reader = ReaderUI.instance
+        opened_reader:closeDocument()
+        opened_reader:onCloseWidget()
+        error("reader initialization failed")
+    end
+    local opener = setmetatable({}, { __index = ReaderUI })
+    opener:doShowReader(target)
+    local prompt = assert(opener.password_dialog)
+    prompt.password = "valid"
+    prompt.buttons[1][2].callback()
+    assert(not opener.password_dialog and not ReaderUI.instance)
+    assert(reported_error:find("reader initialization failed", 1, true))
+    assert(displayed_error and library_opened == target and ignore_input == false and input_delay)
+end
+
+fail_reader_open(false)
+assert(refs == 0 and native_closes == 1, "failed reader startup leaked the unlocked PDF")
+fail_reader_open(true)
+assert(refs == 1 and native_closes == 0, "failed reader startup released the other owner's reference")
+document:close()
+assert(refs == 0 and native_closes == 1)
+
 local pdf = setmetatable({
     is_locked = true,
     koptinterface = {

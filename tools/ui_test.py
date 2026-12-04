@@ -123,6 +123,7 @@ def exercise(args, output, core, source, digest):
         "library": args.library,
         "library_layout": args.library_layout if args.library else None,
         "translation": args.translation,
+        "lifecycle_cycles": args.lifecycle or None,
         "selection_results": args.selection_results or args.translation,
         "pdf_selection": args.pdf_selection,
         "epub_selection": args.epub_selection,
@@ -194,6 +195,14 @@ def exercise(args, output, core, source, digest):
                     subprocess.run(["tar", "-xf", "-", "-C", str(plugins),
                                     "--strip-components", str(len(relative.parts) - 1)],
                                    input=archive, check=True)
+            if args.library_layout == "legacy-manual":
+                if "projecttitle" in pins:
+                    raise ValueError("legacy-manual requires a ref after the removal of Project: Title")
+                relative = Path("runtime/plugins/projecttitle.koplugin")
+                archive = git("archive", "d5eb81b^", relative.as_posix())
+                subprocess.run(["tar", "-xf", "-", "-C", str(plugins),
+                                "--strip-components", str(len(relative.parts) - 1)],
+                               input=archive, check=True)
             relative = Path("addons/overrides/simpleui-clock.patch")
             patch = ((build.ROOT / relative).read_bytes() if args.worktree
                      else git("show", f"{source}:{relative.as_posix()}"))
@@ -227,7 +236,8 @@ def exercise(args, output, core, source, digest):
                             "projecttitle": "coverbrowser = true, ",
                             "standard": "projecttitle = true, simpleui = true, ", "fallback": ""}[args.library_layout]
             else:
-                disabled = "" if args.library_layout != "standard" else "simpleui = true, coverbrowser = true, "
+                disabled = ("simpleui = true, coverbrowser = true, "
+                            if args.library_layout in ("standard", "legacy-manual") else "")
                 if args.library_layout == "standard":
                     legacy_library = "kindle_library_stock_coverbrowser_disabled = false, "
             disabled_plugins = f"plugins_disabled = {{ qrclipboard = true, {disabled}}}, "
@@ -296,6 +306,9 @@ def exercise(args, output, core, source, digest):
         if args.assistant_chat:
             env["KINDLE_ASSISTANT_CHAT_SCENARIO"] = str(ASSETS / "assistant-chat.lua")
             env["KINDLE_ASSISTANT_CHAT_LANGUAGE"] = args.assistant_chat
+        if args.lifecycle:
+            env["KINDLE_LIFECYCLE_SCENARIO"] = str(ASSETS / "lifecycle.lua")
+            env["KINDLE_LIFECYCLE_CYCLES"] = str(args.lifecycle)
         if args.notes:
             env["KINDLE_NOTES_SCENARIO"] = str(ASSETS / "notes.lua")
         if args.translation:
@@ -389,6 +402,8 @@ def main():
     scenario.add_argument("--assistant-chat", choices=("en", "ru"),
                           help="exercise the full KOAssistant chat and reply in this language")
     scenario.add_argument("--assistant-stream", action="store_true", help="exercise the KOAssistant stream with local responses")
+    scenario.add_argument("--lifecycle", type=int, metavar="ROUNDS",
+                          help="repeat window ownership and memory checks after the highlight test")
     scenario.add_argument("--notes", action="store_true", help="exercise book notes and the virtual keyboard")
     scenario.add_argument("--library", action="store_true", help="exercise Simple UI and a locked PDF")
     scenario.add_argument("--translation", action="store_true", help="exercise the Translator with fixed local text")
@@ -398,7 +413,7 @@ def main():
     scenario.add_argument("--pdf-selection", action="store_true", help="exercise multipage PDF selection")
     scenario.add_argument("--xray", action="store_true", help="exercise the X-Ray Details selection menu")
     scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")
-    parser.add_argument("--library-layout", choices=("simpleui", "projecttitle", "standard", "fallback", "switch"),
+    parser.add_argument("--library-layout", choices=("simpleui", "projecttitle", "standard", "fallback", "switch", "legacy-manual"),
                         default="simpleui", help="choose the initial layout or startup conflict for --library")
     parser.add_argument("--legacy-russian-ui", action="store_true",
                         help="seed a Russian interface in both legacy settings files")
@@ -407,6 +422,8 @@ def main():
     args = parser.parse_args()
     if args.cycles < 1 or args.timeout < 1:
         parser.error("--cycles and --timeout must be positive")
+    if args.lifecycle is not None and args.lifecycle < 1:
+        parser.error("--lifecycle must be positive")
     if platform.system() != "Linux":
         parser.error("Use Linux or the Linux container described in docs/testing.md")
 

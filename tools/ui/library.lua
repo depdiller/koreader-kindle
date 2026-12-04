@@ -114,12 +114,29 @@ return function(reader, _, output, finish)
             end
             return
         end
-        if layout == "standard" then
+        if layout == "standard" or layout == "legacy-manual" then
             local flags = G_reader_settings:readSetting("plugins_disabled")
             assert(not fm._simpleui_plugin and standard.text_func() == "Standard KOReader · Active now")
-            assert(not flags.coverbrowser and flags.projecttitle
+            assert(not flags.coverbrowser
                 and not G_reader_settings:has("kindle_library_stock_coverbrowser_disabled"),
                 "Old Project: Title settings did not restore CoverBrowser")
+            if layout == "legacy-manual" then
+                assert(not flags.projecttitle and G_reader_settings:isTrue("kindle_library_legacy_projecttitle_migrated"))
+                local data = require("datastorage"):getDataDir()
+                local old_plugin = assert(io.open(data .. "/plugins/projecttitle.koplugin/main.lua", "rb"))
+                old_plugin:close()
+                flags.coverbrowser = true
+                local discovered = PluginLoader:_discover()
+                local stock_disabled
+                for _, plugin in ipairs(discovered) do
+                    assert(plugin.name ~= "projecttitle.koplugin", "The retired plugin is still discoverable")
+                    if plugin.name == "coverbrowser.koplugin" then stock_disabled = plugin.disabled end
+                end
+                assert(stock_disabled and flags.coverbrowser, "Migration overrode a later CoverBrowser preference")
+                flags.coverbrowser = nil
+            else
+                assert(flags.projecttitle)
+            end
             G_reader_settings:makeTrue("reverse_collate")
             grid.callback()
             assert(grid.checked_func())

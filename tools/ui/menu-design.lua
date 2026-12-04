@@ -316,6 +316,29 @@ local function project(reader)
     artifactPicker("artifacts-wiki", function() artifact_browser:_showWikiGroupPopup(sections, book, plugin, book_title) end)
     artifactPicker("artifacts-pinned", function() artifact_browser:_showPinnedGroupPopup(pinned, book, book_title) end)
     controls:close()
+    if not baseline then
+        assert(not artifact_browser._cache_selector and not artifact_browser._section_group_dialog
+            and not artifact_browser._wiki_group_dialog and not artifact_browser._pinned_group_dialog,
+            "The artifact browser retained a closed picker")
+        local weak = setmetatable({}, { __mode = "v" })
+        local function checkLongArtifactName()
+            local section = { key = "long-name", label = (west .. " "):rep(16) }
+            weak.section = section
+            artifact_browser:_showSectionXrayGroupPopup({ section }, book, book_title, plugin)
+            local picker = UIManager:getTopmostVisibleWidget()
+            UIManager:forceRePaint()
+            assert(picker.buttontable.buttons_layout[1][1]:onHoldSelectButton())
+            local title = UIManager:getTopmostVisibleWidget()
+            assert(title ~= picker and title.text == section.label, "Hold did not reveal the full artifact title")
+            UIManager:close(picker)
+            assert(not UIManager:isWidgetShown(title) and not UIManager:isWidgetShown(picker),
+                "The full title survived dismissal of its picker")
+        end
+        checkLongArtifactName()
+        UIManager:forceRePaint()
+        collectgarbage("collect")
+        assert(not weak.section, "The closed artifact picker retained its cache entry")
+    end
     local showCacheViewer = plugin.showCacheViewer
     local selected
     plugin.showCacheViewer = function(_, entry) selected = entry end

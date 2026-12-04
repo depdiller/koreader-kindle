@@ -1,11 +1,14 @@
+local Device = require("device")
+local DocumentRegistry = require("document/documentregistry")
 local Font = require("ui/font")
+local InfoMessage = require("ui/widget/infomessage")
 local Size = require("ui/size")
 local TextWidget = require("ui/widget/textwidget")
 local InputDialog = require("ui/widget/inputdialog")
 local Layout = require("kindle_action_layout")
 local PdfDocument = require("document/pdfdocument")
 local ReaderUI = require("apps/reader/readerui")
-local Screen = require("device").screen
+local Screen = Device.screen
 local TextViewer = require("ui/widget/textviewer")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
@@ -79,8 +82,22 @@ function ReaderUI:unlockDocumentWithPassword(document, ...)
         if not success then document:close() end
         if not closing then UIManager:close(dialog) end
         if pending and coroutine.status(pending) == "suspended" then
+            local references = success and DocumentRegistry:getReferenceCount(document.file)
             local ok, err = coroutine.resume(pending, success)
-            if not ok then logger.err(debug.traceback(pending, err)) end
+            if not ok then
+                logger.err(debug.traceback(pending, err))
+                if not success or (ReaderUI.instance and ReaderUI.instance.document == document) then return end
+                -- The reader initialization or its callbacks may have released the pending reference.
+                if references and references == DocumentRegistry:getReferenceCount(document.file) then
+                    document:close()
+                end
+                Device:setIgnoreInput(false)
+                Device.input:inhibitInputUntil(0.2)
+                UIManager:show(InfoMessage:new{
+                    text = _("No reader engine for this file or invalid file."),
+                })
+                self:showFileManager(document.file)
+            end
         end
     end
     cancel = function() finish(false) end
