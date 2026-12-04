@@ -2090,7 +2090,7 @@ return function(reader, point, output, finish)
             if not baseline then assert(answer.text:find(long_word, 1, true), "Review lost the revealed headword") end
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-long-word.png")
-            widgetAction(words, "Back to Words").callback()
+            words:handleEvent(Event:new("Back"))
             db = SQ3.open(db_path)
             db:exec("UPDATE title SET filter = 0")
             db:close()
