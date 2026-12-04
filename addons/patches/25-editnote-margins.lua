@@ -64,13 +64,16 @@ function NoteInputDialog:_addScrollButtons(nav_bar)
         Layout.compactTrigger(button)
         button.width = self._note_target
     end
-    Layout.styleToolbar(row)
     if source_row then actions[#actions + 1] = source_row[1] end
     if Layout.fit(actions, row_width - #arrows * (self._note_target + Size.line.medium)) then
         for _, button in ipairs(arrows) do actions[#actions + 1] = button end
-        Layout.styleToolbar(actions)
-        self.buttons[1] = actions
+        row = actions
+        self.buttons[1] = row
         self.buttons[2] = nil
+    end
+    Layout.styleToolbar(row)
+    if #arrows > 0 and #row > #arrows then
+        row[#row - #arrows].no_vertical_sep = false
     end
 end
 

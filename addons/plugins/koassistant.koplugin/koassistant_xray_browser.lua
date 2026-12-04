@@ -15,6 +15,7 @@ maintaining a stack for back-arrow support.
 local ActionGrid = require("koassistant_ui/action_grid")
 local ActionMenu = require("koassistant_ui/action_menu")
 local BD = require("ui/bidi")
+local Blitbuffer = require("ffi/blitbuffer")
 local ButtonDialog = require("ui/widget/buttondialog")
 local Device = require("device")
 local Event = require("ui/event")
@@ -37,6 +38,21 @@ local Constants = require("koassistant_constants")
 local XrayParser = require("koassistant_xray_parser")
 
 local XrayBrowser = {}
+
+local ChapterPicker = Menu:extend{ line_color = Blitbuffer.COLOR_WHITE }
+
+function ChapterPicker:updateItems(...)
+    Menu.updateItems(self, ...)
+    for i = 1, #self.item_group - 1 do
+        local row = self.item_group[i]
+        if row.entry.separator then
+            row.line_color = Blitbuffer.COLOR_GRAY
+            if row._underline_container.color == Blitbuffer.COLOR_WHITE then
+                row:onUnfocus()
+            end
+        end
+    end
+end
 
 -- Forward declaration for mutual reference
 local dismissSearchReturnButton
@@ -1633,27 +1649,49 @@ function XrayBrowser:showItemDetail(item, category_key, title, source, nav_conte
                     end,
                 }
             end
-            if #connection_buttons > 3 then
+            local count = #connection_buttons
+            local needs_list = count > 3
+            if count > 0 and not needs_list then
+                local dock_width = Screen:getWidth() - 2 * TextViewer.button_padding
+                local cell_width = math.floor((dock_width - (count - 1) * Size.line.medium) / count)
+                for _, button in ipairs(connection_buttons) do
+                    if ActionGrid.labelWidth(button.text, false) > cell_width then
+                        needs_list = true
+                        break
+                    end
+                end
+            end
+            if needs_list then
                 local label = has_connections and _("Connections") or _("References")
                 table.insert(buttons_rows, {{
                     id = "connections", text = label,
                     callback = function()
-                        local rows = {}
-                        for i, button in ipairs(connection_buttons) do rows[i] = { button } end
                         -- Keep a full touch target outside each side even when the list scrolls.
                         local width = math.min(math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9),
                             Screen:getWidth() - 2 * ActionGrid.target() - ScrollableContainer:getScrollbarWidth())
+                        local inner_width = width - 2 * (Size.border.window + Size.padding.button)
+                        local layout = package.loaded.kindle_action_layout
+                        local rows = {}
+                        for i, button in ipairs(connection_buttons) do
+                            if layout and ActionGrid.labelWidth(button.text, false) > inner_width then
+                                button.width = inner_width
+                                layout.wrapLabel(button, 3)
+                            end
+                            rows[i] = { button }
+                        end
                         local dialog = ButtonDialog:new{
                             title = label,
                             buttons = rows,
                             width = width,
                         }
-                        local layout = package.loaded.kindle_action_layout
-                        if layout then layout.dismissOnViewportChange(dialog) end
+                        if layout then
+                            layout.installWrappedLabels(dialog)
+                            layout.dismissOnViewportChange(dialog)
+                        end
                         ActionMenu.show(viewer, dialog)
                     end,
                 }})
-            elseif #connection_buttons > 0 then
+            elseif count > 0 then
                 table.insert(buttons_rows, connection_buttons)
             end
         end
@@ -2169,7 +2207,6 @@ end
 --- @param current_chapter table|string|nil Current selection ("all" or chapter table)
 function XrayBrowser:showChapterPicker(current_chapter)
     local BD = require("ui/bidi")
-    local Blitbuffer = require("ffi/blitbuffer")
     local Button = require("ui/widget/button")
     local CenterContainer = require("ui/widget/container/centercontainer")
     local Font = require("ui/font")
@@ -2301,7 +2338,7 @@ function XrayBrowser:showChapterPicker(current_chapter)
     end
 
     -- Create the TOC menu (separate full-screen widget, not part of browser nav stack)
-    local toc_menu = Menu:new{
+    local toc_menu = ChapterPicker:new{
         title = _("Table of Contents"),
         state_w = can_collapse and button_width or 0,
         is_borderless = true,
@@ -2313,7 +2350,6 @@ function XrayBrowser:showChapterPicker(current_chapter)
         items_font_size = items_font_size,
         items_mandatory_font_size = items_font_size - 4,
         items_padding = can_collapse and math.floor(Size.padding.fullscreen / 2) or nil,
-        line_color = Blitbuffer.COLOR_WHITE,
     }
 
     local menu_container = CenterContainer:new{
@@ -2677,7 +2713,6 @@ end
 --- @param chunks table Array from getAllPageRangeChapters
 --- @param current_chapter table|string|nil Current selection
 function XrayBrowser:_showFlatChapterPicker(chunks, current_chapter)
-    local Blitbuffer = require("ffi/blitbuffer")
     local CenterContainer = require("ui/widget/container/centercontainer")
 
     local self_ref = self
@@ -2739,7 +2774,7 @@ function XrayBrowser:_showFlatChapterPicker(chunks, current_chapter)
         end
     end
 
-    local toc_menu = Menu:new{
+    local toc_menu = ChapterPicker:new{
         title = _("Table of Contents"),
         is_borderless = true,
         is_popout = false,
@@ -2748,7 +2783,6 @@ function XrayBrowser:_showFlatChapterPicker(chunks, current_chapter)
         with_dots = true,
         items_font_size = 18,
         items_mandatory_font_size = 14,
-        line_color = Blitbuffer.COLOR_WHITE,
     }
 
     local menu_container = CenterContainer:new{

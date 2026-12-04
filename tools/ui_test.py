@@ -129,17 +129,20 @@ def exercise(args, output, core, source, digest):
         "xray": args.xray,
         "legacy_russian_ui": legacy_russian_ui,
     }
+    if args.menu_design:
+        metadata["menu_design"] = args.menu_design
     (output / "profile.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
     with tempfile.TemporaryDirectory(prefix="koreader-ui-") as directory, (output / "run.log").open("wb") as log:
         workspace = Path(directory)
         staged = workspace / "overlay"
         selection = ["--worktree"] if args.worktree else ["--ref", source]
-        subprocess.run(
-            [sys.executable, str(build.ROOT / "tools/build.py"), *selection, "--addons-only",
-             "--with-koassistant", "--output", str(staged)],
-            stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180,
-        )
+        if args.menu_design != "stock":
+            subprocess.run(
+                [sys.executable, str(build.ROOT / "tools/build.py"), *selection, "--addons-only",
+                 "--with-koassistant", "--output", str(staged)],
+                stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180,
+            )
         staged = staged / "koreader"
 
         image = workspace / "koreader.AppImage"
@@ -169,11 +172,15 @@ def exercise(args, output, core, source, digest):
 
         home = workspace / "profile"
         home.mkdir()
-        for name in ("patches", "icons"):
-            shutil.copytree(staged / name, home / name)
+        if args.menu_design == "stock":
+            (home / "patches").mkdir()
+        else:
+            for name in ("patches", "icons"):
+                shutil.copytree(staged / name, home / name)
         plugins = home / "plugins"
         assistant = "koassistant.koplugin"
-        shutil.copytree(staged / "plugins" / assistant, plugins / assistant)
+        if args.menu_design != "stock":
+            shutil.copytree(staged / "plugins" / assistant, plugins / assistant)
         if args.library:
             pins = (dependencies.read_lock(build.ROOT) if args.worktree
                     else json.loads(git("show", f"{source}:{dependencies.LOCK.as_posix()}")))
@@ -194,7 +201,7 @@ def exercise(args, output, core, source, digest):
         test_patch = home / "patches/299-ui-test.lua"
         if test_patch.exists():
             raise ValueError(f"Test patch would overwrite {test_patch.name}")
-        shutil.copyfile(ASSETS / "highlight.lua", test_patch)
+        shutil.copyfile(ASSETS / ("menu-design.lua" if args.menu_design else "highlight.lua"), test_patch)
         (home / "settings").mkdir()
         assistant_settings = home / "settings/koassistant_settings.lua"
         if args.menu == "four-actions":
@@ -275,6 +282,8 @@ def exercise(args, output, core, source, digest):
                 )
             env["KINDLE_VOCABULARY_MODE"] = args.vocabulary
             env["KINDLE_VOCABULARY_SCENARIO"] = str(ASSETS / "vocabulary.lua")
+        if args.menu_design:
+            env["KINDLE_MENU_DESIGN"] = args.menu_design
         if args.assistant_stream:
             env["KINDLE_ASSISTANT_STREAM_SCENARIO"] = str(ASSETS / "assistant-stream.lua")
         if args.assistant_chat:
@@ -339,10 +348,13 @@ def exercise(args, output, core, source, digest):
         result.check_returncode()
 
     if "KINDLE_UI_TEST_OK" not in (output / "run.log").read_text(errors="replace").splitlines():
-        raise ValueError("KOReader exited before finishing the highlight scenario")
-    png = (output / "highlight.png").read_bytes()
+        raise ValueError("KOReader exited before finishing the UI scenario")
+    frame = "assistant-settings" if args.menu_design == "project" else "highlight"
+    png = (output / (frame + ".png")).read_bytes()
     if png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", png[16:24]) != (width, height):
         raise ValueError("Screenshot dimensions differ from the selected profile")
+    if args.menu_design:
+        return
     if len((output / "memory.tsv").read_text().splitlines()) != args.cycles + 1:
         raise ValueError("Some cycles did not record memory measurements")
 
@@ -358,6 +370,8 @@ def main():
     parser.add_argument("--cycles", type=int, default=3)
     parser.add_argument("--avoid-flashing-ui", action="store_true", help="enable the KOReader setting")
     scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument("--menu-design", choices=("stock", "project"),
+                          help="capture the stock reader or the project's KOAssistant settings")
     scenario.add_argument("--assistant-chat", choices=("en", "ru"),
                           help="exercise the full KOAssistant chat and reply in this language")
     scenario.add_argument("--assistant-stream", action="store_true", help="exercise the KOAssistant stream with local responses")

@@ -54,6 +54,17 @@ return function(reader, point, output, finish)
         local buttons = window.button_table
         local layout = buttons.buttons_layout
         local up, down = buttons:getButtonById("up"), buttons:getButtonById("down")
+        if keyboard and up and down then
+            for _, row in ipairs(window.buttons) do
+                for i = 2, #row - 1 do
+                    if row[i].id == "up" and row[i + 1].id == "down" then
+                        assert(row[i - 1].no_vertical_sep == false,
+                            "There is no divider before the scroll group")
+                        assert(row[i].no_vertical_sep == true, "The scroll arrows are split into two groups")
+                    end
+                end
+            end
+        end
         local offset = #layout - #(window.buttons_table or window.buttons)
         for ri = offset + 1, #layout do
             local font_size

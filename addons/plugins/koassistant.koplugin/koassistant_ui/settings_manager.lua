@@ -30,13 +30,7 @@ function SettingsManager:createMenuItem(plugin, item, schema)
     end
 
     -- Handle special item types
-    if item.type == "separator" then
-        return {
-            text = "────────────────────",
-            enabled = false,
-            callback = function() end,  -- Empty callback to prevent any action
-        }
-    elseif item.type == "header" then
+    if item.type == "header" then
         return {
             text = item.text,
             enabled = false,

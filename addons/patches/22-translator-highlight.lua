@@ -1,9 +1,6 @@
-local Blitbuffer = require("ffi/blitbuffer")
 local Translator = require("ui/translator")
 local TextViewer = require("ui/widget/textviewer")
 local TitleBar = require("ui/widget/titlebar")
-local Geom = require("ui/geometry")
-local LineWidget = require("ui/widget/linewidget")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextWidget = require("ui/widget/textwidget")
 local ScrollTextWidget = require("ui/widget/scrolltextwidget")
@@ -213,7 +210,6 @@ function TranslationView:makeDockRows()
                 }
             end
         end
-        if note then actions[#actions + 1] = note end
     end
 
     local more = Layout.compactTrigger{
@@ -223,6 +219,16 @@ function TranslationView:makeDockRows()
         end,
     }
     local width = self.width - 2 * self.button_padding
+    local function fitDock(row)
+        if not Layout.fit(row, width) then return end
+        if self.selected_translation then return row end
+        for i = 1, #row - 1 do
+            if row[i].id == "view_card" or row[i + 1].id == "book_note" then
+                row[i].no_vertical_sep = false
+            end
+        end
+        return row
+    end
     local openCard = package.loaded.vocab_card
     if not self.selected_translation and self.vocabulary_saved and openCard then
         local view = {
@@ -235,12 +241,14 @@ function TranslationView:makeDockRows()
         for _, action in ipairs(actions) do candidate[#candidate + 1] = action end
         local overflow = Layout.actionOrMenu(extras, more)
         if overflow then candidate[#candidate + 1] = overflow end
-        if Layout.fit(candidate, width) then return { candidate } end
+        if note then candidate[#candidate + 1] = note end
+        if fitDock(candidate) then return { candidate } end
         table.insert(extras, 1, view)
         more.text = _("Actions…")
     end
     local overflow = Layout.actionOrMenu(extras, more)
     if overflow then actions[#actions + 1] = overflow end
+    if not self.selected_translation and note then actions[#actions + 1] = note end
     if #actions == 0 then
         actions[1] = { text = _("Close"), callback = function() self:onClose() end }
     end
@@ -248,14 +256,14 @@ function TranslationView:makeDockRows()
         action.font_size = action.font_size or 18
         action.font_bold = action.id == "save_definition"
     end
-    if Layout.fit(actions, width) then return { actions } end
+    if fitDock(actions) then return { actions } end
     local second = { table.remove(actions) }
-    if Layout.fit(actions, width) and Layout.fit(second, width) then return { actions, second } end
+    if fitDock(actions) and fitDock(second) then return { actions, second } end
     actions[#actions + 1] = second[1]
     local rows = {}
     for _, action in ipairs(actions) do
         local row = { action }
-        Layout.fit(row, width)
+        fitDock(row)
         rows[#rows + 1] = row
     end
     return rows
@@ -369,24 +377,17 @@ function TranslationView:init(reinit)
         background = Quote.background,
         group,
     }
-    local source_section = VerticalGroup:new{
-        LineWidget:new{
-            dimen = Geom:new{ w = self.width, h = Size.line.medium },
-            background = Blitbuffer.COLOR_GRAY,
-        },
-        original,
-    }
     self.original_preview = original
     if reinit and self.frame then self.frame:free() end
     self.buttons_table = self:makeDockRows()
     local text = self.text
     self.text = self.display_text or text
-    self.height = self:fitHeight(self.text, full_height - source_section:getSize().h)
+    self.height = self:fitHeight(self.text, full_height - original:getSize().h)
     TextViewer.init(self, reinit)
     self.text = text
     self.height = full_height
     local contents = self.frame[1]
-    table.insert(contents, #contents, source_section)
+    table.insert(contents, #contents, original)
     self.frame[1]:resetLayout()
 
     local scroll_callback = self.scroll_text_w.scroll_callback

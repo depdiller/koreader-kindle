@@ -16,6 +16,8 @@ local function findButton(table, label)
 end
 
 return function(reader, point, output, finish)
+    local Quote = require("kindle_quote_style")
+    local baseline = os.getenv("KINDLE_DESIGN_BASELINE") == "1"
     local screen = Device.screen
     local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
     local highlight = reader.highlight
@@ -81,10 +83,21 @@ return function(reader, point, output, finish)
         assert(not note or note.icon == "hl.note")
         local lookup = viewer.button_table:getButtonById("lookup_selection")
         assert(not lookup or lookup.icon == "hl.dict")
-        local source_section = viewer.frame[1][#viewer.frame[1] - 1]
-        local divider_height = source_section[1]:getSize().h
-        assert(divider_height > 0 and preview.y - divider_height >= body.y + body.h,
-            "Original text has no visual boundary")
+        if not baseline then
+            assert(viewer.frame[1][#viewer.frame[1] - 1] == source and source.background == Quote.background,
+                "The original should meet the translation with its shaded background")
+        end
+        if not baseline and more and note and not viewer.selected_translation then
+            local actions = viewer.button_table.buttons
+            for _, row in ipairs(actions) do
+                for i = 1, #row - 1 do
+                    if row[i].id == "translation_actions" and row[i + 1].id == "book_note" then
+                        assert(row[i].no_vertical_sep == false,
+                            "A note in the same row must have a boundary after the copy group")
+                    end
+                end
+            end
+        end
         assert(preview.y >= 0 and dock.y + dock.h <= screen:getHeight())
         assert(dock:notIntersectWith(body) and dock:notIntersectWith(preview) and body:notIntersectWith(preview),
             "Original, translation and actions overlap")
@@ -229,6 +242,8 @@ return function(reader, point, output, finish)
         viewer = open("Reader")
         assert(viewer.context.selection == highlight.selected_text)
         assert(viewer.original_preview[1][3] == nil, "Short original displays an unnecessary full-view command")
+        checkDock(viewer)
+        stage("translation-with-note")
         local note = assert(viewer.button_table:getButtonById("book_note"), "Verified source cannot be added to a book note")
         note.callback()
         local editor

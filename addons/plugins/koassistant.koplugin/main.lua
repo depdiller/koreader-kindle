@@ -1889,11 +1889,7 @@ function AskGPT:buildProviderMenu(simplified)
 
   -- Add management options (only in full mode, not quick settings)
   if not simplified then
-    table.insert(items, {
-      text = "────────────────────",
-      enabled = false,
-      callback = function() end,
-    })
+    if items[#items] then items[#items].separator = true end
 
     -- Add local provider preset option
     table.insert(items, {
@@ -2211,12 +2207,6 @@ function AskGPT:showManageCustomProvidersMenu()
     }})
   end
 
-  -- Add remove all option
-  table.insert(buttons, {{
-    text = "────────────────────",
-    enabled = false,
-  }})
-
   table.insert(buttons, {{
     text = T(_("Remove all (%1)"), #custom_providers),
     callback = function()
@@ -2471,11 +2461,7 @@ function AskGPT:buildModelMenu(simplified)
 
   -- Add management options (only in full mode)
   if not simplified then
-    -- Add separator before actions
-    table.insert(items, {
-      text = "────────────",
-      enabled = false,
-    })
+    if items[#items] then items[#items].separator = true end
 
     -- Add custom model input option (now saves to list)
     table.insert(items, {
@@ -4089,6 +4075,7 @@ function AskGPT:viewCache(parent_dialog)
   end
 
   local ActionCache = require("koassistant_action_cache")
+  local ArtifactBrowser = require("koassistant_artifact_browser")
   local file = self.ui.document.file
 
   local caches = ActionCache.getAvailableArtifactsWithPinned(file, nil, self.ui.document)
@@ -4129,7 +4116,6 @@ function AskGPT:viewCache(parent_dialog)
       text = display,
       callback = function()
         if cache.is_section_group or cache.is_wiki_group or cache.is_pinned_group then
-          local ArtifactBrowser = require("koassistant_artifact_browser")
           local props = self_ref.ui and self_ref.ui.doc_props
           local book_title = props and (props.display_title or props.title)
           local selector = self_ref._cache_selector
@@ -4168,10 +4154,7 @@ function AskGPT:viewCache(parent_dialog)
     end,
   }})
 
-  self._cache_selector = ButtonDialog:new{
-    title = _("View Artifacts"),
-    buttons = buttons,
-  }
+  self._cache_selector = ArtifactBrowser:newPicker(_("View Artifacts"), buttons)
   UIManager:show(self._cache_selector)
 end
 
@@ -7724,11 +7707,22 @@ function TitledButtonDialog:init()
   end
 
   local content_width = self.width - 2 * Size.border.window - 2 * Size.padding.button
+  local layout = package.loaded.kindle_action_layout
+  if layout then
+    for _, row in ipairs(self.buttons) do
+      local button = row[1]
+      if #row == 1 and ActionGrid.labelWidth(button.text, false, button.align) > content_width then
+        button.width = content_width
+        layout.wrapLabel(button, 3)
+      end
+    end
+  end
   self.buttontable = ButtonTable:new{
     buttons = self.buttons,
     width = content_width,
     show_parent = self,
   }
+  if layout then layout.installWrappedLabels(self) end
   local buttontable_width = self.buttontable:getSize().w
 
   self.title_bar = TitleBar:new{
@@ -10444,10 +10438,6 @@ function AskGPT:_showCustomResetOptionsDialog(state)
       end,
     }},
     {{
-      text = "━━━━━━━━━━━━━━━━",
-      enabled = false,
-    }},
-    {{
       text = _("Reset Selected"),
       callback = function()
         UIManager:close(dialog)
@@ -10631,12 +10621,6 @@ function AskGPT:_showBackupOptionsDialog(backup_manager, notes, state)
     },
     {
       {
-        text = _("━━━━━━━━━━━━━━━━"),
-        enabled = false,
-      },
-    },
-    {
-      {
         text = _("Create Backup"),
         callback = function()
           UIManager:close(dialog)
@@ -10780,14 +10764,6 @@ function AskGPT:showRestoreBackupDialog()
       },
     })
   end
-
-  -- Add separator and cancel
-  table.insert(buttons, {
-    {
-      text = _("━━━━━━━━━━━━━━━━"),
-      enabled = false,
-    },
-  })
 
   dialog = ButtonDialog:new{
     title = T(_("Select backup to restore\n\nTotal: %1 backup(s)"), #backups),
@@ -10995,12 +10971,6 @@ function AskGPT:_showRestoreOptionsDialog(backup_manager, backup, manifest, stat
     },
     {
       {
-        text = _("━━━━━━━━━━━━━━━━"),
-        enabled = false,
-      },
-    },
-    {
-      {
         text = merge_mode and _("Mode: Merge with existing") or _("Mode: Replace existing"),
         callback = function()
           UIManager:close(dialog)
@@ -11013,12 +10983,6 @@ function AskGPT:_showRestoreOptionsDialog(backup_manager, backup, manifest, stat
             merge_mode = not merge_mode,
           })
         end,
-      },
-    },
-    {
-      {
-        text = _("━━━━━━━━━━━━━━━━"),
-        enabled = false,
       },
     },
     {
@@ -11168,14 +11132,6 @@ function AskGPT:showBackupListDialog()
       },
     })
   end
-
-  -- Add separator and total
-  table.insert(buttons, {
-    {
-      text = "━━━━━━━━━━━━━━━━",
-      enabled = false,
-    },
-  })
 
   dialog = ButtonDialog:new{
     title = T(_("Backups (%1)\n\nTotal size: %2"), #backups, backup_manager:_formatSize(total_size)),

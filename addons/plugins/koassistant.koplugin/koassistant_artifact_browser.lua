@@ -10,6 +10,7 @@ Browser UI for viewing all documents with cached artifacts (X-Ray, Summary, Anal
 @module koassistant_artifact_browser
 ]]
 
+local ActionGrid = require("koassistant_ui/action_grid")
 local ActionCache = require("koassistant_action_cache")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
@@ -26,6 +27,14 @@ local T = require("ffi/util").template
 local _ = require("koassistant_gettext")
 
 local ArtifactBrowser = {}
+
+function ArtifactBrowser:newPicker(title, buttons)
+    local height = ActionGrid.buttonHeight()
+    for _, row in ipairs(buttons) do
+        row[1].height = height
+    end
+    return ButtonDialog:new{ title = title, buttons = buttons }
+end
 
 --- Get book title and author from DocSettings metadata
 --- @param doc_path string The document file path
@@ -353,10 +362,7 @@ function ArtifactBrowser:showArtifactSelector(doc_path, doc_title, opts)
         end,
     }})
 
-    self._cache_selector = ButtonDialog:new{
-        title = doc_title,
-        buttons = buttons,
-    }
+    self._cache_selector = self:newPicker(doc_title, buttons)
     UIManager:show(self._cache_selector)
 end
 
@@ -856,10 +862,7 @@ function ArtifactBrowser:_showSectionXrayGroupPopup(sections, doc_path, doc_titl
         return
     end
 
-    self._section_group_dialog = ButtonDialog:new{
-        title = _("View Section X-Rays"),
-        buttons = buttons,
-    }
+    self._section_group_dialog = self:newPicker(_("View Section X-Rays"), buttons)
     UIManager:show(self._section_group_dialog)
 end
 
@@ -908,10 +911,7 @@ function ArtifactBrowser:_showSectionGroupPopup(sections, doc_path, doc_title, A
 
     local group_title = ActionCache.SECTION_GROUP_NAMES[section_type]
         or (section_type .. " sections")
-    self._section_group_dialog = ButtonDialog:new{
-        title = group_title,
-        buttons = buttons,
-    }
+    self._section_group_dialog = self:newPicker(group_title, buttons)
     UIManager:show(self._section_group_dialog)
 end
 
@@ -968,10 +968,7 @@ function ArtifactBrowser:_showWikiGroupPopup(wiki_entries, doc_path, AskGPT, doc
         return
     end
 
-    self._wiki_group_dialog = ButtonDialog:new{
-        title = _("AI Wiki Entries"),
-        buttons = buttons,
-    }
+    self._wiki_group_dialog = self:newPicker(_("AI Wiki Entries"), buttons)
     UIManager:show(self._wiki_group_dialog)
 end
 
@@ -1054,10 +1051,7 @@ function ArtifactBrowser:_showPinnedGroupPopup(pinned_entries, doc_path, doc_tit
         return
     end
 
-    self._pinned_group_dialog = ButtonDialog:new{
-        title = _("Pinned Artifacts"),
-        buttons = buttons,
-    }
+    self._pinned_group_dialog = self:newPicker(_("Pinned Artifacts"), buttons)
     UIManager:show(self._pinned_group_dialog)
 end
 
