@@ -276,6 +276,7 @@ local function project(reader)
     local sections = { { key = "a", label = west }, { key = "b", label = east }, { key = "c", label = "Soundings" } }
     local pinned = { { name = west }, { name = east }, { name = "Soundings" } }
     local target = math.ceil(9.6 * (Device:getDeviceScreenDPI() or screen:getDPI()) / 25.4)
+    local standard_font_size = require("ui/widget/button").text_font_size
     local controls = assert(io.open(output .. "/artifacts.tsv", "w"))
     controls:write("screen\tlabel\twidth\theight\tfont\twrapped\tshrunk\n")
     local function artifactPicker(name, open)
@@ -293,6 +294,7 @@ local function project(reader)
             if not baseline then
                 assert(box.w >= target and box.h >= target, "Small artifact target: " .. button.text)
                 if button.text == west or button.text == east then
+                    assert(label_widget.face.orig_size == standard_font_size, "Artifact name must use the standard button font")
                     assert(wrapped and not label_widget.line_with_ellipsis and not button.did_truncation_tweaks,
                         "Artifact name must show its distinguishing suffix at normal size: " .. button.text)
                 end

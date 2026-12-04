@@ -2044,7 +2044,7 @@ function AskGPT:showLocalProviderPresets()
   dialog:addWidget(TextBoxWidget:new{
     text = _("Pre-fills name and URL. Change 'localhost' to your server's IP if needed."),
     width = dialog:getAddedWidgetAvailableWidth(),
-    face = Font:getFace("smallinfofont"),
+    face = Font:getFace("smallinfofont", 18),
     auto_para_direction = true,
     not_focusable = true,
   })

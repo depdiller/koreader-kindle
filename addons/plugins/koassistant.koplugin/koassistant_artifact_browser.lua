@@ -12,6 +12,7 @@ Browser UI for viewing all documents with cached artifacts (X-Ray, Summary, Anal
 
 local ActionGrid = require("koassistant_ui/action_grid")
 local ActionCache = require("koassistant_action_cache")
+local Button = require("ui/widget/button")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local DocSettings = require("docsettings")
@@ -43,6 +44,7 @@ function ArtifactBrowser:newPicker(title, buttons, named_entries)
         for _, row in ipairs(buttons) do
             local button = row[1]
             button.align = "left"
+            button.font_size = Button.text_font_size
             button.font_bold = false
             if layout.measure(button, layout.target()) > content_width then
                 button.width = content_width
