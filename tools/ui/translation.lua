@@ -144,13 +144,14 @@ return function(reader, point, output, finish)
         checkDock(viewer)
         assert(not viewer.button_table:getButtonById("book_note"), "Detached translation offers a book note")
         local preview = viewer.original_preview[1]
-        assert(preview[2].line_with_ellipsis and preview[2].lines_per_page == 2)
+        assert(preview[1].text == "Original text" and preview[1].fgcolor ~= preview[3].fgcolor
+            and preview[3].line_with_ellipsis and preview[3].lines_per_page == 2)
         local body = viewer.scroll_text_w.text_widget
         assert(body:getAllLineCount() > body:getVisLineCount(), "Long translation lost scrollable space")
         viewer.scroll_text_w:scrollToBottom()
         assert(select(2, body:getVisibleHeightRatios()) == 1, "The end of the translation is unreachable")
         viewer.scroll_text_w:scrollToTop()
-        local open_original = assert(findButton(preview[3], "Read full original…"))
+        local open_original = assert(findButton(preview[4], "Read full original…"))
         open_original.callback()
         local child = UIManager:getTopmostVisibleWidget()
         assert(child ~= viewer and child.title == "Original text" and child.text == original)
@@ -165,19 +166,18 @@ return function(reader, point, output, finish)
             local menu, trigger = openMenu(viewer)
             local popup = menu.dimen
             local button = trigger.dimen
-            local gap = math.max(button.y - popup.y - popup.h, popup.y - button.y - button.h)
+            local glyph, header = trigger.image.dimen, viewer.titlebar.dimen
             local geometry = assert(io.open(output .. "/translation-more-anchor.tsv", "w"))
             geometry:write("part\tx\ty\tw\th\n")
-            for name, rect in pairs({ dialog = popup, trigger = button, dock = viewer.button_table.dimen,
+            for name, rect in pairs({ dialog = popup, trigger = button, glyph = glyph, header = header,
+                    dock = viewer.button_table.dimen,
                     owner = viewer.frame.dimen }) do
                 geometry:write(("%s\t%d\t%d\t%d\t%d\n"):format(name, rect.x, rect.y, rect.w, rect.h))
             end
             geometry:close()
             local size = require("ui/size")
-            assert(gap >= 0 and gap <= size.padding.small + size.border.window + size.padding.button,
-                ("Translate More opened %d px from its button"):format(gap))
-            assert(popup.x < button.x + button.w and popup.x + popup.w > button.x,
-                "Translate More did not align with its button")
+            assert(popup.x == glyph.x and popup.y == header.y + header.h + size.padding.small,
+                "The Translate menu is detached from the title-bar icon")
             local frame = viewer.frame.dimen
             local clearance = require("kindle_action_layout").frameClearance()
             assert(popup.x >= frame.x + clearance and popup.x + popup.w <= frame.x + frame.w - clearance
@@ -237,7 +237,7 @@ return function(reader, point, output, finish)
         standalone = false
         viewer = open("Reader")
         assert(viewer.context.selection == highlight.selected_text)
-        assert(viewer.original_preview[1][3] == nil, "Short original displays an unnecessary full-view command")
+        assert(viewer.original_preview[1][4] == nil, "Short original displays an unnecessary full-view command")
         checkDock(viewer)
         stage("translation-with-note")
         local note = assert(openMenu(viewer):getButtonById("book_note"), "Verified source cannot be added to a book note")

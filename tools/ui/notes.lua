@@ -238,6 +238,22 @@ return function(reader, point, output, finish)
             return previous.dimen.x - viewer.frame.dimen.x, following.dimen.x - viewer.frame.dimen.x
         end
         local previous_x, next_x = check_note_navigation(nav)
+        local title, page_label = nav.book_title, nav.page_label
+        local short_heading = nav.note_context[1][1][1]
+        assert(short_heading[1].text == title and short_heading[3].text == page_label,
+            "The quote must start with the book and its page")
+        nav.book_title = string.rep("Collected navigation charts of the Northern Harbour and its islands. ", 8)
+        nav.page_label = "Page 12345"
+        nav:reinit()
+        stage("note-viewer-long-book-title")
+        local long_heading = nav.note_context[1][1][1]
+        assert(long_heading[1].lines_per_page == 2 and long_heading[1].line_with_ellipsis
+            and long_heading[2].text == nav.page_label and not long_heading[2]._is_truncated
+            and long_heading[2].dimen.y >= long_heading[1].dimen.y + long_heading[1].dimen.h,
+            "Long book title lost its page label or grew beyond two lines")
+        check_note_navigation(nav)
+        nav.book_title, nav.page_label = title, page_label
+        nav:reinit()
         local position = reader.rolling.xpointer
         nav.scroll_text_w:scrollToBottom()
         local scrolled = nav.scroll_text_w.text_widget.virtual_line_num
@@ -386,9 +402,10 @@ return function(reader, point, output, finish)
         local menu = UIManager:getTopmostVisibleWidget()
         assert(menu:getButtonById("remove_note_text"), "More did not open the highlight note actions")
         stage("note-viewer-highlight-actions")
-        local first_line = highlight_note.scroll_text_w.text_widget
-        assert(menu.dimen.y >= first_line.dimen.y + first_line.line_height_px,
-            "The secondary menu covered the start of the note")
+        local glyph, header = more.image.dimen, highlight_note.titlebar.dimen
+        local gap = require("ui/size").padding.small
+        assert(menu.dimen.x == glyph.x and menu.dimen.y == header.y + header.h + gap,
+            "The note menu is detached from the title-bar icon")
         local edit_highlight = assert(menu:getButtonById("highlight_menu"))
         assert(edit_highlight.text == require("gettext")("Edit highlight…"))
         phase = "note-viewer-native-highlight-menu"
@@ -402,10 +419,40 @@ return function(reader, point, output, finish)
             frames:write(("%s\t%d\t%d\t%d\t%d\n"):format(name, rect.x, rect.y, rect.w, rect.h))
         end
         frames:close()
+        -- Visual comparison with both surfaces present and only one outline.
+        local toolbar_frame = stock_menu.movable[1]
+        local outline = toolbar_frame.color
+        highlight_note.paintTo = TextViewer.paintTo
+        toolbar_frame.color = require("ffi/blitbuffer").COLOR_WHITE
+        UIManager:setDirty("all", "partial", highlight_note.frame.dimen)
+        stage("note-viewer-highlight-border-only")
+        highlight_note.paintTo, toolbar_frame.color = nil, outline
         phase = "note-viewer-returned"
-        assert(stock_menu:onClose())
+        stock_menu:handleEvent(Event:new("Close"))
         assert(UIManager:getTopmostVisibleWidget() == highlight_note)
         stage("note-viewer-returned")
+
+        local short_note = ordinary.note
+        ordinary.note = string.rep(short_note .. "\n", 40)
+        highlight_note.text = ordinary.note
+        highlight_note:reinit()
+        highlight_note.scroll_text_w:scrollToBottom()
+        stage("note-viewer-before-scrolled-highlight")
+        local line = highlight_note.scroll_text_w.text_widget.virtual_line_num
+        assert(line > 1)
+        tap(highlight_note.titlebar.left_button)
+        tap(UIManager:getTopmostVisibleWidget():getButtonById("highlight_menu"))
+        assert(highlight_note._highlight_menu == UIManager:getTopmostVisibleWidget())
+        stage("note-viewer-scrolled-highlight-menu")
+        UIManager:sendEvent(Event:new("Gesture", { ges = "tap", time = time.now(), pos = Geom:new{ x = 1, y = 1 } }))
+        assert(UIManager:getTopmostVisibleWidget() == highlight_note and not highlight_note._highlight_menu
+            and highlight_note.scroll_text_w.text_widget.virtual_line_num == line,
+            "Dismissing Edit highlight lost the note or its scroll position")
+        stage("note-viewer-returned-scrolled-highlight")
+        ordinary.note, highlight_note.text = short_note, short_note
+        highlight_note:reinit()
+        UIManager:forceRePaint()
+        more = highlight_note.titlebar.left_button
 
         tap(more)
         tap(UIManager:getTopmostVisibleWidget():getButtonById("highlight_menu"))

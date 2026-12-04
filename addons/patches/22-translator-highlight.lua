@@ -2,12 +2,12 @@ local Translator = require("ui/translator")
 local TextViewer = require("ui/widget/textviewer")
 local TitleBar = require("ui/widget/titlebar")
 local TextBoxWidget = require("ui/widget/textboxwidget")
-local TextWidget = require("ui/widget/textwidget")
 local ScrollTextWidget = require("ui/widget/scrolltextwidget")
 local ButtonTable = require("ui/widget/buttontable")
 local ButtonDialog = require("ui/widget/buttondialog")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local VerticalGroup = require("ui/widget/verticalgroup")
+local VerticalSpan = require("ui/widget/verticalspan")
 local GestureRange = require("ui/gesturerange")
 local UIManager = require("ui/uimanager")
 local InfoMessage = require("ui/widget/infomessage")
@@ -132,15 +132,7 @@ function TranslationView:showActions(actions)
     end
     menu = ButtonDialog:new{ width = width + frame_padding, buttons = rows }
     Layout.installWrappedLabels(menu)
-    local frame = self.frame.dimen
-    local titlebar = self.titlebar
-    Layout.attach(menu, titlebar.left_button.dimen, {
-        parents = { titlebar.dimen },
-        selection = Layout.textSelection(self.scroll_text_w.text_widget),
-        keep_selection_visible = true,
-        prefer_down = true,
-        viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
-    }, self)
+    Layout.attachTitleMenu(menu, self.titlebar, self, Layout.textSelection(self.scroll_text_w.text_widget))
     self:showChild(menu)
 end
 
@@ -364,12 +356,12 @@ function TranslationView:init(reinit)
     local full_height = self.height
     local preview_padding = self.text_padding + self.text_margin
     local preview_width = self.width - 2 * preview_padding
-    local face = Quote.face()
     local preview = Quote.preview(self.context.original, preview_width, 2)
     local show_button = preview.line_with_ellipsis ~= nil
     local group = VerticalGroup:new{ align = "left" }
     if full_height >= Layout.target() * 5 then
-        group[#group + 1] = TextWidget:new{ text = _("Original text"), fgcolor = Quote.ink, face = face }
+        group[#group + 1] = Quote.heading(_("Original text"))
+        group[#group + 1] = VerticalSpan:new{ width = Size.padding.small }
         group[#group + 1] = preview
     else
         preview:free()

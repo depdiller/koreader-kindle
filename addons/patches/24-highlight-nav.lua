@@ -22,6 +22,7 @@ local Windows = require("kindle_dialog_ownership")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
+local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextWidget = require("ui/widget/textwidget")
 local VerticalSpan = require("ui/widget/verticalspan")
 local VerticalGroup = require("ui/widget/verticalgroup")
@@ -39,7 +40,7 @@ local function showBookPassage(passage, owner)
     local keyboard = owner.isKeyboardVisible and owner:isKeyboardVisible()
     if keyboard then owner:onCloseKeyboard() end
     local viewer = Quote.viewer:new{
-        title = _("Book passage"),
+        title = owner.book_title and owner.book_title ~= "" and owner.book_title or _("Book passage"),
         text = passage,
         alignment = "left",
         auto_para_direction = true,
@@ -147,36 +148,42 @@ function BookNoteViewer:paintTo(bb, x, y)
     if not self._highlight_menu then TextViewer.paintTo(self, bb, x, y) end
 end
 
+local function sourceHeading(title, page_label, width)
+    local face = Quote.face()
+    local page = TextWidget:new{
+        text = page_label, face = face, fgcolor = Quote.ink, max_width = width, auto_para_direction = true,
+    }
+    if not title or title == "" then return page end
+    local book = Quote.heading(title)
+    local gap = Size.padding.large
+    if not title:find("\n", 1, true) and book:getWidth() + gap + page:getWidth() <= width then
+        return HorizontalGroup:new{ align = "center", book, HorizontalSpan:new{ width = gap }, page }
+    end
+    book:free()
+    return VerticalGroup:new{ align = "left",
+        TextBoxWidget:new{
+            text = title, face = face, bold = true, width = width, auto_para_direction = true,
+            bgcolor = Quote.background, height = 2 * math.floor(face.size * 1.3 + 0.5),
+            height_adjust = true, height_overflow_show_ellipsis = true,
+        },
+        page,
+    }
+end
+
 function BookNoteViewer:init(reinit)
-    local vertical = VerticalGroup:new{ align = "left" }
     local padding = Size.padding.large
     self.width = self.width or Screen:getWidth() - Screen:scaleBySize(30)
     local width = self.width - 2 * padding
-    local face = Quote.face()
-    local metadata_ink = self.note_menu and Quote.ink or nil
-    local page = TextWidget:new{
-        text = self.page_label, face = face, fgcolor = metadata_ink, max_width = math.floor(width / 3),
-    }
-    local gap = Size.padding.large
-    local book = TextWidget:new{
-        text = self.book_title,
-        face = face,
-        fgcolor = metadata_ink,
-        max_width = width - page:getWidth() - gap,
-    }
-    local metadata = HorizontalGroup:new{ book, HorizontalSpan:new{ width = gap }, page }
+    local inset = Size.padding.default
+    local inner_width = width - 2 * inset
+    local quote = VerticalGroup:new{ align = "left", sourceHeading(self.book_title, self.page_label, inner_width) }
     local passage = self.book_passage
-    local passage_panel, quote
     local needs_full_passage
     if passage and passage ~= "" then
-        local inset = Size.padding.default
-        local preview = Quote.preview(passage, width - 2 * inset, 2)
+        local preview = Quote.preview(passage, inner_width, 2)
         needs_full_passage = preview.line_with_ellipsis ~= nil
-        quote = VerticalGroup:new{ align = "left",
-            TextWidget:new{ text = _("Book passage"), face = face, fgcolor = Quote.ink },
-            preview,
-        }
-        passage_panel = Quote.panel(quote, inset)
+        quote[#quote + 1] = VerticalSpan:new{ width = Size.padding.small }
+        quote[#quote + 1] = preview
     end
     local full_height = self.height or Screen:getHeight() - Screen:scaleBySize(30)
     local rows = self._note_buttons or self.buttons_table
@@ -198,7 +205,7 @@ function BookNoteViewer:init(reinit)
         if source then
             source.align = "left"
             self.passage_button_table = ButtonTable:new{
-                width = width - 2 * Size.padding.default,
+                width = inner_width,
                 buttons = { { source } },
             }
             quote[#quote + 1] = self.passage_button_table
@@ -215,13 +222,7 @@ function BookNoteViewer:init(reinit)
             self.buttons_table[#rows + 1] = { source }
         end
     end
-    vertical[1] = metadata
-    if passage_panel then
-        vertical[2] = VerticalSpan:new{ width = Size.padding.default }
-        vertical[3] = passage_panel
-        if self.note_menu then vertical[1], vertical[3] = vertical[3], vertical[1] end
-    end
-    local context = FrameContainer:new{ bordersize = 0, padding = padding, vertical }
+    local context = FrameContainer:new{ bordersize = 0, padding = padding, Quote.panel(quote, inset) }
     self.note_context = context
     self.height = full_height - context:getSize().h
     TextViewer.init(self, reinit)
@@ -425,14 +426,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             shrink_unneeded_width = true,
             buttons = buttons,
         }
-        local frame = textviewer.frame.dimen
-        local body = textviewer.scroll_text_w.text_widget
-        Layout.attach(dialog, titlebar.left_button.dimen, {
-            parents = { titlebar.dimen },
-            protected = { { x = body.dimen.x, y = body.dimen.y, w = body.dimen.w, h = body.line_height_px } },
-            prefer_down = true,
-            viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
-        }, textviewer)
+        Layout.attachTitleMenu(dialog, titlebar, textviewer)
         Windows.show(textviewer, dialog, "_note_actions")
     end
     local function edit()
