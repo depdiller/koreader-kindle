@@ -146,3 +146,19 @@
 | Simple UI и Kindle | AppImage подтвердил переключение библиотеки, повторное создание списка и возврат из History. Наложение панели Power изучено по исходникам. Остаточный след, касания, обновление экрана и запуск через KUAL требуют физического Kindle. |
 
 Локальный прогон `bash tools/check.sh` подтвердил Lua, воспроизводимость и целостность ZIP. Галерея находится в `builds/design-audit/recheck/remaining-delivery/index.html`, тестовый пакет — в `builds/design-audit/recheck/remaining-delivery/package-final/kindle.zip`. [Руководство KOReader](https://koreader.rocks/user_guide/) · [Черновик PR № 19](https://github.com/depdiller/koreader-kindle/pull/19)
+
+## Частые меню чтения после `6dd2bbb`
+
+Поведение для кадров «До» взято из `6dd2bbb`. Сценарии съёмки добавлены на `7cbd9d4`. Кандидат `b07a2ab` построен на KOReader v2025.10. В галерее 35 пар AppImage. Compact и Paperwhite 12 в обеих ориентациях покрывают артефакты, библиотеку, Vocabulary Builder и Translate. Список статей и карандаш Dictionary показаны на Paperwhite 12 в портрете. Пунктир вокруг карандаша добавлен по измеренной области касания. Полные PNG галереи сохраняют исходную отрисовку. [База](https://github.com/depdiller/koreader-kindle/actions/runs/47396195278) · [Кандидат](https://github.com/depdiller/koreader-kindle/actions/runs/47397809589)
+
+| Сценарий | Решение и проверка |
+| --- | --- |
+| View Section X-Rays, View Section Summaries, AI Wiki Entries и Pinned Artifacts | Штатный полужирный заголовок отделяет название окна от списка. Строки идут обычным шрифтом, с переносом и сохранением выбора конкретного раздела. |
+| Library layout | Project: Title убран из меню, манифеста и поставки. Проверены переходы Simple UI → Standard KOReader → Simple UI, сохранение List и Grid, возврат из Reader и History. При миграции восстанавливается состояние CoverBrowser, а прежний режим Project: Title отключается. |
+| Dictionary | На Paperwhite 12 цель касания карандаша выросла с 73 × 68 до 114 × 114 px. Сам значок остался 68 × 68 px. Тап у края открывает редактор исходного слова. Список результатов расположен под шапкой. Слово и источник идут в одной строке с одной командой перехода. Удержание строки по-прежнему повторяет поиск по слову. |
+| Vocabulary Builder | Поиск и фильтрация используют цели касания от 9,6 мм. В фильтре видны отличающиеся окончания длинных названий. Само название доступно через Change book title. В Review длинное слово целиком отображается полужирным в начале прокручиваемого ответа. Оценки остаются на месте. |
+| Translate | Полный оригинал оставляет внизу Find, переходы к началу и концу — в меню под пиктограммой. Проверены Find first, Find next, возврат к переводу, настройки текста и снятие дочерних окон при закрытии. |
+
+Штатные действия Highlight, Book note, X-Ray, Quick Actions и соседние меню входят в регрессионные прогоны. Обзор исходников выявил два менее заметных штатных жеста Dictionary. Тап по названию меняет предпочтение словаря, а удержание пиктограммы открывает сгруппированные результаты. В этом проходе оставлены штатные жесты. Режимы обновления экрана, точность касаний и запуск через KUAL требуют физического Kindle.
+
+Галерея сохранена в `builds/design-audit/recheck/reader-menus-delivery/index.html`, тестовый пакет — в `builds/design-audit/recheck/reader-menus-delivery/package-b07a2ab/kindle.zip`. [Словарь и Vocabulary](../../../tools/ui/vocabulary.lua) · [Translate](../../../tools/ui/translation.lua) · [Библиотека](../../../tools/ui/library.lua) · [Черновик PR № 19](https://github.com/depdiller/koreader-kindle/pull/19)
