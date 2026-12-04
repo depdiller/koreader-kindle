@@ -7668,7 +7668,8 @@ end
 local _FocusManager = require("ui/widget/focusmanager")
 -- Keep the denser, multi-row Quick Settings and Quick Actions above 8.5 mm.
 local QUICK_PANEL_TOUCH_MM = 8.5
-local QUICK_PANEL_FONT_SIZE = 18
+local QUICK_SETTINGS_FONT_SIZE = 18
+local QUICK_ACTIONS_FONT_SIZE = 16
 
 local TitledButtonDialog = _FocusManager:extend{}
 
@@ -8208,7 +8209,7 @@ function AskGPT:onKOAssistantAISettings(on_close_callback, scroll_offset)
   end
 
   local max_width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
-  local rows, width = ActionGrid.layout(all_buttons, max_width, QUICK_PANEL_TOUCH_MM, QUICK_PANEL_FONT_SIZE)
+  local rows, width = ActionGrid.layout(all_buttons, max_width, QUICK_PANEL_TOUCH_MM, QUICK_SETTINGS_FONT_SIZE)
   dialog = TitledButtonDialog:new{
     title = _("Quick Settings"),
     width = math.min(max_width, math.max(width, Screen:scaleBySize(245))),
@@ -8360,7 +8361,7 @@ function AskGPT:onKOAssistantQuickActions()
   end
 
   local max_width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
-  local rows, width = ActionGrid.layout(buttons, max_width, QUICK_PANEL_TOUCH_MM, QUICK_PANEL_FONT_SIZE)
+  local rows, width = ActionGrid.layout(buttons, max_width, QUICK_PANEL_TOUCH_MM, QUICK_ACTIONS_FONT_SIZE)
   dialog = TitledButtonDialog:new{
     title = _("Quick Actions"),
     width = math.min(max_width, math.max(width, Screen:scaleBySize(245))),

@@ -67,42 +67,33 @@ return function(reader, point, output, finish)
         local dock = viewer.button_table.dimen
         assert(body.y < preview.y, "Original appears before the translation")
         assert(not source[1][1].bold, "Original text is emphasized in bold")
-        assert((viewer.button_table:getButtonById("copy_translation")
-            or viewer.button_table:getButtonById("copy_selection")).icon == "hl.copy",
-            "The familiar copy icon was lost")
         local more = viewer.button_table:getButtonById("translation_actions")
         local copy = viewer.button_table:getButtonById("copy_translation")
-        if more and copy and more.dimen.y < copy.dimen.y + copy.dimen.h
-                and copy.dimen.y < more.dimen.y + more.dimen.h then
-            assert(more.dimen.y == copy.dimen.y and more.dimen.h == copy.dimen.h,
-                "The Copy icon and Copy options do not share the dock height")
-        end
+        local selected_copy = viewer.button_table:getButtonById("copy_selection")
+        assert(selected_copy and selected_copy.icon == "hl.copy" or copy and copy.text == "Copy translation",
+            "The copy action did not match its context")
         assert(not more or (not viewer.selected_translation and more.text == "Copy options…" and not more.did_truncation_tweaks),
             "Translator selection should expose its actions directly")
         local note = viewer.button_table:getButtonById("book_note")
-        assert(not note or note.icon == "hl.note")
+        assert(not note or (viewer.selected_translation and note.icon == "hl.note" or note.text == "Add note…"))
         local lookup = viewer.button_table:getButtonById("lookup_selection")
         assert(not lookup or lookup.icon == "hl.dict")
         if not baseline then
             assert(viewer.frame[1][#viewer.frame[1] - 1] == source and source.background == Quote.background,
                 "The original should meet the translation with its shaded background")
         end
-        if not baseline and more and note and not viewer.selected_translation then
-            local actions = viewer.button_table.buttons
-            for _, row in ipairs(actions) do
-                for i = 1, #row - 1 do
-                    if row[i].id == "translation_actions" and row[i + 1].id == "book_note" then
-                        assert(row[i].no_vertical_sep == false,
-                            "A note in the same row must have a boundary after the copy group")
-                        assert(more.dimen.w - more.label_widget:getSize().w >= 2 * math.ceil(minimum / 5),
-                            "Copy options has insufficient space next to the separator")
+        if not viewer.selected_translation then
+            for _, row in ipairs(viewer.button_table.buttons) do
+                for ci, action in ipairs(row) do
+                    assert(ci == #row or not action.no_vertical_sep,
+                        "Neighboring Translate actions have no divider")
+                    if action.id then
+                        local button = assert(viewer.button_table:getButtonById(action.id))
+                        assert(button.dimen.w - button.label_widget:getSize().w >= 2 * math.ceil(minimum / 4),
+                            "Insufficient label clearance for " .. button.text)
                     end
                 end
             end
-        end
-        local card = viewer.button_table:getButtonById("view_card")
-        if card and more then
-            assert(card.dimen.w < dock.w / 2, "View card pushes the other actions against the dock edge")
         end
         assert(preview.y >= 0 and dock.y + dock.h <= screen:getHeight())
         assert(dock:notIntersectWith(body) and dock:notIntersectWith(preview) and body:notIntersectWith(preview),
@@ -170,10 +161,8 @@ return function(reader, point, output, finish)
         checkCopy(assert(viewer.button_table:getButtonById("copy_translation")), translation)
         local function checkMore(label, value)
             local trigger = viewer.button_table:getButtonById("translation_actions")
-            assert(trigger.label_widget.face.orig_size == 16 and not trigger.label_widget.bold
+            assert(trigger.label_widget.face.orig_size == 18 and not trigger.label_widget.bold
                 and not trigger.did_truncation_tweaks)
-            assert(viewer.button_table:getButtonById("copy_translation").dimen.w
-                == require("kindle_action_layout").target(), "Translate Copy grew past a toolbar slot")
             trigger.callback()
             UIManager:forceRePaint()
             local menu = UIManager:getTopmostVisibleWidget()

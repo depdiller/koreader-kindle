@@ -11,6 +11,7 @@ local UIManager = require("ui/uimanager")
 local _ = require("gettext")
 local Screen = Device.screen
 local Layout = require("kindle_action_layout")
+local Windows = require("kindle_dialog_ownership")
 local bookPassage = require("kindle_book_passage")
 
 local NoteInputDialog = InputDialog:extend{}
@@ -92,9 +93,20 @@ local orig_showBookmarkDetails = ReaderBookmark.showBookmarkDetails
 function ReaderBookmark:showBookmarkDetails(item_or_index)
     local bm_menu = self.bookmark_menu and self.bookmark_menu[1]
     local item = bm_menu and item_or_index or self.ui.annotation.annotations[item_or_index]
+    local top = UIManager:getTopmostVisibleWidget()
+    local owner = not bm_menu and top and (top._kindle_dialog_owner or top)
+    if owner and not owner.annotation_item then owner = nil end
     local orig_new = TextViewer.new
     TextViewer.new = function(cls, opts)
         TextViewer.new = orig_new
+        if owner then
+            local go_to_bookmark = opts.buttons_table[4][1]
+            local go = go_to_bookmark.callback
+            go_to_bookmark.callback = function()
+                go()
+                owner:onClose()
+            end
+        end
         local target = Layout.target()
         local button_height = target - 2 * Size.padding.buttontable
         for _, row in ipairs(opts.buttons_table) do
@@ -149,6 +161,8 @@ function ReaderBookmark:showBookmarkDetails(item_or_index)
     local ok, result = pcall(orig_showBookmarkDetails, self, item_or_index)
     TextViewer.new = orig_new
     if not ok then error(result, 0) end
+    local details = owner and UIManager:getTopmostVisibleWidget()
+    if details and details ~= top and details ~= owner then Windows.track(owner, details) end
     return result
 end
 

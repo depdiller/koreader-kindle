@@ -16,6 +16,7 @@ local Button = require("ui/widget/button")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local Layout = require("kindle_action_layout")
+local PagePreview = require("kindle_vocab_passage")
 local Quote = require("kindle_quote_style")
 local Windows = require("kindle_dialog_ownership")
 local FrameContainer = require("ui/widget/container/framecontainer")
@@ -73,6 +74,29 @@ local function noteButtonHeight()
 end
 
 local BookNoteViewer = TextViewer:extend{}
+
+function BookNoteViewer:paintTo(bb, x, y)
+    if self.annotation_item and not self._sync_note and (self.text ~= self.annotation_item.note
+            or self.book_passage ~= self.annotation_item.text or not self.annotation_index()) then
+        -- Native dialogs can edit or remove the annotation while this viewer is behind them.
+        -- Reconcile after painting so the active UIManager stack is not changed mid-refresh.
+        self._sync_note = function()
+            self._sync_note = nil
+            if not UIManager:isWidgetShown(self) then return end
+            local item = self.annotation_item
+            if not self.annotation_index() or not item.note then
+                self:onClose()
+            else
+                self.text, self.book_passage = item.note, item.text
+                self.page_label = self.annotation_page()
+                self.charlist = nil
+                self:reinit()
+            end
+        end
+        UIManager:nextTick(self._sync_note)
+    end
+    TextViewer.paintTo(self, bb, x, y)
+end
 
 function BookNoteViewer:init(reinit)
     local vertical = VerticalGroup:new{ align = "left" }
@@ -255,7 +279,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             ok_callback = function()
                 local current = currentIndex()
                 if not current then return end
-                UIManager:close(textviewer)
+                textviewer:onClose()
                 if not only_text then return self:deleteHighlight(current) end
                 self:removeBookNoteText(item)
             end,
@@ -282,8 +306,11 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
         add("highlight_menu", _("Highlight menu…"), function()
             local current = currentIndex()
             if not current then return end
-            UIManager:close(textviewer)
             self:showHighlightDialog(current)
+            local menu = UIManager:getTopmostVisibleWidget()
+            if menu and menu.name == "edit_highlight_dialog" then
+                Windows.track(textviewer, menu, "_highlight_menu")
+            end
         end)
         add("remove_note_text", _("Remove note text…"), function() remove(true) end)
         add("remove_annotation", _("Remove annotation…"), function() remove(false) end)
@@ -303,7 +330,6 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
     local function edit()
         local current = currentIndex()
         if not current then return end
-        UIManager:close(textviewer)
         if item.drawer == "none" then
             self.ui.bookmark:setBookmarkNote(current, nil, nil, function()
                 if not item.note then
@@ -316,6 +342,23 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             self:editNote(current)
         end
     end
+    local function previewPage()
+        local position = item.page
+        if self.ui.paging and type(item.pos0) == "table" then
+            position = item.pos0.page or position
+        elseif self.ui.rolling and type(position) ~= "string" then
+            position = item.pos0
+        end
+        return PagePreview.pageFor(self.ui, position)
+    end
+    local function showPage()
+        if textviewer._book_passage or not currentIndex() then return end
+        local page_number, page_count = previewPage()
+        if page_number then
+            PagePreview.show(textviewer, self.ui, page_number, page_count,
+                function() return currentIndex() ~= nil and item.note ~= nil end)
+        end
+    end
     local width = math.floor(math.min(self.screen_w, self.screen_h) * 0.9)
     local dock_width = width - 2 * TextViewer.button_padding
     local secondary = item.drawer == "none"
@@ -323,16 +366,25 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
         or Layout.compactTrigger{
             text = _("More…"), id = "book_note_actions", font_size = Button.text_font_size, callback = showMore,
         }
+    secondary.label_padding = math.ceil(Layout.target() / 5)
     secondary.height = button_height
     secondary.font_bold = false
     local actions = {
         { text = _("Edit note"), id = "edit_book_note", height = button_height, font_bold = true, callback = edit },
-        secondary,
     }
+    if previewPage() then
+        actions[#actions + 1] = { text = _("View page"), id = "view_note_page", font_bold = false, callback = showPage }
+    end
+    actions[#actions + 1] = secondary
     local rows = { actions }
+    if not Layout.fit(actions, dock_width) then
+        table.remove(actions)
+        Layout.fit(actions, dock_width)
+        rows[#rows + 1] = Layout.fit({ secondary }, dock_width) or { secondary }
+    end
     if total > 1 then
         local function go(step)
-            UIManager:close(textviewer)
+            textviewer:onClose()
             self:_showNavigableNote(noted, (nav_idx - 1 + step) % total + 1)
         end
         local arrow_width = Layout.target()
@@ -340,7 +392,7 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             height = button_height, callback = function() go(-1) end }
         local next_note = { icon = BD.mirroredUILayout() and "chevron.left" or "chevron.right", id = "next_note",
             height = button_height, callback = function() go(1) end }
-        if Layout.fit(actions, dock_width - 2 * (arrow_width + Size.line.medium)) then
+        if #rows == 1 and Layout.fit(actions, dock_width - 2 * (arrow_width + Size.line.medium)) then
             previous.width, next_note.width = arrow_width, arrow_width
             table.insert(actions, 1, previous)
             actions[#actions + 1] = next_note
@@ -352,6 +404,11 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
         Layout.fit(actions, dock_width)
     end
     for _, row in ipairs(rows) do Layout.styleToolbar(row) end
+    for i = 1, #actions - 1 do
+        if actions[i].id == "view_note_page" or actions[i + 1].id == "view_note_page" then
+            actions[i].no_vertical_sep = false
+        end
+    end
     textviewer = BookNoteViewer:new{
         title = total == 1 and _("Book note") or T(_("Book note · %1 of %2"), nav_idx, total),
         show_menu = false,
@@ -359,11 +416,22 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
         book_title = book,
         page_label = page,
         book_passage = item.text,
+        annotation_item = item,
+        annotation_index = currentIndex,
+        annotation_page = function() return select(2, noteMetadata(self.ui, item)) end,
         alignment = "left",
         auto_para_direction = true,
         width = width,
         height = math.min(self.screen_h - Size.padding.default * 2, button_height * 8 + Screen:scaleBySize(100)),
-        anchor = function() return self:_getDialogAnchor(textviewer, currentIndex()) end,
+        anchor = function()
+            local current = currentIndex()
+            if not current then return end
+            if G_reader_settings:readSetting("highlight_dialog_position") == "gesture" then
+                local boxes = self:getHighlightVisibleBoxes(current)
+                if not boxes or #boxes == 0 then return end
+            end
+            return self:_getDialogAnchor(textviewer, current)
+        end,
         buttons_table = rows,
     }
     UIManager:show(textviewer)

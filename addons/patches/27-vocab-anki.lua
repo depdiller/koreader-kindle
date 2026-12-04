@@ -1201,9 +1201,9 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
 
             local search_label = self._search_query and _("Search active") or _("Search words")
             self:_appendButtons({
-                { search_label, function() self:_showWordsSearch() end },
+                { search_label, function() self:_showWordsSearch() end, self._search_query ~= nil },
                 { _("Filter books"), function() self:onShowFilter() end },
-            })
+            }, nil, true)
 
             local content_w = self.item_width
             local idx_start = (self._list_page - 1) * self._list_items_per_page + 1

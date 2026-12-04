@@ -1047,8 +1047,12 @@ local function checkVocabularyMenu(reader, output)
         "Closing an unfinished preview changed the review or reading position")
     widget:handleEvent(Event:new("Back"))
 
-    local search = widgetAction(widget, "Search words").dimen
-    local filter = widgetAction(widget, "Filter books").dimen
+    local search_button = widgetAction(widget, "Search words")
+    local filter_button = widgetAction(widget, "Filter books")
+    local search, filter = search_button.dimen, filter_button.dimen
+    assert(search_button.bordersize == Size.border.default and filter_button.bordersize == Size.border.default
+        and filter.x - search.x - search.w >= Size.padding.default,
+        "Search and Filter should be separate outlined actions")
     local heading = widget.title_bar
     for _, button in ipairs({ heading.left_button, heading.right_button }) do
         assert(button.dimen:notIntersectWith(search) and button.dimen:notIntersectWith(filter),

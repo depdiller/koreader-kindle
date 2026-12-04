@@ -130,16 +130,25 @@ local function project(reader)
     local quick = assert(UIManager:getTopmostVisibleWidget())
     assert(quick.title == "Quick Actions")
     local measurements = assert(io.open(output .. "/quick-actions.tsv", "w"))
-    measurements:write("label\twidth\theight\tshrank\twrapped\n")
+    measurements:write("label\twidth\theight\tshrank\twrapped\tfont\n")
     for i, name in ipairs(names) do
         local row = quick.buttontable.buttons_layout[i]
         local button = row[1]
         assert(#row == 1 and button.text == name)
-        measurements:write(string.format("%s\t%d\t%d\t%s\t%s\n", name, button.dimen.w, button.dimen.h,
-            tostring(button.did_truncation_tweaks == true), tostring(button.label_widget.vertical_string_list ~= nil)))
+        measurements:write(string.format("%s\t%d\t%d\t%s\t%s\t%d\n", name, button.dimen.w, button.dimen.h,
+            tostring(button.did_truncation_tweaks == true), tostring(button.label_widget.vertical_string_list ~= nil),
+            button.label_widget.face.orig_size))
         if not baseline then
             assert(not button.did_truncation_tweaks and not button.label_widget.line_with_ellipsis)
-            assert(button.label_widget.face.orig_size == 18, "Wrapped Quick Actions must use the panel's label size")
+            assert(button.label_widget.face.orig_size == 16, "Wrapped Quick Actions must use the panel's label size")
+        end
+    end
+    if not baseline then
+        for _, row in ipairs(quick.buttontable.buttons_layout) do
+            for _, button in ipairs(row) do
+                assert(button.label_widget.face.orig_size == 16 and not button.did_truncation_tweaks,
+                    "Quick Actions use different label sizes")
+            end
         end
     end
     measurements:close()

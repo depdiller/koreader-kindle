@@ -146,11 +146,11 @@ function TranslationView:makeDockRows()
     local reader = readSource(context)
     if sourceAnnotation(context, reader)
             or (not context.annotation_index and resultSelection(context, reader)) then
-        note = Layout.selectionIcon({
+        note = {
             id = "book_note",
-            text = _("Add to book note…"),
+            text = _("Add note…"),
             callback = function() self:addBookNote(self.selected_translation or context.translation) end,
-        })
+        }
     end
 
     local actions, extras = {}, {}
@@ -189,15 +189,19 @@ function TranslationView:makeDockRows()
                 end,
             }))
         end
-        if note then table.insert(actions, reader and reader.dictionary and 2 or 1, note) end
+        if note then
+            note.text = _("Add to book note…")
+            table.insert(actions, reader and reader.dictionary and 2 or 1, Layout.selectionIcon(note))
+        end
         actions[#actions + 1] = {
             id = "cancel_selection", text = _("Cancel selection"), callback = function() self:clearTranslationSelection() end,
         }
     else
         if Device:hasClipboard() then
-            actions[#actions + 1] = copyButton("copy_translation", _("Copy translation"), function()
-                copy(context.translation)
-            end)
+            actions[#actions + 1] = {
+                id = "copy_translation", text = _("Copy translation"),
+                callback = function() copy(context.translation) end,
+            }
             extras[#extras + 1] = { text = _("Copy original"), callback = function() copy(context.original) end }
             extras[#extras + 1] = {
                 text = _("Copy original and translation"),
@@ -212,45 +216,23 @@ function TranslationView:makeDockRows()
         end
     end
 
-    local dock_label_padding = math.ceil(Layout.target() / 5)
-    local more = Layout.compactTrigger{
-        id = "translation_actions", text = _("Copy options…"),
-        label_padding = dock_label_padding,
-        callback = function()
-            self:showActions(extras, self.button_table:getButtonById("translation_actions").dimen)
-        end,
-    }
-    local width = self.width - 2 * self.button_padding
-    local function fitDock(row)
-        if not Layout.fit(row, width) then return end
-        if self.selected_translation then return row end
-        for i = 1, #row - 1 do
-            if row[i].id == "view_card" or row[i + 1].id == "book_note" then
-                row[i].no_vertical_sep = false
-            end
-        end
-        return row
+    if #extras > 0 then
+        actions[#actions + 1] = {
+            id = "translation_actions", text = _("Copy options…"),
+            callback = function()
+                self:showActions(extras, self.button_table:getButtonById("translation_actions").dimen)
+            end,
+        }
     end
     local openCard = package.loaded.vocab_card
     if not self.selected_translation and self.vocabulary_saved and openCard then
-        local view = {
-            id = "view_card", text = _("View card"), font_size = 18, font_bold = true,
-            compact_trigger = true, label_padding = dock_label_padding,
+        table.insert(actions, 1, {
+            id = "view_card", text = _("View card"),
             callback = function()
                 openCard(context.word, self, readSource(context))
             end,
-        }
-        local candidate = { view }
-        for _, action in ipairs(actions) do candidate[#candidate + 1] = action end
-        local overflow = Layout.actionOrMenu(extras, more)
-        if overflow then candidate[#candidate + 1] = overflow end
-        if note then candidate[#candidate + 1] = note end
-        if fitDock(candidate) then return { candidate } end
-        table.insert(extras, 1, view)
-        more.text = _("Actions…")
+        })
     end
-    local overflow = Layout.actionOrMenu(extras, more)
-    if overflow then actions[#actions + 1] = overflow end
     if not self.selected_translation and note then actions[#actions + 1] = note end
     if #actions == 0 then
         actions[1] = { text = _("Close"), callback = function() self:onClose() end }
@@ -258,8 +240,29 @@ function TranslationView:makeDockRows()
     for _, action in ipairs(actions) do
         action.font_size = action.font_size or 18
         action.font_bold = action.id == "save_definition"
+        if not self.selected_translation then action.label_padding = math.ceil(Layout.target() / 4) end
+    end
+    local width = self.width - 2 * self.button_padding
+    local function fitDock(row)
+        if not Layout.fit(row, width) then return end
+        if self.selected_translation or #row == 1 then return row end
+        local target = Layout.target()
+        local available = width - (#row - 1) * Size.line.medium
+        local column = math.floor(available / #row)
+        for _, action in ipairs(row) do
+            if Layout.measure(action, target) > column then return row end
+        end
+        for i, action in ipairs(row) do
+            action.width = math.floor(i * available / #row) - math.floor((i - 1) * available / #row)
+        end
+        return row
     end
     if fitDock(actions) then return { actions } end
+    if not self.selected_translation and #actions == 4 then
+        local copy = { actions[2], actions[3] }
+        local other = { actions[1], actions[4] }
+        if fitDock(copy) and fitDock(other) then return { copy, other } end
+    end
     local second = { table.remove(actions) }
     if fitDock(actions) and fitDock(second) then return { actions, second } end
     actions[#actions + 1] = second[1]
@@ -281,9 +284,18 @@ function TranslationView:updateDock()
         zero_sep = true,
         show_parent = self,
     }
+    local dock_height = buttons:getSize().h
+    if dock_height ~= dock.dimen.h and not self.selected_translation then
+        buttons:free()
+        UIManager:setDirty("all", "partial", self.frame.dimen)
+        return TextViewer.reinit(self)
+    end
     self.button_table:free()
     self.button_table = buttons
     dock[1] = buttons
+    dock.dimen.h = dock_height
+    group:resetLayout()
+    if self.movable.dimen then self.movable.dimen.h = self.frame:getSize().h end
     self:onShow()
 end
 
