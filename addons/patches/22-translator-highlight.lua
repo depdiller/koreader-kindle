@@ -103,6 +103,7 @@ function OriginalViewer:init(reinit)
         hold_callback = function() self:findDialog() end,
     }}}
     Quote.viewer.init(self, reinit)
+    Layout.fitTitleMenuTarget(self.titlebar)
 end
 
 function OriginalViewer:onShowMenu()

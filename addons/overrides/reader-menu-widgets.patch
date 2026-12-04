@@ -23,49 +23,86 @@
          callback = function()
              -- allow adjusting the queried word
              self:onLookupInputWord(self.word)
-@@ -1535,9 +1541,9 @@
+@@ -1535,8 +1541,8 @@
  end
  
  function DictQuickLookup:onShowResultsMenu()
 -    -- Show one row: "| word | dict |" for each result
 -    local width = math.floor(self.width * 0.75)
--    local right_width = math.floor(width * 0.5)
-+    -- Each result has one tap action, with its source included in the label.
-+    local layout = package.loaded.kindle_action_layout
-+    local width = math.floor(self.width * 0.9)
++    local layout = not self.is_wiki and package.loaded.kindle_action_layout
++    local width = math.floor(self.width * (layout and 0.9 or 0.75))
+     local right_width = math.floor(width * 0.5)
      local font_size = 18
      local button_dialog
-     local buttons = {}
-@@ -1546,7 +1552,8 @@
+@@ -1544,38 +1550,37 @@
+     for idx, result in ipairs(self.results) do
+         -- Show in bold the currently displayed result
          local bold = idx == self.dict_index
++        local function selectResult()
++            self.menu_scrolled_offsets["main"] = button_dialog:getScrolledOffset()
++            self.menu_opened[button_dialog] = nil
++            UIManager:close(button_dialog)
++            self:changeDictionary(idx)
++        end
          local row = {
              {
 -                text = result.word,
-+                text = T(_("%1 · %2"), result.word, result.dict),
++                text = layout and T(_("%1 · %2"), result.word, result.dict) or result.word,
 +                height = layout and layout.buttonHeight() or nil,
                  lang = result.ifo_lang and result.ifo_lang.lang_in or nil,
                  font_size = font_size,
                  font_bold = bold,
-@@ -1560,19 +1567,6 @@
-                 hold_callback = function()
-                     -- Allow doing another lookup with this result word
-                     self.ui:handleEvent(Event:new("LookupWord", result.word))
--                end,
--            },
--            {
--                text = result.dict,
--                lang = result.ifo_lang and result.ifo_lang.lang_out or nil,
--                font_size = font_size,
--                font_bold = bold,
--                width = right_width,
+                 align = "left",
 -                callback = function()
 -                    self.menu_scrolled_offsets["main"] = button_dialog:getScrolledOffset()
 -                    self.menu_opened[button_dialog] = nil
 -                    UIManager:close(button_dialog)
 -                    self:changeDictionary(idx)
+-                end,
++                callback = selectResult,
+                 hold_callback = function()
+                     -- Allow doing another lookup with this result word
+                     self.ui:handleEvent(Event:new("LookupWord", result.word))
                  end,
              },
-         }
+-            {
++        }
++        if not layout then
++            row[2] = {
+                 text = result.dict,
+                 lang = result.ifo_lang and result.ifo_lang.lang_out or nil,
+                 font_size = font_size,
+                 font_bold = bold,
+                 width = right_width,
+-                callback = function()
+-                    self.menu_scrolled_offsets["main"] = button_dialog:getScrolledOffset()
+-                    self.menu_opened[button_dialog] = nil
+-                    UIManager:close(button_dialog)
+-                    self:changeDictionary(idx)
+-                end,
+-            },
+-        }
++                callback = selectResult,
++            }
++        end
+         table.insert(buttons, row)
+     end
+     button_dialog = ButtonDialog:new{
+@@ -1583,7 +1588,13 @@
+         -- We don't provide shrink_unneeded_width=true as it's ugly with small words
+         buttons = buttons,
+         anchor = function()
+-            return self.dict_title.left_button.image.dimen, true -- pop down
++            local icon = self.dict_title.left_button.image.dimen
++            if not layout then return icon, true end
++            local title = self.dict_title.dimen
++            return Geom:new{
++                x = icon.x, w = icon.w, y = title.y - Size.padding.small,
++                h = title.h + 2 * Size.padding.small,
++            }, true
+         end,
+         tap_close_callback = function()
+             self.menu_scrolled_offsets["main"] = button_dialog:getScrolledOffset()
 --- a/koreader/frontend/ui/widget/sortwidget.lua
 +++ b/koreader/frontend/ui/widget/sortwidget.lua
 @@ -87,6 +87,7 @@

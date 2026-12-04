@@ -1494,6 +1494,8 @@ local function checkConfiguredActions(reader, output, finish)
         UIManager:forceRePaint()
         Device.screen:shot(output .. "/dictionary-results.png")
         if not baseline then
+            local title = popup.dict_title.dimen
+            assert(results.dimen.y >= title.y + title.h, "Dictionary results overlap the title bar")
             local row = results.buttontable.buttons_layout[2]
             assert(#row == 1 and row[1].dimen.h >= target() and row[1].text:find(popup.results[2].dict, 1, true))
             tapCenter(row[1].dimen)
