@@ -188,15 +188,19 @@ function Layout.iconRowSize(actions, available)
     return math.max(target, columns * (width + separator) - separator), height, columns
 end
 
-function Layout.iconRows(actions, width, height, columns)
+local function columnWidth(width, columns, column)
+    local available = width - (columns - 1) * Size.line.medium
+    return math.floor(column * available / columns) - math.floor((column - 1) * available / columns)
+end
+
+function Layout.iconRows(actions, width, height, columns, fill_last_row)
     local rows = {}
-    local separator = Size.line.medium
-    local available = width - (columns - 1) * separator
     for i, action in ipairs(actions) do
         local row_index = math.floor((i - 1) / columns) + 1
-        local column = (i - 1) % columns + 1
+        local row_start = (row_index - 1) * columns
+        local row_columns = fill_last_row and math.min(columns, #actions - row_start) or columns
         rows[row_index] = rows[row_index] or {}
-        action.width = math.floor(column * available / columns) - math.floor((column - 1) * available / columns)
+        action.width = columnWidth(width, row_columns, i - row_start)
         action.height = height
         table.insert(rows[row_index], action)
     end
@@ -226,42 +230,45 @@ function Layout.toolbarRows(actions, width)
     return rows
 end
 
--- A selection menu uses one or two controls per row and fits its labels.
-function Layout.menu(actions, max_width, icons)
+local function selectionRows(labels, icons, max_width)
     local target = Layout.target()
     local frame = 2 * (Size.border.window + Size.padding.button)
     local available = max_width - frame
-    local icon_width, icon_height, columns = Layout.iconRowSize(icons or {}, available)
-    local rows, inner = {}, icon_width
+    local inner, icon_height, columns = Layout.iconRowSize(icons, available)
+    local widths, label_rows = {}, {}
+    for i, action in ipairs(labels) do
+        action.font_size = action.font_size or 16
+        action.font_bold = action.font_bold == true
+        action.label_padding = action.label_padding or Size.padding.default
+        widths[i], action.height = Layout.measure(action, target)
+    end
     local i = 1
-    while i <= #actions do
-        local first, second = actions[i], actions[i + 1]
-        first.font_size = first.font_size or 18
-        first.font_bold = first.font_bold == true
-        local width = Layout.measure(first, target)
-        local row = { first }
-        if second then
-            second.font_size = second.font_size or 18
-            second.font_bold = second.font_bold == true
-            local pair_width = width + Size.line.medium + Layout.measure(second, target)
+    while i <= #labels do
+        local row, width = { labels[i] }, widths[i]
+        if widths[i + 1] then
+            local pair_width = 2 * math.max(width, widths[i + 1]) + Size.line.medium
             if pair_width <= available then
-                row[2], width = second, pair_width
+                row[2], width = labels[i + 1], pair_width
             end
         end
-        rows[#rows + 1] = row
-        inner = math.min(available, math.max(inner, width))
+        label_rows[#label_rows + 1] = row
+        inner = math.max(inner, math.min(available, width))
         i = i + #row
     end
-    for _, row in ipairs(rows) do
-        if not Layout.fit(row, inner) then
-            local action = row[1]
-            action.width = inner
-            Layout.wrapLabel(action, 3)
+    local rows = Layout.iconRows(icons, inner, icon_height, columns, true)
+    i = 1
+    for _, row in ipairs(label_rows) do
+        local height = 0
+        for column, action in ipairs(row) do
+            action.width = columnWidth(inner, #row, column)
+            if widths[i] > action.width then Layout.wrapLabel(action, 3) end
+            i = i + 1
+            height = math.max(height, action.height)
         end
+        for _, action in ipairs(row) do action.height = height end
+        rows[#rows + 1] = row
     end
-    local result = icons and Layout.iconRows(icons, icon_width, icon_height, columns) or {}
-    for _, row in ipairs(rows) do result[#result + 1] = row end
-    return result, inner + frame
+    return rows, inner + frame
 end
 
 function Layout.selectionMenu(actions, width)
@@ -281,7 +288,7 @@ function Layout.selectionMenu(actions, width)
             labels[#labels + 1] = action
         end
     end
-    return Layout.menu(labels, width, icons)
+    return selectionRows(labels, icons, width)
 end
 
 -- Menus use screen-space anchors and hit regions. A changed viewport invalidates both.

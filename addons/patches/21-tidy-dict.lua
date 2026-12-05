@@ -258,8 +258,16 @@ function ReaderDictionary:showDict(...)
     end
 end
 
+local function definitionText(popup)
+    return popup.stw_widget and popup.stw_widget.text_widget
+        or popup.shw_widget and popup.shw_widget.htmlbox_widget
+end
+
 local orig_onCloseWidget = DictQuickLookup.onCloseWidget
 function DictQuickLookup:onCloseWidget()
+    -- The definition widget can still have a delayed redraw after its menu closes.
+    local text_w = definitionText(self)
+    if text_w then text_w:unscheduleClearHighlightAndRedraw() end
     local close_callback
     if not self._closing_lookup then
         if self._is_temporary_large_window then DictQuickLookup.temp_large_window_request = nil end
@@ -299,8 +307,7 @@ local orig_update = DictQuickLookup.update
 function DictQuickLookup:update()
     Windows.closeChildren(self)
     -- KOReader can reuse the same selection widget for the next definition.
-    local text_w = self.stw_widget and self.stw_widget.text_widget
-        or self.shw_widget and self.shw_widget.htmlbox_widget
+    local text_w = definitionText(self)
     if text_w then
         text_w:unscheduleClearHighlightAndRedraw()
         text_w:clearHighlight()
@@ -365,8 +372,7 @@ function DictQuickLookup:init()
         end
         text = util.cleanupSelectedText(text)
         if text == "" then return dict_self:clearDictionaryHighlight() end
-        local text_w = dict_self.stw_widget and dict_self.stw_widget.text_widget
-                    or dict_self.shw_widget and dict_self.shw_widget.htmlbox_widget
+        local text_w = definitionText(dict_self)
 
         local ui = dict_self.ui
 

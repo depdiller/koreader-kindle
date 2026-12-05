@@ -1,9 +1,12 @@
 local UIManager = require("ui/uimanager")
 local DictQuickLookup = require("ui/widget/dictquicklookup")
+local Event = require("ui/event")
+local Geom = require("ui/geometry")
 local ReaderUI = require("apps/reader/readerui")
 local Translator = require("ui/translator")
 local Trapper = require("ui/trapper")
 local lfs = require("libs/libkoreader-lfs")
+local time = require("ui/time")
 
 local function top()
     return UIManager:getTopmostVisibleWidget()
@@ -35,6 +38,8 @@ return function(reader, point, output, finish)
     local max_rounds = assert(tonumber(os.getenv("KINDLE_LIFECYCLE_CYCLES")))
     local passage = string.rep("The boat passed the lighthouse at dawn. ", 35)
     local translation = string.rep("Le bateau a passé le phare à l'aube. ", 25)
+    local answer = "The lighthouse marks the entrance to the harbour.\n"
+        .. "Sailors use it to find the channel after sunset."
     local windows = setmetatable({}, { __mode = "v" })
     local query = Trapper.dismissableRunInSubprocess
     local report = assert(io.open(output .. "/dialog-memory.tsv", "w"))
@@ -47,6 +52,28 @@ return function(reader, point, output, finish)
         observed = observed + 1
         windows[observed] = widget
         return widget
+    end
+
+    local function selectText(widget, through_char)
+        local function gesture(name, char)
+            local x, y = widget:_getXYForCharPos(char)
+            UIManager:sendEvent(Event:new("Gesture", {
+                ges = name,
+                pos = Geom:new{
+                    x = widget.dimen.x + x + 1,
+                    y = widget.dimen.y + y + math.floor(widget.line_height_px / 2),
+                },
+                time = time.now(),
+            }))
+        end
+        gesture("hold", 6)
+        if through_char then gesture("hold_pan", through_char) end
+        gesture("hold_release", through_char or 6)
+        UIManager:forceRePaint()
+        assert(widget.highlight_rects, "Result selection did not highlight its text")
+        if through_char then
+            assert(#widget.highlight_rects > 1, "Expected a selection across multiple lines")
+        end
     end
 
     local function openBookNote()
@@ -150,6 +177,48 @@ return function(reader, point, output, finish)
             "Dictionary retained the closed article")
     end
 
+    local function resultSelectionCycle()
+        reader.dictionary:showDict("Reader", {
+            { dict = "Fixture", word = "Reader", definition = answer },
+        })
+        local dictionary = remember(top())
+        UIManager:forceRePaint()
+        local inner = dictionary.stw_widget.text_widget
+        selectText(inner, round % 2 == 0 and 64 or nil)
+        local menu = remember(assert(dictionary._definition_popup))
+        assert(menu:getButtonById("save_definition"))
+        menu:onClose()
+        assert(not dictionary._definition_popup and inner.highlight_clear_and_redraw_action and top() == dictionary,
+            "Dictionary did not schedule clearing the selection after closing its menu")
+        dictionary:onClose()
+        checkClosed(menu, "Dictionary selection menu")
+        assert(not inner.highlight_clear_and_redraw_action,
+            "Closing Dictionary left a delayed redraw of its definition")
+
+        local Viewer = require("koassistant_chatgptviewer")
+        local viewer = remember(Viewer:new{
+            title = "Explain", text = answer, render_markdown = false,
+            original_highlighted_text = "the lighthouse",
+            _ui = reader, _plugin = reader.koassistant,
+            configuration = { features = {} },
+        })
+        UIManager:show(viewer)
+        UIManager:forceRePaint()
+        inner = viewer.scroll_text_w.text_widget
+        selectText(inner, round % 2 == 0 and 64 or nil)
+        menu = remember(assert(viewer._text_selection_popup))
+        assert(menu:getButtonById("save_definition"))
+        if round % 2 == 1 then
+            menu:onClose()
+            assert(not viewer._text_selection_popup and not inner.highlight_rects and top() == viewer,
+                "KOAssistant kept the selected text after closing its menu")
+        end
+        UIManager:close(viewer)
+        checkClosed(menu, "KOAssistant selection menu")
+        assert(not viewer._text_selection_popup and top() == reader,
+            "KOAssistant retained the menu after closing its answer")
+    end
+
     local function discardDraft()
         local annotation = reader.annotation.annotations
         local count = #annotation
@@ -210,6 +279,7 @@ return function(reader, point, output, finish)
             bookNoteCycle()
             translationCycle()
             dictionaryCycle()
+            resultSelectionCycle()
         end, debug.traceback)
         if not ok then
             complete(ok, err)

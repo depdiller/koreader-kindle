@@ -185,8 +185,6 @@ userpatch.registerPatchPluginFunc("koassistant", function()
             if Notebook.getPath(document_path) then
                 actions[#actions + 1] = {
                     text = _("Add to notebook"),
-                    font_size = 18,
-                    font_bold = false,
                     callback = function()
                         closeMenu()
                         opts.append_to_notebook(text)
