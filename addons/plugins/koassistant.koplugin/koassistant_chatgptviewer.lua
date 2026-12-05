@@ -1469,8 +1469,23 @@ function ChatGPTViewer:init()
   if reading_result and selection and selection ~= "" then
     display_title = T(_("%1 · %2"), self.title, util.trim(selection:gsub("%s+", " ")))
   end
+  local sent = self.configuration._sent_reading_context
+  self._show_sent_book_text = reading_result and sent and selection and selection ~= ""
+  local subtitle = self._language_control and self:getResponseLanguageLabel()
+  if self._show_sent_book_text then
+    subtitle = sent.nearby and _("Sent: selected and nearby text") or _("Sent: selected text only")
+    if Device:isTouchDevice() then subtitle = subtitle .. "  ›" end
+  end
+  local sent_text_touch = self._show_sent_book_text and Device:isTouchDevice()
+  local status_padding
+  if sent_text_touch then
+    -- Give the three header actions separate touch targets without shifting the icons.
+    local icon_width = Screen:scaleBySize(G_defaults:readSetting("DGENERIC_ICON_SIZE") * TitleBar.left_icon_size_ratio)
+    status_padding = math.max(TitleBar.title_h_padding, ActionGrid.target() - icon_width - TitleBar.button_padding)
+  end
   local titlebar = TitleBar:new {
     width = self.width,
+    title_h_padding = status_padding,
     align = "left",
     with_bottom_line = true,
     title = display_title,
@@ -1479,7 +1494,7 @@ function ChatGPTViewer:init()
     title_shrink_font_to_fit = not reading_result and self.title_shrink_font_to_fit,
     close_callback = function() self:onClose() end,
     show_parent = self,
-    subtitle = self._language_control and self:getResponseLanguageLabel() or nil,
+    subtitle = subtitle or nil,
     left_icon = "appbar.settings",
     left_icon_tap_callback = function()
       if self._language_control then
@@ -1498,13 +1513,21 @@ function ChatGPTViewer:init()
     local spare = math.max(0, titlebar:getHeight() - button.height)
     button.padding_top = math.floor(spare / 2)
     button.padding_bottom = spare - button.padding_top
+    if sent_text_touch then
+      button.padding_right = math.max(status_padding, ActionGrid.target() - button.width - button.padding_left)
+      button.horizontal_group:resetLayout()
+    end
     button:update()
     button.button:resetLayout()
 
     local close = titlebar.right_button
     local extra_height = ActionGrid.target() - close:getSize().h
-    if extra_height > 0 then
-      close.padding_bottom = close.padding_bottom + extra_height
+    if sent_text_touch then
+      close.padding_left = math.max(status_padding, ActionGrid.target() - close.width - close.padding_right)
+      close.horizontal_group:resetLayout()
+    end
+    if extra_height > 0 or sent_text_touch then
+      close.padding_bottom = close.padding_bottom + math.max(0, extra_height)
       close:update()
       close.button:resetLayout()
     end
@@ -1776,7 +1799,9 @@ function ChatGPTViewer:init()
     }}
     if explain then
       settings[#settings + 1] = self:getRegenerateAction()
-      chat_actions[#chat_actions][2] = titlebar.title_widget:isTruncated() and self:getSelectedPassageAction() or nil
+      if self._show_sent_book_text and not Device:isTouchDevice() then
+        settings[#settings + 1] = self:getSentBookTextAction()
+      end
     else
       settings[#settings + 1] = {
         text = _("Request options…"),
@@ -2064,11 +2089,8 @@ function ChatGPTViewer:init()
 
   local has_rerun = self.configuration._rerun_action
   table.insert(dictionary_actions, self:getRegenerateAction())
-  if reading_result then
-    local passage = self:getSelectedPassageAction()
-    -- The heading already shows short lookups in full.
-    passage.enabled = passage.enabled and (not titlebar.title_widget or titlebar.title_widget:isTruncated())
-    table.insert(dictionary_actions, passage)
+  if self._show_sent_book_text and not Device:isTouchDevice() then
+    table.insert(dictionary_actions, self:getSentBookTextAction())
   end
 
   -- Action switcher (re-run with another dictionary action)
@@ -3322,7 +3344,13 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
   end
   local before, after = splitNearbySelection(selection, nearby)
   local has_nearby = hasNearbyText(selection, nearby)
-  if options.regenerate then
+  if options.sent_book_text then
+    addSection(_("Selected text"), selection, true)
+    if has_nearby then
+      local excerpt = before and util.trim(before .. "[…]" .. after) or nearby
+      addSection(_("Nearby text"), excerpt, true)
+    end
+  elseif options.regenerate then
     local excerpt = before and before .. (#selection > 256 and "[…]" or markPassage(selection)) .. after or nearby
     addSection(options.was_sent and _("Nearby text used") or _("Nearby text available"), excerpt, true)
   else
@@ -3391,7 +3419,8 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
   local viewer_type = #html > 0 and RequestOptionsView or TextViewer
   local height = options.compact and UIConstants.COMPACT_DIALOG_HEIGHT() or UIConstants.CHAT_HEIGHT()
   viewer = viewer_type:new{
-    title = options.regenerate and _("Regenerate")
+    title = options.sent_book_text and _("Book text sent")
+      or options.regenerate and _("Regenerate")
       or options.compact and (has_nearby and _("Nearby text") or _("Selected passage"))
       or _("Request options"),
     show_menu = false,
@@ -3424,19 +3453,18 @@ function ChatGPTViewer:showPassageContext()
     })
 end
 
-function ChatGPTViewer:getSelectedPassageAction()
-  local selection = self.original_highlighted_text
+function ChatGPTViewer:getSentBookTextAction()
   return {
-    text = _("Selected passage…"),
-    id = "selected_passage",
-    enabled = selection and selection ~= "",
-    callback = function() self:showSelectedPassage() end,
+    text = _("Book text sent") .. "…",
+    id = "sent_book_text",
+    callback = function() self:showSentBookText() end,
   }
 end
 
-function ChatGPTViewer:showSelectedPassage()
-  return ChatGPTViewer.showRequestOptions(self.original_highlighted_text, nil, nil, {
-    compact = true, owner = self, reopen = ChatGPTViewer.showSelectedPassage,
+function ChatGPTViewer:showSentBookText()
+  local sent = self.configuration._sent_reading_context
+  return ChatGPTViewer.showRequestOptions(self.original_highlighted_text, sent.nearby or nil, nil, {
+    compact = true, owner = self, sent_book_text = true, reopen = ChatGPTViewer.showSentBookText,
   })
 end
 
@@ -3835,9 +3863,19 @@ function ChatGPTViewer:onShow()
   return true
 end
 
+function ChatGPTViewer:getSentBookTextTouchArea()
+  local titlebar = self._titlebar
+  local left, right = titlebar.left_button.dimen, titlebar.right_button.dimen
+  if left.x > right.x then left, right = right, left end
+  local x = left.x + left.w
+  return Geom:new{ x = x, y = titlebar.dimen.y, w = right.x - x, h = titlebar:getHeight() }
+end
+
 function ChatGPTViewer:onTapClose(arg, ges_ev)
   if ges_ev.pos:notIntersectWith(self.frame.dimen) then
     self:onClose()
+  elseif self._show_sent_book_text and ges_ev.pos:intersectWith(self:getSentBookTextTouchArea()) then
+    self:showSentBookText()
   end
   return true
 end

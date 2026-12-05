@@ -606,9 +606,9 @@ local function checkDefinitionRequestOptions(reader, output, finish)
     local screen = Device.screen
     local rotation = screen:getRotationMode()
     local other_rotation = (rotation + 1) % 4
-    local nearby = "Unique adjacent paragraph for definition."
-    local quote = "Definition headword"
-    local initial_answer = "Initial definition with the original context."
+    local nearby = "The old navigation chart records the currents and rocks along the coast."
+    local quote = "currents"
+    local initial_answer = "Here, currents are flows of seawater along the coast."
     local restored_answer = "Regenerated definition from the restored option."
     local calls, complete = {}, nil
     local restore_query
@@ -632,8 +632,33 @@ local function checkDefinitionRequestOptions(reader, output, finish)
         local ok, err = xpcall(step, debug.traceback)
         if not ok then done(false, err) end
     end
+    local function checkBookText(owner, included, shot)
+        local status = translate(included and "Sent: selected and nearby text" or "Sent: selected text only")
+        local header = owner._titlebar
+        local subtitle = header.subtitle_widget
+        assert(subtitle.text == status .. "  ›" and not subtitle:isTruncated())
+        if shot then screen:shot(output .. "/" .. shot .. "-answer.png") end
+        local area = owner:getSentBookTextTouchArea()
+        local minimum = require("koassistant_ui.action_grid").target()
+        local start_x = header.dimen.x + header.inner_subtitle_group[1]:getSize().w
+        assert(area.w >= minimum and area.h >= minimum and start_x >= area.x
+            and start_x + subtitle:getSize().w <= area.x + area.w)
+        local y = header.dimen.y + header.title_group[1]:getSize().h
+            + header.inner_title_group:getSize().h + header.title_subtitle_v_padding
+        tap(start_x + 1, y + math.floor(subtitle:getSize().h / 2))
+        local sent = assert(owner._actions_menu)
+        local expected = translate("Selected text") .. "\n" .. quote
+        if included then expected = expected .. "\n\n" .. translate("Nearby text") .. "\n" .. nearby end
+        assert(sent.title == translate("Book text sent") and sent.text == expected
+            and not sent.button_table:getButtonById("with_nearby") and not complete)
+        if shot then screen:shot(output .. "/" .. shot .. "-source.png") end
+        tapButton(assert(sent.button_table:getButtonById("close")))
+        assert(UIManager:getTopmostVisibleWidget() == owner and not owner._actions_menu)
+    end
     local function getOptions(owner)
         tapButton(assert(owner.button_table:getButtonById("dictionary_actions")))
+        assert(not owner._actions_menu:getButtonById("selected_passage")
+            and not owner._actions_menu:getButtonById("sent_book_text"))
         screen:shot(output .. "/ai-definition-request-menu.png")
         tapButton(assert(owner._actions_menu:getButtonById("regenerate")))
         local options = assert(owner._actions_menu)
@@ -680,6 +705,7 @@ local function checkDefinitionRequestOptions(reader, output, finish)
         assertRequest(1, true, "paragraph")
         response(true, initial_answer)
         local original = assert(_G.ActiveChatViewer)
+        checkBookText(original, true, "ai-definition-sent-context")
         local options = getOptions(original)
         assert(options.text == "Nearby text used\n" .. nearby)
         screen:shot(output .. "/ai-definition-nearby.png")
@@ -703,10 +729,11 @@ local function checkDefinitionRequestOptions(reader, output, finish)
                     and _G.ActiveChatViewer == restored, "A failed regeneration lost the original or partial answer")
                 tapButton(failure.button_table:getButtonById("retry"))
                 assertRequest(3, false, "none")
-                response(true, "Definition without nearby text.")
+                response(true, "Currents are flows of water, air, or electricity in a particular direction.")
                 local replacement = assert(_G.ActiveChatViewer)
-                assert(replacement ~= restored and replacement.text:find("Definition without nearby text.", 1, true)
+                assert(replacement ~= restored and replacement.text:find("Currents are flows of water, air, or electricity in a particular direction.", 1, true)
                     and not UIManager:isWidgetShown(restored), "Successful regeneration did not replace the old answer")
+                checkBookText(replacement, false, "ai-definition-sent-selection")
                 local available = getOptions(replacement)
                 assert(available.text == "Nearby text available\n" .. nearby)
                 screen:shot(output .. "/ai-definition-default-omitted.png")
@@ -715,6 +742,7 @@ local function checkDefinitionRequestOptions(reader, output, finish)
                 response(true, restored_answer)
                 local final = assert(_G.ActiveChatViewer)
                 assert(final.text:find(restored_answer, 1, true))
+                checkBookText(final, true)
                 UIManager:close(final)
 
                 Dialogs.executeDirectAction(reader, action, quote, { features = {

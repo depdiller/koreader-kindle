@@ -11225,3 +11225,18 @@ msgstr "Повторить без контекста"
 #: koassistant_chatgptviewer.lua
 msgid "The original book is no longer open"
 msgstr "Исходная книга больше не открыта"
+
+msgid "Sent: selected text only"
+msgstr "Отправлено только выделение"
+
+msgid "Sent: selected and nearby text"
+msgstr "Отправлены выделение и контекст"
+
+msgid "Book text sent"
+msgstr "Текст книги в запросе"
+
+msgid "Selected text"
+msgstr "Выделенный текст"
+
+msgid "Nearby text"
+msgstr "Соседний текст"

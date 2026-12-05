@@ -252,6 +252,20 @@ return function(reader, point, output, finish, repaint)
             complete = callback
             return { _streaming = true }
         end)
+        local function openBookText(viewer, included)
+            local subtitle = assert(viewer._titlebar.subtitle_widget)
+            local status = included and "Sent: selected and nearby text" or "Sent: selected text only"
+            assert(subtitle.text == status .. "  ›" and not subtitle:isTruncated())
+            local area = viewer:getSentBookTextTouchArea()
+            gesture("tap", Geom:new{
+                x = area.x + math.floor(area.w / 2),
+                y = area.y + math.floor(area.h / 2),
+            })
+            UIManager:forceRePaint()
+            local sent = top()
+            assert(sent ~= viewer and sent.title == "Book text sent" and not complete)
+            return sent
+        end
         for _, action in ipairs({ { "AI Definition", "quick_define" }, { "Explain", "explain" } }) do
             pressAI(action[1])
             local answer = action[2] == "explain"
@@ -289,6 +303,11 @@ return function(reader, point, output, finish, repaint)
                 Device.screen:shot(output .. "/explain-navigation.png")
                 local stored = result.configuration.features._original_context
                 local was_sent = result.configuration._sent_reading_context.nearby ~= false
+                local sent = openBookText(result, was_sent)
+                assert(sent.text:find("Selected text\nReader", 1, true)
+                    and (sent.text:find("Nearby text\n", 1, true) ~= nil) == was_sent)
+                Device.screen:shot(output .. "/explain-sent-source.png")
+                sent:onClose()
                 local function regenerate(with_context, used)
                     tap(assert(more():getButtonById("regenerate")))
                     local source = top()
@@ -371,8 +390,10 @@ return function(reader, point, output, finish, repaint)
         result = top()
         UIManager:forceRePaint()
         assert(result._titlebar.title_widget:isTruncated(), "Long selection expanded the heading")
-        local long_selection = openExplainAction("selected_passage", "Selected passage")
-        assert(long_selection.text == selected)
+        Device.screen:shot(output .. "/explain-selection-long-answer.png")
+        local long_selection = openBookText(result, false)
+        assert(long_selection.text == "Selected text\n" .. selected)
+        Device.screen:shot(output .. "/explain-selection-long-start.png")
         long_selection.scroll_text_w:scrollToRatio(1)
         assert(long_selection.scroll_text_w.v_scroll_bar.high == 1)
         UIManager:forceRePaint()
