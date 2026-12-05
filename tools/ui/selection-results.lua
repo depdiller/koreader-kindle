@@ -240,11 +240,14 @@ return function(reader, point, output, finish, repaint)
         local composer = assert(assistant.current_input_dialog, "Missing Ask AI composer")
         closeResult("ai-ask", function() composer:onCloseDialog() end)
 
-        restore_query = replaceQuery(function(_, config, callback)
+        local request_prompt, request_mode
+        restore_query = replaceQuery(function(messages, config, callback)
             local source = config.features.selection_data
             assert(source and source.text == "Reader" and not highlight.selected_text,
                 "The AI request did not take ownership of the selection")
             assert(not complete, "Concurrent AI fixture requests")
+            request_prompt = messages[#messages].content
+            request_mode = config.features.dictionary_context_mode
             complete = callback
             return { _streaming = true }
         end)
@@ -255,25 +258,53 @@ return function(reader, point, output, finish, repaint)
             result = top()
             assert(result.text and result.text:find("AI fixture response.", 1, true), "Missing AI action result")
             if action[2] == "explain" then
-                assert(not result._passage_button, "A complete excerpt should not show an expander")
+                local context = assert(result._passage_button)
+                assert(context.text == "Nearby text…" and not context.label_widget:isTruncated())
                 UIManager:forceRePaint()
                 Device.screen:shot(output .. "/explain-quote.png")
                 tap(assert(result.button_table:getButtonById("chat_actions")))
                 UIManager:forceRePaint()
-                tap(assert(top():getButtonById("request_options")))
+                local menu = top()
+                assert(not menu:getButtonById("request_options") and not menu:getButtonById("regenerate"),
+                    "Explain offered a duplicate path to nearby text")
+                menu:onClose()
+                tap(context)
                 local source = top()
-                local features = result.configuration.features
-                local stored = features._compose_nearby_text or features._original_context
-                assert(source.title == "Request options" and not source.text:find("Selected passage", 1, true)
+                local stored = result.configuration.features._original_context
+                assert(source.title == "Nearby text" and not source.text:find("Selected passage", 1, true)
                     and source.text:find("【Reader】", 1, true)
+                    and source.frame.dimen.h < Device.screen:getHeight() * 0.5
+                    and source.scroll_text_w.htmlbox_widget.page_count == 1
                     and source.frame.background == Blitbuffer.COLOR_WHITE
-                    and source.scroll_text_w.html_body:find('<h2>Nearby text</h2><div class="request-quote">', 1, true)
                     and stored:find(">>>Reader<<<", 1, true),
-                    "Explain must display the original selection once without changing the saved request")
-                UIManager:forceRePaint()
-                Device.screen:shot(output .. "/explain-source.png")
-                source:onClose()
-                assert(top() == result, "Closing the source passage left Explain")
+                    "Explain should show a compact excerpt with the original selection once")
+                local checked, unchecked = "☑  Include nearby text", "☐  Include nearby text"
+                local function regenerate(with_context)
+                    local checkbox = assert(source.button_table:getButtonById("nearby_text"))
+                    assert(checkbox.text == (with_context and unchecked or checked))
+                    tap(checkbox)
+                    assert(not complete, "Toggling nearby text submitted an Explain request")
+                    UIManager:forceRePaint()
+                    Device.screen:shot(output .. "/explain-source" .. (with_context and "" or "-excluded") .. ".png")
+                    tap(assert(source.button_table:getButtonById("regenerate")))
+                    assert(request_prompt:find("Reader", 1, true)
+                        and (request_prompt:find(stored, 1, true) ~= nil) == with_context
+                        and (request_mode ~= "none") == with_context,
+                        "Explain sent the wrong context to the provider")
+                    assert(UIManager:isWidgetShown(result), "Explain closed before the new answer arrived")
+                    assert(complete)(true, "Regenerated Explain response.")
+                    complete = nil
+                    UIManager:forceRePaint()
+                    local previous = result
+                    result = top()
+                    assert(result.text:find("Regenerated Explain response.", 1, true)
+                        and not UIManager:isWidgetShown(previous))
+                end
+                local was_included = source.button_table:getButtonById("nearby_text").text == checked
+                regenerate(not was_included)
+                tap(assert(result._passage_button))
+                source = top()
+                regenerate(was_included)
             end
             closeResult("ai-" .. action[2], function() UIManager:close(result) end)
 
@@ -299,12 +330,12 @@ return function(reader, point, output, finish, repaint)
         local more = assert(result._passage_button, "A clipped excerpt needs an expander")
         UIManager:forceRePaint()
         local target = require("koassistant_ui.action_grid").target()
-        assert(more.text == "⋯" and more.dimen.w >= target and more.dimen.h >= target,
+        assert(more.text == "Nearby text…" and more.dimen.w >= target and more.dimen.h >= target,
             "The excerpt control must keep a full-size tap target")
         Device.screen:shot(output .. "/explain-quote-overflow.png")
         tap(more)
         local long_source = top()
-        assert(long_source.title == "Request options" and long_source.text:find(last_words, 1, true),
+        assert(long_source.title == "Nearby text" and long_source.text:find(last_words, 1, true),
             "Expanding the excerpt must reveal its end")
         long_source:onClose()
         assert(top() == result, "Closing a long excerpt left Explain")

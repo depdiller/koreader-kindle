@@ -1110,9 +1110,9 @@ function ChatGPTViewer:refreshVocabularyAction()
     logger.warn("KOAssistant: failed to read Vocabulary state", err)
     return
   end
-  local icon = saved and "check" or "hl.vocab"
-  if button.icon == icon then return end
-  button:setIcon(icon, button.width)
+  local label = saved and _("View card") or _("Add to Vocabulary")
+  if button.text == label then return end
+  button:setText(label, button.width)
   UIManager:setDirty(self, "ui", button.dimen)
 end
 
@@ -1183,12 +1183,6 @@ function ChatGPTViewer:rerunAction(action, update_features)
   local displayed = config.features or {}
   features._original_context = displayed._original_context
   features._original_context_mode = displayed._original_context_mode
-  local nearby = features._original_context
-  if self._pending_request_nearby ~= nil and nearby and nearby ~= "" then
-    local mode = features._original_context_mode or features.dictionary_context_mode
-    features.dictionary_context_mode = self._pending_request_nearby and (mode ~= "none" and mode or "sentence") or "none"
-    features.dictionary_context = self._pending_request_nearby and nearby or ""
-  end
   if update_features then update_features(features) end
   local Dialogs = require("koassistant_dialogs")
   Dialogs.executeDirectAction(config._rerun_ui, action, self.original_highlighted_text, request, config._rerun_plugin, self)
@@ -1291,6 +1285,18 @@ local function splitNearbySelection(selection, nearby)
   if first then return nearby:sub(1, first - 1), nearby:sub(last + 1) end
 end
 
+local function hasNearbyText(selection, nearby)
+  if not nearby or util.trim(nearby) == "" then return false end
+  local before, after = splitNearbySelection(selection, nearby)
+  if before then return util.trim(before .. after) ~= "" end
+  return util.trim(nearby) ~= util.trim(selection or "")
+end
+
+function ChatGPTViewer:isExplainResult()
+  local action = self.configuration._rerun_action
+  return action and action.id == "explain" and self.title ~= _("Chat")
+end
+
 local function markPassage(selection)
   local quote = package.loaded.kindle_quote_style
   return quote and quote.mark(selection) or "【" .. selection .. "】"
@@ -1310,15 +1316,13 @@ local function newPassagePreview(quote, text, width)
   }
 end
 
-local function getPassagePreview(quote, selection, nearby, width, button_space)
+local function getPassagePreview(quote, selection, nearby, width, button_space, show_button)
   local before, after = splitNearbySelection(selection, nearby)
   local text = util.trim((before and before .. markPassage(selection) .. after or selection):gsub("%s+", " "))
-  local preview = newPassagePreview(quote, text, width)
   -- Older requests can carry a separate excerpt without selection markers.
-  local separate = not before and nearby and util.trim(nearby:gsub("%s+", " "))
-  if not preview.line_with_ellipsis and not (separate and separate ~= "" and separate ~= text) then
-    return preview
-  end
+  local attached = show_button or (not before and hasNearbyText(selection, nearby))
+  local preview = newPassagePreview(quote, text, attached and width - button_space or width)
+  if not preview.line_with_ellipsis then return preview, attached end
 
   preview:free()
   if before then
@@ -1729,20 +1733,31 @@ function ChatGPTViewer:init()
   }
   if self._language_control then
     table.remove(chat_actions, 1)
-    table.insert(chat_actions, 1, {
-      {
-        text = _("View settings…"),
-        id = "view_settings",
-        opens_submenu = true,
-        callback = function(anchor, parent) self:showViewerSettings(anchor, parent) end,
-      },
-      {
+    local settings = {{
+      text = _("View settings…"),
+      id = "view_settings",
+      opens_submenu = true,
+      callback = function(anchor, parent) self:showViewerSettings(anchor, parent) end,
+    }}
+    local selection = self.original_highlighted_text
+    if self:isExplainResult() then
+      if selection and selection ~= ""
+          and not hasNearbyText(selection, self.configuration.features._original_context) then
+        settings[#settings + 1] = {
+          text = _("Regenerate"),
+          id = "regenerate",
+          callback = function() self:rerunAction() end,
+        }
+      end
+    else
+      settings[#settings + 1] = {
         text = _("Request options…"),
         id = "request_options",
-        enabled = self.original_highlighted_text and self.original_highlighted_text ~= "",
+        enabled = selection and selection ~= "",
         callback = function() self:showAttachedPassage() end,
-      },
-    })
+      }
+    end
+    table.insert(chat_actions, 1, settings)
   end
   chat_toolbar[4] = {
     text = _("More…"),
@@ -1994,18 +2009,13 @@ function ChatGPTViewer:init()
     local word = self.original_highlighted_text
     local enabled = notes and word and word ~= ""
     local saved = enabled and notes.hasWord(word)
+    local add_label, view_label = _("Add to Vocabulary"), _("View card")
     table.insert(dictionary_buttons, {
-      icon = saved and "check" or "hl.vocab",
+      text = saved and view_label or add_label,
+      min_width = math.max(ActionGrid.labelWidth(add_label), ActionGrid.labelWidth(view_label)),
       id = "vocab_add",
       enabled = enabled == true,
       callback = function() self:activateVocabularyCard() end,
-      hold_callback = function()
-        local button = self.button_table:getButtonById("vocab_add")
-        UIManager:show(Notification:new{
-          text = button.icon == "check" and _("View card") or _("Add to Vocabulary"),
-          timeout = 2,
-        })
-      end,
     })
   end
 
@@ -2025,11 +2035,14 @@ function ChatGPTViewer:init()
   })
 
   local has_rerun = self.configuration and self.configuration._rerun_action
+  local has_nearby = has_rerun and hasNearbyText(self.original_highlighted_text, self.configuration.features._original_context)
   table.insert(dictionary_actions, {
-    text = _("Request options…"),
-    id = "toggle_context",
+    text = has_nearby and _("Nearby text…") or _("Regenerate"),
+    id = has_nearby and "toggle_context" or "regenerate",
     enabled = has_rerun and self.original_highlighted_text and self.original_highlighted_text ~= "",
-    callback = function() self:showDefinitionRequestOptions() end,
+    callback = function()
+      if has_nearby then self:showNearbyText() else self:rerunAction() end
+    end,
   })
 
   -- Action switcher (re-run with another dictionary action)
@@ -2821,8 +2834,8 @@ function ChatGPTViewer:init()
         local width = self.width - 2 * self.button_padding
         local total = Size.line.medium * (#dictionary_buttons - 1)
         for _, button in ipairs(dictionary_buttons) do
-          button.width = button.text and ActionGrid.labelWidth(button.text, button.font_bold)
-              or ActionGrid.target()
+          button.width = math.max(button.min_width or 0,
+            button.text and ActionGrid.labelWidth(button.text, button.font_bold) or ActionGrid.target())
           total = total + button.width
         end
         if total > width then
@@ -2910,8 +2923,7 @@ function ChatGPTViewer:init()
       local next_button = row[i + 1]
       if chat_menu.icon and next_button and (button == chat_toolbar[3] or next_button == chat_menu) then
         button.no_vertical_sep = false
-      elseif not layout and button.id == "copy_chat" and button.icon and next_button and next_button.id == "vocab_add" then
-        button.no_vertical_sep = true
+
       end
     end
   end
@@ -2946,26 +2958,42 @@ function ChatGPTViewer:init()
   if features and features._assistant_passage_preview and self.original_highlighted_text
       and self.original_highlighted_text ~= "" then
     local quote = package.loaded.kindle_quote_style
+    local selection = self.original_highlighted_text
+    local nearby = self:isExplainResult() and features._original_context
+        or features._compose_nearby_text or features._original_context
+    local has_nearby = hasNearbyText(selection, nearby)
     local tap_size = ActionGrid.target()
+    local label = has_nearby and _("Nearby text…") or _("Read passage…")
+    local font_size = 16
     local gap = Size.padding.small
-    local preview, has_more = getPassagePreview(quote, self.original_highlighted_text,
-      features._compose_nearby_text or features._original_context,
-      self.width - 2 * self.text_padding, tap_size + gap)
+    local width = self.width - 2 * self.text_padding
+    local button_width = ActionGrid.labelWidth(label, true, nil, font_size)
+    local beside = button_width + gap <= width / 2
+    local preview, has_more = getPassagePreview(quote, selection, nearby, width,
+      beside and button_width + gap or 0, self:isExplainResult() and has_nearby)
     local preview_group = preview
     if has_more then
       self._passage_button = Button:new{
-        text = "⋯",
-        width = tap_size,
+        text = label,
+        width = beside and button_width or width,
         height = tap_size,
         padding = 0,
         bordersize = 0,
         background = quote and quote.background or Blitbuffer.COLOR_WHITE,
-        text_font_size = 22,
-        callback = function() self:showAttachedPassage() end,
+        text_font_size = font_size,
+        text_font_bold = true,
+        callback = function()
+          if self:isExplainResult() and has_nearby then self:showNearbyText()
+          else self:showPassageContext() end
+        end,
       }
-      preview_group = HorizontalGroup:new{ align = "center",
-        preview, HorizontalSpan:new{ width = gap }, self._passage_button,
-      }
+      if beside then
+        preview_group = HorizontalGroup:new{ align = "center",
+          preview, HorizontalSpan:new{ width = gap }, self._passage_button,
+        }
+      else
+        preview_group = VerticalGroup:new{ preview, self._passage_button }
+      end
       if self.button_table.layout then
         -- The quote is above the toolbar. Preserve the current toolbar focus.
         table.insert(self.button_table.layout, 1, { self._passage_button })
@@ -3148,27 +3176,41 @@ function RequestOptionsView:init(reinit)
   self.key_events.ShowMenu = nil
   self.text = text
   local plain = self.scroll_text_w
-  local scroll = ScrollHtmlWidget:new{
-    html_body = self.request_html,
-    css = [[
+  local css = [[
 @page { margin: 0; font-family: 'Noto Sans'; }
 body { margin: 0; line-height: 1.3; }
 h2 { font-size: 1em; font-weight: bold; margin: 0 0 0.3em; page-break-after: avoid; }
 p { margin: 0; }
 .request-section { margin: 0 0 0.85em; }
 .request-quote { background-color: #eee; color: #333; padding: 0.35em 0.55em; }
-]],
-    default_font_size = Screen:scaleBySize(self.text_font_size),
-    width = plain.width,
-    height = plain.height,
-    dialog = self,
-    highlight_text_selection = true,
-  }
+]]
+  local function createScroll(height)
+    return ScrollHtmlWidget:new{
+      html_body = self.request_html,
+      css = css,
+      default_font_size = Screen:scaleBySize(self.text_font_size),
+      width = plain.width,
+      height = height,
+      dialog = self,
+      highlight_text_selection = true,
+    }
+  end
+  local scroll = createScroll(plain.height)
+  if self.fit_passage then
+    local used_height = scroll:getSinglePageHeight()
+    if used_height then
+      local fit_height = math.max(ActionGrid.target(), used_height + Size.padding.default)
+      if fit_height < plain.height then
+        scroll:free()
+        scroll = createScroll(fit_height)
+      end
+    end
+  end
   plain:free()
   self.scroll_text_w = scroll
   self.textw[1] = scroll
   local quote = package.loaded.kindle_quote_style
-  if quote then
+  if quote and quote.enablePan then
     RequestScroll.enable(scroll, self.textw, quote)
     if self.ges_events.HoldPanText then
       self.ges_events.HoldPanText[1].ges = "hold_pan"
@@ -3185,33 +3227,37 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
   local rows = {}
   local sections, html = {}, {}
   local function addSection(title, body, is_quote)
-    sections[#sections + 1] = title .. "\n" .. body
-    html[#html + 1] = '<div class="request-section"><h2>' .. util.htmlEscape(title) .. '</h2>'
+    sections[#sections + 1] = title ~= "" and title .. "\n" .. body or body
+    html[#html + 1] = '<div class="request-section">'
+      .. (title ~= "" and '<h2>' .. util.htmlEscape(title) .. '</h2>' or '')
       .. (is_quote and '<div class="request-quote">' or '')
       .. '<p>' .. util.htmlEscape(body):gsub("\n", "<br/>") .. '</p>'
       .. (is_quote and '</div>' or '') .. '</div>'
   end
   local book = options.book
-  if book and book.title then
+  if book and book.title and not options.compact then
     local author = book.author and book.author ~= "" and "\n" .. book.author or ""
     addSection(_("Book"), book.title .. author)
   end
   local before, after = splitNearbySelection(selection, nearby)
+  local has_nearby = hasNearbyText(selection, nearby)
   -- A stored context can be missing or cut inside the selection.
   if not before and selection and selection ~= "" then
-    addSection(_("Selected passage"), selection, true)
+    local title = options.compact and not has_nearby and "" or _("Selected passage")
+    addSection(title, selection, true)
   end
-  local has_nearby = nearby and nearby ~= ""
   local apply = has_nearby and options.apply
   local regenerate = has_nearby and options.regenerate
   if has_nearby then
-    addSection(_("Nearby text"), before and before .. markPassage(selection) .. after or nearby, true)
+    local title = options.compact and "" or _("Nearby text")
+    addSection(title, before and before .. markPassage(selection) .. after or nearby, true)
   end
   local viewer
   local function nearbyLabel()
+    if regenerate then return (included and "☑  " or "☐  ") .. _("Include nearby text") end
     return included and _("Nearby text: included") or _("Nearby text: excluded")
   end
-  if apply then
+  if apply or regenerate then
     rows[#rows + 1] = {{
       text = nearbyLabel(),
       id = "nearby_text",
@@ -3225,7 +3271,7 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
     }}
   end
   rows[#rows + 1] = {{
-    text = apply and _("Cancel") or _("Close"),
+    text = (apply or regenerate) and _("Cancel") or _("Close"),
     id = "close",
     height = ActionGrid.buttonHeight(),
     callback = function() viewer:onClose() end,
@@ -3242,25 +3288,26 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
     }
   end
   if regenerate then
-    rows[#rows + 1] = {{
+    rows[#rows][2] = {
       text = _("Regenerate"),
       id = "regenerate",
+      font_bold = true,
       height = ActionGrid.buttonHeight(),
       callback = function()
-        apply(included, composer)
         viewer:onClose()
-        regenerate()
+        regenerate(included)
       end,
-    }}
+    }
   end
   local viewer_type = #html > 0 and RequestOptionsView or TextViewer
   viewer = viewer_type:new{
-    title = _("Request options"),
+    title = options.compact and (has_nearby and _("Nearby text") or _("Selected passage")) or _("Request options"),
     show_menu = false,
     text = table.concat(sections, "\n\n"),
     request_html = addHtmlBidiAttributes(table.concat(html), { use_starts_with_rtl = true }),
-    width = UIConstants.CHAT_WIDTH(),
-    height = UIConstants.CHAT_HEIGHT(),
+    fit_passage = options.compact,
+    width = options.compact and math.floor(Screen:getWidth() * 0.82) or UIConstants.CHAT_WIDTH(),
+    height = options.compact and UIConstants.COMPACT_DIALOG_HEIGHT() or UIConstants.CHAT_HEIGHT(),
     buttons_table = rows,
   }
   if options.owner then
@@ -3277,19 +3324,33 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
   return viewer
 end
 
-function ChatGPTViewer:showDefinitionRequestOptions(draft)
-  local config = self.configuration
-  local features = config.features
+function ChatGPTViewer:showPassageContext()
+  local features = self.configuration.features
+  return ChatGPTViewer.showRequestOptions(self.original_highlighted_text,
+    features._compose_nearby_text or features._original_context, nil, {
+      compact = true, owner = self, reopen = ChatGPTViewer.showPassageContext,
+    })
+end
+
+function ChatGPTViewer:showNearbyText(draft)
+  local features = self.configuration.features
   local nearby = features._original_context
   local included = draft
-  if included == nil then included = self._pending_request_nearby end
-  if included == nil then included = features.dictionary_context and features.dictionary_context ~= "" end
+  if included == nil then
+    included = features.dictionary_context_mode ~= "none" and hasNearbyText(self.original_highlighted_text,
+      features.dictionary_context)
+  end
   return ChatGPTViewer.showRequestOptions(self.original_highlighted_text, nearby, included, {
-    book = features.book_metadata,
+    compact = true,
     owner = self,
-    reopen = ChatGPTViewer.showDefinitionRequestOptions,
-    apply = function(enabled) self._pending_request_nearby = enabled end,
-    regenerate = function() self:rerunAction() end,
+    reopen = ChatGPTViewer.showNearbyText,
+    regenerate = function(enabled)
+      self:rerunAction(nil, function(request)
+        local mode = request._original_context_mode or request.dictionary_context_mode
+        request.dictionary_context_mode = enabled and (mode and mode ~= "none" and mode or "sentence") or "none"
+        request.dictionary_context = enabled and nearby or ""
+      end)
+    end,
   })
 end
 
@@ -5201,7 +5262,6 @@ function ChatGPTViewer:captureState()
     reply_overlay = overlay,
     reopen_owned_window = ActionMenu.captureReopen(self._actions_menu),
     request_failure = failure,
-    pending_request_nearby = self._pending_request_nearby,
     include_reply_nearby = self.include_reply_nearby,
     _display_override = self._display_override,
     session_web_search_override = self.session_web_search_override,

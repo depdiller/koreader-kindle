@@ -1029,7 +1029,6 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             reply_draft = state.reply_draft,
             reply_cursor = state.reply_cursor,
             include_reply_nearby = state.include_reply_nearby,
-            _pending_request_nearby = state.pending_request_nearby,
             session_web_search_override = state.session_web_search_override,
             selection_data = state.selection_data,  -- Preserve for "Save to Note" feature
             _plugin = state._plugin,  -- For text selection dictionary lookup
@@ -2094,7 +2093,11 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
         end
 
         -- Extract surrounding context for any action with use_surrounding_context flag
-        if prompt.use_surrounding_context then
+        if action_id == "explain" then
+            if message_data.dictionary_context_mode ~= "none" then
+                message_data.surrounding_context = message_data.context
+            end
+        elseif prompt.use_surrounding_context then
             if config.features._forced_surrounding_context then
                 message_data.surrounding_context = config.features._forced_surrounding_context
             else

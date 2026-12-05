@@ -30,7 +30,7 @@ function Layout.measure(action, target)
         label_w, label_h = size.w, size.h
         label:free()
     end
-    return math.max(target, label_w + 2 * labelPadding(action)),
+    return math.max(target, action.min_width or 0, label_w + 2 * labelPadding(action)),
         math.max(label_h, target - 2 * Size.padding.buttontable)
 end
 

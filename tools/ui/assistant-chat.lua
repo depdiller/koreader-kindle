@@ -339,12 +339,11 @@ local function checkDefinitionVocabulary(reader, point, output)
     end
     local ok, err = xpcall(function()
         local first, add = openDefinition()
-        assert(add.enabled and add.icon == "hl.vocab")
+        assert(add.enabled and add.text == "Add to Vocabulary" and not add.label_widget:isTruncated())
         local copy = first.button_table:getButtonById("copy_chat")
-        local copy_size = copy.label_widget:getSize()
         local minimum = require("kindle_action_layout").target()
-        assert(copy.dimen.w == minimum and add.dimen.w == minimum,
-            "Icon slots in Quick Define expanded to fill the toolbar")
+        assert(copy.dimen.w == minimum and add.dimen.w >= minimum and add.dimen.h >= minimum,
+            "Quick Define lost its icon slot or Vocabulary touch target")
         local more = assert(first.button_table:getButtonById("dictionary_actions"))
         local chat = assert(first.button_table:getButtonById("open_in_chat"))
         local more_label, chat_label = more.label_widget, chat.label_widget
@@ -353,18 +352,13 @@ local function checkDefinitionVocabulary(reader, point, output)
             and not chat_label:isTruncated() and not more_label:isTruncated(), "Quick Define toolbar typography")
         assert(more.dimen.w - more.label_widget:getSize().w >= 2 * Size.padding.large,
             "Quick Define More lacks horizontal whitespace")
-        local add_size = add.label_widget:getSize()
-        local button_defaults = require("ui/widget/button")
-        assert(copy_size.w == button_defaults.icon_width and copy_size.h == button_defaults.icon_height)
-        assert(add_size.w == copy_size.w and add_size.h == copy_size.h,
-            "Copy and Vocabulary use different icon boxes")
+        local width, height = add.dimen.w, add.dimen.h
         screen:shot(output .. "/ai-vocab-add.png")
         tapButton(add)
         local card = assert(notes.getCard(word), "Quick Define Add did not persist the word")
-        assert(add.enabled and add.icon == "check", "Saved Quick Define word still does not offer View card")
-        local saved_size = add.label_widget:getSize()
-        assert(saved_size.w == add_size.w and saved_size.h == add_size.h,
-            "Saving a word changed the Vocabulary icon box")
+        assert(add.enabled and add.text == "View card" and not add.label_widget:isTruncated()
+            and add.dimen.w == width and add.dimen.h == height,
+            "The saved state should keep the same geometry and offer View card")
         local source = assert(notes.decodeSource(card), "Quick Define Add lost the source")
         assert(source[1] == reader.document.file and source[3] == position and source[4] == word
             and notes.resolveSource(card, reader) == position and card.book_title == notes.getBookTitle(reader),
@@ -374,7 +368,7 @@ local function checkDefinitionVocabulary(reader, point, output)
         UIManager:close(first)
 
         local reopened, view = openDefinition()
-        assert(view.enabled and view.icon == "check", "Quick Define did not reload the saved card state")
+        assert(view.enabled and view.text == "View card" and not view.label_widget:isTruncated(), "Quick Define did not reload the saved card state")
         screen:shot(output .. "/ai-vocab-saved.png")
         tapButton(view)
         local details = UIManager:getTopmostVisibleWidget()
@@ -412,6 +406,25 @@ local function checkDefinitionVocabulary(reader, point, output)
         assert(not UIManager:isWidgetShown(other_details) and UIManager:getTopmostVisibleWidget() == existing_words,
             "Closing an answer did not restore the already open Vocabulary")
         existing_words:onClose()
+
+        local last_answer, saved_button = openDefinition()
+        tapButton(saved_button)
+        local card_to_delete = UIManager:getTopmostVisibleWidget()
+        card_to_delete:onShowMenu()
+        local card_menu = UIManager:getTopmostVisibleWidget()
+        for _, row in ipairs(card_menu.buttons_table or card_menu.buttons) do
+            for _, command in ipairs(row) do
+                if command.text == "Delete" then command.callback() end
+            end
+        end
+        local confirm = UIManager:getTopmostVisibleWidget()
+        assert(confirm.text == "Delete this Vocabulary card?")
+        confirm.ok_callback()
+        UIManager:forceRePaint()
+        assert(not notes.hasWord(word) and UIManager:getTopmostVisibleWidget() == last_answer
+            and saved_button.text == "Add to Vocabulary" and not saved_button.label_widget:isTruncated(),
+            "Deleting the card did not restore the full Add to Vocabulary label")
+        UIManager:close(last_answer)
     end, debug.traceback)
     restore_query()
     reader.doc_props = doc_props
@@ -457,7 +470,7 @@ local function checkReplacementRequests(reader, output)
         if opts.nearby ~= nil then
             assert(request.features.dictionary_context_mode == (opts.nearby and "paragraph" or "none")
                 and (request.prompt:find(nearby, 1, true) ~= nil) == opts.nearby,
-                "Replacement ignored the applied Nearby choice")
+                "Replacement changed the current answer context")
         end
         if opts.language then
             assert(request.features.translation_language == opts.language
@@ -488,9 +501,9 @@ local function checkReplacementRequests(reader, output)
         tapButton(options_button)
         local options = assert(original._actions_menu)
         tapButton(options.button_table:getButtonById("nearby_text"))
-        tapButton(options.button_table:getButtonById("apply"))
+        tapButton(options.button_table:getButtonById("close"))
         tapButton(showMore(original):getButtonById("switch_action"))
-        local switch = { label = "Switch Action", nearby = false }
+        local switch = { label = "Switch Action", nearby = true }
         assertPending(original, switch)
         assert(request.features.dictionary_view and not request.features.compact_view,
             "Switch Action leaked the previous compact view into Deep Analysis")
@@ -612,9 +625,13 @@ local function checkDefinitionRequestOptions(reader, output, finish)
         tapButton(assert(owner.button_table:getButtonById("dictionary_actions")))
         tapButton(assert(owner._actions_menu:getButtonById("toggle_context")))
         local options = assert(owner._actions_menu)
-        assert(options.title == "Request options" and UIManager:getTopmostVisibleWidget() == options)
-        assert(not options.show_menu and not options.titlebar.left_button,
-            "Request options exposed the generic viewer menu")
+        assert(options.title == "Nearby text" and UIManager:getTopmostVisibleWidget() == options)
+        assert(not options.show_menu and not options.titlebar.left_button
+            and options.frame.dimen.h < screen:getHeight() * 0.7,
+            "Nearby text lost its compact view or exposed the generic menu")
+        assert(not options.button_table:getButtonById("apply")
+            and options.button_table:getButtonById("regenerate").text == "Regenerate",
+            "Context must be changed directly by Regenerate")
         return options
     end
     local function response(...)
@@ -655,27 +672,24 @@ local function checkDefinitionRequestOptions(reader, output, finish)
         response(true, initial_answer)
         local original = assert(_G.ActiveChatViewer)
         local options = getOptions(original)
-        assert(options.button_table:getButtonById("nearby_text").text == "Nearby text: included")
+        local checked, unchecked = "☑  Include nearby text", "☐  Include nearby text"
+        assert(options.button_table:getButtonById("nearby_text").text == checked)
+        screen:shot(output .. "/ai-definition-nearby.png")
         tapButton(options.button_table:getButtonById("nearby_text"))
-        tapButton(options.button_table:getButtonById("apply"))
-        assert(#calls == 1 and UIManager:getTopmostVisibleWidget() == original,
-            "Apply sent a request or replaced the current answer")
+        assert(#calls == 1, "Toggling nearby text submitted a request")
         changeRotation(other_rotation, function(rotated)
-            assert(rotated ~= original and rotated.text:find(initial_answer, 1, true))
-            local rotated_options = getOptions(rotated)
-            assert(rotated_options.button_table:getButtonById("nearby_text").text == "Nearby text: excluded",
-                "Rotation discarded the applied definition setting")
-            tapButton(rotated_options.button_table:getButtonById("nearby_text"))
+            local rotated_options = assert(rotated._actions_menu)
+            assert(rotated ~= original and rotated.text:find(initial_answer, 1, true)
+                and not UIManager:isWidgetShown(options)
+                and rotated_options.button_table:getButtonById("nearby_text").text == unchecked,
+                "Rotation discarded the unsubmitted definition setting")
+            screen:shot(output .. "/ai-definition-request-options-rotated.png")
+            tapButton(rotated_options.button_table:getButtonById("close"))
             changeRotation(rotation, function(restored)
-                local reopened = assert(restored._actions_menu)
-                assert(reopened ~= rotated_options and not UIManager:isWidgetShown(rotated_options)
-                    and reopened.button_table:getButtonById("nearby_text").text == "Nearby text: included",
-                    "Rotation discarded the unconfirmed definition setting")
-                screen:shot(output .. "/ai-definition-request-options-rotated.png")
-                tapButton(reopened.button_table:getButtonById("close"))
                 local after_cancel = getOptions(restored)
-                assert(after_cancel.button_table:getButtonById("nearby_text").text == "Nearby text: excluded",
-                    "Cancel replaced the last applied definition setting")
+                assert(after_cancel.button_table:getButtonById("nearby_text").text == checked,
+                    "Cancel changed the current answer context")
+                tapButton(after_cancel.button_table:getButtonById("nearby_text"))
                 tapButton(after_cancel.button_table:getButtonById("regenerate"))
                 assertRequest(2, false, "none")
                 assert(UIManager:isWidgetShown(restored), "Regenerate hid the current answer before completion")
@@ -683,21 +697,21 @@ local function checkDefinitionRequestOptions(reader, output, finish)
                 local failure = UIManager:getTopmostVisibleWidget()
                 assert(failure.text == "Simulated connection error\n\nUnfinished definition"
                     and _G.ActiveChatViewer == restored, "A failed regeneration lost the original or partial answer")
-                UIManager:close(failure)
-
-                local available = getOptions(restored)
-                assert(available.button_table:getButtonById("nearby_text").text == "Nearby text: excluded")
+                tapButton(failure.button_table:getButtonById("retry"))
+                assertRequest(3, false, "none")
+                response(true, "Definition without nearby text.")
+                local replacement = assert(_G.ActiveChatViewer)
+                assert(replacement ~= restored and replacement.text:find("Definition without nearby text.", 1, true)
+                    and not UIManager:isWidgetShown(restored), "Successful regeneration did not replace the old answer")
+                local available = getOptions(replacement)
+                assert(available.button_table:getButtonById("nearby_text").text == unchecked)
                 tapButton(available.button_table:getButtonById("nearby_text"))
                 tapButton(available.button_table:getButtonById("regenerate"))
-                assertRequest(3, true, "paragraph")
-                response(true, restored_answer)
-                local replacement = assert(_G.ActiveChatViewer)
-                assert(replacement ~= restored and replacement.text:find(restored_answer, 1, true)
-                    and not UIManager:isWidgetShown(restored), "Successful regeneration did not replace the old answer")
-                local unchanged = getOptions(replacement)
-                tapButton(unchanged.button_table:getButtonById("regenerate"))
                 assertRequest(4, true, "paragraph")
                 response(true, restored_answer)
+                local final = assert(_G.ActiveChatViewer)
+                assert(final.text:find(restored_answer, 1, true))
+                UIManager:close(final)
 
                 Dialogs.executeDirectAction(reader, action, quote, { features = {
                     dictionary_context = "", dictionary_context_mode = "none", auto_save_all_chats = false,
@@ -705,13 +719,13 @@ local function checkDefinitionRequestOptions(reader, output, finish)
                 assertRequest(5, false, "none")
                 response(true, initial_answer)
                 local without_nearby = assert(_G.ActiveChatViewer)
-                local read_only = getOptions(without_nearby)
-                assert(read_only.text:find(quote, 1, true) and not read_only.button_table:getButtonById("nearby_text")
-                    and not read_only.button_table:getButtonById("apply")
-                    and not read_only.button_table:getButtonById("regenerate"),
-                    "Request options offered to change unavailable nearby text")
-                UIManager:close(without_nearby)
-                assert(not UIManager:isWidgetShown(read_only), "Closed Quick Define left request options open")
+                tapButton(assert(without_nearby.button_table:getButtonById("dictionary_actions")))
+                local menu = assert(without_nearby._actions_menu)
+                assert(not menu:getButtonById("toggle_context"), "Unavailable nearby text appeared in More")
+                tapButton(assert(menu:getButtonById("regenerate")))
+                assertRequest(6, false, "none")
+                response(true, restored_answer)
+                UIManager:close(assert(_G.ActiveChatViewer))
                 done(true)
             end)
         end)
@@ -2188,7 +2202,7 @@ return function(reader, point, output, finish)
         screen:shot(output .. "/explain-quote-key-focus.png")
         UIManager:sendEvent(Event:new("KeyPress", Key:new("Press", {})))
         local keyed_context = UIManager:getTopmostVisibleWidget()
-        assert(keyed_context ~= long_viewer and keyed_context.title == require("koassistant_gettext")("Request options"),
+        assert(keyed_context ~= long_viewer and keyed_context.title == require("koassistant_gettext")("Nearby text"),
             "D-pad confirmation did not open the full quote")
         UIManager:close(keyed_context)
         assert(UIManager:getTopmostVisibleWidget() == long_viewer

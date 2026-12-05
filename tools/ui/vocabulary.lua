@@ -220,7 +220,7 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
         "An explicitly verified AI selection did not keep its passage")
     UIManager:close(UIManager:getTopmostVisibleWidget()) -- the successful add notification
     shot("-saved")
-    assert(button.icon == "check" and button.enabled, "Saved word did not offer View card")
+    assert(button.text == "View card" and button.enabled, "Saved word did not offer View card")
     tapBox(more.dimen)
     local menu = assert(viewer._actions_menu)
     UIManager:close(viewer)
@@ -247,7 +247,7 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
         "AI dictionary lost compact height when opened from its configuration")
     local state = selected_viewer:captureState()
     assert(state.compact_view and state.original_highlighted_text == "AI fixture"
-        and selected_viewer.button_table:getButtonById("vocab_add").icon == "check",
+        and selected_viewer.button_table:getButtonById("vocab_add").text == "View card",
         "AI dictionary did not retain the lookup or restore its saved state")
 
     tapBox(selected_viewer.button_table:getButtonById("dictionary_actions").dimen)
@@ -258,7 +258,7 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     assert(#rows >= 2 and #rows[1] <= 2, "Quick Define actions did not fit into a multi-row menu")
     assert(not all_actions:getButtonById("change_language") and not all_actions:getButtonById("save_to_note"))
     assert(selected_viewer.button_table:getButtonById("open_in_chat"), "Quick Define cannot open Chat")
-    for _, action in ipairs({ "toggle_markdown", "lookup_wikipedia", "toggle_context", "switch_action", "expand_view" }) do
+    for _, action in ipairs({ "toggle_markdown", "lookup_wikipedia", "regenerate", "switch_action", "expand_view" }) do
         local item = assert(all_actions:getButtonById(action))
         assertOnScreen(item.dimen)
         assert(item.align == "center" and not item.did_truncation_tweaks, "AI menu label: " .. action)
@@ -341,7 +341,7 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     afterExpansion(function()
         local dictionary = UIManager:getTopmostVisibleWidget()
         assert(dictionary.dictionary_view and not dictionary.compact_view and dictionary._ui == reader
-            and dictionary._plugin == plugin and dictionary.button_table:getButtonById("vocab_add").icon == "check",
+            and dictionary._plugin == plugin and dictionary.button_table:getButtonById("vocab_add").text == "View card",
             "Expanding AI Dictionary lost its reader, plugin or saved word")
         UIManager:forceRePaint()
         tapBox(dictionary.button_table:getButtonById("open_in_chat").dimen)
