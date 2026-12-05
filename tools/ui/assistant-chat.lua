@@ -647,8 +647,9 @@ local function checkReplacementRequests(reader, point, output)
             return assert(viewer._actions_menu)
         end
         local menu = openTranslationMenu(previous_translation)
-        assert(menu:getContentSize().y >= previous_translation._titlebar.dimen.y + previous_translation._titlebar.dimen.h,
-            "AI Translate settings should open below its header when they fit")
+        local menu_icon = previous_translation._titlebar.left_button.image.dimen
+        assert(menu:getContentSize().y == menu_icon.y + menu_icon.h,
+            "AI Translate settings should open at the bottom of their icon when they fit")
         Device.screen:shot(output .. "/ai-translate-settings.png")
         local language_button = assert(menu:getButtonById("change_language"))
         assert(language_button.text == "Translate to Russian")
@@ -752,6 +753,7 @@ local function checkReplacementRequests(reader, point, output)
         end
         Device.screen:shot(output .. "/ai-translate-toolbar.png")
         menu = openTranslationMenu(passage_translation)
+        local settings_height = menu:getContentSize().h
         tapButton(assert(menu:getButtonById("more_settings")))
         local more_settings = assert(passage_translation._actions_menu)
         assert(more_settings ~= menu and more_settings:getButtonById("font_size")
@@ -760,18 +762,20 @@ local function checkReplacementRequests(reader, point, output)
         assert(menu:onClose())
         UIManager:forceRePaint()
 
-        -- Move the same short viewer to the bottom so that its menu only fits above.
+        -- Leave less room below the icon than the menu needs, as after dragging the viewer down.
         local screen = Device.screen
-        local frame = passage_translation.frame.dimen
-        passage_translation.movable:_moveBy(0, screen:getHeight() - frame.y - frame.h, true)
+        local icon = passage_translation._titlebar.left_button.image.dimen
+        local shift = screen:getHeight() - math.floor(settings_height / 2) - icon.y - icon.h
+        passage_translation.movable:_moveBy(0, shift)
         UIManager:forceRePaint()
         menu = openTranslationMenu(passage_translation)
-        local box, title = menu:getContentSize(), passage_translation._titlebar.dimen
-        assert(box.y >= 0 and box.y + box.h <= frame.y - Size.margin.default,
-            string.format("AI Translate settings should fit above the header: menu %d+%d, header %d, screen %d",
-                box.y, box.h, title.y, screen:getHeight()))
+        local box = menu:getContentSize()
+        icon = passage_translation._titlebar.left_button.image.dimen
+        assert(box.y >= 0 and box.y + box.h == icon.y,
+            "AI Translate settings should attach to the top of their icon when there is no room below")
         screen:shot(output .. "/ai-translate-settings-above.png")
         UIManager:close(menu)
+        passage_translation.movable:_moveBy(0, -shift)
         UIManager:forceRePaint()
 
         local annotations = reader.annotation.annotations
@@ -2023,13 +2027,16 @@ return function(reader, point, output, finish)
             assert(inside or outside, ("%s crosses a window border: %s vs %s"):format(id, box, frame))
         end
 
-        local function checkTitleMenu(menu, titlebar, bottom)
-            local title, box = titlebar.dimen, menu:getContentSize()
-            local clearance = require("kindle_action_layout").frameClearance()
-            if title.y + title.h + 2 * Size.padding.small + box.h <= bottom - clearance then
-                assert(box.y >= title.y + title.h, "The menu should open below its title")
+        local function checkTitleMenu(id, menu, titlebar, bottom)
+            local icon, box = titlebar.left_button.image.dimen, menu:getContentSize()
+            if icon.y + icon.h + box.h <= bottom then
+                assert(box.y == icon.y + icon.h, "The menu should attach below its icon")
+            elseif icon.y >= box.h then
+                assert(box.y + box.h == icon.y, "The menu should attach above its icon")
             end
-            assert(box.y + box.h <= bottom, "The menu should fit above the bottom of its viewport")
+            assert(box.x >= 0 and box.y >= 0 and box.x + box.w <= screen:getWidth()
+                and box.y + box.h <= bottom, "Offscreen title menu: " .. id)
+            geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", id, box.x, box.y, box.w, box.h))
         end
 
         local function checkAttached(id, menu, trigger, parent, frame)
@@ -2624,9 +2631,8 @@ return function(reader, point, output, finish)
         local input_gear = assert(input_actions.title_bar.left_button)
         tapButton(input_gear)
         local menu = assert(input_actions._assistant_submenu)
-        checkAttached("input-gear", menu, input_gear, input_actions)
         local keyboard_height = keyboard_visible and input_actions._input_widget:getKeyboardDimen().h or 0
-        checkTitleMenu(menu, input_actions.title_bar, screen:getHeight() - keyboard_height)
+        checkTitleMenu("input-gear", menu, input_actions.title_bar, screen:getHeight() - keyboard_height)
         screen:shot(output .. "/input-gear.png")
         tap(screen:getWidth() - 1, 0)
         assert(UIManager:isWidgetShown(input_actions) and not input_actions._assistant_submenu
@@ -2694,8 +2700,8 @@ return function(reader, point, output, finish)
             local gear = assert(dialog.title_bar.left_button)
             tapButton(gear)
             local child = assert(dialog._assistant_submenu)
-            checkAttached(spec[2] .. "-gear", child, gear, dialog)
-            checkTitleMenu(child, dialog.title_bar, screen:getHeight())
+            assert(UIManager:isWidgetShown(dialog))
+            checkTitleMenu(spec[2] .. "-gear", child, dialog.title_bar, screen:getHeight())
             screen:shot(output .. "/" .. spec[2] .. "-gear.png")
             UIManager:close(dialog)
             assert(not UIManager:isWidgetShown(dialog) and not UIManager:isWidgetShown(child))

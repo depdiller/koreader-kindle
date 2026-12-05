@@ -1077,9 +1077,9 @@ local function shortMenuLayout(title, buttons)
   return rows, width
 end
 
-function ChatGPTViewer:showShortMenu(trigger, title, buttons, prefer_down, parent, rows_per_page, titlebar)
+function ChatGPTViewer:showShortMenu(trigger, title, buttons, prefer_down, parent, rows_per_page)
   local rows, width = shortMenuLayout(title, buttons)
-  self:showActionsMenu(trigger, rows, width, title, prefer_down, parent, rows_per_page, titlebar)
+  self:showActionsMenu(trigger, rows, width, title, prefer_down, parent, rows_per_page)
 end
 
 function ChatGPTViewer:showAdaptiveSubmenu(trigger, title, buttons, parent, rows_per_page)
@@ -1401,7 +1401,7 @@ function ChatGPTViewer:showResponseLanguage()
       end,
     }
   end
-  self:showShortMenu(self._titlebar.left_button.dimen, title, quick_choices, true, nil, nil, self._titlebar)
+  self:showShortMenu(self._titlebar.left_button.dimen, title, quick_choices, true)
 end
 
 local function splitNearbySelection(selection, nearby)

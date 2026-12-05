@@ -954,8 +954,8 @@ local function checkVocabularyMenu(reader, output)
     local area = menu.movable.dimen
     local button = assert(menu.buttontable:getButtonById("cloud_sync"), "Vocabulary List has no Cloud sync action")
     assertOnScreen(area)
-    assert(not menu.title and area.x < trigger.x + trigger.w and area.x + area.w > trigger.x
-        and area.y >= trigger.y + trigger.h and area.w < widget._float_w / 2
+    local icon = hamburger.image.dimen
+    assert(not menu.title and area.x == icon.x and area.y == icon.y + icon.h and area.w < widget._float_w / 2
         and not next(menu.movable.ges_events), "Vocabulary menu should remain attached to its titlebar button")
     for _, row in ipairs(menu.buttontable.buttons_layout) do
         assert(#row == 1 and row[1].align == "left" and row[1].dimen.h >= minimum
@@ -1230,7 +1230,7 @@ local function checkVocabularyMenu(reader, output)
     assert(card.schedule_widget.dimen.y < card.scroll_text_w.dimen.y
         and card.titlebar.right_button.dimen.h >= minimum, "Card schedule or close control is hard to reach")
     local text_menu_trigger = card.titlebar.left_button
-    local target = text_menu_trigger.dimen
+    local icon = text_menu_trigger.image.dimen
     local function openFormatMenu()
         UIManager:forceRePaint()
         local trigger = card.titlebar.left_button
@@ -1242,7 +1242,7 @@ local function checkVocabularyMenu(reader, output)
     end
     local text_menu = openFormatMenu()
     assert(text_menu ~= card and not next(text_menu.movable.ges_events)
-        and text_menu:getContentSize().y >= target.y + target.h, "Text settings detached from the title bar")
+        and text_menu:getContentSize().y == icon.y + icon.h, "Text settings detached from the title-bar icon")
     for _, row in ipairs(text_menu.buttontable.buttons_layout) do
         local action = row[1]
         assert(action.dimen.h >= minimum and not action.text_font_bold and not action.did_truncation_tweaks,
@@ -2284,18 +2284,15 @@ return function(reader, point, output, finish)
         card:onShowMenu()
         UIManager:forceRePaint()
         local card_menu = UIManager:getTopmostVisibleWidget()
-        local area, title = card_menu:getContentSize(), card.titlebar.dimen
+        local area = card_menu:getContentSize()
+        local glyph = card.titlebar.left_button.image.dimen
         Device.screen:shot(output .. "/dictionary-card-menu.png")
         assert(row[3] == "A person who reads.", "Add to Vocabulary lost the current Dictionary definition")
-        local layout = require("kindle_action_layout")
-        local margin = card_menu.movable[1].margin
-        if title.y + title.h + 2 * Size.padding.small + area.h <= Device.screen:getHeight() - layout.frameClearance() then
-            assert(area.y + margin >= title.y + title.h + Size.padding.small,
-                "Card format menu opened above its title bar")
-            local bottom = card.frame.dimen.y + card.frame.dimen.h
-            if area.y < bottom and area.y + area.h > bottom then
-                assert(margin >= Size.padding.small, "Card and format menu borders meet")
-            end
+        assertOnScreen(area)
+        if glyph.y + glyph.h + area.h <= Device.screen:getHeight() then
+            assert(area.y == glyph.y + glyph.h, "Card format menu should open below its icon")
+        elseif glyph.y >= area.h then
+            assert(area.y + area.h == glyph.y, "Card format menu should attach above its icon")
         end
         viewerAction(card_menu, "Delete").callback()
         local confirmation = UIManager:getTopmostVisibleWidget()

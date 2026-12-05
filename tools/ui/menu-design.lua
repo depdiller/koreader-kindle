@@ -135,8 +135,8 @@ local function capturePanelManagers(plugin)
     shot("panel-utilities-options")
     if not rare_baseline then
         local box = settings.movable[1].dimen
-        local title = utilities.title_bar.dimen
-        assert(box.y >= title.y + title.h, "Utility options cover the title bar separator")
+        local icon = utilities.title_bar.left_button.image.dimen
+        assert(box.x == icon.x and box.y == icon.y + icon.h, "Utility options are detached from their icon")
         assert(box.y + box.h <= screen:getHeight(), "Utility options overflow the viewport")
     end
     pickButton(settings, "Reset to defaults")
@@ -176,8 +176,10 @@ local function captureLongChatOptions(reader)
         tap(menu.title_bar.left_button)
         local dropdown = assert(menu._assistant_submenu)
         UIManager:forceRePaint()
-        assert(dropdown.dimen.y >= menu.title_bar.dimen.y + menu.title_bar.dimen.h,
-            "Chat History options cover the title bar separator")
+        shot("chat-history-title-menu")
+        local icon = menu.title_bar.left_button.image.dimen
+        assert(dropdown.dimen.x == icon.x and dropdown.dimen.y == icon.y + icon.h,
+            "Chat History options are detached from their icon")
         UIManager:close(menu)
         assert(not UIManager:isWidgetShown(dropdown) and not browser.current_options_dialog,
             "Closing Chat History retained its dropdown")

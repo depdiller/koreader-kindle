@@ -251,8 +251,8 @@ return function(reader, point, output, finish)
             local notification = UIManager:getTopmostVisibleWidget()
             UIManager:close(notification)
             local menu, trigger = openMenu(child, "text_menu")
-            local header = child.titlebar.dimen
-            assert(menu.dimen.x == trigger.image.dimen.x and menu.dimen.y == header.y + header.h + Size.padding.small,
+            local icon = trigger.image.dimen
+            assert(menu.dimen.x == icon.x and menu.dimen.y == icon.y + icon.h,
                 "The full original menu is detached from the title-bar icon")
             assert(#menu.buttons == 3 and menu:getButtonById("font_size"))
             stage("translation-original-menu")
@@ -290,14 +290,10 @@ return function(reader, point, output, finish)
                 geometry:write(("%s\t%d\t%d\t%d\t%d\n"):format(name, rect.x, rect.y, rect.w, rect.h))
             end
             geometry:close()
-            local size = require("ui/size")
-            assert(popup.x == glyph.x and popup.y == header.y + header.h + size.padding.small,
+            assert(popup.x == glyph.x and popup.y == glyph.y + glyph.h,
                 "The Translate menu is detached from the title-bar icon")
-            local frame = viewer.frame.dimen
-            local clearance = require("kindle_action_layout").frameClearance()
-            assert(popup.x >= frame.x + clearance and popup.x + popup.w <= frame.x + frame.w - clearance
-                and popup.y >= frame.y + clearance and popup.y + popup.h <= frame.y + frame.h - clearance,
-                "Translate menu crosses the result window border")
+            assert(popup.x >= 0 and popup.x + popup.w <= Device.screen:getWidth()
+                and popup.y + popup.h <= Device.screen:getHeight(), "Translate menu overflows the screen")
             stage("translation-more")
             for _, row in ipairs(menu.buttontable.buttons_layout) do
                 assert(#row == 1 and row[1].dimen.h >= minimum and not row[1].did_truncation_tweaks,
@@ -465,7 +461,9 @@ return function(reader, point, output, finish)
             text_settings:onClose()
             viewer:onClose()
         else
-            assert(viewer.child == text_settings and text_settings.dimen.y >= viewer.titlebar.dimen.y + viewer.titlebar.dimen.h)
+            local icon = viewer.titlebar.left_button.image.dimen
+            assert(viewer.child == text_settings and text_settings:getContentSize().y == icon.y + icon.h,
+                "Text settings should attach to the bottom of their icon")
             findButton(text_settings.buttontable, "Monospace font").callback()
             assert(viewer.monospace_font and not UIManager:isWidgetShown(text_settings))
             assert(findButton(openMenu(viewer).buttontable, "Text settings…")).callback()
