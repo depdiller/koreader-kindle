@@ -116,12 +116,9 @@ function ChatHistoryDialog:showChatListMenuOptions(ui, document, chat_history_ma
     dialog = ButtonDialog:new{
         buttons = buttons,
         shrink_unneeded_width = true,
-        anchor = function()
-            return self_ref.current_menu.title_bar.left_button.image.dimen, true
-        end,
     }
     self.current_options_dialog = dialog
-    UIManager:show(dialog)
+    ActionMenu.showTitleMenu(self.current_menu, dialog, self, "current_options_dialog")
 end
 
 function ChatHistoryDialog:showDocumentMenuOptions(ui, chat_history_manager, config)
@@ -170,12 +167,9 @@ function ChatHistoryDialog:showDocumentMenuOptions(ui, chat_history_manager, con
     dialog = ButtonDialog:new{
         buttons = buttons,
         shrink_unneeded_width = true,
-        anchor = function()
-            return self_ref.current_menu.title_bar.left_button.image.dimen, true
-        end,
     }
     self.current_options_dialog = dialog
-    UIManager:show(dialog)
+    ActionMenu.showTitleMenu(self.current_menu, dialog, self, "current_options_dialog")
 end
 
 -- Show navigation options when in Domain browser
@@ -219,12 +213,9 @@ function ChatHistoryDialog:showDomainBrowserMenuOptions(ui, chat_history_manager
     dialog = ButtonDialog:new{
         buttons = buttons,
         shrink_unneeded_width = true,
-        anchor = function()
-            return self_ref.current_menu.title_bar.left_button.image.dimen, true
-        end,
     }
     self.current_options_dialog = dialog
-    UIManager:show(dialog)
+    ActionMenu.showTitleMenu(self.current_menu, dialog, self, "current_options_dialog")
 end
 
 -- Show navigation options when in Tag browser
@@ -268,12 +259,9 @@ function ChatHistoryDialog:showTagBrowserMenuOptions(ui, chat_history_manager, c
     dialog = ButtonDialog:new{
         buttons = buttons,
         shrink_unneeded_width = true,
-        anchor = function()
-            return self_ref.current_menu.title_bar.left_button.image.dimen, true
-        end,
     }
     self.current_options_dialog = dialog
-    UIManager:show(dialog)
+    ActionMenu.showTitleMenu(self.current_menu, dialog, self, "current_options_dialog")
 end
 
 -- Show chats grouped by domain
@@ -841,7 +829,7 @@ function ChatHistoryDialog:showDocumentHoldOptions(ui, doc, chat_history_manager
         },
     })
 
-    dialog = ButtonDialog:new{
+    dialog = ActionMenu.titledDialog{
         title = doc.title,
         buttons = buttons,
     }
@@ -878,10 +866,11 @@ function ChatHistoryDialog:showChatOptions(ui, document_path, chat, chat_history
     local model = chat.model or "Unknown"
     local msg_count = #(chat.messages or {})
 
-    local detailed_title = (chat.title or _("Untitled Chat")) .. "\n" ..
-        _("Date:") .. " " .. date_str .. "\n" ..
-        _("Model:") .. " " .. model .. "\n" ..
-        _("Messages:") .. " " .. tostring(msg_count)
+    local details = {
+        _("Date:") .. " " .. date_str,
+        _("Model:") .. " " .. model,
+        _("Messages:") .. " " .. tostring(msg_count),
+    }
 
     local self_ref = self
     local dialog
@@ -1151,10 +1140,10 @@ function ChatHistoryDialog:showChatOptions(ui, document_path, chat, chat_history
         },
     })
 
-    dialog = ButtonDialog:new{
-        title = detailed_title,
+    dialog = ActionMenu.titledDialog({
+        title = chat.title or _("Untitled Chat"),
         buttons = buttons,
-    }
+    }, details)
 
     self.current_options_dialog = dialog
     UIManager:show(dialog)
@@ -2039,11 +2028,8 @@ function ChatHistoryDialog:showStarredMenuOptions(ui, chat_history_manager, conf
             end }},
         },
         shrink_unneeded_width = true,
-        anchor = function()
-            return self_ref.current_menu.title_bar.left_button.image.dimen, true
-        end,
     }
-    UIManager:show(dialog)
+    ActionMenu.showTitleMenu(self_ref.current_menu, dialog)
 end
 
 -- Show chats grouped by tag

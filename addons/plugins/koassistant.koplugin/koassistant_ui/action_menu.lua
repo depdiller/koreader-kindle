@@ -39,6 +39,48 @@ function ActionMenu.show(owner, menu, trigger, options)
     UIManager:show(menu)
 end
 
+function ActionMenu.showTitleMenu(owner, menu, controller, slot)
+    if controller then
+        local close = menu.onCloseWidget
+        function menu:onCloseWidget()
+            if controller[slot] == self then controller[slot] = nil end
+            return close(self)
+        end
+    end
+    local titlebar = owner.title_bar
+    ActionMenu.show(owner, menu, titlebar.left_button.image.dimen, {
+        titlebar = titlebar,
+        prefer_down = true,
+    })
+end
+
+-- ButtonDialog scrolls its buttons, while its heading always takes up space.
+function ActionMenu.titledDialog(options, details)
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local Screen = require("device").screen
+    local Size = require("ui/size")
+    local TextWidget = require("ui/widget/textwidget")
+    options.width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
+    local width = options.width - 2 * (Size.border.window + Size.padding.button
+        + ButtonDialog.info_padding + ButtonDialog.info_margin) - Size.padding.small
+    local function fit(text)
+        local label = TextWidget:new{
+            text = text:gsub("%s+", " "),
+            face = ButtonDialog.info_face,
+            max_width = width,
+        }
+        local fitted, ellipsis = label:getFittedText()
+        label:free(true)
+        return ellipsis and fitted .. "…" or fitted
+    end
+    local lines = { fit(options.title) }
+    for _, detail in ipairs(details or {}) do
+        lines[#lines + 1] = fit(detail)
+    end
+    options.title = table.concat(lines, "\n")
+    return ButtonDialog:new(options)
+end
+
 function ActionMenu.captureReopen(menu)
     if not menu then return end
     if menu._assistant_capture_reopen then return menu:_assistant_capture_reopen() end

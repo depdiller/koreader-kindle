@@ -11,6 +11,7 @@ Finished 75%+) and search by title/author.
 @module koassistant_book_picker
 ]]
 
+local ActionMenu = require("koassistant_ui/action_menu")
 local ButtonDialog = require("ui/widget/buttondialog")
 local DocSettings = require("docsettings")
 local InfoMessage = require("ui/widget/infomessage")
@@ -358,11 +359,8 @@ function BookPicker:_showPickerOptions(menu, entries, selected, confirm_callback
             end }},
         },
         shrink_unneeded_width = true,
-        anchor = function()
-            return menu.title_bar.left_button.image.dimen, true
-        end,
     }
-    UIManager:show(dialog)
+    ActionMenu.showTitleMenu(menu, dialog)
 end
 
 --- Show filter selection menu
@@ -405,12 +403,9 @@ function BookPicker:_showFilterMenu(menu, entries, selected, counts)
         title = _("Filter by status"),
         buttons = buttons,
         shrink_unneeded_width = true,
-        anchor = function()
-            return menu.title_bar.left_button.image.dimen, true
-        end,
     }
     self._filter_dialog = dialog
-    UIManager:show(dialog)
+    ActionMenu.showTitleMenu(menu, dialog)
 end
 
 --- Show search input dialog

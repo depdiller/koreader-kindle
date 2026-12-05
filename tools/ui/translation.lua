@@ -23,6 +23,7 @@ return function(reader, point, output, finish)
     local highlight = reader.highlight
     local native_query = Trapper.dismissableRunInSubprocess
     local native_copy = Device.input.setClipboardText
+    local rare_baseline = os.getenv("KINDLE_RARE_MENU_BASELINE") == "1"
     local original = string.rep("An original passage with words from the source language. ", 40) .. "End of original."
     local translation = string.rep("Fixture response means example. ", 35) .. "End of translation."
     local details = "Romanization\nRomanized fixture"
@@ -65,11 +66,11 @@ return function(reader, point, output, finish)
         local preview = source.dimen
         local body = viewer.textw.dimen
         local dock = viewer.button_table.dimen
-        assert(body.y < preview.y, "Original appears before the translation")
         if not baseline then
-            local heading, quote = source[1][1], source[1][3]
+            local group = viewer.original_truncated and source[1][1] or source[1]
+            local heading, quote = group[1], group[3]
             assert((heading.face.is_real_bold or heading.bold)
-                and not (quote.face.is_real_bold or quote.bold),
+                and (not quote or not (quote.face.is_real_bold or quote.bold)),
                 "Only the heading of the original text should be bold")
         end
         local copy = viewer.button_table:getButtonById("copy_translation")
@@ -81,8 +82,10 @@ return function(reader, point, output, finish)
         local lookup = viewer.button_table:getButtonById("lookup_selection")
         assert(not lookup or lookup.icon == "hl.dict")
         if not baseline then
-            assert(viewer.frame[1][#viewer.frame[1] - 1] == source and source.background == Quote.background,
-                "The original should meet the translation with its shaded background")
+            local title = viewer.titlebar.dimen
+            assert(viewer.frame[1][2] == source and source.background == Quote.background
+                and title.y + title.h <= preview.y and preview.y + preview.h <= body.y,
+                "Original text should sit below the title and above the translation")
         end
         if not viewer.selected_translation then
             assert(#viewer.button_table.buttons == 1 and #viewer.button_table.buttons[1] == 1)
@@ -149,15 +152,75 @@ return function(reader, point, output, finish)
         checkDock(viewer)
         assert(not viewer.button_table:getButtonById("book_note"), "Detached translation offers a book note")
         local preview = viewer.original_preview[1]
-        assert(preview[1].text == "Original text" and preview[1].fgcolor ~= preview[3].fgcolor
-            and preview[3].line_with_ellipsis and preview[3].lines_per_page == 2)
+        if not baseline then
+            local words, arrow = preview[1], preview[2]
+            local heading, quote = words[1], words[3]
+            assert(viewer.original_truncated and heading.text == "Original text"
+                and heading.fgcolor ~= quote.fgcolor
+                and quote.line_with_ellipsis and quote.lines_per_page == 1 and not words[4],
+                "The long original should use a single preview line and no extra action row")
+            local panel = viewer.original_preview.dimen
+            local arrow_height = arrow[1]:getSize().h
+            assert(math.abs(2 * arrow.dimen.y + arrow_height - (2 * panel.y + panel.h)) <= 1,
+                "The arrow should be centered over the whole source panel")
+            assert(quote.dimen.x + quote.dimen.w <= arrow.dimen.x,
+                "The original preview should leave room for the arrow")
+            assert(panel.h >= minimum and panel.h < viewer.textw.dimen.h,
+                "The compact source needs a full tap target and space for the translation")
+        end
         local body = viewer.scroll_text_w.text_widget
         assert(body:getAllLineCount() > body:getVisLineCount(), "Long translation lost scrollable space")
         viewer.scroll_text_w:scrollToBottom()
         assert(select(2, body:getVisibleHeightRatios()) == 1, "The end of the translation is unreachable")
         viewer.scroll_text_w:scrollToTop()
-        local open_original = assert(findButton(preview[4], "Read full original…"))
-        open_original.callback()
+        if not baseline then
+            local panel = viewer.original_preview.dimen
+            for _, edge in ipairs({ "left", "right" }) do
+                local button = viewer.titlebar[edge .. "_button"].image.dimen
+                UIManager:sendEvent(Event:new("Gesture", { ges = "tap", time = time.now(), pos = Geom:new{
+                    x = button.x + math.floor(button.w / 2), y = panel.y + 2,
+                } }))
+                local opened = UIManager:getTopmostVisibleWidget()
+                if edge == "left" then stage("translation-original-edge-tap") end
+                if not rare_baseline then
+                    assert(opened ~= viewer and opened.title == "Original text" and opened.text == original,
+                        "The " .. edge .. " edge of the source opened a title action")
+                elseif not UIManager:isWidgetShown(viewer) then
+                    viewer = open(original)
+                end
+                if opened ~= viewer and UIManager:isWidgetShown(opened) and opened ~= reader then
+                    UIManager:close(opened)
+                end
+            end
+            if not rare_baseline then
+                local was_disabled = UIManager._input_gestures_disabled
+                UIManager:setIgnoreTouchInput(true)
+                local sent, err = pcall(UIManager.sendEvent, UIManager, Event:new("Gesture", {
+                    ges = "tap", time = time.now(), pos = Geom:new{
+                        x = panel.x + math.floor(panel.w / 2), y = panel.y + 2,
+                    },
+                }))
+                UIManager:setIgnoreTouchInput(was_disabled)
+                assert(sent, err)
+                assert(UIManager:getTopmostVisibleWidget() == viewer, "Original preview ignored touch lock")
+
+                local native_touch = Device.isTouchDevice
+                Device.isTouchDevice = function() return false end
+                local ok, rows = pcall(viewer.makeDockRows, viewer)
+                Device.isTouchDevice = native_touch
+                assert(ok, rows)
+                assert(rows[1][1].id == "read_full_original", "A non-touch viewer needs a focusable full-original action")
+                rows[1][1].callback()
+                local opened = UIManager:getTopmostVisibleWidget()
+                assert(opened.title == "Original text" and opened.text == original)
+                UIManager:close(opened)
+            end
+        end
+        local box = baseline and assert(findButton(preview[4], "Read full original…")).dimen
+            or viewer.original_preview.dimen
+        UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{
+            x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h / 2),
+        } }))
         local child = UIManager:getTopmostVisibleWidget()
         assert(child ~= viewer and child.title == "Original text" and child.text == original)
         stage("translation-original-start")
@@ -416,6 +479,17 @@ return function(reader, point, output, finish)
         end
         translation, natural_short = long_translation, false
         viewer = open(original)
+        if not baseline then
+            local source_height = viewer.original_preview.dimen.h
+            viewer.text_font_size = 34
+            viewer:reinit()
+            UIManager:forceRePaint()
+            checkDock(viewer)
+            assert(viewer.original_preview.dimen.h == source_height
+                and viewer.scroll_text_w.text_widget:getVisLineCount() >= 3,
+                "Increasing the translation size made the source crowd out the answer")
+            stage("translation-large-font")
+        end
         viewer:showOriginal()
         local original_view = UIManager:getTopmostVisibleWidget()
         UIManager:close(viewer)

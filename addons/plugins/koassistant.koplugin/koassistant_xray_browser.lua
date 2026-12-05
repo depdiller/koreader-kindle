@@ -1814,41 +1814,45 @@ function XrayBrowser:editSearchTerms(item, category_key, item_title, source, nav
         or (item.aliases and { item.aliases } or {})
 
     local buttons = {}
+    local dialog
+    local function addTerm(alias, action, label, confirmation_title, confirm_text)
+        local row = #buttons + 1
+        local function apply()
+            UIManager:close(dialog)
+            self_ref:_editSearchTermAction(item, category_key, item_title, source,
+                item_name, alias, action, nav_context)
+        end
+        buttons[row] = {{
+            text = label,
+            callback = function()
+                local text = dialog.buttontable.buttons_layout[row][1].label_widget
+                if text.line_with_ellipsis or (text.isTruncated and text:isTruncated()) then
+                    local confirmation = TextViewer:new{
+                        title = confirmation_title,
+                        text = alias,
+                        show_menu = false,
+                        buttons_table = { {
+                            { text = _("Cancel"), callback = function() ActionMenu.close(dialog) end },
+                            { text = confirm_text, callback = apply },
+                        } },
+                    }
+                    ActionMenu.show(dialog, confirmation)
+                else
+                    apply()
+                end
+            end,
+        }}
+    end
 
-    -- Active aliases: show with Ignore (AI) or Remove (user-added) action
     for _idx, alias in ipairs(current_aliases) do
-        local captured_alias = alias
-        local is_user_added = add_set[alias:lower()]
-        table.insert(buttons, {{
-            text = is_user_added
-                and T(_("Remove \"%1\""), alias)
-                or T(_("Ignore \"%1\""), alias),
-            callback = function()
-                UIManager:close(self_ref._edit_dialog)
-                self_ref._edit_dialog = nil
-                self_ref:_editSearchTermAction(item, category_key, item_title, source,
-                    item_name, captured_alias, is_user_added and "remove" or "ignore", nav_context)
-            end,
-        }})
+        if add_set[alias:lower()] then
+            addTerm(alias, "remove", T(_("Remove \"%1\""), alias), _("Remove search term?"), _("Remove"))
+        else
+            addTerm(alias, "ignore", T(_("Ignore \"%1\""), alias), _("Ignore search term?"), _("Ignore"))
+        end
     end
-
-    -- Ignored aliases: show with Restore action
     for _idx, alias in ipairs(user_ignore) do
-        local captured_alias = alias
-        table.insert(buttons, {{
-            text = T(_("Restore \"%1\" (ignored)"), alias),
-            callback = function()
-                UIManager:close(self_ref._edit_dialog)
-                self_ref._edit_dialog = nil
-                self_ref:_editSearchTermAction(item, category_key, item_title, source,
-                    item_name, captured_alias, "restore", nav_context)
-            end,
-        }})
-    end
-
-    -- Add separator before action buttons
-    if #buttons > 0 then
-        buttons[#buttons][1].separator = true
+        addTerm(alias, "restore", T(_("Restore \"%1\" (ignored)"), alias), _("Restore search term?"), _("Restore"))
     end
 
     -- Add new + Close row
@@ -1856,8 +1860,7 @@ function XrayBrowser:editSearchTerms(item, category_key, item_title, source, nav
         {
             text = _("Add new"),
             callback = function()
-                UIManager:close(self_ref._edit_dialog)
-                self_ref._edit_dialog = nil
+                UIManager:close(dialog)
                 self_ref:_addSearchTermInput(item, category_key, item_title, source, item_name, nav_context)
             end,
         },
@@ -1865,18 +1868,17 @@ function XrayBrowser:editSearchTerms(item, category_key, item_title, source, nav
             text = _("Close"),
             id = "close",
             callback = function()
-                UIManager:close(self_ref._edit_dialog)
-                self_ref._edit_dialog = nil
+                UIManager:close(dialog)
                 -- Detail viewer already refreshed by each action; just close the dialog
             end,
         },
     })
 
-    self._edit_dialog = ButtonDialog:new{
+    dialog = ActionMenu.titledDialog{
         title = T(_("Search terms for \"%1\""), item_name),
         buttons = buttons,
     }
-    UIManager:show(self._edit_dialog)
+    ActionMenu.show(self._detail_viewer, dialog)
 end
 
 --- Handle add/remove/ignore/restore actions on search terms
@@ -2063,7 +2065,7 @@ function XrayBrowser:_addSearchTermInput(item, category_key, item_title, source,
             },
         },
     }
-    UIManager:show(input_dialog)
+    ActionMenu.show(self._detail_viewer, input_dialog)
     input_dialog:onShowKeyboard()
 end
 
@@ -4171,11 +4173,8 @@ function XrayBrowser:showOptions()
     self.options_dialog = ButtonDialog:new{
         buttons = buttons,
         shrink_unneeded_width = true,
-        anchor = function()
-            return self_ref.menu.title_bar.left_button.image.dimen, true
-        end,
     }
-    UIManager:show(self.options_dialog)
+    ActionMenu.showTitleMenu(self_ref.menu, self.options_dialog)
 end
 
 -- Get available non-xray artifacts for this book

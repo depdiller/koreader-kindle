@@ -6,6 +6,10 @@ local ScrollTextWidget = require("ui/widget/scrolltextwidget")
 local ButtonTable = require("ui/widget/buttontable")
 local ButtonDialog = require("ui/widget/buttondialog")
 local FrameContainer = require("ui/widget/container/framecontainer")
+local RightContainer = require("ui/widget/container/rightcontainer")
+local OverlapGroup = require("ui/widget/overlapgroup")
+local IconWidget = require("ui/widget/iconwidget")
+local BD = require("ui/bidi")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local GestureRange = require("ui/gesturerange")
@@ -269,6 +273,13 @@ function TranslationView:makeDockRows()
         end
     end
 
+    if self.original_truncated and not Device:isTouchDevice() then
+        table.insert(actions, 1, {
+            id = "read_full_original",
+            text = _("Read full original…"),
+            callback = function() self:showOriginal() end,
+        })
+    end
     if #actions == 0 then
         actions[1] = { text = _("Close"), callback = function() self:onClose() end }
     end
@@ -328,6 +339,19 @@ function TranslationView:handleTextSelection(text)
     self:updateDock()
 end
 
+function TranslationView:handleEvent(event)
+    local gesture = event.handler == "onGesture" and event.args[1]
+    local preview = self.original_preview and self.original_preview.dimen
+    -- The title controls' padded hit targets reach into the source panel.
+    if not UIManager._input_gestures_disabled and self.original_truncated and preview
+            and gesture and gesture.ges == "tap"
+            and gesture.pos:intersectWith(preview) then
+        self:showOriginal()
+        return true
+    end
+    return TextViewer.handleEvent(self, event)
+end
+
 function TranslationView:onTapClose(arg, gesture)
     if self.selected_translation and gesture.pos:intersectWith(self.textw.dimen) then
         self:clearTranslationSelection()
@@ -380,33 +404,44 @@ function TranslationView:init(reinit)
     local preview_padding = self.text_padding + self.text_margin
     local preview_width = self.width - 2 * preview_padding
     local preview = Quote.preview(self.context.original, preview_width, 2)
-    local show_button = preview.line_with_ellipsis ~= nil
-    local group = VerticalGroup:new{ align = "left" }
-    if full_height >= Layout.target() * 5 then
-        group[#group + 1] = Quote.heading(_("Original text"))
+    local tight = full_height < Layout.target() * 5
+    self.original_truncated = tight or preview.line_with_ellipsis ~= nil
+    local heading = Quote.heading(_("Original text"))
+    local icon_size = heading:getSize().h
+    if self.original_truncated then
+        local text_width = preview_width - icon_size - Size.padding.small
+        heading:setMaxWidth(text_width)
+        preview:free()
+        preview = not tight and Quote.preview(self.context.original, text_width, 1)
+    end
+    local group = VerticalGroup:new{ align = "left", heading }
+    if preview then
         group[#group + 1] = VerticalSpan:new{ width = Size.padding.small }
         group[#group + 1] = preview
-    else
-        preview:free()
-        show_button = true
     end
-    if show_button then
-        group[#group + 1] = ButtonTable:new{
-            width = preview_width,
-            buttons = {{
-                { text = _("Read full original…"), align = "left", font_size = 18, font_bold = false,
-                    height = Layout.buttonHeight(),
-                    callback = function() self:showOriginal() end },
-            }},
+    local panel = group
+    local padding_vertical = Size.padding.default
+    if self.original_truncated then
+        local height = group:getSize().h
+        local chevron = RightContainer:new{
+            dimen = { w = preview_width, h = height },
+            IconWidget:new{
+                icon = BD.mirroredUILayout() and "chevron.left" or "chevron.right",
+                width = icon_size,
+                height = icon_size,
+                alpha = true,
+            },
         }
+        panel = OverlapGroup:new{ group, chevron }
+        padding_vertical = math.max(padding_vertical, math.ceil((Layout.target() - height) / 2))
     end
     local original = FrameContainer:new{
         bordersize = 0,
         padding = preview_padding,
-        padding_top = Size.padding.default,
-        padding_bottom = Size.padding.default,
+        padding_top = padding_vertical,
+        padding_bottom = padding_vertical,
         background = Quote.background,
-        group,
+        panel,
     }
     self.original_preview = original
     if reinit and self.frame then self.frame:free() end
@@ -419,8 +454,8 @@ function TranslationView:init(reinit)
     self.text = text
     self.height = full_height
     local contents = self.frame[1]
-    table.insert(contents, #contents, original)
-    self.frame[1]:resetLayout()
+    table.insert(contents, 2, original)
+    contents:resetLayout()
 
     local scroll_callback = self.scroll_text_w.scroll_callback
     self.scroll_text_w.scroll_callback = function(low, high)

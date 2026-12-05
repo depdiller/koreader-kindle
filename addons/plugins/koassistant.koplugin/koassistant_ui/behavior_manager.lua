@@ -6,6 +6,7 @@ local Menu = require("ui/widget/menu")
 local InfoMessage = require("ui/widget/infomessage")
 local ConfirmBox = require("ui/widget/confirmbox")
 local InputDialog = require("ui/widget/inputdialog")
+local ActionMenu = require("koassistant_ui/action_menu")
 local ButtonDialog = require("ui/widget/buttondialog")
 local TextViewer = require("ui/widget/textviewer")
 local UIConstants = require("koassistant_ui.constants")
@@ -253,11 +254,8 @@ function BehaviorManager:_showMenuOptions()
             end }},
         },
         shrink_unneeded_width = true,
-        anchor = function()
-            return self_ref.behavior_menu.title_bar.left_button.image.dimen, true
-        end,
     }
-    UIManager:show(self._anchored_menu)
+    ActionMenu.showTitleMenu(self.behavior_menu, self._anchored_menu, self, "_anchored_menu")
 end
 
 function BehaviorManager:refreshMenu()

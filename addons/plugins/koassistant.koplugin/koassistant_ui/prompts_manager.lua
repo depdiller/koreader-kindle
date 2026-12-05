@@ -8,6 +8,7 @@ local InfoMessage = require("ui/widget/infomessage")
 local Notification = require("ui/widget/notification")
 local ConfirmBox = require("ui/widget/confirmbox")
 local InputDialog = require("ui/widget/inputdialog")
+local ActionMenu = require("koassistant_ui/action_menu")
 local ButtonDialog = require("ui/widget/buttondialog")
 local TextViewer = require("ui/widget/textviewer")
 local UIConstants = require("koassistant_ui.constants")
@@ -5069,11 +5070,8 @@ function PromptsManager:_showAnchoredMenu(menu_widget, buttons)
     self._anchored_menu = ButtonDialog:new{
         buttons = buttons,
         shrink_unneeded_width = true,
-        anchor = function()
-            return menu_widget.title_bar.left_button.image.dimen, true
-        end,
     }
-    UIManager:show(self._anchored_menu)
+    ActionMenu.showTitleMenu(menu_widget, self._anchored_menu, self, "_anchored_menu")
 end
 
 -- Smooth cross-navigation: close anchored menu + current window, open target in nextTick
