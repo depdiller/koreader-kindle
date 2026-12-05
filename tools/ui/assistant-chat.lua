@@ -64,6 +64,22 @@ local function selectDefinition(viewer, selected)
     UIManager:sendEvent(Event:new("Gesture", { ges = "hold_release", pos = last, time = time.now() }))
     UIManager:forceRePaint()
     local menu = assert(viewer._text_selection_popup, "The answer selection did not open")
+    local minimum = require("kindle_action_layout").target()
+    local table_width = menu.buttontable.width
+    for _, row in ipairs(menu.buttontable.buttons_layout) do
+        local first, last = row[1].dimen, row[#row].dimen
+        assert(last.x + last.w - first.x == table_width, "Selection row does not fill the popup")
+        for _, button in ipairs(row) do
+            local dimen = button.dimen
+            assert(dimen.w >= minimum and dimen.h >= minimum, "Selection action touch target is too small")
+            assert(math.abs(dimen.w - first.w) <= 1, "Selection actions have unequal column widths")
+            if button.image then
+                local icon = button.image.dimen
+                assert(math.abs((dimen.x + dimen.w / 2) - (icon.x + icon.w / 2)) <= 1,
+                    "Selection icon is off center")
+            end
+        end
+    end
     return assert(menu:getButtonById("save_definition"), "The selection has no Save as definition command")
 end
 
@@ -417,7 +433,9 @@ local function checkDefinitionVocabulary(reader, point, output)
         local notification = UIManager:getTopmostVisibleWidget()
         if notification ~= first then UIManager:close(notification) end
         local selected = "Quick Define response"
-        tapButton(selectDefinition(first, selected))
+        local save_selection = selectDefinition(first, selected)
+        screen:shot(output .. "/quick-define-selection.png")
+        tapButton(save_selection)
         card = assert(notes.getCard(word))
         assert(card.note == selected and card.source == first._vocabulary_entry.source,
             "Quick Define did not store only the selected definition with its source")
