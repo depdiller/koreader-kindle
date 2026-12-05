@@ -401,6 +401,7 @@ function TranslationView:init(reinit)
             icon = BD.mirroredUILayout() and "chevron.left" or "chevron.right",
             width = icon_size,
             height = icon_size,
+            alpha = true,
             overlap_align = "right",
         }
         heading:setMaxWidth(preview_width - icon_size - Size.padding.small)
