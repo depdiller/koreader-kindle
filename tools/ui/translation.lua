@@ -66,8 +66,8 @@ return function(reader, point, output, finish)
         local body = viewer.textw.dimen
         local dock = viewer.button_table.dimen
         if not baseline then
-            local heading = viewer.original_truncated and source[1][1][1] or source[1][1]
-            local quote = source[1][3]
+            local group = viewer.original_truncated and source[1][1] or source[1]
+            local heading, quote = group[1], group[3]
             assert((heading.face.is_real_bold or heading.bold)
                 and (not quote or not (quote.face.is_real_bold or quote.bold)),
                 "Only the heading of the original text should be bold")
@@ -152,12 +152,19 @@ return function(reader, point, output, finish)
         assert(not viewer.button_table:getButtonById("book_note"), "Detached translation offers a book note")
         local preview = viewer.original_preview[1]
         if not baseline then
-            local header, quote = preview[1], preview[3]
-            assert(viewer.original_truncated and header[1].text == "Original text"
-                and header[1].fgcolor ~= quote.fgcolor
-                and quote.line_with_ellipsis and quote.lines_per_page == 1 and not preview[4],
+            local words, arrow = preview[1], preview[2]
+            local heading, quote = words[1], words[3]
+            assert(viewer.original_truncated and heading.text == "Original text"
+                and heading.fgcolor ~= quote.fgcolor
+                and quote.line_with_ellipsis and quote.lines_per_page == 1 and not words[4],
                 "The long original should use a single preview line and no extra action row")
-            assert(viewer.original_preview.dimen.h >= minimum and viewer.original_preview.dimen.h < viewer.textw.dimen.h,
+            local panel = viewer.original_preview.dimen
+            local arrow_height = arrow[1]:getSize().h
+            assert(math.abs(2 * arrow.dimen.y + arrow_height - (2 * panel.y + panel.h)) <= 1,
+                "The arrow should be centered over the whole source panel")
+            assert(quote.dimen.x + quote.dimen.w <= arrow.dimen.x,
+                "The original preview should leave room for the arrow")
+            assert(panel.h >= minimum and panel.h < viewer.textw.dimen.h,
                 "The compact source needs a full tap target and space for the translation")
         end
         local body = viewer.scroll_text_w.text_widget

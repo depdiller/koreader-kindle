@@ -6,6 +6,7 @@ local ScrollTextWidget = require("ui/widget/scrolltextwidget")
 local ButtonTable = require("ui/widget/buttontable")
 local ButtonDialog = require("ui/widget/buttondialog")
 local FrameContainer = require("ui/widget/container/framecontainer")
+local RightContainer = require("ui/widget/container/rightcontainer")
 local OverlapGroup = require("ui/widget/overlapgroup")
 local IconWidget = require("ui/widget/iconwidget")
 local BD = require("ui/bidi")
@@ -389,32 +390,34 @@ function TranslationView:init(reinit)
     local preview = Quote.preview(self.context.original, preview_width, 2)
     local tight = full_height < Layout.target() * 5
     self.original_truncated = tight or preview.line_with_ellipsis ~= nil
-    if self.original_truncated then
-        preview:free()
-        preview = not tight and Quote.preview(self.context.original, preview_width, 1)
-    end
     local heading = Quote.heading(_("Original text"))
-    local header = heading
+    local icon_size = heading:getSize().h
     if self.original_truncated then
-        local icon_size = heading:getSize().h
-        local chevron = IconWidget:new{
-            icon = BD.mirroredUILayout() and "chevron.left" or "chevron.right",
-            width = icon_size,
-            height = icon_size,
-            alpha = true,
-            overlap_align = "right",
-        }
-        heading:setMaxWidth(preview_width - icon_size - Size.padding.small)
-        header = OverlapGroup:new{ dimen = { w = preview_width }, heading, chevron }
+        local text_width = preview_width - icon_size - Size.padding.small
+        heading:setMaxWidth(text_width)
+        preview:free()
+        preview = not tight and Quote.preview(self.context.original, text_width, 1)
     end
-    local group = VerticalGroup:new{ align = "left", header }
+    local group = VerticalGroup:new{ align = "left", heading }
     if preview then
         group[#group + 1] = VerticalSpan:new{ width = Size.padding.small }
         group[#group + 1] = preview
     end
+    local panel = group
     local padding_vertical = Size.padding.default
     if self.original_truncated then
-        padding_vertical = math.max(padding_vertical, math.ceil((Layout.target() - group:getSize().h) / 2))
+        local height = group:getSize().h
+        local chevron = RightContainer:new{
+            dimen = { w = preview_width, h = height },
+            IconWidget:new{
+                icon = BD.mirroredUILayout() and "chevron.left" or "chevron.right",
+                width = icon_size,
+                height = icon_size,
+                alpha = true,
+            },
+        }
+        panel = OverlapGroup:new{ group, chevron }
+        padding_vertical = math.max(padding_vertical, math.ceil((Layout.target() - height) / 2))
     end
     local original = FrameContainer:new{
         bordersize = 0,
@@ -422,7 +425,7 @@ function TranslationView:init(reinit)
         padding_top = padding_vertical,
         padding_bottom = padding_vertical,
         background = Quote.background,
-        group,
+        panel,
     }
     self.original_preview = original
     if reinit and self.frame then self.frame:free() end
