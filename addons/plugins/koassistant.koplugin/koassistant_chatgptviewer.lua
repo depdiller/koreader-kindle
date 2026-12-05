@@ -1003,7 +1003,7 @@ function ChatGPTViewer:showOwnedMenu(menu, trigger, options, parent)
   self._actions_menu = menu
 end
 
-function ChatGPTViewer:showActionsMenu(trigger, actions, menu_width, title, prefer_down, parent, rows_per_page)
+function ChatGPTViewer:showActionsMenu(trigger, actions, menu_width, title, prefer_down, parent, rows_per_page, titlebar)
   if type(trigger) == "string" then
     trigger = self.button_table:getButtonById(trigger).dimen
   end
@@ -1053,6 +1053,7 @@ function ChatGPTViewer:showActionsMenu(trigger, actions, menu_width, title, pref
   if parent then protected[#protected + 1] = parent:getContentSize() end
   self:showOwnedMenu(menu, trigger, {
     prefer_down = prefer_down,
+    titlebar = titlebar,
     parents = protected,
     frames = parent and { frame },
   }, parent)
@@ -1116,6 +1117,22 @@ function ChatGPTViewer:refreshVocabularyAction()
   UIManager:setDirty(self, "ui", button.dimen)
 end
 
+function ChatGPTViewer:getVocabularyAction()
+  local notes = package.loaded.vocab_notes
+  local word = self.original_highlighted_text
+  local enabled = notes and word and word ~= ""
+      and (not self.translate_view or getLatestResponse(self._message_history or self.original_history):find("%S"))
+  local saved = enabled and notes.hasWord(word)
+  local add_label, view_label = _("Add to Vocabulary"), _("View card")
+  return {
+    text = saved and view_label or add_label,
+    min_width = math.max(ActionGrid.labelWidth(add_label), ActionGrid.labelWidth(view_label)),
+    id = "vocab_add",
+    enabled = not not enabled,
+    callback = function() self:activateVocabularyCard() end,
+  }
+end
+
 function ChatGPTViewer:activateVocabularyCard()
   local notes = package.loaded.vocab_notes
   local word = self.original_highlighted_text
@@ -1135,6 +1152,15 @@ function ChatGPTViewer:activateVocabularyCard()
     local features = self.configuration.features or {}
     local book = features.book_metadata
     local entry = self._vocabulary_entry or { word = word, book_title = book and book.title or _("AI lookup") }
+    if self.translate_view then
+      local translation = getLatestResponse(self._message_history or self.original_history)
+      if not translation:find("%S") then return end
+      -- Keep the source captured at launch and store the response visible now.
+      local translated_entry = {}
+      for key, value in pairs(entry) do translated_entry[key] = value end
+      translated_entry.note = translation
+      entry = translated_entry
+    end
     local ok, detail = notes.addWord(entry)
     if ok then
       self:refreshVocabularyAction()
@@ -2078,18 +2104,7 @@ function ChatGPTViewer:init()
   })
 
   if self:isDefinitionView() then
-    local notes = package.loaded.vocab_notes
-    local word = self.original_highlighted_text
-    local enabled = notes and word and word ~= ""
-    local saved = enabled and notes.hasWord(word)
-    local add_label, view_label = _("Add to Vocabulary"), _("View card")
-    table.insert(dictionary_buttons, {
-      text = saved and view_label or add_label,
-      min_width = math.max(ActionGrid.labelWidth(add_label), ActionGrid.labelWidth(view_label)),
-      id = "vocab_add",
-      enabled = enabled == true,
-      callback = function() self:activateVocabularyCard() end,
-    })
+    table.insert(dictionary_buttons, self:getVocabularyAction())
   end
 
   if self.compact_view then
@@ -2168,7 +2183,7 @@ function ChatGPTViewer:init()
   })
 
   -- Translate view buttons (2 rows)
-  -- Row 1: MD/Text, Copy, Note (if highlighting)
+  -- Row 1: MD/Text, Copy, Save
   -- Row 2: → Chat, Show/Hide Original, Lang, Close
   local translate_button_row1 = {}
   local translate_button_row2 = {}
@@ -2235,13 +2250,12 @@ function ChatGPTViewer:init()
     hold_callback = self.default_hold_callback,
   })
 
-  -- Translate Row 1: Save to Note button (grayed out when no selection_data)
-  table.insert(translate_button_row1, {
+  local save_translation_to_note = {
     text = _("Save to Note"),
     id = "save_to_note",
     enabled = self.selection_data ~= nil,
     callback = function()
-      self:saveToNote()
+      self:saveToNote(self.button_table:getButtonById("translate_save") and "translate_save" or nil)
     end,
     hold_callback = function()
       UIManager:show(Notification:new{
@@ -2249,7 +2263,23 @@ function ChatGPTViewer:init()
         timeout = 2,
       })
     end,
-  })
+  }
+  if self.translate_view then
+    if self:getVocabularyAction().enabled then
+      table.insert(translate_button_row1, {
+        text = _("Save…"),
+        id = "translate_save",
+        callback = function()
+          self:showShortMenu("translate_save", _("Save"), {
+            save_translation_to_note,
+            self:getVocabularyAction(),
+          })
+        end,
+      })
+    else
+      table.insert(translate_button_row1, save_translation_to_note)
+    end
+  end
 
   -- Translate Row 2: Open full chat button
   table.insert(translate_button_row2, {
@@ -5640,7 +5670,7 @@ function ChatGPTViewer:showViewerSettings(anchor, parent)
   end
   local max_width = math.min(self.frame.dimen.w - 2 * Size.margin.default, Screen:scaleBySize(440))
   local rows, width = ActionGrid.layout(actions, max_width)
-  self:showActionsMenu(trigger, rows, width, title, not anchor)
+  self:showActionsMenu(trigger, rows, width, title, not anchor, nil, nil, not anchor and self._titlebar)
 end
 
 -- Show font size spinner

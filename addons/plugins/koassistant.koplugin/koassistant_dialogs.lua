@@ -953,6 +953,19 @@ local function createExportText(history, format)
     return table.concat(result, "\n")
 end
 
+local function captureVocabularySource(text, ui, features, metadata)
+    local notes = package.loaded.vocab_notes
+    if not notes or not text or text == "" then return end
+    -- Freeze the source before the response, while the selection still belongs to this book.
+    local selection = features.selection_data
+    if selection and ui and ui.document and not features._no_context_available then
+        local ok, entry = pcall(notes.capture, text, nil, ui, selection)
+        if ok then return entry end
+        logger.warn("KOAssistant: failed to capture Vocabulary source", entry)
+    end
+    return { word = text, book_title = metadata and metadata.title or _("AI lookup") }
+end
+
 local function showResponseDialog(title, history, highlightedText, addMessage, temp_config, document_path,
         plugin, book_metadata, launch_context, ui_instance, vocabulary_entry)
     local result_features = (temp_config or CONFIGURATION).features or {}
@@ -3105,6 +3118,11 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
         UIManager:close(input_dialog)
         if plugin then plugin.current_input_dialog = nil end
 
+        local features = configuration.features or {}
+        local vocabulary_entry
+        if action.translate_view or features.translate_view then
+            vocabulary_entry = captureVocabularySource(highlighted_text, ui_instance, features, book_metadata)
+        end
         local function runAction()
             UIManager:scheduleIn(0.1, function()
                 local function onPromptComplete(history, temp_config_or_error, partial, stopped)
@@ -3160,7 +3178,8 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                             end
                         end
 
-                        showResponseDialog(_(action.text), history, highlighted_text, addMessage, temp_config, document_path, plugin, book_metadata, launch_context, ui_instance)
+                        showResponseDialog(_(action.text), history, highlighted_text, addMessage, temp_config,
+                            document_path, plugin, book_metadata, launch_context, ui_instance, vocabulary_entry)
                     else
                         closeLoadingDialog()
                         local error_msg = temp_config_or_error or "Unknown error"
@@ -4026,7 +4045,11 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                 },
                 shrink_unneeded_width = true,
             }
-            ActionMenu.show(input_dialog, gear_menu, input_dialog.title_bar.left_button.dimen, { prefer_down = true })
+            local keyboard_height = input_dialog:isKeyboardVisible() and input_dialog._input_widget:getKeyboardDimen().h or 0
+            ActionMenu.show(input_dialog, gear_menu, input_dialog.title_bar.left_button.dimen, {
+                prefer_down = true, titlebar = input_dialog.title_bar,
+                viewport_bottom = Screen:getHeight() - keyboard_height,
+            })
         end,
     }
 
@@ -4656,24 +4679,10 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
     if prior_history and prior_history._regenerating then return end
     vocabulary_entry = vocabulary_entry or (previous_viewer and previous_viewer._vocabulary_entry)
     local features = configuration and configuration.features or {}
-    local notes = package.loaded.vocab_notes
-    if notes and highlighted_text and highlighted_text ~= "" and not vocabulary_entry
-            and (action.compact_view or action.dictionary_view or action.minimal_buttons
-                or features.compact_view or features.dictionary_view or features.minimal_buttons) then
-        -- Freeze the source before the asynchronous response, while the selection still belongs to this book.
-        local selection = features.selection_data
-        if selection and ui and ui.document and not features._no_context_available then
-            local ok, entry = pcall(notes.capture, highlighted_text, nil, ui, selection)
-            if ok then
-                vocabulary_entry = entry
-            else
-                logger.warn("KOAssistant: failed to capture Vocabulary source", entry)
-            end
-        end
-        vocabulary_entry = vocabulary_entry or {
-            word = highlighted_text,
-            book_title = cfg_metadata and cfg_metadata.title or _("AI lookup"),
-        }
+    if not vocabulary_entry and (action.compact_view or action.dictionary_view or action.minimal_buttons
+            or features.compact_view or features.dictionary_view or features.minimal_buttons
+            or action.translate_view or features.translate_view) then
+        vocabulary_entry = captureVocabularySource(highlighted_text, ui, features, cfg_metadata or book_metadata)
     end
     local function finishRequest()
         if prior_history then prior_history._regenerating = nil end

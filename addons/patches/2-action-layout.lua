@@ -526,9 +526,13 @@ function Layout.textSelection(widget)
     return rects
 end
 
-function Layout.attach(dialog, trigger, options, owner)
-    local frame = owner and (owner.frame or owner.dict_frame or owner.dialog_frame
+local function ownerFrame(owner)
+    return owner and (owner.frame or owner.dict_frame or owner.dialog_frame
         or (owner.movable and owner.movable[1]))
+end
+
+function Layout.attach(dialog, trigger, options, owner)
+    local frame = ownerFrame(owner)
     if frame and frame.dimen then
         local placement = {}
         for key, value in pairs(options or {}) do placement[key] = value end
@@ -543,28 +547,42 @@ function Layout.attach(dialog, trigger, options, owner)
     return position, blocked
 end
 
-function Layout.attachTitleMenu(dialog, titlebar, owner, selection)
+function Layout.attachTitleMenu(dialog, titlebar, owner, selection, options)
     -- Stock TextViewer, Page Browser and Book Map align to the glyph, not the hit area.
     local icon = titlebar.left_button.image.dimen
-    local frame = owner.frame.dimen
+    local owner_frame = ownerFrame(owner)
+    local frame = owner_frame and owner_frame.dimen
+    if not (icon and frame and titlebar.dimen) then return end
+    local bottom = options and options.viewport_bottom or Screen:getHeight()
     local box = dialog.movable[1]:getSize()
     local clearance = Layout.frameClearance()
     local left = frame.x + clearance
     local right = frame.x + frame.w - clearance
+    if box.w > right - left then
+        left, right = clearance, Screen:getWidth() - clearance
+    end
     local x = Bidi.mirroredUILayout() and icon.x + icon.w - box.w or icon.x
     x = math.max(left, math.min(right - box.w, x))
-    local y = titlebar.dimen.y + titlebar.dimen.h + Size.padding.small
-    if y + box.h <= Screen:getHeight() - clearance
-            and Layout.overlapArea(x, y, box, selection or {}) == 0 then
-        Layout.attachAt(dialog, { x = x, y = y, w = box.w, h = 0 })
+    local gap = Size.padding.small
+    local title = titlebar.dimen
+    local trigger = options and titlebar.left_button.dimen or icon
+    local y = math.max(title.y + title.h, trigger.y + trigger.h) + gap
+    local crosses_frame = y < frame.y + frame.h and y + box.h >= frame.y + frame.h
+    local margin = options and crosses_frame and gap or 0
+    if y + box.h + margin <= bottom - clearance
+            and Layout.overlapArea(x - margin, y - margin,
+                { w = box.w + 2 * margin, h = box.h + 2 * margin }, selection or {}) == 0 then
+        -- A white margin separates the two outlines where the popup crosses a short viewer.
+        dialog.movable[1].margin = margin
+        Layout.attachAt(dialog, { x = x - margin, y = y - margin, w = box.w + 2 * margin, h = 0 })
         return
     end
-    Layout.attach(dialog, icon, {
-        parents = { titlebar.dimen },
+    Layout.attach(dialog, trigger, {
+        parents = { title, trigger },
         selection = selection,
         keep_selection_visible = selection ~= nil,
         prefer_down = true,
-        viewport = { x = frame.x, y = 0, w = frame.w, h = Screen:getHeight() },
+        viewport = { x = left - clearance, y = 0, w = right - left + 2 * clearance, h = bottom },
     }, owner)
 end
 

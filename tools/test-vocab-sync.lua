@@ -681,6 +681,7 @@ preload("userpatch", {
     end,
 })
 preload("ui/event", {})
+preload("ffi/utf8proc", { lowercase = string.lower })
 local ReaderUI = { init = function() end }
 preload("apps/reader/readerui", ReaderUI)
 package.loaded.util.partialMD5 = function(path)

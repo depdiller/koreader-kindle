@@ -14,7 +14,9 @@ end
 
 function ActionMenu.show(owner, menu, trigger, options)
     local layout = package.loaded.kindle_action_layout
-    if trigger and layout and layout.attach then
+    if trigger and layout and options and options.titlebar then
+        layout.attachTitleMenu(menu, options.titlebar, owner, nil, options)
+    elseif trigger and layout and layout.attach then
         layout.attach(menu, trigger, options, owner)
     elseif trigger then
         menu.movable.anchor = function() return trigger, options and options.prefer_down end

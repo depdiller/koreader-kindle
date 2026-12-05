@@ -270,14 +270,18 @@ def exercise(args, output, core, source, digest):
             dictionary = home / "data/dict"
             dictionary.mkdir(parents=True)
             fixtures = (
-                ("fixture", "Test dictionary", [
+                ("fixture", "Test dictionary", "m", [
                     (b"Choice", b"An option."),
                     (b"person", b"A human being."),
                     (b"Reader", b"A person who reads."),
+                    (b"reader", b"A program for reading text."),
                 ]),
-                ("alternative", "Another dictionary", [(b"Choice", b"A decision.")]),
+                ("alternative", "Another dictionary", "m", [(b"Choice", b"A decision.")]),
+                ("expressions", "Expression dictionary", "h", [
+                    (b"by and large", b"<b>Mostly</b> &amp; generally.<br/>On the whole."),
+                ]),
             )
-            for stem, title, definitions in fixtures:
+            for stem, title, article_type, definitions in fixtures:
                 index = bytearray()
                 data = bytearray()
                 for word, body in definitions:
@@ -286,7 +290,7 @@ def exercise(args, output, core, source, digest):
                 (dictionary / f"{stem}.ifo").write_text(
                     "StarDict's dict ifo file\nversion=2.4.2\n"
                     f"bookname={title}\nwordcount={len(definitions)}\n"
-                    f"idxfilesize={len(index)}\nsametypesequence=m\n"
+                    f"idxfilesize={len(index)}\nsametypesequence={article_type}\n"
                 )
                 (dictionary / f"{stem}.idx").write_bytes(index)
                 (dictionary / f"{stem}.dict").write_bytes(data)

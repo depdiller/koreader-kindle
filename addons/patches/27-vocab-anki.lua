@@ -579,6 +579,7 @@ local function openCard(word, owner, reader, words)
         return
     end
 
+    word = item.word
     local viewer
     local function refreshWords()
         if words and UIManager:isWidgetShown(words) then words:vocabularyCardChanged(word) end

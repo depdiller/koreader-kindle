@@ -567,6 +567,26 @@ local function checkReplacementRequests(reader, output)
         local translated = current("Completed translation")
         assert(translated.translate_view and translated.configuration.features.translation_language == "Russian"
             and not UIManager:isWidgetShown(previous_translation))
+        local notes = assert(package.loaded.vocab_notes)
+        tapButton(assert(translated.button_table:getButtonById("translate_save")))
+        local save_menu = assert(translated._actions_menu)
+        local save_card = assert(save_menu:getButtonById("vocab_add"))
+        assert(save_card.text == "Add to Vocabulary" and save_menu:getButtonById("save_to_note"))
+        Device.screen:shot(output .. "/ai-translate-save-card.png")
+        tapButton(save_card)
+        local saved = assert(notes.getCard(quote:lower()))
+        assert(saved.word == quote and saved.note == "Completed translation"
+            and not notes.hasWord("Unique"), "AI Translate did not save the whole selection and latest answer")
+        local notice = UIManager:getTopmostVisibleWidget()
+        if notice ~= translated then UIManager:close(notice) end
+        tapButton(assert(translated.button_table:getButtonById("translate_save")))
+        local view_card = assert(translated._actions_menu:getButtonById("vocab_add"))
+        assert(view_card.text == "View card")
+        tapButton(view_card)
+        local card = UIManager:getTopmostVisibleWidget()
+        assert(card.title == quote and card.text:find("Completed translation", 1, true))
+        Device.screen:shot(output .. "/ai-translate-vocabulary-card.png")
+        UIManager:close(card)
         UIManager:close(translated)
 
         -- Built-in AI Wiki stays out of the compact chooser but uses the same direct-action entry point.
@@ -1800,6 +1820,15 @@ return function(reader, point, output, finish)
             assert(inside or outside, ("%s crosses a window border: %s vs %s"):format(id, box, frame))
         end
 
+        local function checkTitleMenu(menu, titlebar, bottom)
+            local title, box = titlebar.dimen, menu:getContentSize()
+            local clearance = require("kindle_action_layout").frameClearance()
+            if title.y + title.h + 2 * Size.padding.small + box.h <= bottom - clearance then
+                assert(box.y >= title.y + title.h, "The menu should open below its title")
+            end
+            assert(box.y + box.h <= bottom, "The menu should fit above the bottom of its viewport")
+        end
+
         local function checkAttached(id, menu, trigger, parent, frame)
             local box = menu:getContentSize()
             local anchor = trigger.dimen
@@ -2393,6 +2422,8 @@ return function(reader, point, output, finish)
         tapButton(input_gear)
         local menu = assert(input_actions._assistant_submenu)
         checkAttached("input-gear", menu, input_gear, input_actions)
+        local keyboard_height = keyboard_visible and input_actions._input_widget:getKeyboardDimen().h or 0
+        checkTitleMenu(menu, input_actions.title_bar, screen:getHeight() - keyboard_height)
         screen:shot(output .. "/input-gear.png")
         tap(screen:getWidth() - 1, 0)
         assert(UIManager:isWidgetShown(input_actions) and not input_actions._assistant_submenu
@@ -2461,6 +2492,7 @@ return function(reader, point, output, finish)
             tapButton(gear)
             local child = assert(dialog._assistant_submenu)
             checkAttached(spec[2] .. "-gear", child, gear, dialog)
+            checkTitleMenu(child, dialog.title_bar, screen:getHeight())
             screen:shot(output .. "/" .. spec[2] .. "-gear.png")
             UIManager:close(dialog)
             assert(not UIManager:isWidgetShown(dialog) and not UIManager:isWidgetShown(child))
