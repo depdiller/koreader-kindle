@@ -23,6 +23,7 @@ return function(reader, point, output, finish)
     local highlight = reader.highlight
     local native_query = Trapper.dismissableRunInSubprocess
     local native_copy = Device.input.setClipboardText
+    local rare_baseline = os.getenv("KINDLE_RARE_MENU_BASELINE") == "1"
     local original = string.rep("An original passage with words from the source language. ", 40) .. "End of original."
     local translation = string.rep("Fixture response means example. ", 35) .. "End of translation."
     local details = "Romanization\nRomanized fixture"
@@ -172,6 +173,49 @@ return function(reader, point, output, finish)
         viewer.scroll_text_w:scrollToBottom()
         assert(select(2, body:getVisibleHeightRatios()) == 1, "The end of the translation is unreachable")
         viewer.scroll_text_w:scrollToTop()
+        if not baseline then
+            local panel = viewer.original_preview.dimen
+            for _, edge in ipairs({ "left", "right" }) do
+                local button = viewer.titlebar[edge .. "_button"].image.dimen
+                UIManager:sendEvent(Event:new("Gesture", { ges = "tap", time = time.now(), pos = Geom:new{
+                    x = button.x + math.floor(button.w / 2), y = panel.y + 2,
+                } }))
+                local opened = UIManager:getTopmostVisibleWidget()
+                if edge == "left" then stage("translation-original-edge-tap") end
+                if not rare_baseline then
+                    assert(opened ~= viewer and opened.title == "Original text" and opened.text == original,
+                        "The " .. edge .. " edge of the source opened a title action")
+                elseif not UIManager:isWidgetShown(viewer) then
+                    viewer = open(original)
+                end
+                if opened ~= viewer and UIManager:isWidgetShown(opened) and opened ~= reader then
+                    UIManager:close(opened)
+                end
+            end
+            if not rare_baseline then
+                local was_disabled = UIManager._input_gestures_disabled
+                UIManager:setIgnoreTouchInput(true)
+                local sent, err = pcall(UIManager.sendEvent, UIManager, Event:new("Gesture", {
+                    ges = "tap", time = time.now(), pos = Geom:new{
+                        x = panel.x + math.floor(panel.w / 2), y = panel.y + 2,
+                    },
+                }))
+                UIManager:setIgnoreTouchInput(was_disabled)
+                assert(sent, err)
+                assert(UIManager:getTopmostVisibleWidget() == viewer, "Original preview ignored touch lock")
+
+                local native_touch = Device.isTouchDevice
+                Device.isTouchDevice = function() return false end
+                local ok, rows = pcall(viewer.makeDockRows, viewer)
+                Device.isTouchDevice = native_touch
+                assert(ok, rows)
+                assert(rows[1][1].id == "read_full_original", "A non-touch viewer needs a focusable full-original action")
+                rows[1][1].callback()
+                local opened = UIManager:getTopmostVisibleWidget()
+                assert(opened.title == "Original text" and opened.text == original)
+                UIManager:close(opened)
+            end
+        end
         local box = baseline and assert(findButton(preview[4], "Read full original…")).dimen
             or viewer.original_preview.dimen
         UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{

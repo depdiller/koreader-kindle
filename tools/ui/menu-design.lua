@@ -7,6 +7,7 @@ local time = require("ui/time")
 local output = assert(os.getenv("KINDLE_TEST_OUTPUT"))
 local mode = assert(os.getenv("KINDLE_MENU_DESIGN"))
 local baseline = os.getenv("KINDLE_DESIGN_BASELINE") == "1"
+local rare_baseline = baseline or os.getenv("KINDLE_RARE_MENU_BASELINE") == "1"
 local screen = Device.screen
 
 local function shot(name)
@@ -129,10 +130,20 @@ local function capturePanelManagers(plugin)
     shot("panel-utilities-moved")
     assert(plugin.action_service:getQaUtilitiesOrder()[2] == original_order, "Utility order did not change")
     moved:onClose()
-    utilities:onLeftButtonTap()
+    tap(utilities.title_bar.left_button)
     local settings = UIManager:getTopmostVisibleWidget()
-    UIManager:forceRePaint()
+    shot("panel-utilities-options")
+    if not rare_baseline then
+        local box = settings.movable[1].dimen
+        local title = utilities.title_bar.dimen
+        assert(box.y >= title.y + title.h, "Utility options cover the title bar separator")
+        assert(box.y + box.h <= screen:getHeight(), "Utility options overflow the viewport")
+    end
     pickButton(settings, "Reset to defaults")
+    if not rare_baseline then
+        assert(not utilities._assistant_submenu and not UIManager:isWidgetShown(settings),
+            "Panel Utilities retained its dropdown")
+    end
     local reset = UIManager:getTopmostVisibleWidget()
     assert(reset.text:find("Reset QA", 1, true))
     shot("panel-utilities-reset")
@@ -146,6 +157,120 @@ local function capturePanelManagers(plugin)
     shot("panel-settings-manager")
     sort:onClose()
     UIManager:getTopmostVisibleWidget():onClose()
+end
+
+local function captureLongChatOptions(reader)
+    local history = require("koassistant_chat_history_manager"):new()
+    local browser = require("koassistant_chat_history_dialog")
+    local path = reader.document.file
+    local title = ("Northern Harbour navigation records and chart corrections "):rep(32) .. "Draft"
+    local id = "long-title"
+    assert(history:saveChatToDocSettings(reader, {
+        id = id, document_path = path, title = title, timestamp = 1760000000,
+        messages = { { role = "user", content = "Hello" } }, model = "Test model",
+    }))
+    browser:showChatsForDocument(reader, { path = path, title = "test-book" }, history, { features = {} })
+    local menu = assert(browser.current_menu)
+    if not rare_baseline then
+        UIManager:forceRePaint()
+        tap(menu.title_bar.left_button)
+        local dropdown = assert(menu._assistant_submenu)
+        UIManager:forceRePaint()
+        assert(dropdown.dimen.y >= menu.title_bar.dimen.y + menu.title_bar.dimen.h,
+            "Chat History options cover the title bar separator")
+        UIManager:close(menu)
+        assert(not UIManager:isWidgetShown(dropdown) and not browser.current_options_dialog,
+            "Closing Chat History retained its dropdown")
+        browser:showChatsForDocument(reader, { path = path, title = "test-book" }, history, { features = {} })
+        menu = assert(browser.current_menu)
+    end
+    menu:onMenuSelect(assert(menu.item_table[1]))
+    local options = assert(browser.current_options_dialog)
+    shot("chat-options-long-title")
+    if rare_baseline then
+        browser:closeAllDialogs()
+        return
+    end
+    assert(options.movable[1].dimen.h <= screen:getHeight(), "Chat options overflow the viewport")
+    pickButton(options, "Rename")
+    local editor = UIManager:getTopmostVisibleWidget()
+    assert(editor:getInputText() == title, "Rename must preserve the complete chat title")
+    UIManager:close(editor)
+    menu:onMenuSelect(assert(menu.item_table[1]))
+    options = assert(browser.current_options_dialog)
+    if options.cropping_widget then options.cropping_widget:scrollToRatio(0, 1) end
+    UIManager:forceRePaint()
+    pickButton(options, "Close")
+    assert(not UIManager:isWidgetShown(options), "The last action in Chat options is unreachable")
+    browser:closeAllDialogs()
+    assert(history:getChatByIdFromDocSettings(reader, id).title == title, "Opening the options changed the saved title")
+end
+
+local function captureSearchTerms(reader)
+    local Cache = require("koassistant_action_cache")
+    local Browser = require("koassistant_xray_browser")
+    local path = reader.document.file
+    local seed = ("Northern Harbour Observatory records "):rep(14)
+    local west, east = seed .. "West", seed .. "East"
+    local item = { name = "Harbour Observatory", aliases = { west, east, "Observatory" } }
+    local browser = setmetatable({ metadata = { book_file = path }, ui = reader }, { __index = Browser })
+    local saved = Cache.getUserAliases(path)
+    local fixture = { [item.name] = { add = { west, east, "Observatory" } } }
+    assert(Cache.setUserAliases(path, fixture))
+    local function openTerms()
+        browser:showItemDetail(item, "characters", item.name)
+        UIManager:forceRePaint()
+        pickButton({ buttontable = browser._detail_viewer.button_table }, "Edit Search Terms")
+        return assert(browser._edit_dialog or browser._detail_viewer._assistant_submenu)
+    end
+    local function openConfirmation(dialog)
+        UIManager:forceRePaint()
+        tap(dialog.buttontable.buttons_layout[1][1])
+        local confirmation = assert(dialog._assistant_submenu)
+        assert(confirmation.text == west, "The complete term must be available before removal")
+        return confirmation
+    end
+    local dialog = openTerms()
+    shot("xray-search-terms")
+    if not rare_baseline then
+        local confirmation = openConfirmation(dialog)
+        confirmation.scroll_text_w:scrollToBottom()
+        shot("xray-search-term-confirm")
+        pickButton({ buttontable = confirmation.button_table }, "Cancel")
+        assert(item.aliases[1] == west, "Cancelling changed the terms")
+        confirmation = openConfirmation(dialog)
+        local viewer = browser._detail_viewer
+        viewer:dismissContextMenus()
+        assert(UIManager:isWidgetShown(viewer) and not UIManager:isWidgetShown(dialog)
+            and not UIManager:isWidgetShown(confirmation), "Viewport change left an X-Ray action open")
+        UIManager:close(viewer)
+
+        local ownership = package.loaded.kindle_dialog_ownership
+        package.loaded.kindle_dialog_ownership = nil
+        local ok, err = xpcall(function()
+            dialog = openTerms()
+            confirmation = openConfirmation(dialog)
+            UIManager:forceRePaint()
+            pickButton({ buttontable = confirmation.button_table }, "Remove")
+            assert(not UIManager:isWidgetShown(dialog) and not UIManager:isWidgetShown(confirmation),
+                "Term confirmation remained open in standalone KOAssistant")
+            assert(item.aliases[1] == east and item.aliases[2] == "Observatory")
+            assert(Cache.getUserAliases(path)[item.name].add[1] == east)
+            dialog = assert(browser._detail_viewer._assistant_submenu)
+            UIManager:forceRePaint()
+            tap(dialog.buttontable.buttons_layout[2][1])
+            assert(#item.aliases == 1 and item.aliases[1] == east, "Short terms should remain directly actionable")
+            dialog = assert(browser._detail_viewer._assistant_submenu)
+            UIManager:close(browser._detail_viewer)
+            assert(not UIManager:isWidgetShown(dialog), "Closing X-Ray left Search Terms open")
+        end, debug.traceback)
+        package.loaded.kindle_dialog_ownership = ownership
+        assert(ok, err)
+    else
+        UIManager:close(dialog)
+        UIManager:close(browser._detail_viewer)
+    end
+    assert(Cache.setUserAliases(path, saved))
 end
 
 local function project(reader)
@@ -196,6 +321,8 @@ local function project(reader)
     reader.menu:onCloseReaderMenu()
 
     local plugin = assert(reader.koassistant)
+    captureLongChatOptions(reader)
+    captureSearchTerms(reader)
     local features = plugin.settings:readSetting("features")
     features.custom_providers = {{ id = "fixture", name = "Fixture Provider" }}
     local backup_manager = require("koassistant_backup_manager")
@@ -307,6 +434,25 @@ local function project(reader)
     end
     artifactPicker("artifacts-picker", function() plugin:viewCache() end)
     artifactPicker("artifacts-browser-picker", function() artifact_browser:showArtifactSelector(book, book_title) end)
+    local long_book_title = ("Northern Harbour Observatory records and navigation charts "):rep(30)
+    for _, action in ipairs({ "selector", "options" }) do
+        if action == "selector" then
+            artifact_browser:showArtifactSelector(book, long_book_title)
+        else
+            artifact_browser:showDocumentOptions({ path = book, title = long_book_title })
+        end
+        local picker = UIManager:getTopmostVisibleWidget()
+        shot("artifacts-long-book-" .. action)
+        if not rare_baseline then
+            assert(picker.movable[1].dimen.h <= screen:getHeight(), "Artifact book title overflow")
+            if picker.cropping_widget then picker.cropping_widget:scrollToRatio(0, 1) end
+            UIManager:forceRePaint()
+            pickButton(picker, "Cancel")
+            assert(not UIManager:isWidgetShown(picker), "Artifact book actions are unreachable")
+        else
+            picker:onClose()
+        end
+    end
     artifactPicker("artifacts-xray-sections", function()
         artifact_browser:_showSectionXrayGroupPopup(sections, book, book_title, plugin)
     end)

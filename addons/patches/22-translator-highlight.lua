@@ -273,6 +273,13 @@ function TranslationView:makeDockRows()
         end
     end
 
+    if self.original_truncated and not Device:isTouchDevice() then
+        table.insert(actions, 1, {
+            id = "read_full_original",
+            text = _("Read full original…"),
+            callback = function() self:showOriginal() end,
+        })
+    end
     if #actions == 0 then
         actions[1] = { text = _("Close"), callback = function() self:onClose() end }
     end
@@ -332,11 +339,20 @@ function TranslationView:handleTextSelection(text)
     self:updateDock()
 end
 
-function TranslationView:onTapClose(arg, gesture)
-    if self.original_truncated and gesture.pos:intersectWith(self.original_preview.dimen) then
+function TranslationView:handleEvent(event)
+    local gesture = event.handler == "onGesture" and event.args[1]
+    local preview = self.original_preview and self.original_preview.dimen
+    -- The title controls' padded hit targets reach into the source panel.
+    if not UIManager._input_gestures_disabled and self.original_truncated and preview
+            and gesture and gesture.ges == "tap"
+            and gesture.pos:intersectWith(preview) then
         self:showOriginal()
         return true
     end
+    return TextViewer.handleEvent(self, event)
+end
+
+function TranslationView:onTapClose(arg, gesture)
     if self.selected_translation and gesture.pos:intersectWith(self.textw.dimen) then
         self:clearTranslationSelection()
         return true

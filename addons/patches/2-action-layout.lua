@@ -540,7 +540,7 @@ end
 
 local function ownerFrame(owner)
     return owner and (owner.frame or owner.dict_frame or owner.dialog_frame
-        or (owner.movable and owner.movable[1]))
+        or (owner.movable and owner.movable[1]) or (owner.title_bar and owner[1]))
 end
 
 function Layout.attach(dialog, trigger, options, owner)

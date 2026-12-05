@@ -9,6 +9,7 @@ Browser UI for viewing all notebooks across documents.
 @module koassistant_notebook_manager
 ]]
 
+local ActionMenu = require("koassistant_ui/action_menu")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local DocSettings = require("docsettings")
@@ -173,7 +174,7 @@ function NotebookManager:showNotebookOptions(doc_path, doc_title)
         UIManager:close(self._current_options_dialog)
         self._current_options_dialog = nil
     end
-    dialog = ButtonDialog:new{
+    dialog = ActionMenu.titledDialog{
         title = doc_title,
         buttons = {
             {
@@ -287,11 +288,8 @@ function NotebookManager:showBrowserMenuOptions(opts)
             end }},
         },
         shrink_unneeded_width = true,
-        anchor = function()
-            return self_ref.current_menu.title_bar.left_button.image.dimen, true
-        end,
     }
-    UIManager:show(dialog)
+    ActionMenu.showTitleMenu(self_ref.current_menu, dialog)
 end
 
 --- Get AskGPT plugin instance

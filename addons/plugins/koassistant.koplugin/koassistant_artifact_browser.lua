@@ -13,6 +13,7 @@ Browser UI for viewing all documents with cached artifacts (X-Ray, Summary, Anal
 local ActionGrid = require("koassistant_ui/action_grid")
 local ActionCache = require("koassistant_action_cache")
 local Button = require("ui/widget/button")
+local ActionMenu = require("koassistant_ui/action_menu")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local DocSettings = require("docsettings")
@@ -68,15 +69,14 @@ function ArtifactBrowser:newPicker(title, buttons, named_entries)
         for _, row in ipairs(buttons) do row[1].height = height end
     end
 
-    dialog = ButtonDialog:new{
-        title = title,
-        use_info_style = not layout,
-        buttons = buttons,
-        width = width,
-    }
+    local options = { title = title, buttons = buttons, width = width }
     if layout then
+        options.use_info_style = false
+        dialog = ButtonDialog:new(options)
         layout.installWrappedLabels(dialog)
         layout.dismissOnViewportChange(dialog)
+    else
+        dialog = ActionMenu.titledDialog(options)
     end
     return dialog
 end
@@ -429,7 +429,7 @@ function ArtifactBrowser:showDocumentOptions(doc, opts)
     local self_ref = self
 
     local dialog
-    dialog = ButtonDialog:new{
+    dialog = ActionMenu.titledDialog{
         title = doc.title,
         buttons = {
             {
@@ -570,11 +570,8 @@ function ArtifactBrowser:showBrowserMenuOptions(opts)
             end }},
         },
         shrink_unneeded_width = true,
-        anchor = function()
-            return self_ref.current_menu.title_bar.left_button.image.dimen, true
-        end,
     }
-    UIManager:show(dialog)
+    ActionMenu.showTitleMenu(self_ref.current_menu, dialog)
 end
 
 --- Show list of pinned artifacts for a given context
