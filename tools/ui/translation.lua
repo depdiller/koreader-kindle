@@ -1,3 +1,4 @@
+local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
 local Event = require("ui/event")
 local Geom = require("ui/geometry")
@@ -366,6 +367,17 @@ return function(reader, point, output, finish)
 
         viewer = open("Reader")
         selectWord(viewer)
+        checkDock(viewer)
+        stage("translation-selection-definition")
+        local table_widget = viewer.button_table
+        for row_index, buttons in ipairs(table_widget.buttons_layout) do
+            local row = table_widget.container[3 + 4 * (row_index - 1)]
+            assert(#buttons > 1 and #row == 2 * #buttons - 1, "Missing Translator selection action row")
+            for i = 2, #row, 2 do
+                assert(row[i].background == Blitbuffer.COLOR_GRAY and row[i].dimen.w == table_widget.sep_width,
+                    "Translator selection actions need visible dividers")
+            end
+        end
         local save = assert(viewer.button_table:getButtonById("save_definition"))
         local cancel = assert(viewer.button_table:getButtonById("cancel_selection"))
         local save_label, cancel_label = save.label_widget, cancel.label_widget

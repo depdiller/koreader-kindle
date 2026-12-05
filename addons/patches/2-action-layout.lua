@@ -102,7 +102,7 @@ function Layout.styleToolbar(row)
 end
 
 -- ButtonTable takes explicit pixel widths and puts padding outside its height override.
-function Layout.fit(actions, width)
+function Layout.fit(actions, width, show_separators)
     local target = Layout.target()
     local available = width - Size.line.medium * (#actions - 1)
     local widths, total, row_height, flexible = {}, 0, 0, 0
@@ -123,7 +123,7 @@ function Layout.fit(actions, width)
             shared = shared + 1
         end
     end
-    Layout.styleToolbar(actions)
+    if not show_separators then Layout.styleToolbar(actions) end
     return actions
 end
 
@@ -193,7 +193,7 @@ local function columnWidth(width, columns, column)
     return math.floor(column * available / columns) - math.floor((column - 1) * available / columns)
 end
 
-function Layout.iconRows(actions, width, height, columns, fill_last_row)
+function Layout.iconRows(actions, width, height, columns, fill_last_row, show_separators)
     local rows = {}
     for i, action in ipairs(actions) do
         local row_index = math.floor((i - 1) / columns) + 1
@@ -204,7 +204,9 @@ function Layout.iconRows(actions, width, height, columns, fill_last_row)
         action.height = height
         table.insert(rows[row_index], action)
     end
-    for _, row in ipairs(rows) do Layout.styleToolbar(row) end
+    if not show_separators then
+        for _, row in ipairs(rows) do Layout.styleToolbar(row) end
+    end
     return rows
 end
 
@@ -230,7 +232,7 @@ function Layout.toolbarRows(actions, width)
     return rows
 end
 
-function Layout.selectionRows(icons, labels, max_width, on_label_overflow)
+function Layout.selectionRows(icons, labels, max_width, on_label_overflow, show_separators)
     local target = Layout.target()
     local frame = 2 * (Size.border.window + Size.padding.button)
     local available = max_width - frame
@@ -256,7 +258,7 @@ function Layout.selectionRows(icons, labels, max_width, on_label_overflow)
         inner = math.max(inner, math.min(available, width))
         i = i + #row
     end
-    local rows = Layout.iconRows(icons, inner, icon_height, columns, true)
+    local rows = Layout.iconRows(icons, inner, icon_height, columns, true, show_separators)
     i = 1
     for _, row in ipairs(label_rows) do
         local height = 0
@@ -293,7 +295,7 @@ function Layout.selectionMenu(actions, width)
             labels[#labels + 1] = action
         end
     end
-    return Layout.selectionRows(icons, labels, width)
+    return Layout.selectionRows(icons, labels, width, nil, true)
 end
 
 -- Menus use screen-space anchors and hit regions. A changed viewport invalidates both.
