@@ -1134,7 +1134,7 @@ function ChatGPTViewer:activateVocabularyCard()
   else
     local features = self.configuration.features or {}
     local book = features.book_metadata
-    local entry = self._vocabulary_entry or { word = word, book_title = book and book.title or _("Dict AI lookup") }
+    local entry = self._vocabulary_entry or { word = word, book_title = book and book.title or _("AI lookup") }
     local ok, detail = notes.addWord(entry)
     if ok then
       self:refreshVocabularyAction()
@@ -2155,7 +2155,7 @@ function ChatGPTViewer:init()
           end,
         })
       end
-      self:showShortMenu(anchor, _("Dict AI action"), action_buttons, false, parent)
+      self:showShortMenu(anchor, _("Switch action"), action_buttons, false, parent)
     end,
     hold_callback = function()
       UIManager:show(Notification:new{

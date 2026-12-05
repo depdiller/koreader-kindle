@@ -301,7 +301,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
     local primary, tools, ai, extra_ai, controls = {}, {}, {}, {}, {}
     local mirrored = Bidi.mirroredUILayout()
     local forward = mirrored and " ←" or " →"
-    local ai_labels = { definition = _("Dict AI"), explain = _("Explain"), ask = _("Ask AI…") .. forward }
+    local ai_labels = { definition = _("Quick Define"), explain = _("Explain"), ask = _("Ask AI…") .. forward }
     for id, factory in ffiUtil.orderedPairs(self._highlight_buttons) do
         if not EXCLUDED_BUTTONS[id] and (id ~= "01_select" or index) then
             local button = factory(self, index)

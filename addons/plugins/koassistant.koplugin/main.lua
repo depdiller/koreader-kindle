@@ -8045,9 +8045,9 @@ function AskGPT:onKOAssistantAISettings(on_close_callback, scroll_offset)
   }
 
   button_defs["dictionary_language"] = {
-    text = E("\u{1F30D}", T(_("Dict AI: %1"), dict_display)),
+    text = E("\u{1F30D}", T(_("AI lookup: %1"), dict_display)),
     callback = function()
-      showSettingChoices("dictionary_language", _("Dict AI language"), self_ref:buildDictionaryLanguageMenu())
+      showSettingChoices("dictionary_language", _("AI lookup language"), self_ref:buildDictionaryLanguageMenu())
     end,
   }
 
@@ -8947,7 +8947,7 @@ end
 -- Change Dictionary Language gesture handler
 function AskGPT:onKOAssistantChangeDictionaryLanguage()
   local menu_items = self:buildDictionaryLanguageMenu()
-  self:showQuickSettingsPopup(_("Dict AI language"), menu_items)
+  self:showQuickSettingsPopup(_("AI lookup language"), menu_items)
   return true
 end
 

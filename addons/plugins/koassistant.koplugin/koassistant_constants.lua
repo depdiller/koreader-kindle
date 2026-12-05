@@ -173,7 +173,7 @@ function Constants.getQsItemText(id, _)
         web_search = _("Web Search"),
         language = _("Language"),
         translation_language = _("Translation Language"),
-        dictionary_language = _("Dict AI language"),
+        dictionary_language = _("AI lookup language"),
         h_bypass = _("H.Bypass"),
         d_bypass = _("D.Bypass"),
         text_extraction = _("Text Extraction"),

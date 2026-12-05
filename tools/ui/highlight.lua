@@ -13,7 +13,7 @@ local cycles = assert(tonumber(os.getenv("KINDLE_TEST_CYCLES")))
 local screen = Device.screen
 local menu = assert(os.getenv("KINDLE_TEST_MENU"))
 local expected_icons = { "hl.dict", "hl.translate", "hl.lighten", "hl.note", "hl.search", "hl.copy" }
-local expected_labels = { "Dict AI", "Explain", "Ask AI… →" }
+local expected_labels = { "Quick Define", "Explain", "Ask AI… →" }
 
 local cycle = 0
 local reader, point, metrics, refresh_log

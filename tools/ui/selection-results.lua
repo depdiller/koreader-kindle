@@ -266,8 +266,11 @@ return function(reader, point, output, finish, repaint)
             assert(sent ~= viewer and sent.title == "Book text sent" and not complete)
             return sent
         end
-        for _, action in ipairs({ { "Dict AI", "quick_define" }, { "Explain", "explain" } }) do
+        for _, action in ipairs({ { "Quick Define", "quick_define" }, { "Explain", "explain" } }) do
             pressAI(action[1])
+            if action[2] == "quick_define" then
+                assert(request_prompt:find("One line only.", 1, true), "Quick Define sent the wrong prompt")
+            end
             local answer = action[2] == "explain"
                 and ("AI fixture response. A paragraph long enough to scroll.\n\n"):rep(110)
                 or "AI fixture response."

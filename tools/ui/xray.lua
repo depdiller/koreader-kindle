@@ -198,7 +198,10 @@ local function run(reader, output)
     local original_selection = highlight.selected_text
     local config
     NetworkMgr.runWhenOnline = function(_, callback) callback() end
-    Dialogs.executeDirectAction = function(_, _, _, request) config = request.features end
+    Dialogs.executeDirectAction = function(_, action, _, request)
+        assert(action.id == "dictionary", "Dict AI launched the wrong action")
+        config = request.features
+    end
     local ok, err = xpcall(function()
         highlight.selected_text = { text = "Reader" }
         reader.dictionary:onLookupWord("Reader", true, nil, highlight)

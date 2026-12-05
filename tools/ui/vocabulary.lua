@@ -209,7 +209,7 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     tapBox(button.dimen)
     reader.highlight.selected_text = live_selection
     local saved = assert(vocabularyRow("AI fixture"), "AI dictionary manual action did not save")
-    assert(not saved[7] and saved[2] == "Dict AI lookup",
+    assert(not saved[7] and saved[2] == "AI lookup",
         "An old AI response borrowed the live book's title or passage")
     assert(reader:handleEvent(Event:new("WordLookedUp", "AI verified source", "Fixture", true, {
         document_path = reader.document.file, selection = original_selection,
@@ -225,7 +225,7 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     local menu = assert(viewer._actions_menu)
     UIManager:close(viewer)
     assert(not UIManager:isWidgetShown(menu), "AI dictionary left its actions menu open")
-    local current_action = { id = "quick_define", text = "Dict AI · Quick Define" }
+    local current_action = { id = "quick_define", text = "Quick Define" }
     local alternate_action = { id = "dictionary", text = "Dict AI" }
     local plugin = {
         getCombinedLanguages = function() return { "English", "Russian" } end,
@@ -285,7 +285,7 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     local switch = assert(action_parent:getButtonById("switch_action")).dimen:copy()
     tapBox(switch)
     local actions = UIManager:getTopmostVisibleWidget()
-    assert(actions.title == "Dict AI action")
+    assert(actions.title == "Switch action")
     local options = actions.buttontable.buttons_layout
     assert(options[1][1].text == "Dict AI" and options[2][1].text == "AI Wiki"
         and #options[1] == 1 and #options[2] == 1)
@@ -1386,7 +1386,7 @@ local function checkActionsMenu(popup, trigger, expected_ids, placement)
             assert(spec.id == "koa_dictionary_" .. expected_ids[i], "Action order changed")
             local button = menu:getButtonById(spec.id)
             if expected_ids[i] == "dictionary" then assert(button.text == _("Dict AI")) end
-            if expected_ids[i] == "quick_define" then assert(button.text == _("Dict AI · Quick Define")) end
+            if expected_ids[i] == "quick_define" then assert(button.text == _("Quick Define")) end
             assert(button.align == "center" and not button.did_truncation_tweaks
                 and not button.label_widget:isTruncated(),
                 ("AI action label in row %d, column %d lost centered alignment, size or visibility")
@@ -1643,7 +1643,7 @@ local function checkConfiguredActions(reader, output, finish)
             UIManager:forceRePaint()
             assert(not single.button_table:getButtonById("koa_dictionary_more"))
             local direct = assert(single.button_table:getButtonById("koa_dictionary_quick_define"))
-            assert(direct.text == _("Dict AI · Quick Define") and not direct.did_truncation_tweaks
+            assert(direct.text == _("Quick Define") and not direct.did_truncation_tweaks
                 and not direct.label_widget:isTruncated() and direct.dimen.h >= require("kindle_action_layout").target())
             local vocab = assert(single.button_table:getButtonById("vocabulary"))
             assert(math.abs(vocab.dimen.w - direct.dimen.w) <= 1

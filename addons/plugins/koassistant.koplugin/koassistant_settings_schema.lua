@@ -653,7 +653,7 @@ local SettingsSchema = {
         {
             id = "dictionary_settings",
             type = "submenu",
-            text = _("Dict AI settings"),
+            text = _("AI lookup settings"),
             emoji = "📖",
             items = {
                 {
@@ -715,7 +715,7 @@ local SettingsSchema = {
                 {
                     id = "dictionary_disable_auto_save",
                     type = "toggle",
-                    text = _("Disable Auto-save for Dict AI"),
+                    text = _("Disable Auto-save for AI lookups"),
                     path = "features.dictionary_disable_auto_save",
                     default = true,
                     help_text = _("When enabled, dictionary lookups are not auto-saved. When disabled, dictionary chats follow your general chat saving settings. You can always save manually from an expanded view."),
