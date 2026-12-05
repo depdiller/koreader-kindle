@@ -1110,9 +1110,9 @@ function ChatGPTViewer:refreshVocabularyAction()
     logger.warn("KOAssistant: failed to read Vocabulary state", err)
     return
   end
-  local icon = saved and "check" or "hl.vocab"
-  if button.icon == icon then return end
-  button:setIcon(icon, button.width)
+  local label = saved and _("View card") or _("Add to Vocabulary")
+  if button.text == label then return end
+  button:setText(label, button.width)
   UIManager:setDirty(self, "ui", button.dimen)
 end
 
@@ -1134,7 +1134,7 @@ function ChatGPTViewer:activateVocabularyCard()
   else
     local features = self.configuration.features or {}
     local book = features.book_metadata
-    local entry = self._vocabulary_entry or { word = word, book_title = book and book.title or _("AI Dictionary lookup") }
+    local entry = self._vocabulary_entry or { word = word, book_title = book and book.title or _("AI lookup") }
     local ok, detail = notes.addWord(entry)
     if ok then
       self:refreshVocabularyAction()
@@ -1183,12 +1183,6 @@ function ChatGPTViewer:rerunAction(action, update_features)
   local displayed = config.features or {}
   features._original_context = displayed._original_context
   features._original_context_mode = displayed._original_context_mode
-  local nearby = features._original_context
-  if self._pending_request_nearby ~= nil and nearby and nearby ~= "" then
-    local mode = features._original_context_mode or features.dictionary_context_mode
-    features.dictionary_context_mode = self._pending_request_nearby and (mode ~= "none" and mode or "sentence") or "none"
-    features.dictionary_context = self._pending_request_nearby and nearby or ""
-  end
   if update_features then update_features(features) end
   local Dialogs = require("koassistant_dialogs")
   Dialogs.executeDirectAction(config._rerun_ui, action, self.original_highlighted_text, request, config._rerun_plugin, self)
@@ -1240,7 +1234,9 @@ function ChatGPTViewer:showResponseLanguage()
             if not regenerate then
               config.features = features
               features.response_language = language
-              self._titlebar:setSubTitle(self:getResponseLanguageLabel())
+              if not self._show_sent_book_text then
+                self._titlebar:setSubTitle(self:getResponseLanguageLabel())
+              end
               return
             end
             local key = definition and "dictionary_language" or "response_language"
@@ -1291,6 +1287,33 @@ local function splitNearbySelection(selection, nearby)
   if first then return nearby:sub(1, first - 1), nearby:sub(last + 1) end
 end
 
+local function hasNearbyText(selection, nearby)
+  if not nearby or util.trim(nearby) == "" then return false end
+  local before, after = splitNearbySelection(selection, nearby)
+  if before then return util.trim(before .. after) ~= "" end
+  return util.trim(nearby) ~= util.trim(selection or "")
+end
+
+ChatGPTViewer.hasNearbyText = hasNearbyText
+
+local nearby_defaults = { explain = "explain", quick_define = "definition" }
+
+function ChatGPTViewer.nearbyDefaultKey(action)
+  return action and nearby_defaults[action.id]
+end
+
+function ChatGPTViewer.setRequestNearby(features, nearby, enabled)
+  local mode = features._original_context_mode or features.dictionary_context_mode
+  features._original_context = nearby
+  features.dictionary_context_mode = enabled and (mode and mode ~= "none" and mode or "sentence") or "none"
+  features.dictionary_context = enabled and nearby or ""
+end
+
+function ChatGPTViewer:isExplainResult()
+  local action = self.configuration._rerun_action
+  return action and action.id == "explain" and self.title ~= _("Chat")
+end
+
 local function markPassage(selection)
   local quote = package.loaded.kindle_quote_style
   return quote and quote.mark(selection) or "【" .. selection .. "】"
@@ -1313,12 +1336,10 @@ end
 local function getPassagePreview(quote, selection, nearby, width, button_space)
   local before, after = splitNearbySelection(selection, nearby)
   local text = util.trim((before and before .. markPassage(selection) .. after or selection):gsub("%s+", " "))
-  local preview = newPassagePreview(quote, text, width)
   -- Older requests can carry a separate excerpt without selection markers.
-  local separate = not before and nearby and util.trim(nearby:gsub("%s+", " "))
-  if not preview.line_with_ellipsis and not (separate and separate ~= "" and separate ~= text) then
-    return preview
-  end
+  local attached = not before and hasNearbyText(selection, nearby)
+  local preview = newPassagePreview(quote, text, attached and width - button_space or width)
+  if not preview.line_with_ellipsis then return preview, attached end
 
   preview:free()
   if before then
@@ -1441,17 +1462,57 @@ function ChatGPTViewer:init()
   local features = self.configuration.features or {}
   self._language_control = (action or self.title == _("Chat"))
       and not (self.translate_view or features.translate_view or self.simple_view)
+  local explain = self:isExplainResult()
+  local definition_result = action and action.id == "quick_define"
+      and (self:isDefinitionView() or features.minimal_buttons)
+  local reading_result = explain or definition_result
+  local selection = self.original_highlighted_text
+  local display_title = self.title
+  if reading_result and selection and selection ~= "" then
+    display_title = T(_("%1 · %2"), self.title, util.trim(selection:gsub("%s+", " ")))
+  end
+  local history = self._message_history or self.original_history
+  local sources = history and history:getBookSourceKinds() or {}
+  for _, source in ipairs(self.sent_book_sources or {}) do sources[source.kind] = true end
+  self._show_sent_book_text = next(sources) ~= nil
+  if self._show_sent_book_text and Device:hasKeys() and not Device:isTouchDevice() then
+    self.key_events.ShowSentBookText = { { "Menu" } }
+  end
+  local subtitle = self._language_control and self:getResponseLanguageLabel()
+  if self._show_sent_book_text then
+    if sources.book or sources.summary or sources.highlights or sources.annotations then
+      subtitle = _("Book text sent")
+    elseif sources.page then
+      subtitle = _("Sent: page text")
+    elseif sources.selection then
+      subtitle = sources.nearby and _("Sent: selected and nearby text") or _("Sent: selected text only")
+    else
+      subtitle = _("Sent: nearby text")
+    end
+    if Device:isTouchDevice() then subtitle = subtitle .. "  ›" end
+  end
+  if self.sent_book_sources and not self._show_sent_book_text then
+    subtitle = _("No book text sent")
+  end
+  local sent_text_touch = self._show_sent_book_text and Device:isTouchDevice()
+  local status_padding
+  if sent_text_touch then
+    -- Give the three header actions separate touch targets without shifting the icons.
+    local icon_width = Screen:scaleBySize(G_defaults:readSetting("DGENERIC_ICON_SIZE") * TitleBar.left_icon_size_ratio)
+    status_padding = math.max(TitleBar.title_h_padding, ActionGrid.target() - icon_width - TitleBar.button_padding)
+  end
   local titlebar = TitleBar:new {
     width = self.width,
+    title_h_padding = status_padding,
     align = "left",
     with_bottom_line = true,
-    title = self.title,
+    title = display_title,
     title_face = self.title_face,
-    title_multilines = self.title_multilines,
-    title_shrink_font_to_fit = self.title_shrink_font_to_fit,
+    title_multilines = not reading_result and self.title_multilines,
+    title_shrink_font_to_fit = not reading_result and self.title_shrink_font_to_fit,
     close_callback = function() self:onClose() end,
     show_parent = self,
-    subtitle = self._language_control and self:getResponseLanguageLabel() or nil,
+    subtitle = subtitle or nil,
     left_icon = "appbar.settings",
     left_icon_tap_callback = function()
       if self._language_control then
@@ -1461,22 +1522,32 @@ function ChatGPTViewer:init()
       end
     end,
   }
-  if self._language_control then
-    local source = debug.getinfo(1, "S").source:sub(2)
-    local directory = source:match("^(.*[/])") or ""
+  if self._language_control or sent_text_touch then
     local button = titlebar.left_button
-    button.image:free()
-    button.image.file = directory .. "resources/globe.svg"
+    if self._language_control then
+      local source = debug.getinfo(1, "S").source:sub(2)
+      local directory = source:match("^(.*[/])") or ""
+      button.image:free()
+      button.image.file = directory .. "resources/globe.svg"
+    end
     local spare = math.max(0, titlebar:getHeight() - button.height)
     button.padding_top = math.floor(spare / 2)
     button.padding_bottom = spare - button.padding_top
+    if sent_text_touch then
+      button.padding_right = math.max(status_padding, ActionGrid.target() - button.width - button.padding_left)
+      button.horizontal_group:resetLayout()
+    end
     button:update()
     button.button:resetLayout()
 
     local close = titlebar.right_button
     local extra_height = ActionGrid.target() - close:getSize().h
-    if extra_height > 0 then
-      close.padding_bottom = close.padding_bottom + extra_height
+    if sent_text_touch then
+      close.padding_left = math.max(status_padding, ActionGrid.target() - close.width - close.padding_right)
+      close.horizontal_group:resetLayout()
+    end
+    if extra_height > 0 or sent_text_touch then
+      close.padding_bottom = close.padding_bottom + math.max(0, extra_height)
       close:update()
       close.button:resetLayout()
     end
@@ -1727,22 +1798,39 @@ function ChatGPTViewer:init()
       allow_hold_when_disabled = true,
     }},
   }
+  local navigation = explain and table.remove(chat_actions)
+  if navigation then
+    for i, button in ipairs(navigation) do
+      local label = i == 1 and _("Go to beginning") or _("Go to end")
+      button.text = i == 1 and "⇱" or "⇲"
+      button.enabled = false
+      button.hold_callback = function()
+        UIManager:show(Notification:new{ text = label, timeout = 2 })
+      end
+    end
+  end
   if self._language_control then
     table.remove(chat_actions, 1)
-    table.insert(chat_actions, 1, {
-      {
-        text = _("View settings…"),
-        id = "view_settings",
-        opens_submenu = true,
-        callback = function(anchor, parent) self:showViewerSettings(anchor, parent) end,
-      },
-      {
+    local settings = {{
+      text = _("View settings…"),
+      id = "view_settings",
+      opens_submenu = true,
+      callback = function(anchor, parent) self:showViewerSettings(anchor, parent) end,
+    }}
+    if explain then
+      settings[#settings + 1] = self:getRegenerateAction()
+    elseif not self._show_sent_book_text then
+      settings[#settings + 1] = {
         text = _("Request options…"),
         id = "request_options",
-        enabled = self.original_highlighted_text and self.original_highlighted_text ~= "",
+        enabled = selection and selection ~= "",
         callback = function() self:showAttachedPassage() end,
-      },
-    })
+      }
+    end
+    if self._show_sent_book_text and not Device:isTouchDevice() then
+      settings[#settings + 1] = self:getSentBookTextAction()
+    end
+    table.insert(chat_actions, 1, settings)
   end
   chat_toolbar[4] = {
     text = _("More…"),
@@ -1994,18 +2082,13 @@ function ChatGPTViewer:init()
     local word = self.original_highlighted_text
     local enabled = notes and word and word ~= ""
     local saved = enabled and notes.hasWord(word)
+    local add_label, view_label = _("Add to Vocabulary"), _("View card")
     table.insert(dictionary_buttons, {
-      icon = saved and "check" or "hl.vocab",
+      text = saved and view_label or add_label,
+      min_width = math.max(ActionGrid.labelWidth(add_label), ActionGrid.labelWidth(view_label)),
       id = "vocab_add",
       enabled = enabled == true,
       callback = function() self:activateVocabularyCard() end,
-      hold_callback = function()
-        local button = self.button_table:getButtonById("vocab_add")
-        UIManager:show(Notification:new{
-          text = button.icon == "check" and _("View card") or _("Add to Vocabulary"),
-          timeout = 2,
-        })
-      end,
     })
   end
 
@@ -2024,13 +2107,11 @@ function ChatGPTViewer:init()
     callback = function() self:expandToFullView() end,
   })
 
-  local has_rerun = self.configuration and self.configuration._rerun_action
-  table.insert(dictionary_actions, {
-    text = _("Request options…"),
-    id = "toggle_context",
-    enabled = has_rerun and self.original_highlighted_text and self.original_highlighted_text ~= "",
-    callback = function() self:showDefinitionRequestOptions() end,
-  })
+  local has_rerun = self.configuration._rerun_action
+  table.insert(dictionary_actions, self:getRegenerateAction())
+  if self._show_sent_book_text and not Device:isTouchDevice() then
+    table.insert(dictionary_actions, self:getSentBookTextAction())
+  end
 
   -- Action switcher (re-run with another dictionary action)
   -- Get current action and other dictionary popup actions
@@ -2074,7 +2155,7 @@ function ChatGPTViewer:init()
           end,
         })
       end
-      self:showShortMenu(anchor, _("Dictionary Action"), action_buttons, false, parent)
+      self:showShortMenu(anchor, _("Switch action"), action_buttons, false, parent)
     end,
     hold_callback = function()
       UIManager:show(Notification:new{
@@ -2086,33 +2167,6 @@ function ChatGPTViewer:init()
     end,
   })
 
-  local available = {}
-  for _, action in ipairs(dictionary_actions) do
-    if action.enabled then
-      if action.text_func then action.text = action.text_func() end
-      available[#available + 1] = action
-    end
-  end
-  local more = {
-    id = "dictionary_actions",
-    text = _("More…"),
-    callback = function()
-      for _, action in ipairs(available) do
-        if action.text_func then action.text = action.text_func() end
-      end
-      local max_width = math.min(Screen:scaleBySize(356), self.frame.dimen.w - 2 * Size.margin.default)
-      local rows, menu_width = ActionGrid.layout(available, max_width)
-      self:showActionsMenu("dictionary_actions", rows, menu_width)
-    end,
-  }
-  local control = ActionGrid.actionOrMenu(available, more)
-  if control then
-    if control.opens_submenu then
-      local callback = control.callback
-      control.callback = function() callback(self.button_table:getButtonById(control.id).dimen:copy()) end
-    end
-    table.insert(dictionary_buttons, control)
-  end
   -- Translate view buttons (2 rows)
   -- Row 1: MD/Text, Copy, Note (if highlighting)
   -- Row 2: → Chat, Show/Hide Original, Lang, Close
@@ -2407,6 +2461,7 @@ function ChatGPTViewer:init()
                         local viewer = ChatGPTViewer:new{
                           title = T(_("AI Wiki: %1"), cap_wiki.label),
                           text = cap_wiki.data.result,
+                          sent_book_sources = cap_wiki.data.sent_book_sources,
                           simple_view = true,
                           cache_type_name = _("AI Wiki"),
                           on_delete = function()
@@ -2764,17 +2819,55 @@ function ChatGPTViewer:init()
       text = #destinations == 1 and destinations[1].text or #destinations > 1 and _("Save…") or _("Save"),
       id = "save_destinations",
       enabled = #destinations > 0,
-      callback = function()
+      opens_submenu = #destinations > 1 or destinations[1] and destinations[1].opens_submenu,
+      callback = function(anchor, parent)
         local actions = self:getSaveDestinations()
-        local button = self.button_table:getButtonById("save_destinations")
-        local action = ActionGrid.actionOrMenu(actions, {
-          callback = function() self:showShortMenu(button.dimen, _("Save reply"), actions) end,
-        })
-        if action then action.callback(button.dimen:copy()) end
+        local trigger = anchor or self.button_table:getButtonById("save_destinations").dimen
+        if #actions == 1 then
+          actions[1].callback(trigger:copy(), parent)
+        elseif #actions > 1 then
+          if parent then
+            self:showAdaptiveSubmenu(trigger, _("Save reply"), actions, parent)
+          else
+            self:showShortMenu(trigger, _("Save reply"), actions)
+          end
+        end
       end,
     }
     chat_toolbar[2] = save
-    table.insert(dictionary_buttons, 2, save)
+    if definition_result then
+      table.insert(dictionary_actions, 1, save)
+    else
+      table.insert(dictionary_buttons, 2, save)
+    end
+  end
+
+  local available = {}
+  for _, action in ipairs(dictionary_actions) do
+    if action.enabled then
+      if action.text_func then action.text = action.text_func() end
+      available[#available + 1] = action
+    end
+  end
+  local more = {
+    id = "dictionary_actions",
+    text = _("More…"),
+    callback = function()
+      for _, action in ipairs(available) do
+        if action.text_func then action.text = action.text_func() end
+      end
+      local max_width = math.min(Screen:scaleBySize(356), self.frame.dimen.w - 2 * Size.margin.default)
+      local rows, menu_width = ActionGrid.layout(available, max_width)
+      self:showActionsMenu("dictionary_actions", rows, menu_width)
+    end,
+  }
+  local control = ActionGrid.actionOrMenu(available, more)
+  if control then
+    if control.opens_submenu then
+      local callback = control.callback
+      control.callback = function() callback(self.button_table:getButtonById(control.id).dimen:copy()) end
+    end
+    table.insert(dictionary_buttons, control)
   end
 
   local layout = package.loaded.kindle_action_layout
@@ -2814,20 +2907,33 @@ function ChatGPTViewer:init()
       end
       if layout then
         local width = self.width - 2 * self.button_padding
-        for _, row in ipairs(layout.toolbarRows(dictionary_buttons, width)) do
+        local row = layout.fit(dictionary_buttons, width)
+        if row then
           buttons[#buttons + 1] = row
+        else
+          local reading_actions, other = {}, {}
+          for _, action in ipairs(dictionary_buttons) do
+            local group = (action.id == "vocab_add" or action.id == "open_in_chat") and reading_actions or other
+            group[#group + 1] = action
+          end
+          for _, group in ipairs({ reading_actions, other }) do
+            for _, fitted in ipairs(layout.toolbarRows(group, width)) do
+              buttons[#buttons + 1] = fitted
+            end
+          end
         end
       elseif self._language_control then
         local width = self.width - 2 * self.button_padding
         local total = Size.line.medium * (#dictionary_buttons - 1)
         for _, button in ipairs(dictionary_buttons) do
-          button.width = button.text and ActionGrid.labelWidth(button.text, button.font_bold)
-              or ActionGrid.target()
+          button.width = math.max(button.min_width or 0,
+            button.text and ActionGrid.labelWidth(button.text, button.font_bold) or ActionGrid.target())
           total = total + button.width
         end
         if total > width then
-          buttons[#buttons + 1] = { dictionary_buttons[1], dictionary_buttons[2], dictionary_buttons[3] }
-          buttons[#buttons + 1] = { dictionary_buttons[4], dictionary_buttons[5] }
+          local split = #dictionary_buttons - 2
+          buttons[#buttons + 1] = { unpack(dictionary_buttons, 1, split) }
+          buttons[#buttons + 1] = { unpack(dictionary_buttons, split + 1) }
         else
           local extra = math.floor((width - total) / #dictionary_buttons)
           for _, button in ipairs(dictionary_buttons) do button.width = button.width + extra end
@@ -2863,8 +2969,21 @@ function ChatGPTViewer:init()
           UIManager:show(Notification:new{ text = label })
         end
         local actions = { chat_toolbar[3], chat_toolbar[2], chat_toolbar[1], chat_menu }
-        for _, row in ipairs(layout.toolbarRows(actions, toolbar_width)) do
-          buttons[#buttons + 1] = row
+        if navigation then
+          local all = { actions[1], actions[2], navigation[1], navigation[2], actions[3], actions[4] }
+          local row = layout.fit(all, toolbar_width)
+          if row then
+            buttons[#buttons + 1] = row
+          else
+            buttons[#buttons + 1] = layout.fit(navigation, toolbar_width)
+            for _, toolbar_row in ipairs(layout.toolbarRows(actions, toolbar_width)) do
+              buttons[#buttons + 1] = toolbar_row
+            end
+          end
+        else
+          for _, row in ipairs(layout.toolbarRows(actions, toolbar_width)) do
+            buttons[#buttons + 1] = row
+          end
         end
       elseif self._language_control then
         local copy_button = chat_toolbar[3]
@@ -2908,10 +3027,9 @@ function ChatGPTViewer:init()
     for i, button in ipairs(row) do
       button.font_bold = button.font_bold == true
       local next_button = row[i + 1]
-      if chat_menu.icon and next_button and (button == chat_toolbar[3] or next_button == chat_menu) then
+      if next_button and (self.minimal_buttons or explain
+          or chat_menu.icon and (button == chat_toolbar[3] or next_button == chat_menu)) then
         button.no_vertical_sep = false
-      elseif not layout and button.id == "copy_chat" and button.icon and next_button and next_button.id == "vocab_add" then
-        button.no_vertical_sep = true
       end
     end
   end
@@ -2943,29 +3061,41 @@ function ChatGPTViewer:init()
   local textw_height = self.height - titlebar:getHeight() - self.button_table:getSize().h
   local body = VerticalGroup:new{ titlebar }
   self._passage_button = nil
-  if features and features._assistant_passage_preview and self.original_highlighted_text
+  if not explain and not self._show_sent_book_text and features and features._assistant_passage_preview and self.original_highlighted_text
       and self.original_highlighted_text ~= "" then
     local quote = package.loaded.kindle_quote_style
+    local selection = self.original_highlighted_text
+    local nearby = features._compose_nearby_text or features._original_context
+    local has_nearby = hasNearbyText(selection, nearby)
     local tap_size = ActionGrid.target()
+    local label = has_nearby and _("Nearby text…") or _("Read passage…")
+    local font_size = 16
     local gap = Size.padding.small
-    local preview, has_more = getPassagePreview(quote, self.original_highlighted_text,
-      features._compose_nearby_text or features._original_context,
-      self.width - 2 * self.text_padding, tap_size + gap)
+    local width = self.width - 2 * self.text_padding
+    local button_width = ActionGrid.labelWidth(label, true, nil, font_size)
+    local beside = button_width + gap <= width / 2
+    local preview, has_more = getPassagePreview(quote, selection, nearby, width,
+      beside and button_width + gap or 0)
     local preview_group = preview
     if has_more then
       self._passage_button = Button:new{
-        text = "⋯",
-        width = tap_size,
+        text = label,
+        width = beside and button_width or width,
         height = tap_size,
         padding = 0,
         bordersize = 0,
         background = quote and quote.background or Blitbuffer.COLOR_WHITE,
-        text_font_size = 22,
-        callback = function() self:showAttachedPassage() end,
+        text_font_size = font_size,
+        text_font_bold = true,
+        callback = function() self:showPassageContext() end,
       }
-      preview_group = HorizontalGroup:new{ align = "center",
-        preview, HorizontalSpan:new{ width = gap }, self._passage_button,
-      }
+      if beside then
+        preview_group = HorizontalGroup:new{
+          align = "center", preview, HorizontalSpan:new{ width = gap }, self._passage_button,
+        }
+      else
+        preview_group = VerticalGroup:new{ preview, self._passage_button }
+      end
       if self.button_table.layout then
         -- The quote is above the toolbar. Preserve the current toolbar focus.
         table.insert(self.button_table.layout, 1, { self._passage_button })
@@ -3038,6 +3168,8 @@ function ChatGPTViewer:init()
       highlight_text_selection = true,
     }
   end
+  if navigation then self:bindAnswerNavigation() end
+
   self.textw = FrameContainer:new {
     padding = self.text_padding,
     margin = self.text_margin,
@@ -3081,6 +3213,26 @@ function ChatGPTViewer:init()
   }
 end
 
+function ChatGPTViewer:bindAnswerNavigation()
+  if not self:isExplainResult() then return end
+  local top = self.button_table:getButtonById("top")
+  local bottom = self.button_table:getButtonById("bottom")
+  if not top or not bottom then return end
+  local bar = self.scroll_text_w.v_scroll_bar
+  local function update(button, enabled)
+    if button.enabled == enabled then return end
+    if enabled then button:enable() else button:disable() end
+    if UIManager:isWidgetShown(self) then UIManager:setDirty(self, "ui", button.dimen) end
+  end
+  local set = bar.set
+  bar.set = function(scrollbar, low, high)
+    set(scrollbar, low, high)
+    update(top, low > 0)
+    update(bottom, high < 1)
+  end
+  bar:set(bar.low, bar.high)
+end
+
 function ChatGPTViewer:markChatSaved(autosave)
   local button = self.button_table and self.button_table:getButtonById("save_chat")
   if button then
@@ -3102,8 +3254,15 @@ local function setOverlayReopen(viewer, reopen)
   viewer._assistant_reopen = function(new_owner)
     local bar = viewer.scroll_text_w.v_scroll_bar
     local low, high = bar.low, bar.high
+    local ratio = viewer._assistant_scroll_ratio
+    if high - low < 1 then
+      ratio = low == 0 and 0 or (high == 1 and 1 or (low + high) / 2)
+    end
     local reopened = reopen(new_owner)
-    if low > 0 then reopened.scroll_text_w:scrollToRatio(high == 1 and 1 or (low + high) / 2) end
+    if reopened and ratio then
+      reopened._assistant_scroll_ratio = ratio
+      reopened.scroll_text_w:scrollToRatio(ratio)
+    end
   end
 end
 
@@ -3112,8 +3271,9 @@ local function setComposerOverlay(viewer, composer, keyboard_visible, reopen)
   composer._assistant_overlay = viewer
   setOverlayReopen(viewer, reopen)
   viewer._assistant_keyboard_visible = keyboard_visible
+  local close_widget = viewer.onCloseWidget
   viewer.onCloseWidget = function(dialog)
-    TextViewer.onCloseWidget(dialog)
+    close_widget(dialog)
     if composer._assistant_overlay == dialog then
       composer._assistant_overlay = nil
       if keyboard_visible and UIManager:isWidgetShown(composer) then composer:onShowKeyboard() end
@@ -3130,6 +3290,17 @@ local function clearTextHighlight(viewer)
 end
 
 local RequestOptionsView = TextViewer:extend{}
+
+function RequestOptionsView:onShow()
+  UIManager:setDirty(self, function() return "ui", self.frame.dimen end)
+  return true
+end
+
+function RequestOptionsView:onCloseWidget()
+  UIManager:setDirty(nil, function()
+    if self.frame.dimen then return "ui", self.frame.dimen end
+  end)
+end
 
 function RequestOptionsView:handleTextSelection(text)
   clearTextHighlight(self)
@@ -3148,27 +3319,44 @@ function RequestOptionsView:init(reinit)
   self.key_events.ShowMenu = nil
   self.text = text
   local plain = self.scroll_text_w
-  local scroll = ScrollHtmlWidget:new{
-    html_body = self.request_html,
-    css = [[
+  local css = [[
 @page { margin: 0; font-family: 'Noto Sans'; }
 body { margin: 0; line-height: 1.3; }
 h2 { font-size: 1em; font-weight: bold; margin: 0 0 0.3em; page-break-after: avoid; }
 p { margin: 0; }
 .request-section { margin: 0 0 0.85em; }
 .request-quote { background-color: #eee; color: #333; padding: 0.35em 0.55em; }
-]],
-    default_font_size = Screen:scaleBySize(self.text_font_size),
-    width = plain.width,
-    height = plain.height,
-    dialog = self,
-    highlight_text_selection = true,
-  }
+]]
+  local function createScroll(height)
+    return ScrollHtmlWidget:new{
+      html_body = self.request_html,
+      css = css,
+      default_font_size = Screen:scaleBySize(self.text_font_size),
+      width = plain.width,
+      height = height,
+      dialog = self,
+      highlight_text_selection = true,
+    }
+  end
+  local scroll = createScroll(plain.height)
+  if self.fit_passage then
+    local used_height = scroll:getSinglePageHeight()
+    if used_height then
+      local fit_height = math.max(ActionGrid.target(), used_height + Size.padding.default)
+      if fit_height < plain.height then
+        scroll:free()
+        scroll = createScroll(fit_height)
+      end
+    end
+  end
   plain:free()
+  -- The native viewer queued a refresh for the temporary text widget. Its
+  -- geometry will be read after painting, so use the rendered widget's region.
+  plain.dimen = scroll.dimen
   self.scroll_text_w = scroll
   self.textw[1] = scroll
   local quote = package.loaded.kindle_quote_style
-  if quote then
+  if quote and quote.enablePan then
     RequestScroll.enable(scroll, self.textw, quote)
     if self.ges_events.HoldPanText then
       self.ges_events.HoldPanText[1].ges = "hold_pan"
@@ -3185,34 +3373,79 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
   local rows = {}
   local sections, html = {}, {}
   local function addSection(title, body, is_quote)
-    sections[#sections + 1] = title .. "\n" .. body
-    html[#html + 1] = '<div class="request-section"><h2>' .. util.htmlEscape(title) .. '</h2>'
+    sections[#sections + 1] = title ~= "" and title .. "\n" .. body or body
+    html[#html + 1] = '<div class="request-section">'
+      .. (title ~= "" and '<h2>' .. util.htmlEscape(title) .. '</h2>' or '')
       .. (is_quote and '<div class="request-quote">' or '')
-      .. '<p>' .. util.htmlEscape(body):gsub("\n", "<br/>") .. '</p>'
+      .. (body ~= "" and '<p>' .. util.htmlEscape(body):gsub("\n", "<br/>") .. '</p>' or '')
       .. (is_quote and '</div>' or '') .. '</div>'
   end
   local book = options.book
-  if book and book.title then
+  if book and book.title and not options.compact then
     local author = book.author and book.author ~= "" and "\n" .. book.author or ""
     addSection(_("Book"), book.title .. author)
   end
   local before, after = splitNearbySelection(selection, nearby)
-  -- A stored context can be missing or cut inside the selection.
-  if not before and selection and selection ~= "" then
-    addSection(_("Selected passage"), selection, true)
-  end
-  local has_nearby = nearby and nearby ~= ""
-  local apply = has_nearby and options.apply
-  local regenerate = has_nearby and options.regenerate
-  if has_nearby then
-    addSection(_("Nearby text"), before and before .. markPassage(selection) .. after or nearby, true)
+  local has_nearby = hasNearbyText(selection, nearby)
+  if options.sent_sources then
+    local kinds = {
+      { "selection", _("Selected text") },
+      { "nearby", _("Nearby text") },
+      { "page", _("Page text") },
+      { "book", _("Book text") },
+      { "summary", _("Document summary") },
+      { "highlights", _("Highlights") },
+      { "annotations", _("Annotations") },
+    }
+    local excerpt_heading = _("%1 (excerpt)")
+    for _, entry in ipairs(kinds) do
+      local kind, label = unpack(entry)
+      for _, source in ipairs(options.sent_sources) do
+        if source.kind == kind then
+          local excerpt = source.text
+          if kind == "nearby" then
+            local preceding, following = splitNearbySelection(selection, excerpt)
+            if preceding then excerpt = util.trim(preceding .. "[…]" .. following) end
+          end
+          local heading = source.truncated and T(excerpt_heading, label) or label
+          addSection(heading, excerpt, true)
+        end
+      end
+    end
+  elseif options.regenerate then
+    local excerpt = before and before .. (#selection > 256 and "[…]" or markPassage(selection)) .. after or nearby
+    addSection(options.was_sent and _("Nearby text used") or _("Nearby text available"), excerpt, true)
+  else
+    if (not before or not has_nearby) and selection and selection ~= "" then
+      addSection(options.compact and not has_nearby and "" or _("Selected passage"), selection, true)
+    end
+    if has_nearby then
+      addSection(options.compact and "" or _("Nearby text"), before and before .. markPassage(selection) .. after or nearby, true)
+    end
   end
   local viewer
-  local function nearbyLabel()
-    return included and _("Nearby text: included") or _("Nearby text: excluded")
-  end
-  if apply then
-    rows[#rows + 1] = {{
+  if options.regenerate then
+    rows[1] = {}
+    for _, choice in ipairs({
+      { id = "selection_only", text = _("Without nearby text"), nearby = false },
+      { id = "with_nearby", text = _("With nearby text"), nearby = true },
+    }) do
+      rows[1][#rows[1] + 1] = {
+        text = choice.text,
+        id = choice.id,
+        height = ActionGrid.buttonHeight(),
+        font_bold = false,
+        callback = function()
+          viewer:onClose()
+          options.regenerate(choice.nearby)
+        end,
+      }
+    end
+  elseif has_nearby and options.apply then
+    local function nearbyLabel()
+      return included and _("Nearby text: included") or _("Nearby text: excluded")
+    end
+    rows[1] = {{
       text = nearbyLabel(),
       id = "nearby_text",
       height = ActionGrid.buttonHeight(),
@@ -3223,50 +3456,81 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
         UIManager:setDirty(viewer, "ui", button.dimen)
       end,
     }}
-  end
-  rows[#rows + 1] = {{
-    text = apply and _("Cancel") or _("Close"),
-    id = "close",
-    height = ActionGrid.buttonHeight(),
-    callback = function() viewer:onClose() end,
-  }}
-  if apply then
-    rows[#rows][2] = {
+    rows[2] = {{
+      text = _("Cancel"),
+      id = "close",
+      height = ActionGrid.buttonHeight(),
+      callback = function() viewer:onClose() end,
+    }, {
       text = _("Apply"),
       id = "apply",
       height = ActionGrid.buttonHeight(),
       callback = function()
-        apply(included, composer)
+        options.apply(included, composer)
         viewer:onClose()
       end,
-    }
-  end
-  if regenerate then
-    rows[#rows + 1] = {{
-      text = _("Regenerate"),
-      id = "regenerate",
+    }}
+  else
+    rows[1] = {{
+      text = _("Close"),
+      id = "close",
       height = ActionGrid.buttonHeight(),
-      callback = function()
-        apply(included, composer)
-        viewer:onClose()
-        regenerate()
-      end,
+      callback = function() viewer:onClose() end,
     }}
   end
   local viewer_type = #html > 0 and RequestOptionsView or TextViewer
+  local height = options.compact and UIConstants.COMPACT_DIALOG_HEIGHT() or UIConstants.CHAT_HEIGHT()
+  local width = options.compact and math.floor(Screen:getWidth() * 0.82) or UIConstants.CHAT_WIDTH()
+  local anchor
+  if options.sent_sources and options.owner then
+    local owner = options.owner
+    local header_height = owner._titlebar:getHeight()
+    local frame_height = owner.frame:getSize().h
+    local gap = Size.margin.default
+    local header = owner._titlebar.dimen
+    local screen_height = Screen:getHeight()
+    local header_y = header and header.y or math.floor((screen_height - frame_height) / 2)
+    local above = header_y - gap
+    local below = screen_height - header_y - header_height - gap
+    local body = frame_height - header_height - owner.button_table:getSize().h - 3 * gap
+    local available = math.min(body, below)
+    local pop_down = true
+    if available < 3 * ActionGrid.buttonHeight() then
+      -- A short answer can contain a long source. Use the larger space
+      -- around its title when the source needs to extend outside the answer.
+      pop_down = below >= above
+      available = math.max(above, below)
+    end
+    height = math.min(height, available)
+    anchor = function()
+      local painted_header = owner._titlebar.dimen
+      return Geom:new{
+        x = math.floor((Screen:getWidth() - width) / 2),
+        y = painted_header.y - gap,
+        w = width,
+        h = painted_header.h + 2 * gap,
+      }, pop_down
+    end
+  end
   viewer = viewer_type:new{
-    title = _("Request options"),
+    title = options.sent_sources and _("Book text sent")
+      or options.regenerate and _("Regenerate")
+      or options.compact and (has_nearby and _("Nearby text") or _("Selected passage"))
+      or _("Request options"),
     show_menu = false,
     text = table.concat(sections, "\n\n"),
     request_html = addHtmlBidiAttributes(table.concat(html), { use_starts_with_rtl = true }),
-    width = UIConstants.CHAT_WIDTH(),
-    height = UIConstants.CHAT_HEIGHT(),
+    fit_passage = options.compact,
+    width = width,
+    anchor = anchor,
+    height = height,
     buttons_table = rows,
   }
   if options.owner then
     setOverlayReopen(viewer, function(new_owner) return options.reopen(new_owner, included) end)
     options.owner:showOwnedMenu(viewer)
   else
+    if options.reopen then setOverlayReopen(viewer, options.reopen) end
     setComposerOverlay(viewer, composer, keyboard_visible, function(new_composer)
       return ChatGPTViewer.showRequestOptions(selection, nearby, included, {
         apply = options.apply, composer = new_composer, book = book,
@@ -3277,19 +3541,78 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
   return viewer
 end
 
-function ChatGPTViewer:showDefinitionRequestOptions(draft)
+function ChatGPTViewer:showPassageContext()
+  local features = self.configuration.features
+  return ChatGPTViewer.showRequestOptions(self.original_highlighted_text,
+    features._compose_nearby_text or features._original_context, nil, {
+      compact = true, owner = self, reopen = ChatGPTViewer.showPassageContext,
+    })
+end
+
+function ChatGPTViewer:getSentBookTextAction()
+  return {
+    text = _("Book text sent") .. "…",
+    id = "sent_book_text",
+    enabled = true,
+    callback = function() self:showSentBookText() end,
+  }
+end
+
+function ChatGPTViewer:onShowSentBookText()
+  self:showSentBookText()
+  return true
+end
+
+function ChatGPTViewer:showSentBookText()
+  local history = self._message_history or self.original_history
+  local sources = self.sent_book_sources or (history and history:getBookSources())
+  if not sources or #sources == 0 then return end
+  return ChatGPTViewer.showRequestOptions(self.original_highlighted_text, nil, nil, {
+    compact = true, owner = self, sent_sources = sources, reopen = ChatGPTViewer.showSentBookText,
+  })
+end
+
+function ChatGPTViewer:getRegenerateAction()
+  local selection = self.original_highlighted_text
+  local nearby = (self.configuration.features or {})._original_context
+  local has_nearby = hasNearbyText(selection, nearby)
+  return {
+    text = has_nearby and _("Regenerate…") or _("Regenerate"),
+    id = "regenerate",
+    enabled = self.configuration._rerun_action and selection and selection ~= "",
+    callback = function()
+      if has_nearby then self:showReadingRegenerate() else self:rerunAction() end
+    end,
+  }
+end
+
+function ChatGPTViewer:showReadingRegenerate()
   local config = self.configuration
   local features = config.features
+  local history = self._message_history or self.original_history
   local nearby = features._original_context
-  local included = draft
-  if included == nil then included = self._pending_request_nearby end
-  if included == nil then included = features.dictionary_context and features.dictionary_context ~= "" end
-  return ChatGPTViewer.showRequestOptions(self.original_highlighted_text, nearby, included, {
-    book = features.book_metadata,
+  local was_sent = false
+  for _, source in ipairs(history and history:getBookSources() or {}) do
+    if source.kind == "nearby" then
+      if not source.truncated then nearby = source.text end
+      was_sent = true
+      break
+    end
+  end
+  if not history then
+    was_sent = features.dictionary_context_mode ~= "none"
+      and hasNearbyText(self.original_highlighted_text, features.dictionary_context)
+  end
+  return ChatGPTViewer.showRequestOptions(self.original_highlighted_text, nearby, nil, {
+    compact = true,
+    was_sent = was_sent,
     owner = self,
-    reopen = ChatGPTViewer.showDefinitionRequestOptions,
-    apply = function(enabled) self._pending_request_nearby = enabled end,
-    regenerate = function() self:rerunAction() end,
+    reopen = ChatGPTViewer.showReadingRegenerate,
+    regenerate = function(enabled)
+      self:rerunAction(nil, function(request)
+        ChatGPTViewer.setRequestNearby(request, nearby, enabled)
+      end)
+    end,
   })
 end
 
@@ -3651,9 +3974,19 @@ function ChatGPTViewer:onShow()
   return true
 end
 
+function ChatGPTViewer:getSentBookTextTouchArea()
+  local titlebar = self._titlebar
+  local left, right = titlebar.left_button.dimen, titlebar.right_button.dimen
+  if left.x > right.x then left, right = right, left end
+  local x = left.x + left.w
+  return Geom:new{ x = x, y = titlebar.dimen.y, w = right.x - x, h = titlebar:getHeight() }
+end
+
 function ChatGPTViewer:onTapClose(arg, ges_ev)
   if ges_ev.pos:notIntersectWith(self.frame.dimen) then
     self:onClose()
+  elseif self._show_sent_book_text and ges_ev.pos:intersectWith(self:getSentBookTextTouchArea()) then
+    self:showSentBookText()
   end
   return true
 end
@@ -4349,6 +4682,7 @@ function ChatGPTViewer:toggleMarkdown()
   -- Update the frame container
   self.textw:clear()
   self.textw[1] = self.scroll_text_w
+  self:bindAnswerNavigation()
 
   -- Update button text (force re-init to handle truncation avoidance)
   local button = self.button_table:getButtonById("toggle_markdown")
@@ -5201,7 +5535,6 @@ function ChatGPTViewer:captureState()
     reply_overlay = overlay,
     reopen_owned_window = ActionMenu.captureReopen(self._actions_menu),
     request_failure = failure,
-    pending_request_nearby = self._pending_request_nearby,
     include_reply_nearby = self.include_reply_nearby,
     _display_override = self._display_override,
     session_web_search_override = self.session_web_search_override,
@@ -5297,6 +5630,9 @@ function ChatGPTViewer:showViewerSettings(anchor, parent)
       end,
     },
   }
+  if self._show_sent_book_text and not Device:isTouchDevice() and not self._language_control then
+    table.insert(actions, 1, self:getSentBookTextAction())
+  end
   local title = _("View settings")
   if parent then
     self:showAdaptiveSubmenu(trigger, title, actions, parent)

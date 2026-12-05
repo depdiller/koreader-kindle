@@ -297,6 +297,7 @@ local function checkDefinitionVocabulary(reader, point, output)
     local Dialogs = require("koassistant_dialogs")
     local notes = assert(package.loaded.vocab_notes)
     local action = assert(require("prompts.actions").special.quick_define)
+    local translate = require("koassistant_gettext")
     local screen = Device.screen
     local response = "A Quick Define response from the local fixture."
     UIManager:sendEvent(Event:new("Gesture", { ges = "hold", pos = point, time = time.now() }))
@@ -324,6 +325,7 @@ local function checkDefinitionVocabulary(reader, point, output)
         local viewer = assert(_G.ActiveChatViewer)
         local button = assert(viewer.button_table:getButtonById("vocab_add"))
         assert(viewer.text:find(response, 1, true))
+        assert(viewer.title == "Quick Define" and action.text == "Quick Define")
         return viewer, button
     end
     local function tapLabel(viewer, text)
@@ -339,12 +341,11 @@ local function checkDefinitionVocabulary(reader, point, output)
     end
     local ok, err = xpcall(function()
         local first, add = openDefinition()
-        assert(add.enabled and add.icon == "hl.vocab")
+        assert(add.enabled and add.text == "Add to Vocabulary" and not add.label_widget:isTruncated())
         local copy = first.button_table:getButtonById("copy_chat")
-        local copy_size = copy.label_widget:getSize()
         local minimum = require("kindle_action_layout").target()
-        assert(copy.dimen.w == minimum and add.dimen.w == minimum,
-            "Icon slots in Quick Define expanded to fill the toolbar")
+        assert(copy.dimen.w == minimum and add.dimen.w >= minimum and add.dimen.h >= minimum,
+            "Quick Define lost its icon slot or Vocabulary touch target")
         local more = assert(first.button_table:getButtonById("dictionary_actions"))
         local chat = assert(first.button_table:getButtonById("open_in_chat"))
         local more_label, chat_label = more.label_widget, chat.label_widget
@@ -353,18 +354,13 @@ local function checkDefinitionVocabulary(reader, point, output)
             and not chat_label:isTruncated() and not more_label:isTruncated(), "Quick Define toolbar typography")
         assert(more.dimen.w - more.label_widget:getSize().w >= 2 * Size.padding.large,
             "Quick Define More lacks horizontal whitespace")
-        local add_size = add.label_widget:getSize()
-        local button_defaults = require("ui/widget/button")
-        assert(copy_size.w == button_defaults.icon_width and copy_size.h == button_defaults.icon_height)
-        assert(add_size.w == copy_size.w and add_size.h == copy_size.h,
-            "Copy and Vocabulary use different icon boxes")
+        local width, height = add.dimen.w, add.dimen.h
         screen:shot(output .. "/ai-vocab-add.png")
         tapButton(add)
         local card = assert(notes.getCard(word), "Quick Define Add did not persist the word")
-        assert(add.enabled and add.icon == "check", "Saved Quick Define word still does not offer View card")
-        local saved_size = add.label_widget:getSize()
-        assert(saved_size.w == add_size.w and saved_size.h == add_size.h,
-            "Saving a word changed the Vocabulary icon box")
+        assert(add.enabled and add.text == "View card" and not add.label_widget:isTruncated()
+            and add.dimen.w == width and add.dimen.h == height,
+            "The saved state should keep the same geometry and offer View card")
         local source = assert(notes.decodeSource(card), "Quick Define Add lost the source")
         assert(source[1] == reader.document.file and source[3] == position and source[4] == word
             and notes.resolveSource(card, reader) == position and card.book_title == notes.getBookTitle(reader),
@@ -374,7 +370,7 @@ local function checkDefinitionVocabulary(reader, point, output)
         UIManager:close(first)
 
         local reopened, view = openDefinition()
-        assert(view.enabled and view.icon == "check", "Quick Define did not reload the saved card state")
+        assert(view.enabled and view.text == "View card" and not view.label_widget:isTruncated(), "Quick Define did not reload the saved card state")
         screen:shot(output .. "/ai-vocab-saved.png")
         tapButton(view)
         local details = UIManager:getTopmostVisibleWidget()
@@ -412,6 +408,25 @@ local function checkDefinitionVocabulary(reader, point, output)
         assert(not UIManager:isWidgetShown(other_details) and UIManager:getTopmostVisibleWidget() == existing_words,
             "Closing an answer did not restore the already open Vocabulary")
         existing_words:onClose()
+
+        local last_answer, saved_button = openDefinition()
+        tapButton(saved_button)
+        local card_to_delete = UIManager:getTopmostVisibleWidget()
+        card_to_delete:onShowMenu()
+        local card_menu = UIManager:getTopmostVisibleWidget()
+        for _, row in ipairs(card_menu.buttons_table or card_menu.buttons) do
+            for _, command in ipairs(row) do
+                if command.text == "Delete" then command.callback() end
+            end
+        end
+        local confirm = UIManager:getTopmostVisibleWidget()
+        assert(confirm.text == "Delete this Vocabulary card?")
+        confirm.ok_callback()
+        UIManager:forceRePaint()
+        assert(not notes.hasWord(word) and UIManager:getTopmostVisibleWidget() == last_answer
+            and saved_button.text == "Add to Vocabulary" and not saved_button.label_widget:isTruncated(),
+            "Deleting the card did not restore the full Add to Vocabulary label")
+        UIManager:close(last_answer)
     end, debug.traceback)
     restore_query()
     reader.doc_props = doc_props
@@ -457,7 +472,7 @@ local function checkReplacementRequests(reader, output)
         if opts.nearby ~= nil then
             assert(request.features.dictionary_context_mode == (opts.nearby and "paragraph" or "none")
                 and (request.prompt:find(nearby, 1, true) ~= nil) == opts.nearby,
-                "Replacement ignored the applied Nearby choice")
+                "Replacement changed the current answer context")
         end
         if opts.language then
             assert(request.features.translation_language == opts.language
@@ -484,13 +499,11 @@ local function checkReplacementRequests(reader, output)
         Dialogs.executeDirectAction(reader, quick, quote, config, plugin)
         respond(true, "Previous definition")
         local original = current("Previous definition")
-        local options_button = showMore(original):getButtonById("toggle_context")
-        tapButton(options_button)
-        local options = assert(original._actions_menu)
-        tapButton(options.button_table:getButtonById("nearby_text"))
-        tapButton(options.button_table:getButtonById("apply"))
+        tapButton(assert(showMore(original):getButtonById("regenerate")))
+        assert(original._actions_menu):onClose()
+        UIManager:forceRePaint()
         tapButton(showMore(original):getButtonById("switch_action"))
-        local switch = { label = "Switch Action", nearby = false }
+        local switch = { label = "Switch Action", nearby = true }
         assertPending(original, switch)
         assert(request.features.dictionary_view and not request.features.compact_view,
             "Switch Action leaked the previous compact view into Deep Analysis")
@@ -509,7 +522,9 @@ local function checkReplacementRequests(reader, output)
         Device.screen:shot(output .. "/ai-switch-action-success.png")
         tapButton(showMore(updated):getButtonById("switch_action"))
         local chooser = assert(updated._actions_menu)
-        assert(chooser.title == "Dictionary Action")
+        assert(chooser.title == "Switch action")
+        UIManager:forceRePaint()
+        Device.screen:shot(output .. "/ai-dictionary-switch-action.png")
         tapLabel(chooser, "Quick Define")
         assertPending(updated, switch)
         UIManager:close(updated)
@@ -590,17 +605,29 @@ end
 local function checkDefinitionRequestOptions(reader, output, finish)
     local Dialogs = require("koassistant_dialogs")
     local action = assert(require("prompts.actions").special.quick_define)
+    local translate = require("koassistant_gettext")
     local screen = Device.screen
     local rotation = screen:getRotationMode()
     local other_rotation = (rotation + 1) % 4
-    local nearby = "Unique adjacent paragraph for definition."
-    local quote = "Definition headword"
-    local initial_answer = "Initial definition with the original context."
+    local nearby = "The old navigation chart records the currents and rocks along the coast."
+    local quote = "currents"
+    local initial_answer = "Here, currents are flows of seawater along the coast."
     local restored_answer = "Regenerated definition from the restored option."
     local calls, complete = {}, nil
     local restore_query
+    local settings = reader.koassistant.settings
+    local defaults = settings:readSetting("reading_request_nearby")
+    local builtin_overrides = settings:readSetting("builtin_action_overrides")
+    settings:delSetting("builtin_action_overrides")
+    local test_config = { features = {
+        dictionary_context = nearby, dictionary_context_mode = "paragraph", auto_save_all_chats = false,
+    } }
 
     local function done(ok, problem)
+        settings:saveSetting("reading_request_nearby", defaults)
+        settings:saveSetting("builtin_action_overrides", builtin_overrides)
+        reader.koassistant.action_service.actions_cache = nil
+        settings:flush()
         if restore_query then restore_query() end
         finish(ok, problem)
     end
@@ -608,13 +635,47 @@ local function checkDefinitionRequestOptions(reader, output, finish)
         local ok, err = xpcall(step, debug.traceback)
         if not ok then done(false, err) end
     end
+    local function checkBookText(owner, included, shot)
+        local status = translate(included and "Sent: selected and nearby text" or "Sent: selected text only")
+        local header = owner._titlebar
+        local subtitle = header.subtitle_widget
+        assert(subtitle.text == status .. "  ›" and not subtitle:isTruncated())
+        if shot then screen:shot(output .. "/" .. shot .. "-answer.png") end
+        local area = owner:getSentBookTextTouchArea()
+        local minimum = require("koassistant_ui.action_grid").target()
+        local start_x = header.dimen.x + header.inner_subtitle_group[1]:getSize().w
+        assert(area.w >= minimum and area.h >= minimum and start_x >= area.x
+            and start_x + subtitle:getSize().w <= area.x + area.w)
+        local y = header.dimen.y + header.title_group[1]:getSize().h
+            + header.inner_title_group:getSize().h + header.title_subtitle_v_padding
+        tap(start_x + 1, y + math.floor(subtitle:getSize().h / 2))
+        local sent = assert(owner._actions_menu)
+        assert(sent.frame.dimen.y > header.dimen.y + header.dimen.h,
+            "The source panel meets the answer header border")
+        local footer = owner.button_table:getButtonById("dictionary_actions").dimen
+        assert(sent.frame.dimen.y + sent.frame.dimen.h < footer.y,
+            "The source panel overlaps the answer footer")
+        local expected = translate("Selected text") .. "\n" .. quote
+        if included then expected = expected .. "\n\n" .. translate("Nearby text") .. "\n" .. nearby end
+        assert(sent.title == translate("Book text sent") and sent.text == expected
+            and not sent.button_table:getButtonById("with_nearby") and not complete)
+        if shot then screen:shot(output .. "/" .. shot .. "-source.png") end
+        tapButton(assert(sent.button_table:getButtonById("close")))
+        assert(UIManager:getTopmostVisibleWidget() == owner and not owner._actions_menu)
+    end
     local function getOptions(owner)
         tapButton(assert(owner.button_table:getButtonById("dictionary_actions")))
-        tapButton(assert(owner._actions_menu:getButtonById("toggle_context")))
+        assert(not owner._actions_menu:getButtonById("selected_passage")
+            and not owner._actions_menu:getButtonById("sent_book_text"))
+        screen:shot(output .. "/ai-definition-request-menu.png")
+        tapButton(assert(owner._actions_menu:getButtonById("regenerate")))
         local options = assert(owner._actions_menu)
-        assert(options.title == "Request options" and UIManager:getTopmostVisibleWidget() == options)
-        assert(not options.show_menu and not options.titlebar.left_button,
-            "Request options exposed the generic viewer menu")
+        assert(options.title == "Regenerate" and UIManager:getTopmostVisibleWidget() == options)
+        assert(not options.show_menu and not options.titlebar.left_button
+            and options.frame.dimen.h < screen:getHeight() * 0.7)
+        assert(options.button_table:getButtonById("selection_only")
+            and options.button_table:getButtonById("with_nearby")
+            and not options.button_table:getButtonById("nearby_default"))
         return options
     end
     local function response(...)
@@ -648,56 +709,49 @@ local function checkDefinitionRequestOptions(reader, output, finish)
             complete = callback
             return { _streaming = true }
         end)
-        Dialogs.executeDirectAction(reader, action, quote, { features = {
-            dictionary_context = nearby, dictionary_context_mode = "paragraph", auto_save_all_chats = false,
-        } }, reader.koassistant)
+        Dialogs.executeDirectAction(reader, action, quote, test_config, reader.koassistant)
         assertRequest(1, true, "paragraph")
         response(true, initial_answer)
         local original = assert(_G.ActiveChatViewer)
+        checkBookText(original, true, "ai-definition-sent-context")
         local options = getOptions(original)
-        assert(options.button_table:getButtonById("nearby_text").text == "Nearby text: included")
-        tapButton(options.button_table:getButtonById("nearby_text"))
-        tapButton(options.button_table:getButtonById("apply"))
-        assert(#calls == 1 and UIManager:getTopmostVisibleWidget() == original,
-            "Apply sent a request or replaced the current answer")
+        assert(options.text == "Nearby text used\n" .. nearby)
+        screen:shot(output .. "/ai-definition-nearby.png")
         changeRotation(other_rotation, function(rotated)
-            assert(rotated ~= original and rotated.text:find(initial_answer, 1, true))
-            local rotated_options = getOptions(rotated)
-            assert(rotated_options.button_table:getButtonById("nearby_text").text == "Nearby text: excluded",
-                "Rotation discarded the applied definition setting")
-            tapButton(rotated_options.button_table:getButtonById("nearby_text"))
+            local rotated_options = assert(rotated._actions_menu)
+            assert(rotated ~= original and rotated.text:find(initial_answer, 1, true)
+                and not UIManager:isWidgetShown(options) and rotated_options.text == options.text,
+                "Rotation lost the available definition actions or context")
+            screen:shot(output .. "/ai-definition-request-options-rotated.png")
+            rotated_options:onClose()
             changeRotation(rotation, function(restored)
-                local reopened = assert(restored._actions_menu)
-                assert(reopened ~= rotated_options and not UIManager:isWidgetShown(rotated_options)
-                    and reopened.button_table:getButtonById("nearby_text").text == "Nearby text: included",
-                    "Rotation discarded the unconfirmed definition setting")
-                screen:shot(output .. "/ai-definition-request-options-rotated.png")
-                tapButton(reopened.button_table:getButtonById("close"))
                 local after_cancel = getOptions(restored)
-                assert(after_cancel.button_table:getButtonById("nearby_text").text == "Nearby text: excluded",
-                    "Cancel replaced the last applied definition setting")
-                tapButton(after_cancel.button_table:getButtonById("regenerate"))
+                assert(after_cancel.text == options.text and #calls == 1,
+                    "Closing the picker changed the response or submitted a request")
+                tapButton(assert(after_cancel.button_table:getButtonById("selection_only")))
                 assertRequest(2, false, "none")
                 assert(UIManager:isWidgetShown(restored), "Regenerate hid the current answer before completion")
                 response(false, nil, "Simulated connection error", nil, nil, "Unfinished definition", false)
                 local failure = UIManager:getTopmostVisibleWidget()
                 assert(failure.text == "Simulated connection error\n\nUnfinished definition"
                     and _G.ActiveChatViewer == restored, "A failed regeneration lost the original or partial answer")
-                UIManager:close(failure)
-
-                local available = getOptions(restored)
-                assert(available.button_table:getButtonById("nearby_text").text == "Nearby text: excluded")
-                tapButton(available.button_table:getButtonById("nearby_text"))
-                tapButton(available.button_table:getButtonById("regenerate"))
-                assertRequest(3, true, "paragraph")
-                response(true, restored_answer)
+                tapButton(failure.button_table:getButtonById("retry"))
+                assertRequest(3, false, "none")
+                response(true, "Currents are flows of water, air, or electricity in a particular direction.")
                 local replacement = assert(_G.ActiveChatViewer)
-                assert(replacement ~= restored and replacement.text:find(restored_answer, 1, true)
+                assert(replacement ~= restored and replacement.text:find("Currents are flows of water, air, or electricity in a particular direction.", 1, true)
                     and not UIManager:isWidgetShown(restored), "Successful regeneration did not replace the old answer")
-                local unchanged = getOptions(replacement)
-                tapButton(unchanged.button_table:getButtonById("regenerate"))
+                checkBookText(replacement, false, "ai-definition-sent-selection")
+                local available = getOptions(replacement)
+                assert(available.text == "Nearby text available\n" .. nearby)
+                screen:shot(output .. "/ai-definition-default-omitted.png")
+                tapButton(assert(available.button_table:getButtonById("with_nearby")))
                 assertRequest(4, true, "paragraph")
                 response(true, restored_answer)
+                local final = assert(_G.ActiveChatViewer)
+                assert(final.text:find(restored_answer, 1, true))
+                checkBookText(final, true)
+                UIManager:close(final)
 
                 Dialogs.executeDirectAction(reader, action, quote, { features = {
                     dictionary_context = "", dictionary_context_mode = "none", auto_save_all_chats = false,
@@ -705,13 +759,63 @@ local function checkDefinitionRequestOptions(reader, output, finish)
                 assertRequest(5, false, "none")
                 response(true, initial_answer)
                 local without_nearby = assert(_G.ActiveChatViewer)
-                local read_only = getOptions(without_nearby)
-                assert(read_only.text:find(quote, 1, true) and not read_only.button_table:getButtonById("nearby_text")
-                    and not read_only.button_table:getButtonById("apply")
-                    and not read_only.button_table:getButtonById("regenerate"),
-                    "Request options offered to change unavailable nearby text")
-                UIManager:close(without_nearby)
-                assert(not UIManager:isWidgetShown(read_only), "Closed Quick Define left request options open")
+                tapButton(assert(without_nearby.button_table:getButtonById("dictionary_actions")))
+                local menu = assert(without_nearby._actions_menu)
+                local retry = assert(menu:getButtonById("regenerate"))
+                assert(retry.text == "Regenerate")
+                tapButton(retry)
+                assertRequest(6, false, "none")
+                response(true, restored_answer)
+                UIManager:close(assert(_G.ActiveChatViewer))
+
+                local manager = require("koassistant_ui.prompts_manager"):new(reader.koassistant)
+                local function editNearby(prompt, expected, save, shot)
+                    manager:showBuiltinSettingsEditor(prompt)
+                    local editor = manager.builtin_settings_dialog
+                    local toggle = assert(editor:getButtonById("include_nearby"))
+                    assert(toggle.text == (expected and "☑ " or "☐ ") .. translate("Include nearby text"))
+                    UIManager:forceRePaint()
+                    if shot then
+                        screen:shot(output .. "/" .. shot .. ".png")
+                    end
+                    local function tapControl(button)
+                        local box = button.dimen
+                        tap(box.x + math.floor(box.w / 2), box.y + math.floor(box.h / 2))
+                    end
+                    assert(UIManager:getTopmostVisibleWidget() == editor, "Another widget covers the action settings")
+                    tapControl(toggle)
+                    local updated = manager.builtin_settings_dialog
+                    assert(updated:getButtonById("include_nearby").text
+                        == (expected and "☐ " or "☑ ") .. translate("Include nearby text"),
+                        "The action setting did not toggle")
+                    local buttons = updated.buttontable.buttons_layout
+                    local last = buttons[#buttons]
+                    local finish_button = last[save and #last or 1]
+                    assert(finish_button.text == translate(save and "Save" or "Cancel"))
+                    tapControl(finish_button)
+                    assert(not UIManager:isWidgetShown(updated), "The action settings editor stayed open")
+                    if save then
+                        local message = UIManager:getTopmostVisibleWidget()
+                        assert(message.text == translate("Settings saved"), "Unexpected action settings confirmation")
+                        UIManager:close(message)
+                    end
+                end
+                settings:saveSetting("reading_request_nearby", { explain = true, definition = true })
+                editNearby(action, true, false)
+                assert(settings:readSetting("reading_request_nearby").definition == true)
+                editNearby(require("prompts.actions").getById("explain"), true, false, "explain-settings")
+                editNearby(action, true, true, "ai-definition-settings")
+                local saved = settings:readSetting("reading_request_nearby")
+                assert(saved.definition == false and saved.explain == true)
+
+                editNearby(action, false, true)
+                assert(settings:readSetting("reading_request_nearby").definition == true)
+                editNearby(action, true, true)
+                assert(settings:readSetting("reading_request_nearby").definition == false)
+                Dialogs.executeDirectAction(reader, action, quote, test_config, reader.koassistant)
+                assertRequest(7, false, "none")
+                response(true, restored_answer)
+                UIManager:close(assert(_G.ActiveChatViewer))
                 done(true)
             end)
         end)
@@ -1606,6 +1710,8 @@ return function(reader, point, output, finish)
         checkDelayedSelection(reader)
         checkDefinitionVocabulary(reader, point, output)
         checkReplacementRequests(reader, output)
+        local source_scenario = assert(os.getenv("KINDLE_ASSISTANT_CHAT_SCENARIO")):gsub("[^/]+$", "assistant-source.lua")
+        dofile(source_scenario).checkRequests(reader, output, replaceQuery, tap)
         local Viewer = require("koassistant_chatgptviewer")
         local language = os.getenv("KINDLE_ASSISTANT_CHAT_LANGUAGE")
         local translate = require("koassistant_gettext")
@@ -1829,7 +1935,7 @@ return function(reader, point, output, finish)
         highlight:clear()
         local definition = Viewer:new{
             title = "Quick Define", text = "A book definition.", original_history = history,
-            selection_data = word_selection,
+            selection_data = word_selection, original_highlighted_text = word_selection.text,
             configuration = {
                 document_path = reader.document.file,
                 _rerun_action = { id = "quick_define" },
@@ -1840,8 +1946,11 @@ return function(reader, point, output, finish)
         local annotation_count = #annotations
         UIManager:show(definition)
         UIManager:forceRePaint()
-        tapButton(assert(definition.button_table:getButtonById("save_destinations")))
-        tapButton(assert(definition._actions_menu:getButtonById("book_note")))
+        tapButton(assert(definition.button_table:getButtonById("dictionary_actions")))
+        tapButton(assert(definition._actions_menu:getButtonById("save_destinations")))
+        local save_menu = definition._actions_menu
+        local book_note = save_menu and save_menu.getButtonById and save_menu:getButtonById("book_note")
+        if book_note then tapButton(book_note) end
         local note_editor
         for widget in UIManager:topdown_widgets_iter() do
             if widget._input_widget then
@@ -2188,7 +2297,7 @@ return function(reader, point, output, finish)
         screen:shot(output .. "/explain-quote-key-focus.png")
         UIManager:sendEvent(Event:new("KeyPress", Key:new("Press", {})))
         local keyed_context = UIManager:getTopmostVisibleWidget()
-        assert(keyed_context ~= long_viewer and keyed_context.title == require("koassistant_gettext")("Request options"),
+        assert(keyed_context ~= long_viewer and keyed_context.title == require("koassistant_gettext")("Nearby text"),
             "D-pad confirmation did not open the full quote")
         UIManager:close(keyed_context)
         assert(UIManager:getTopmostVisibleWidget() == long_viewer
@@ -2314,7 +2423,7 @@ return function(reader, point, output, finish)
                 local first = row[1].dimen
                 found_pair = found_pair or #row == 2
                 found_bypass_pair = found_bypass_pair or (#row == 2
-                    and row[1].text == "Skip highlight menu: OFF" and row[2].text == "Skip dictionary popup: OFF")
+                    and row[1].text == "Skip highlight menu: OFF" and row[2].text == "AI word lookup: OFF")
                 for _, button in ipairs(row) do
                     assert(button.align == "center" and not button.did_truncation_tweaks,
                         "Unexpected button style: " .. button.text)
@@ -2328,6 +2437,8 @@ return function(reader, point, output, finish)
             geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", spec[2], box.x, box.y, box.w, box.h))
             screen:shot(output .. "/" .. spec[2] .. ".png")
             if spec[2] == "quick-settings" then
+                local ai_lookup = assert(dialog.buttontable:getButtonById("dictionary_language"))
+                assert(ai_lookup.text:match("^AI lookup: "), "Quick Settings did not identify the AI lookup language")
                 local provider = assert(dialog.buttontable:getButtonById("provider"))
                 tapButton(provider)
                 local choices = assert(dialog._assistant_submenu)
@@ -2426,7 +2537,11 @@ return function(reader, point, output, finish)
                                                     local scenario = assert(os.getenv("KINDLE_ASSISTANT_CHAT_SCENARIO"))
                                                     local scenarios_dir = assert(scenario:match("^(.*/)"))
                                                     local bulk = dofile(scenarios_dir .. "assistant-history-bulk.lua")
-                                                    bulk(reader, output, finish)
+                                                    bulk(reader, output, function(bulk_success, bulk_failure)
+                                                        if not bulk_success then return finish(false, bulk_failure) end
+                                                        local source = dofile(scenarios_dir .. "assistant-source.lua")
+                                                        source.checkLifecycle(reader, output, replaceQuery, tap, finish)
+                                                    end)
                                                 end)
                                             end)
                                         else

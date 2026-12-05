@@ -1797,7 +1797,7 @@ One line only. No etymology, no synonyms, no headers, no extras.]],
     dictionary = {
         id = "dictionary",
         enable_web_search = false,
-        text = _("Dictionary"),
+        text = _("Dict AI"),
         description = _("Full dictionary entry with pronunciation, definitions, etymology, and synonyms."),
         context = "highlight",  -- Only for highlighted text
         behavior_variant = "dictionary_direct",  -- Use built-in dictionary behavior

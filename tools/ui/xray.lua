@@ -198,13 +198,18 @@ local function run(reader, output)
     local original_selection = highlight.selected_text
     local config
     NetworkMgr.runWhenOnline = function(_, callback) callback() end
-    Dialogs.executeDirectAction = function(_, _, _, request) config = request.features end
+    Dialogs.executeDirectAction = function(_, action, _, request)
+        assert(action.id == "dictionary", "Dict AI launched the wrong action")
+        config = request.features
+    end
     local ok, err = xpcall(function()
         highlight.selected_text = { text = "Reader" }
         reader.dictionary:onLookupWord("Reader", true, nil, highlight)
         dictionary = assert(reader.dictionary.dict_window)
         assert(UIManager:isWidgetShown(dictionary) and dictionary.highlight == highlight)
-        dictionary.button_table:getButtonById("koa_dictionary_dictionary").callback()
+        local ai = assert(dictionary.button_table:getButtonById("koa_dictionary_dictionary"))
+        assert(ai.text == "Dict AI")
+        ai.callback()
         dictionary:onClose()
         assert(config and config.selection_data and config.selection_data.text == "Reader",
             "A lookup from X-Ray with the hook disabled dropped the next book selection")

@@ -21,6 +21,7 @@ local ModelConstraints = require("model_constraints")
 local Defaults = require("koassistant_api.defaults")
 local Constants = require("koassistant_constants")
 local logger = require("logger")
+local util = require("util")
 
 -- ActionService module (for static methods like getActionDisplayText)
 local ActionServiceModule = require("action_service")
@@ -1029,7 +1030,6 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             reply_draft = state.reply_draft,
             reply_cursor = state.reply_cursor,
             include_reply_nearby = state.include_reply_nearby,
-            _pending_request_nearby = state.pending_request_nearby,
             session_web_search_override = state.session_web_search_override,
             selection_data = state.selection_data,  -- Preserve for "Save to Note" feature
             _plugin = state._plugin,  -- For text selection dictionary lookup
@@ -1317,7 +1317,8 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                 end
                 if success and answer and answer ~= "" then
                     if viewer.reply_draft == question then viewer.reply_draft = nil end
-                    history:addUserMessage(sent_question, false, sent_question ~= question and question or nil)
+                    local sources = sent_question ~= question and {{ kind = "nearby", text = nearby }} or nil
+                    history:addUserMessage(sent_question, false, sent_question ~= question and question or nil, sources)
                     history:addAssistantMessage(answer, ConfigHelper:getModelInfo(request_config), reasoning, ConfigHelper:buildDebugInfo(request_config), web_search_used)
 
                     -- Determine if auto-save should apply:
@@ -2041,8 +2042,10 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
         translation_language = effective_translation_language,
         dictionary_language = dictionary_prompt_language,
         -- Context from dictionary hook (surrounding text)
-        context = config.features.dictionary_context or "",
+        context = not config.features._no_context_available and config.features.dictionary_context or "",
         dictionary_context_mode = config.features.dictionary_context_mode,
+        selection_source = not (config.features._no_context_available or xray_prefix)
+            and (config.features.is_full_page_translate and "page" or "selection") or nil,
         -- X-Ray context prefix (injected before action prompt in message builder)
         request_prefix = xray_prefix,
     }
@@ -2087,14 +2090,21 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
         -- Extract surrounding context for dictionary action if not already provided
         -- Check both string ID and action object ID
         local action_id = type(prompt_type_or_action) == "table" and prompt_type_or_action.id or prompt_type_or_action
-        if action_id == "dictionary" and (not message_data.context or message_data.context == "") then
+        if action_id == "dictionary" and not config.features._no_context_available
+                and message_data.dictionary_context_mode ~= "none"
+                and (not message_data.context or message_data.context == "") then
             local context_mode = config.features.dictionary_context_mode or "sentence"
             local context_chars = config.features.dictionary_context_chars or 100
             message_data.context = extractSurroundingContext(ui, highlightedText, context_mode, context_chars)
         end
 
-        -- Extract surrounding context for any action with use_surrounding_context flag
-        if prompt.use_surrounding_context then
+        if action_id == "explain" then
+            -- Send the captured excerpt only when it adds text beyond the selection.
+            if message_data.dictionary_context_mode ~= "none"
+                    and ChatGPTViewer.hasNearbyText(highlightedText, message_data.context) then
+                message_data.surrounding_context = message_data.context
+            end
+        elseif prompt.use_surrounding_context and not config.features._no_context_available then
             if config.features._forced_surrounding_context then
                 message_data.surrounding_context = config.features._forced_surrounding_context
             else
@@ -2398,8 +2408,14 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
     -- Build and add the consolidated message
     -- System prompt and domain are now in config.system (unified approach)
     local output_format = config.features and config.features.output_format
-    local consolidated_message = buildConsolidatedMessage(prompt, context, message_data, nil, nil, true, output_format)
-    history:addUserMessage(consolidated_message, true)
+    local consolidated_message, sources = buildConsolidatedMessage(prompt, context, message_data, nil, nil, true, output_format)
+    for i = #sources, 1, -1 do
+        if sources[i].kind == "nearby" and (xray_prefix
+                or not ChatGPTViewer.hasNearbyText(highlightedText, sources[i].text)) then
+            table.remove(sources, i)
+        end
+    end
+    history:addUserMessage(consolidated_message, true, nil, sources)
 
     -- Store domain in history for saving with chat
     if domain_id then
@@ -2484,6 +2500,14 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
                 unavailable_text = table.concat(message_data._unavailable_data, ", ")
             end
 
+            -- Keep a bounded preview in artifacts that do not retain the original request.
+            local sent_book_sources
+            if cache_enabled or (cache_file and (action.cache_as_xray or action.cache_as_analyze
+                    or action.cache_as_summary or (config.features and
+                        (config.features._section_scope or config.features._section_xray)))) then
+                sent_book_sources = history:getBookSources()
+            end
+
             -- Save to response cache if enabled (for incremental updates)
             -- Skip caching if response was truncated or was an error response (cache_answer set to nil)
             -- For progress actions: require progress_decimal (extraction must succeed)
@@ -2516,6 +2540,7 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
                       progress_page = message_data.progress_page,
                       full_document = config.features and config.features._full_document_xray or nil,
                       source_mode = source_mode,
+                      sent_book_sources = sent_book_sources,
                       unavailable_data_text = unavailable_text }
                 )
                 if save_success then
@@ -2552,6 +2577,7 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
                         flow_visible_pages = message_data.flow_visible_pages,
                         progress_page = message_data.progress_page,
                         full_document = config.features and config.features._full_document_xray or nil,
+                        sent_book_sources = sent_book_sources,
                         unavailable_data_text = unavailable_text,
                     }
                     local xray_success = ActionCache.setXrayCache(cache_file, cache_answer, progress, xray_metadata)
@@ -2578,6 +2604,7 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
                         scope_start_xpointer = section_scope.start_xpointer,
                         scope_end_xpointer = section_scope.end_xpointer,
                         scope_page_summary = section_scope.page_summary,
+                        sent_book_sources = sent_book_sources,
                         unavailable_data_text = unavailable_text,
                     }
                     local section_success = ActionCache.set(cache_file, section_scope.cache_key, cache_answer, 1.0, section_metadata)
@@ -2593,6 +2620,7 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
                         used_reasoning = (reasoning ~= nil and reasoning ~= ""),
                         web_search_used = web_search_used or false,
                         flow_visible_pages = message_data.flow_visible_pages,
+                        sent_book_sources = sent_book_sources,
                         unavailable_data_text = unavailable_text,
                     }
                     local analyze_success = ActionCache.setAnalyzeCache(cache_file, answer, 1.0, analyze_metadata)
@@ -2610,6 +2638,7 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
                         used_reasoning = (reasoning ~= nil and reasoning ~= ""),
                         web_search_used = web_search_used or false,
                         flow_visible_pages = message_data.flow_visible_pages,
+                        sent_book_sources = sent_book_sources,
                         unavailable_data_text = unavailable_text,
                     }
                     local summary_success = ActionCache.setSummaryCache(cache_file, answer, 1.0, summary_metadata)
@@ -3506,7 +3535,7 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                     end
 
                     -- Build consolidated message parts (no system/domain - they're in config.system now)
-                    local parts = {}
+                    local parts, sources = {}, {}
 
                     -- Add appropriate context
                     if configuration.features.is_book_context then
@@ -3540,12 +3569,21 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                         end
                         table.insert(parts, "Selected text:")
                         table.insert(parts, '"' .. highlighted_text .. '"')
+                        if not xray_context_prefix and not configuration.features._no_context_available
+                                and highlighted_text ~= "" then
+                            sources[#sources + 1] = { kind = "selection", text = highlighted_text }
+                        end
                         table.insert(parts, "")
                     end
 
                     if configuration.features._compose_include_nearby and configuration.features._compose_nearby_text then
                         table.insert(parts, "Nearby text:")
-                        table.insert(parts, configuration.features._compose_nearby_text)
+                        local nearby = configuration.features._compose_nearby_text
+                        table.insert(parts, nearby)
+                        if not xray_context_prefix and not configuration.features._no_context_available
+                                and nearby ~= "" then
+                            sources[#sources + 1] = { kind = "nearby", text = nearby }
+                        end
                         table.insert(parts, "")
                     end
 
@@ -3565,7 +3603,7 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
 
                     -- Create the consolidated message (sent to AI as context)
                     local consolidated_message = table.concat(parts, "\n")
-                    history:addUserMessage(consolidated_message, not has_user_question, has_user_question and question or nil)
+                    history:addUserMessage(consolidated_message, not has_user_question, has_user_question and question or nil, sources)
 
                     -- Build unified request config for ALL providers
                     -- No action specified, uses global behavior setting
@@ -4111,9 +4149,7 @@ local function openXrayBrowserFromCache(ui, data, cached, config, plugin, book_m
     local config_features = (config or {}).features or {}
 
     local book_title = (book_metadata and book_metadata.title) or ""
-    local source_label = cached.used_book_text == false
-        and _("Based on AI training data knowledge")
-        or _("Based on extracted document text")
+    local source_label = ActionCache.describeBookSource(cached)
     local formatted_date = cached.timestamp
         and os.date("%Y-%m-%d", cached.timestamp)
 
@@ -4128,6 +4164,7 @@ local function openXrayBrowserFromCache(ui, data, cached, config, plugin, book_m
         configuration = config,
         plugin = plugin,
         source_label = source_label,
+        sent_book_sources = cached.sent_book_sources,
         formatted_date = formatted_date,
         progress_decimal = cached.progress_decimal,
         full_document = cached.full_document,
@@ -4546,6 +4583,18 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
         return
     end
 
+    local default_key = ChatGPTViewer.nearbyDefaultKey(action)
+    if not previous_viewer and default_key and plugin and plugin.settings and configuration and configuration.features then
+        local defaults = plugin.settings:readSetting("reading_request_nearby") or {}
+        local features = configuration.features
+        local nearby = features._original_context or features.dictionary_context
+        if defaults[default_key] ~= nil and ChatGPTViewer.hasNearbyText(highlighted_text, nearby) then
+            local request = createTempConfig({}, configuration)
+            ChatGPTViewer.setRequestNearby(request.features, nearby, defaults[default_key])
+            configuration = request
+        end
+    end
+
     logger.info("KOAssistant: Executing quick action - " .. (action.text or action.id))
     logger.info("KOAssistant: executeDirectAction - configuration.features.book_metadata=",
                configuration and configuration.features and configuration.features.book_metadata and "present" or "nil")
@@ -4623,7 +4672,7 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
         end
         vocabulary_entry = vocabulary_entry or {
             word = highlighted_text,
-            book_title = cfg_metadata and cfg_metadata.title or _("AI Dictionary lookup"),
+            book_title = cfg_metadata and cfg_metadata.title or _("AI lookup"),
         }
     end
     local function finishRequest()
@@ -4691,9 +4740,7 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
                         local book_title = (book_metadata and book_metadata.title) or ""
                         local Notification = require("ui/widget/notification")
                         local config_features = (configuration or CONFIGURATION or {}).features or {}
-                        local source_label = section_cache.used_book_text == false
-                            and _("Based on AI training data knowledge")
-                            or _("Based on extracted document text")
+                        local source_label = ActionCache.describeBookSource(section_cache)
                         local formatted_date = section_cache.timestamp
                             and (os.date("%Y-%m-%d", section_cache.timestamp) .. " (" .. _("today") .. ")")
                         XrayBrowser:show(parsed, {
@@ -4706,6 +4753,7 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
                             configuration = configuration,
                             plugin = plugin,
                             source_label = source_label,
+                            sent_book_sources = section_cache.sent_book_sources,
                             formatted_date = formatted_date,
                             progress_decimal = 1.0,
                             full_document = true,
@@ -4750,9 +4798,7 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
                         local book_title = (book_metadata and book_metadata.title) or ""
                         local Notification = require("ui/widget/notification")
                         local config_features = (configuration or CONFIGURATION or {}).features or {}
-                        local source_label = xray_cache.used_book_text == false
-                            and _("Based on AI training data knowledge")
-                            or _("Based on extracted document text")
+                        local source_label = ActionCache.describeBookSource(xray_cache)
                         local formatted_date = xray_cache.timestamp
                             and (os.date("%Y-%m-%d", xray_cache.timestamp) .. " (" .. _("today") .. ")")
                         XrayBrowser:show(parsed, {
@@ -4766,6 +4812,7 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
                             configuration = configuration,
                             plugin = plugin,
                             source_label = source_label,
+                            sent_book_sources = xray_cache.sent_book_sources,
                             formatted_date = formatted_date,
                             progress_decimal = xray_cache.progress_decimal,
                             full_document = xray_cache.full_document,
@@ -4865,11 +4912,13 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
         local wiki_key = ActionCache.WIKI_PREFIX .. wiki_category .. ":" .. normalized
 
         -- Helper: show wiki in simple_view with regenerate/delete
-        local function showWikiArtifact(wiki_text)
+        local function showWikiArtifact(wiki_text, metadata)
             local Notification = require("ui/widget/notification")
             local wiki_viewer = ChatGPTViewer:new{
                 title = T(_("AI Wiki: %1"), normalized),
                 text = wiki_text,
+                original_highlighted_text = highlighted_text,
+                sent_book_sources = metadata and metadata.sent_book_sources,
                 simple_view = true,
                 cache_type_name = _("AI Wiki"),
                 configuration = configuration,
@@ -4878,14 +4927,14 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
                         function(result, meta)
                             if result then
                                 ActionCache.setWikiEntry(document_path, wiki_category, normalized, result, meta)
-                                showWikiArtifact(result)
+                                showWikiArtifact(result, meta)
                             else
                                 UIManager:show(InfoMessage:new{
                                     text = _("Failed to regenerate wiki entry"),
                                     timeout = 3,
                                 })
                             end
-                        end)
+                        end, true)
                 end,
                 regenerate_label = _("Regenerate"),
                 on_delete = function()
@@ -4911,7 +4960,7 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
             local active, stale = finishRequest()
             if not stale then
                 replaceAnswer(active)
-                showWikiArtifact(cached_wiki.result)
+                showWikiArtifact(cached_wiki.result, cached_wiki)
             end
             return
         end
@@ -4925,8 +4974,8 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
                 if not result then return showFailure(active, metadata, partial, stopped) end
                 ActionCache.setWikiEntry(document_path, wiki_category, normalized, result, metadata)
                 replaceAnswer(active)
-                showWikiArtifact(result)
-            end)
+                showWikiArtifact(result, metadata)
+            end, true)
         return
     end
 
@@ -4946,7 +4995,8 @@ end
 --- @param plugin table Plugin instance
 --- @param book_metadata table Book title/author metadata
 --- @param on_result function Callback: on_result(result_text, metadata) or on_result(nil, error_string)
-executeActionForResult = function(action, highlighted_text, ui, configuration, plugin, book_metadata, on_result)
+--- @param capture_book_sources boolean|nil Whether the headless request acts on actual book text
+executeActionForResult = function(action, highlighted_text, ui, configuration, plugin, book_metadata, on_result, capture_book_sources)
     handlePredefinedPrompt(action, highlighted_text, ui, configuration, nil, plugin, nil, function(history, temp_config_or_error, partial, stopped)
         if history then
             local messages = history:getMessages()
@@ -4957,6 +5007,7 @@ executeActionForResult = function(action, highlighted_text, ui, configuration, p
                     model = model_info and model_info.model or "",
                     used_reasoning = last.reasoning ~= nil,
                     web_search_used = last.web_search_used or false,
+                    sent_book_sources = capture_book_sources and history:getBookSources() or nil,
                 })
             else
                 on_result(nil, "No response received")

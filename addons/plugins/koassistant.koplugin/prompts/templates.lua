@@ -85,6 +85,7 @@ Templates.highlight = {
     explain = [[Explain this passage:
 
 {highlighted_text}
+{surrounding_context_section}
 
 Be clear and precise. Match the text's tone - a philosophy text deserves rigor, a thriller just needs clarity. {conciseness_nudge}]],
 

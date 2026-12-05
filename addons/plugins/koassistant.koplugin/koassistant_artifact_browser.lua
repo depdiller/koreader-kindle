@@ -708,6 +708,7 @@ function ArtifactBrowser:showPinnedViewer(entry, context_path, opts)
     local viewer = ChatGPTViewer:new{
         title = display_name .. " (" .. _("Pinned") .. ")",
         text = entry.result or "",
+        sent_book_sources = entry.sent_book_sources,
         simple_view = true,
         cache_type_name = _("pinned artifact"),
         cache_metadata = {
@@ -991,6 +992,7 @@ function ArtifactBrowser:_showWikiGroupPopup(wiki_entries, doc_path, AskGPT, doc
                 if on_select then on_select() end
                 local viewer = ChatGPTViewer:new{
                     title = T(_("AI Wiki: %1"), captured.label),
+                    sent_book_sources = captured.data.sent_book_sources,
                     text = captured.data.result,
                     simple_view = true,
                     cache_type_name = _("AI Wiki"),

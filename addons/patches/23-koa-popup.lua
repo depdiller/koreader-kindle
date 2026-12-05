@@ -166,6 +166,8 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                     for key, value in pairs(opts.configuration.features or {}) do
                         if key ~= "selection_data" then config.features[key] = value end
                     end
+                    config.features._no_context_available = true
+                    config.features.is_full_page_translate = nil
                     require("koassistant_dialogs").executeDirectAction(opts.ui, action, text, config, opts.plugin)
                 end,
             }

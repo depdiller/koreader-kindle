@@ -880,7 +880,8 @@ function XrayBrowser:_watchViewport(widget)
         local width, height = Screen:getWidth(), Screen:getHeight()
         local resized = widget.width ~= width or widget.height ~= height
         local mode = Screen:getRotationMode()
-        if widget.dismissContextMenus and (resized or rotation ~= mode) then
+        local viewport_changed = resized or rotation ~= mode
+        if widget.dismissContextMenus and viewport_changed then
             widget:dismissContextMenus()
         end
         rotation = mode
@@ -890,6 +891,9 @@ function XrayBrowser:_watchViewport(widget)
             else
                 widget:resize(width, height)
             end
+        end
+        if widget == self.menu and viewport_changed and self._source_viewer then
+            self._source_viewer._assistant_reopen()
         end
     end
     local function schedule()
@@ -1084,6 +1088,9 @@ function XrayBrowser:show(xray_data, metadata, ui, on_delete)
     local orig_onCloseWidget = self.menu.onCloseWidget
     self.menu.onCloseWidget = function(menu_self)
         self_ref.menu = nil
+        local source_viewer = self_ref._source_viewer
+        self_ref._source_viewer = nil
+        if source_viewer then UIManager:close(source_viewer) end
         self_ref.nav_stack = {}
         self_ref._dist_cache = nil
         self_ref._text_cache = nil
@@ -1168,6 +1175,29 @@ function XrayBrowser:buildMainTitle()
     return title
 end
 
+function XrayBrowser:showBookSource(sources)
+    local ChatGPTViewer = require("koassistant_chatgptviewer")
+    local menu = self.menu
+    local viewer
+    viewer = ChatGPTViewer.showRequestOptions(nil, nil, nil, {
+        compact = true, sent_sources = sources,
+        reopen = function()
+            if self.menu ~= menu or not UIManager:isWidgetShown(menu) then return end
+            UIManager:close(viewer)
+            return self:showBookSource(sources)
+        end,
+    })
+    self._source_viewer = viewer
+    viewer.onSetRotationMode = menu.onSetRotationMode
+    viewer.active_widgets = menu.active_widgets
+    local on_close = viewer.onCloseWidget
+    viewer.onCloseWidget = function(widget)
+        if self._source_viewer == widget then self._source_viewer = nil end
+        on_close(widget)
+    end
+    return viewer
+end
+
 --- Build item table for the top-level category menu
 --- @return table items Menu item table
 function XrayBrowser:buildCategoryItems()
@@ -1176,6 +1206,21 @@ function XrayBrowser:buildCategoryItems()
     local self_ref = self
 
     local items = {}
+
+    local sources = self.metadata.sent_book_sources
+    if sources and #sources > 0 then
+        table.insert(items, {
+            text = _("Book text sent") .. "  ›",
+            separator = true,
+            callback = function()
+                self_ref:showBookSource(sources)
+            end,
+        })
+    elseif sources then
+        table.insert(items, {
+            text = _("No book text sent"), dim = true, select_enabled = false, separator = true,
+        })
+    end
 
     -- Category items with counts
     for _idx, cat in ipairs(categories) do
@@ -3939,6 +3984,7 @@ function XrayBrowser:showFullView()
         title = title,
         text = display_text,
         _cache_content = markdown,
+        sent_book_sources = self.metadata.sent_book_sources,
         simple_view = true,
         cache_metadata = self.metadata.cache_metadata,
         cache_type_name = "X-Ray",
@@ -4262,6 +4308,7 @@ function XrayBrowser:_showWikiGroupPopup(wiki_entries)
                 end
                 local viewer = ChatGPTViewer:new{
                     title = T(_("AI Wiki: %1"), captured.label),
+                    sent_book_sources = captured.data.sent_book_sources,
                     text = captured.data.result,
                     simple_view = true,
                     cache_type_name = _("AI Wiki"),
@@ -4340,6 +4387,7 @@ function XrayBrowser:_showPinnedGroupPopup(pinned_entries)
                 local viewer = ChatGPTViewer:new{
                     title = display_name .. " (" .. _("Pinned") .. ")",
                     text = captured.result or "",
+                    sent_book_sources = captured.sent_book_sources,
                     simple_view = true,
                     cache_type_name = _("pinned artifact"),
                     cache_metadata = {

@@ -1065,12 +1065,14 @@ function ChatHistoryDialog:showChatOptions(ui, document_path, chat, chat_history
                                     else
                                         name = default_name ~= "" and default_name or _("Chat")
                                     end
+                                    local sent_sources = MessageHistory:fromSavedMessages(chat.messages):getBookSources()
                                     local entry = {
                                         id = PinnedManager.generateId(),
                                         name = name,
                                         action_id = chat.prompt_action or "chat",
                                         action_text = chat.prompt_action or _("Chat"),
                                         result = last_response,
+                                        sent_book_sources = #sent_sources > 0 and sent_sources or nil,
                                         user_prompt = last_prompt,
                                         timestamp = os.time(),
                                         model = chat.model or "",
@@ -1328,15 +1330,17 @@ function ChatHistoryDialog:continueChat(ui, document_path, chat, chat_history_ma
             return nil
         end
 
-        logger.info("KOAssistant: Adding user message to history, length: " .. #message)
-        history:addUserMessage(message, is_context)
-
-        -- Use callback pattern for streaming support
-        logger.info("KOAssistant: Calling queryChatGPT with " .. #history:getMessages() .. " messages")
-        local answer_result = queryChatGPT(history:getMessages(), config, function(success, answer, err, reasoning, web_search_used)
+        if history._pending_reply then return end
+        history._pending_reply = true
+        local messages = {}
+        for i, existing in ipairs(history:getMessages()) do messages[i] = existing end
+        messages[#messages + 1] = { role = MessageHistory.ROLES.USER, content = message }
+        local answer_result = queryChatGPT(messages, config, function(success, answer, err, reasoning, web_search_used)
+            history._pending_reply = nil
             logger.info("KOAssistant: queryChatGPT callback - success: " .. tostring(success) .. ", answer length: " .. tostring(answer and #answer or 0) .. ", err: " .. tostring(err))
             -- Only save if we got a non-empty answer
             if success and answer and answer ~= "" then
+                history:addUserMessage(message, is_context)
                 -- Reasoning only passed for non-streaming responses when model actually used it
                 history:addAssistantMessage(answer, history:getModel() or (config and config.model), reasoning, ConfigHelper:buildDebugInfo(config), web_search_used)
 

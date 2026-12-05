@@ -13,7 +13,7 @@ local cycles = assert(tonumber(os.getenv("KINDLE_TEST_CYCLES")))
 local screen = Device.screen
 local menu = assert(os.getenv("KINDLE_TEST_MENU"))
 local expected_icons = { "hl.dict", "hl.translate", "hl.lighten", "hl.note", "hl.search", "hl.copy" }
-local expected_labels = { "AI Definition", "Explain", "Ask AI… →" }
+local expected_labels = { "Quick Define", "Explain", "Ask AI… →" }
 
 local cycle = 0
 local reader, point, metrics, refresh_log
@@ -364,17 +364,30 @@ local function checkDictionaryBypass()
     assistant:syncDictionaryBypass()
     local network = require("ui/network/manager")
     local run = network.runWhenOnline
-    local attempts = 0
+    local dictionary = reader.dictionary
+    local lookup = dictionary.stardictLookup
+    local attempts, lookups = 0, {}
     network.runWhenOnline = function() attempts = attempts + 1 end
+    dictionary.stardictLookup = function(_, word) lookups[#lookups + 1] = word end
     local ok, err = pcall(function()
         local panel = select_word()
         repaint("dictionary-bypass-panel")
         local button = assert(panel:getButtonById("lookup_book_selection"))
-        repaint("dictionary-bypass-cancel", function() tapButton(button.dimen) end)
-        assert(attempts == 1 and not UIManager:isWidgetShown(panel), "Dictionary did not enter the real bypass")
+        repaint("dictionary-explicit-lookup", function() tapButton(button.dimen) end)
+        assert(attempts == 0 and lookups[1] == "Reader" and not UIManager:isWidgetShown(panel),
+            "Dictionary opened AI instead of the local lookup")
+        reader.highlight:clear()
+
+        reader:handleEvent(Event:new("LookupWord", "nested"))
+        assert(attempts == 0 and lookups[2] == "nested", "A lookup outside the book opened AI")
+
+        gesture("hold", point)
+        reader.highlight:lookupDictWord()
+        assert(attempts == 1 and #lookups == 2, "The book word gesture did not use the configured AI action")
         checkClear()
         assert(not next(reader.view.highlight.temp), "Dictionary bypass left painted highlights")
     end)
+    dictionary.stardictLookup = lookup
     network.runWhenOnline = run
     settings:saveSetting("features", before)
     assistant:syncDictionaryBypass()

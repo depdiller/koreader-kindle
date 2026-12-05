@@ -228,6 +228,14 @@ function ActionCache.get(document_path, action_id, cache)
     return nil
 end
 
+function ActionCache.describeBookSource(entry)
+    if entry.sent_book_sources then
+        return #entry.sent_book_sources > 0 and _("Book text sent") or _("No book text sent")
+    end
+    if entry.used_book_text == true then return _("Based on extracted document text") end
+    return _("Source unavailable")
+end
+
 --- Save an entry to cache
 --- @param document_path string The document file path
 --- @param action_id string The action ID (e.g., "xray", "recap")
@@ -263,6 +271,8 @@ function ActionCache.set(document_path, action_id, result, progress_decimal, met
         web_search_used = metadata and metadata.web_search_used,
         -- Track source mode at generation time (for source indication in viewers)
         source_mode = metadata and metadata.source_mode,
+        -- The bounded preview records what was sent with the latest request.
+        sent_book_sources = metadata and metadata.sent_book_sources,
         -- Track unavailable data at generation time (pre-formatted string for artifact viewer)
         unavailable_data_text = metadata and metadata.unavailable_data_text,
         -- Section X-Ray scope metadata

@@ -1128,7 +1128,7 @@ function AskGPT:onDispatcherRegisterActions()
   Dispatcher:registerAction("koassistant_toggle_dictionary_bypass", {
     category = "none",
     event = "KOAssistantToggleDictionaryBypass",
-    title = _("KOAssistant: Toggle Dictionary Bypass"),
+    title = _("KOAssistant: Toggle AI word lookup"),
     general = true,
   })
 
@@ -3637,7 +3637,7 @@ end
 -- showTranslationDialog() removed - translation language is now configured
 -- via Settings → Translation Language (settings_schema.lua)
 
--- Dictionary popup hook - adds AI Dictionary button to KOReader's native dictionary popup
+-- Add KOAssistant actions to KOReader's native dictionary popup.
 -- This event is fired by KOReader when the dictionary popup is about to display
 function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
   -- Check if the hook is enabled
@@ -3676,11 +3676,10 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
   -- Helper function to create a button for an action
   local function createActionButton(action)
     local label = ActionService.getActionDisplayText(action, features)
-    local compact_label = action.id == "dictionary" and label == _("Dictionary") and _("AI Definition") or label
     return {
       id = "koa_dictionary_" .. action.id,
       text = label .. " (KOA)",
-      compact_label = compact_label,
+      compact_label = label,
       font_bold = true,
       callback = function()
         local highlight = dict_popup.highlight
@@ -3987,21 +3986,6 @@ local function formatRelativeTime(timestamp)
   end
 end
 
---- Format the source label for cache viewers (AI training data vs extracted text)
---- @param used_book_text boolean|nil Whether book text was used to build the cache
---- @return string Label text
-local function formatCacheSourceLabel(used_book_text, source_mode)
-  if source_mode == "summary" then
-    return _("Based on document summary")
-  elseif source_mode == "ai_knowledge" then
-    return _("Based on AI training data knowledge")
-  elseif used_book_text == false then
-    return _("Based on AI training data knowledge")
-  else
-    return _("Based on extracted document text")
-  end
-end
-
 --- Format a date with optional relative time suffix
 --- @param timestamp number Unix timestamp
 --- @return string Formatted date string (e.g., "2026-02-10 (3d ago)")
@@ -4029,7 +4013,7 @@ local function buildInfoPopupText(cached_entry, progress_str)
     end
     table.insert(info_lines, _("Progress:") .. " " .. progress_label)
   end
-  table.insert(info_lines, _("Source:") .. " " .. formatCacheSourceLabel(cached_entry.used_book_text, cached_entry.source_mode))
+  table.insert(info_lines, _("Source:") .. " " .. require("koassistant_action_cache").describeBookSource(cached_entry))
   if cached_entry.model then
     table.insert(info_lines, _("Model:") .. " " .. cached_entry.model)
   end
@@ -4064,12 +4048,6 @@ local function buildInlineIndicators(cached_entry, config)
   end
   if show_web_search and cached_entry.web_search_used then
     table.insert(indicators, "*[Web search was used]*")
-  end
-  -- Source mode indicator (for source_selection actions with non-default source)
-  if cached_entry.source_mode == "summary" then
-    table.insert(indicators, "*[" .. _("Based on document summary") .. "]*")
-  elseif cached_entry.source_mode == "ai_knowledge" then
-    table.insert(indicators, "*[" .. _("Based on AI knowledge only") .. "]*")
   end
   -- Show unavailable data notice (same format as chat viewer's MessageHistory)
   if cached_entry.unavailable_data_text then
@@ -4336,7 +4314,8 @@ function AskGPT:showCacheViewer(cache_info)
           configuration = configuration,
           plugin = self,
           -- Pre-computed display strings for Full View and Info dialog
-          source_label = formatCacheSourceLabel(cache_info.data.used_book_text, cache_info.data.source_mode),
+          source_label = ActionCache.describeBookSource(cache_info.data),
+          sent_book_sources = cache_info.data.sent_book_sources,
           formatted_date = cache_info.data.timestamp and formatDateWithRelative(cache_info.data.timestamp),
           previous_progress = cache_info.data.previous_progress_decimal and
               (math.floor(cache_info.data.previous_progress_decimal * 100 + 0.5) .. "%"),
@@ -4481,6 +4460,7 @@ function AskGPT:showCacheViewer(cache_info)
     title = title,
     text = inline_prefix and (inline_prefix .. cache_info.data.result) or cache_info.data.result,
     _cache_content = cache_info.data.result,
+    sent_book_sources = cache_info.data.sent_book_sources,
     simple_view = true,
     configuration = configuration,
     cache_metadata = cache_metadata,
@@ -6891,6 +6871,7 @@ function AskGPT:viewCachedAction(action, action_id, cached_entry, opts)
     title = title,
     text = inline_prefix and (inline_prefix .. cached_entry.result) or cached_entry.result,
     _cache_content = cached_entry.result,
+    sent_book_sources = cached_entry.sent_book_sources,
     simple_view = true,
     configuration = configuration,
     cache_metadata = cache_metadata,
@@ -8064,9 +8045,9 @@ function AskGPT:onKOAssistantAISettings(on_close_callback, scroll_offset)
   }
 
   button_defs["dictionary_language"] = {
-    text = E("\u{1F30D}", T(_("Definition: %1"), dict_display)),
+    text = E("\u{1F30D}", T(_("AI lookup: %1"), dict_display)),
     callback = function()
-      showSettingChoices("dictionary_language", _("AI definition language"), self_ref:buildDictionaryLanguageMenu())
+      showSettingChoices("dictionary_language", _("AI lookup language"), self_ref:buildDictionaryLanguageMenu())
     end,
   }
 
@@ -8085,7 +8066,7 @@ function AskGPT:onKOAssistantAISettings(on_close_callback, scroll_offset)
   }
 
   button_defs["d_bypass"] = {
-    text = E("\u{26A1}", T(_("Skip dictionary popup: %1"), dict_bypass and _("ON") or _("OFF"))),
+    text = E("\u{26A1}", T(_("AI word lookup: %1"), dict_bypass and _("ON") or _("OFF"))),
     callback = function()
       local f = self_ref.settings:readSetting("features") or {}
       f.dictionary_bypass_enabled = not f.dictionary_bypass_enabled
@@ -8647,7 +8628,7 @@ function AskGPT:onKOAssistantToggleDictionaryBypass()
   self:syncDictionaryBypass()
 
   UIManager:show(Notification:new{
-    text = features.dictionary_bypass_enabled and _("Dictionary bypass: ON") or _("Dictionary bypass: OFF"),
+    text = features.dictionary_bypass_enabled and _("AI word lookup: ON") or _("AI word lookup: OFF"),
     timeout = 1.5,
   })
   return true
@@ -8966,7 +8947,7 @@ end
 -- Change Dictionary Language gesture handler
 function AskGPT:onKOAssistantChangeDictionaryLanguage()
   local menu_items = self:buildDictionaryLanguageMenu()
-  self:showQuickSettingsPopup(_("Dictionary Language"), menu_items)
+  self:showQuickSettingsPopup(_("AI lookup language"), menu_items)
   return true
 end
 
@@ -9306,7 +9287,14 @@ function AskGPT:syncDictionaryBypass()
     end
 
     local self_ref = self
+    local lookup = dictionary._koassistant_original_onLookupWord
     dictionary.onLookupWord = function(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback)
+      -- On this KOReader version only book word gestures pass ReaderHighlight
+      -- with unsanitized text. Explicit selections use the native method directly.
+      if not highlight or highlight ~= self_ref.ui.highlight or is_sane then
+        return lookup(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback)
+      end
+
       -- Get the bypass action from settings (default: dictionary)
       local action_id = features.dictionary_bypass_action or "dictionary"
       local bypass_action = self_ref.action_service:getAction("highlight", action_id)
@@ -9322,10 +9310,7 @@ function AskGPT:syncDictionaryBypass()
       if not bypass_action then
         -- Fallback to original if action not found
         logger.warn("KOAssistant: Dictionary bypass action not found: " .. action_id .. ", using original dictionary")
-        if dictionary._koassistant_original_onLookupWord then
-          return dictionary._koassistant_original_onLookupWord(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback)
-        end
-        return
+        return lookup(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback)
       end
 
       -- Check cache requirements before executing
@@ -9334,10 +9319,7 @@ function AskGPT:syncDictionaryBypass()
         local file = self_ref.ui and self_ref.ui.document and self_ref.ui.document.file
         if not file or not ActionCache.hasAnyXray(file) then
           logger.info("KOAssistant: Dictionary bypass - action requires X-Ray cache, falling through to dictionary")
-          if dictionary._koassistant_original_onLookupWord then
-            return dictionary._koassistant_original_onLookupWord(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback)
-          end
-          return
+          return lookup(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback)
         end
       end
 
@@ -9345,28 +9327,20 @@ function AskGPT:syncDictionaryBypass()
       -- The highlight object contains the selection state needed for context extraction.
       -- Once cleared, getSelectedWordContext() will return nil.
       -- Always extract regardless of mode, so compact view toggle can enable context later.
-      local context = ""
       local context_mode = features.dictionary_context_mode or "none"
       local context_chars = features.dictionary_context_chars or 100
       -- Use "sentence" as extraction mode when setting is "none" (for toggle availability)
       local extraction_mode = (context_mode == "none") and "sentence" or context_mode
-      if highlight and self_ref.ui and self_ref.ui.highlight then
-        context = Dialogs.extractSurroundingContext(
-          self_ref.ui,
-          word,
-          extraction_mode,
-          context_chars
-        )
-        if context and context ~= "" then
-          logger.info("KOAssistant BYPASS: Got context (" .. #context .. " chars)")
-        else
-          logger.info("KOAssistant BYPASS: No context available")
-        end
+      local context = Dialogs.extractSurroundingContext(self_ref.ui, word, extraction_mode, context_chars)
+      if context and context ~= "" then
+        logger.info("KOAssistant BYPASS: Got context (" .. #context .. " chars)")
+      else
+        logger.info("KOAssistant BYPASS: No context available")
       end
 
       -- BEFORE clearing highlight, capture selection_data for "Save to Note" feature
       local selection_data = nil
-      if highlight and highlight.selected_text then
+      if highlight.selected_text then
         local st = highlight.selected_text
         selection_data = {
           text = st.text,
@@ -9382,9 +9356,7 @@ function AskGPT:syncDictionaryBypass()
 
       -- NOW clear the selection highlight (after context and selection_data extraction)
       -- KOReader uses highlight:clear() to remove the selection highlight
-      if highlight and highlight.clear then
-        highlight:clear()
-      end
+      highlight:clear()
       -- Also call the close callback if provided (for additional cleanup)
       if dict_close_callback then
         dict_close_callback()
@@ -9429,18 +9401,9 @@ function AskGPT:syncDictionaryBypass()
           dict_config.features.is_multi_book_context = nil
 
           -- Set dictionary-specific values
-          if not highlight then
-            -- Lookups without a book selection have no page context to show.
-            dict_config.features.dictionary_context = ""
-            dict_config.features._original_context = ""
-            dict_config.features._no_context_available = true
-          else
-            -- Only include context in the request if mode is not "none"
-            dict_config.features.dictionary_context = (context_mode ~= "none") and context or ""
-            -- Always store extracted context so compact view toggle can use it
-            dict_config.features._original_context = context
-            dict_config.features._original_context_mode = extraction_mode
-          end
+          dict_config.features.dictionary_context = (context_mode ~= "none") and context or ""
+          dict_config.features._original_context = context
+          dict_config.features._original_context_mode = extraction_mode
           dict_config.features.dictionary_language = dict_language
           dict_config.features.dictionary_context_mode = features.dictionary_context_mode or "none"
           -- Store selection_data for "Save to Note" feature (word position only)
@@ -9522,8 +9485,14 @@ function AskGPT:syncHighlightBypass()
         logger.info("KOAssistant: Highlight bypass active, executing action: " .. action_id)
         local selection = hl_self.selected_text
         -- Release the book selection before the action can fail or open a window.
+        local nearby, mode
+        if require("koassistant_chatgptviewer").nearbyDefaultKey(action) then
+          mode = features.dictionary_context_mode or "none"
+          mode = mode == "none" and "sentence" or mode
+          nearby = Dialogs.extractSurroundingContext(self_ref.ui, selection.text, mode, features.dictionary_context_chars)
+        end
         hl_self:onClose()
-        self_ref:executeHighlightBypassAction(action, selection.text, selection)
+        self_ref:executeHighlightBypassAction(action, selection.text, selection, nearby, mode)
         return true
       else
         logger.warn("KOAssistant: Highlight bypass - action not found or no text selected")
@@ -9537,7 +9506,7 @@ function AskGPT:syncHighlightBypass()
   logger.info("KOAssistant: Highlight bypass synced")
 end
 
-function AskGPT:executeHighlightBypassAction(action, selected_text, selection)
+function AskGPT:executeHighlightBypassAction(action, selected_text, selection, nearby, mode)
   -- Build configuration
   -- IMPORTANT: Create a proper shallow copy with a NEW features object
   local config_copy = {}
@@ -9550,6 +9519,11 @@ function AskGPT:executeHighlightBypassAction(action, selected_text, selection)
     config_copy.features[k] = v
   end
   config_copy.features.selection_data = selection
+  if mode then
+    config_copy.features._original_context = nearby
+    config_copy.features._original_context_mode = mode
+    config_copy.features.dictionary_context = (config_copy.features.dictionary_context_mode or "none") ~= "none" and nearby or ""
+  end
   config_copy.context = "highlight"
 
   -- Block actions when declared requirements are unmet
