@@ -4028,6 +4028,7 @@ function ChatGPTViewer:expandToFullView()
     _message_history = message_history,
     original_history = message_history,
     original_highlighted_text = self.original_highlighted_text,
+    _vocabulary_entry = self._vocabulary_entry,
     _ui = self._ui,
     _plugin = self._plugin,
     configuration = config_for_full_view,

@@ -99,11 +99,20 @@ local function saveVocabularySelection(word, text, reader, selection, options)
         return
     end
     options = type(options) == "table" and options or {}
-    local captured, entry = pcall(notes.capture, word, text, reader, selection)
-    if not captured then
-        logger.warn("Vocabulary selection could not capture its source:", entry)
-        notify(_("Unable to read the definition source."))
-        return
+    local entry
+    if options.source_entry then
+        entry = { word = word, note = text }
+        for key, value in pairs(options.source_entry) do
+            if key ~= "word" and key ~= "note" then entry[key] = value end
+        end
+    else
+        local captured
+        captured, entry = pcall(notes.capture, word, text, reader, selection)
+        if not captured then
+            logger.warn("Vocabulary selection could not capture its source:", entry)
+            notify(_("Unable to read the definition source."))
+            return
+        end
     end
 
     local function sourceLabel(card)

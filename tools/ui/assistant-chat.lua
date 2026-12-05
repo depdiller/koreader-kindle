@@ -18,6 +18,55 @@ local function tapButton(button)
     tap(box.x + math.floor(box.w / 2), box.y + 2)
 end
 
+local function selectDefinition(viewer, selected)
+    local scroll = viewer.scroll_text_w
+    local first, last
+    if scroll.htmlbox_widget then
+        local html = scroll.htmlbox_widget
+        local page = html.document:openPage(html.page_number)
+        local lines = page:getPageText()
+        page:close()
+        local words = {}
+        for word in selected:gmatch("%S+") do words[#words + 1] = word end
+        local function center(word)
+            return Geom:new{
+                x = html.dimen.x + math.floor((word.x0 + word.x1) / 2),
+                y = html.dimen.y + math.floor((word.y0 + word.y1) / 2),
+            }
+        end
+        for _, line in ipairs(lines) do
+            for start = 1, #line - #words + 1 do
+                local matched = true
+                for index, word in ipairs(words) do
+                    if line[start + index - 1].word ~= word then matched = false break end
+                end
+                if matched then first, last = center(line[start]), center(line[start + #words - 1]) break end
+            end
+            if first then break end
+        end
+    else
+        local widget = assert(scroll.text_widget)
+        local start, finish = assert(widget.text:find(selected, 1, true))
+        local split = require("util").splitToChars
+        local function center(byte)
+            local index = #split(widget.text:sub(1, byte - 1)) + 1
+            local x, y = widget:_getXYForCharPos(index)
+            return Geom:new{
+                x = widget.dimen.x + x + 1,
+                y = widget.dimen.y + y + math.floor(widget.line_height_px / 2),
+            }
+        end
+        first, last = center(start + 1), center(finish - 1)
+    end
+    assert(first and last, "Missing definition fixture: " .. selected)
+    UIManager:sendEvent(Event:new("Gesture", { ges = "hold", pos = first, time = time.now() }))
+    UIManager:sendEvent(Event:new("Gesture", { ges = "hold_pan", pos = last, time = time.now() }))
+    UIManager:sendEvent(Event:new("Gesture", { ges = "hold_release", pos = last, time = time.now() }))
+    UIManager:forceRePaint()
+    local menu = assert(viewer._text_selection_popup, "The answer selection did not open")
+    return assert(menu:getButtonById("save_definition"), "The selection has no Save as definition command")
+end
+
 local function replaceQuery(query)
     local scope = require("koassistant_dialogs").launchArtifactChat
     for index = 1, debug.getinfo(scope, "u").nups do
@@ -367,6 +416,13 @@ local function checkDefinitionVocabulary(reader, point, output)
             "Quick Define Add did not retain the original edition and selection")
         local notification = UIManager:getTopmostVisibleWidget()
         if notification ~= first then UIManager:close(notification) end
+        local selected = "Quick Define response"
+        tapButton(selectDefinition(first, selected))
+        card = assert(notes.getCard(word))
+        assert(card.note == selected and card.source == first._vocabulary_entry.source,
+            "Quick Define did not store only the selected definition with its source")
+        notification = UIManager:getTopmostVisibleWidget()
+        if notification ~= first then UIManager:close(notification) end
         UIManager:close(first)
 
         local reopened, view = openDefinition()
@@ -493,6 +549,34 @@ local function checkReplacementRequests(reader, point, output)
     local ok, err = xpcall(function()
         service.getDictionaryPopupActionObjects = function() return { quick, deep, wiki } end
         plugin.getCombinedLanguages = function() return { "English", "Russian" } end
+        local notes = assert(package.loaded.vocab_notes)
+        local headword = "Break new ground"
+        Dialogs.executeDirectAction(reader, Actions.special.dictionary, headword, { features = {
+            dictionary_text_mode = true, auto_save_all_chats = false,
+        } }, plugin)
+        respond(true, "Make an original discovery in a particular field.")
+        local dictionary = current("Make an original discovery")
+        assert(dictionary.title == "Dict AI")
+        tapButton(selectDefinition(dictionary, "original discovery"))
+        local definition = assert(notes.getCard(headword:upper()))
+        assert(definition.word == headword and definition.note == "original discovery"
+            and dictionary.button_table:getButtonById("vocab_add").text == "View card",
+            "Dict AI did not save the selected fragment to its original expression")
+        if UIManager:getTopmostVisibleWidget() ~= dictionary then UIManager:close(UIManager:getTopmostVisibleWidget()) end
+        UIManager:close(dictionary)
+
+        local expression = "A reading expression"
+        Dialogs.executeDirectAction(reader, Actions.highlight.explain, expression, { features = {
+            auto_save_all_chats = false,
+        } }, plugin)
+        respond(true, "A shorter explanation appears here.")
+        local explanation = current("A shorter explanation")
+        tapButton(selectDefinition(explanation, "shorter explanation"))
+        assert(notes.getDefinition(expression) == "shorter explanation",
+            "Explain did not save its selected fragment against the original expression")
+        if UIManager:getTopmostVisibleWidget() ~= explanation then UIManager:close(UIManager:getTopmostVisibleWidget()) end
+        UIManager:close(explanation)
+
         local config = { features = {
             dictionary_context = nearby, dictionary_context_mode = "paragraph", auto_save_all_chats = false,
         } }
@@ -519,6 +603,9 @@ local function checkReplacementRequests(reader, point, output)
         respond(true, "Completed linguistic analysis")
         local updated = current("Completed linguistic analysis")
         assert(updated.dictionary_view and not updated.compact_view and not UIManager:isWidgetShown(original))
+        selectDefinition(updated, "linguistic analysis")
+        assert(updated._text_selection_popup:onClose())
+        UIManager:forceRePaint()
         Device.screen:shot(output .. "/ai-switch-action-success.png")
         tapButton(showMore(updated):getButtonById("switch_action"))
         local chooser = assert(updated._actions_menu)
@@ -575,7 +662,6 @@ local function checkReplacementRequests(reader, point, output)
         local translated = current("Completed translation")
         assert(translated.translate_view and translated.configuration.features.translation_language == "Russian"
             and not UIManager:isWidgetShown(previous_translation))
-        local notes = assert(package.loaded.vocab_notes)
         local toolbar = translated.button_table
         assert(#toolbar.buttons_layout == 1 and #toolbar.buttons_layout[1] == 2,
             "AI Translate should display only available actions in one toolbar row")
@@ -593,11 +679,27 @@ local function checkReplacementRequests(reader, point, output)
             and not notes.hasWord("Unique"), "AI Translate did not save the whole selection and latest answer")
         local notice = UIManager:getTopmostVisibleWidget()
         if notice ~= translated then UIManager:close(notice) end
+        local save_selection = selectDefinition(translated, "Completed")
+        Device.screen:shot(output .. "/ai-translate-save-definition.png")
+        tapButton(save_selection)
+        local compare = UIManager:getTopmostVisibleWidget()
+        assert(compare.title == "Compare definitions")
+        tapLabel(compare, "Keep current")
+        assert(notes.getDefinition(quote) == "Completed translation")
+        tapButton(save_selection)
+        compare = UIManager:getTopmostVisibleWidget()
+        assert(compare.title == "Compare definitions")
+        tapLabel(compare, "Replace definition")
+        assert(notes.getDefinition(quote:upper()) == "Completed" and not translated._text_selection_popup,
+            "AI Translate did not replace the definition with the selected fragment")
+        notice = UIManager:getTopmostVisibleWidget()
+        if notice ~= translated then UIManager:close(notice) end
         local view_card = assert(toolbar:getButtonById("vocab_add"))
         assert(view_card == save_card and view_card.text == "View card")
         tapButton(view_card)
         local card = UIManager:getTopmostVisibleWidget()
-        assert(card.title == quote and card.text:find("Completed translation", 1, true))
+        assert(card.title == quote and card.text:find("Completed", 1, true)
+            and not card.text:find("Completed translation", 1, true))
         Device.screen:shot(output .. "/ai-translate-vocabulary-card.png")
         UIManager:close(card)
         UIManager:close(translated)
