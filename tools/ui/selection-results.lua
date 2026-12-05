@@ -302,7 +302,7 @@ return function(reader, point, output, finish, repaint)
                 end
                 Device.screen:shot(output .. "/explain-navigation.png")
                 local stored = result.configuration.features._original_context
-                local was_sent = result.configuration._sent_reading_context.nearby ~= false
+                local was_sent = result._message_history:getBookSourceKinds().nearby == true
                 local sent = openBookText(result, was_sent)
                 assert(sent.text:find("Selected text\nReader", 1, true)
                     and (sent.text:find("Nearby text\n", 1, true) ~= nil) == was_sent)

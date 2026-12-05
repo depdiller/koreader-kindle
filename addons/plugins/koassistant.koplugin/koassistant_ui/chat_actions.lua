@@ -149,12 +149,14 @@ function ChatActions.togglePin(owner, document_path, history, book)
             local context_type = document_path == PinnedManager.GENERAL_KEY and "general"
                 or document_path == PinnedManager.MULTI_BOOK_KEY and "multi_book" or "book"
             local chars = util.splitToChars(name)
+            local sent_sources = history:getBookSources()
             local entry = {
                 id = PinnedManager.generateId(),
                 name = table.concat(chars, "", 1, math.min(80, #chars)),
                 action_id = history.prompt_action or "chat",
                 action_text = history.prompt_action or _("Chat"),
                 result = answer,
+                sent_book_sources = #sent_sources > 0 and sent_sources or nil,
                 user_prompt = prompt,
                 timestamp = os.time(),
                 model = history:getModel() or "",

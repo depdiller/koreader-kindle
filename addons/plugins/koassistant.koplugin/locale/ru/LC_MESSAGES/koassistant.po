@@ -11240,3 +11240,30 @@ msgstr "Выделенный текст"
 
 msgid "Nearby text"
 msgstr "Соседний текст"
+
+msgid "Sent: page text"
+msgstr "Отправлено: текст страницы"
+
+msgid "Sent: nearby text"
+msgstr "Отправлено: соседний текст"
+
+msgid "Page text"
+msgstr "Текст страницы"
+
+msgid "Book text"
+msgstr "Текст книги"
+
+msgid "Nearby text used"
+msgstr "Соседний текст использован"
+
+msgid "Nearby text available"
+msgstr "Доступный соседний текст"
+
+msgid "No book text sent"
+msgstr "Текст книги не отправлялся"
+
+msgid "Source unavailable"
+msgstr "Сведения об источнике недоступны"
+
+msgid "%1 (excerpt)"
+msgstr "%1 (фрагмент)"

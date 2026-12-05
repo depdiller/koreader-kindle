@@ -69,6 +69,7 @@ end
 --   using_new_format: boolean (true = system/domain go in system array, not message)
 --   templates_getter: function(template_name) returns template string (optional)
 -- @return string the consolidated message
+-- @return table verbatim book text included in the message
 function MessageBuilder.build(params)
     local prompt = params.prompt or {}
     local context = params.context or "general"
@@ -77,6 +78,23 @@ function MessageBuilder.build(params)
     local domain_context = params.domain_context
     local using_new_format = params.using_new_format
     local templates_getter = params.templates_getter
+    local sources, deferred = {}, {}
+
+    local function recordSource(kind, value)
+        if kind and value and value ~= "" then
+            sources[#sources + 1] = { kind = kind, text = value }
+        end
+    end
+
+    local function insertSource(text, placeholder, replacement, kind, value)
+        if not value or value == "" or not text:find(placeholder, 1, true) then
+            return replace_placeholder(text, placeholder, replacement)
+        end
+        recordSource(kind, value)
+        deferred[#deferred + 1] = replacement
+        -- Keep literal book text out of subsequent template substitutions.
+        return replace_placeholder(text, placeholder, "\0koa-source:" .. #deferred .. "\0")
+    end
 
     -- Validate context against known context types
     if context and not Constants.isValidContext(context) then
@@ -169,7 +187,7 @@ function MessageBuilder.build(params)
         end
         user_prompt = table.concat(lines, "\n")
     elseif data.context then
-        user_prompt = replace_placeholder(user_prompt, "{context}", data.context)
+        user_prompt = insertSource(user_prompt, "{context}", data.context, "nearby", data.context)
     end
 
     -- Substitute context extraction placeholders (applies to all contexts)
@@ -192,7 +210,8 @@ function MessageBuilder.build(params)
     if logger then
         logger.info("MessageBuilder: book_text_section len=", #book_text_section)
     end
-    user_prompt = replace_placeholder(user_prompt, "{book_text_section}", book_text_section)
+    user_prompt = insertSource(user_prompt, "{book_text_section}", book_text_section, "book",
+            data.book_text)
 
     -- {highlights_section} - includes "My highlights so far:\n" label
     local highlights_section = ""
@@ -202,10 +221,11 @@ function MessageBuilder.build(params)
     if logger then
         logger.info("MessageBuilder: highlights_section len=", #highlights_section)
     end
-    user_prompt = replace_placeholder(user_prompt, "{highlights_section}", highlights_section)
+    user_prompt = insertSource(user_prompt, "{highlights_section}", highlights_section, "highlights", data.highlights)
 
     -- {annotations_section} - adaptive label based on degradation state
     -- Full annotations: "My annotations:" / Degraded to highlights: "My highlights so far:"
+    local annotation_source = data._annotations_degraded and "highlights" or "annotations"
     local annotations_section = ""
     if data.annotations and data.annotations ~= "" then
         if data._annotations_degraded then
@@ -214,7 +234,7 @@ function MessageBuilder.build(params)
             annotations_section = "My annotations:\n" .. data.annotations
         end
     end
-    user_prompt = replace_placeholder(user_prompt, "{annotations_section}", annotations_section)
+    user_prompt = insertSource(user_prompt, "{annotations_section}", annotations_section, annotation_source, data.annotations)
 
     -- {notebook_section} - includes "My notebook entries:\n" label
     local notebook_section = ""
@@ -228,7 +248,8 @@ function MessageBuilder.build(params)
     if data.full_document and data.full_document ~= "" then
         full_document_section = "Full document:\n" .. data.full_document
     end
-    user_prompt = replace_placeholder(user_prompt, "{full_document_section}", full_document_section)
+    user_prompt = insertSource(user_prompt, "{full_document_section}", full_document_section, "book",
+            data.full_document)
 
     -- {document_context_section} - unified placeholder that resolves based on _source_mode
     -- Replaces separate {full_document_section} / {summary_cache_section} in unified actions
@@ -241,7 +262,13 @@ function MessageBuilder.build(params)
             .. "\n\nNote: The summary may be in a different language than your response language. Translate or adapt as needed."
     end
     -- "ai_knowledge" or missing data: remains empty (text_fallback_nudge will fill in)
-    user_prompt = replace_placeholder(user_prompt, "{document_context_section}", document_context_section)
+    local uses_summary = source_mode == "summary" and data.summary_cache and data.summary_cache ~= ""
+    if uses_summary then
+        user_prompt = insertSource(user_prompt, "{document_context_section}", document_context_section, "summary", data.summary_cache)
+    else
+        user_prompt = insertSource(user_prompt, "{document_context_section}", document_context_section, "book",
+            source_mode == "full_text" and data.full_document or nil)
+    end
 
     -- {text_fallback_nudge} - conditional: appears only when document text is empty
     -- Helps actions degrade gracefully by telling AI to use training knowledge
@@ -267,28 +294,30 @@ function MessageBuilder.build(params)
     if data.context and data.context ~= "" and data.dictionary_context_mode ~= "none" then
         context_section = "Word appears in this context: " .. data.context
     end
-    user_prompt = replace_placeholder(user_prompt, "{context_section}", context_section)
+    user_prompt = insertSource(user_prompt, "{context_section}", context_section, "nearby",
+            context_section ~= "" and data.context or nil)
 
     -- {surrounding_context_section} - text around highlight, for any highlight action
     local surrounding_context_section = ""
     if data.surrounding_context and data.surrounding_context ~= "" then
         surrounding_context_section = "Surrounding text:\n" .. data.surrounding_context
     end
-    user_prompt = replace_placeholder(user_prompt, "{surrounding_context_section}", surrounding_context_section)
+    user_prompt = insertSource(user_prompt, "{surrounding_context_section}", surrounding_context_section, "nearby",
+            data.surrounding_context)
     -- Raw placeholder
     if data.surrounding_context then
-        user_prompt = replace_placeholder(user_prompt, "{surrounding_context}", data.surrounding_context)
+        user_prompt = insertSource(user_prompt, "{surrounding_context}", data.surrounding_context, "nearby", data.surrounding_context)
     end
 
     -- Raw placeholders (for custom prompts that want their own labels)
     if data.highlights ~= nil then
-        user_prompt = replace_placeholder(user_prompt, "{highlights}", data.highlights)
+        user_prompt = insertSource(user_prompt, "{highlights}", data.highlights, "highlights", data.highlights)
     end
     if data.annotations ~= nil then
-        user_prompt = replace_placeholder(user_prompt, "{annotations}", data.annotations)
+        user_prompt = insertSource(user_prompt, "{annotations}", data.annotations, annotation_source, data.annotations)
     end
     if data.book_text then
-        user_prompt = replace_placeholder(user_prompt, "{book_text}", data.book_text)
+        user_prompt = insertSource(user_prompt, "{book_text}", data.book_text, "book", data.book_text)
     end
     if data.chapter_title then
         user_prompt = replace_placeholder(user_prompt, "{chapter_title}", data.chapter_title)
@@ -303,7 +332,7 @@ function MessageBuilder.build(params)
         user_prompt = replace_placeholder(user_prompt, "{notebook}", data.notebook_content)
     end
     if data.full_document then
-        user_prompt = replace_placeholder(user_prompt, "{full_document}", data.full_document)
+        user_prompt = insertSource(user_prompt, "{full_document}", data.full_document, "book", data.full_document)
     end
 
     -- Cache-related placeholders (for X-Ray/Recap incremental updates)
@@ -320,10 +349,11 @@ function MessageBuilder.build(params)
     if data.incremental_book_text and data.incremental_book_text ~= "" then
         incremental_section = "New content since your last analysis:\n" .. data.incremental_book_text
     end
-    user_prompt = replace_placeholder(user_prompt, "{incremental_book_text_section}", incremental_section)
+    user_prompt = insertSource(user_prompt, "{incremental_book_text_section}", incremental_section, "book",
+            data.incremental_book_text)
     -- Raw placeholder (for custom prompts that want their own labels)
     if data.incremental_book_text then
-        user_prompt = replace_placeholder(user_prompt, "{incremental_book_text}", data.incremental_book_text)
+        user_prompt = insertSource(user_prompt, "{incremental_book_text}", data.incremental_book_text, "book", data.incremental_book_text)
     end
     -- {entity_index} - compact listing of existing entity names for merge-based updates
     local entity_index_section = ""
@@ -373,10 +403,17 @@ function MessageBuilder.build(params)
     if data.summary_cache and data.summary_cache ~= "" then
         summary_cache_section = "Document summary:\n" .. data.summary_cache
     end
-    user_prompt = replace_placeholder(user_prompt, "{summary_cache_section}", summary_cache_section)
+    user_prompt = insertSource(user_prompt, "{summary_cache_section}", summary_cache_section, "summary", data.summary_cache)
     -- Raw placeholder
     if data.summary_cache then
-        user_prompt = replace_placeholder(user_prompt, "{summary_cache}", data.summary_cache)
+        user_prompt = insertSource(user_prompt, "{summary_cache}", data.summary_cache, "summary", data.summary_cache)
+    end
+
+    local function resolveSources(text)
+        if #deferred == 0 then return text end
+        return (text:gsub("%zkoa%-source:(%d+)%z", function(index)
+            return deferred[tonumber(index)]
+        end))
     end
 
     -- Handle different contexts
@@ -404,7 +441,7 @@ function MessageBuilder.build(params)
             table.insert(parts, "")
         end
         table.insert(parts, "[Request]")
-        table.insert(parts, user_prompt)
+        table.insert(parts, resolveSources(user_prompt))
 
     elseif context == "book" or context == "file_browser" then
         -- Book context: add book info and substitute template variables
@@ -433,12 +470,12 @@ function MessageBuilder.build(params)
             table.insert(parts, "")
         end
         table.insert(parts, "[Request]")
-        table.insert(parts, user_prompt)
+        table.insert(parts, resolveSources(user_prompt))
 
     elseif context == "general" then
         -- General context - just the prompt
         table.insert(parts, "[Request]")
-        table.insert(parts, user_prompt)
+        table.insert(parts, resolveSources(user_prompt))
 
     else  -- highlight context
         -- Check if prompt already includes {highlighted_text} - if so, don't duplicate in context
@@ -473,6 +510,7 @@ function MessageBuilder.build(params)
                 end
                 table.insert(parts, "Selected text:")
                 table.insert(parts, '"' .. data.highlighted_text .. '"')
+                recordSource(data.selection_source, data.highlighted_text)
             end
             table.insert(parts, "")
         end
@@ -486,11 +524,12 @@ function MessageBuilder.build(params)
             user_prompt = replace_placeholder(user_prompt, "{doi_clause}", data.doi_clause or "")
         end
         if data.highlighted_text then
-            user_prompt = replace_placeholder(user_prompt, "{highlighted_text}", data.highlighted_text)
+            user_prompt = insertSource(user_prompt, "{highlighted_text}", data.highlighted_text,
+                data.selection_source, data.highlighted_text)
         end
 
         table.insert(parts, "[Request]")
-        table.insert(parts, user_prompt)
+        table.insert(parts, resolveSources(user_prompt))
     end
 
     -- Add additional user input if provided
@@ -500,7 +539,7 @@ function MessageBuilder.build(params)
         table.insert(parts, data.additional_input)
     end
 
-    return table.concat(parts, "\n")
+    return table.concat(parts, "\n"), sources
 end
 
 --- Substitute template variables in a prompt string.

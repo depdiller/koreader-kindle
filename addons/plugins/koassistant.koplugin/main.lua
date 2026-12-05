@@ -3987,21 +3987,6 @@ local function formatRelativeTime(timestamp)
   end
 end
 
---- Format the source label for cache viewers (AI training data vs extracted text)
---- @param used_book_text boolean|nil Whether book text was used to build the cache
---- @return string Label text
-local function formatCacheSourceLabel(used_book_text, source_mode)
-  if source_mode == "summary" then
-    return _("Based on document summary")
-  elseif source_mode == "ai_knowledge" then
-    return _("Based on AI training data knowledge")
-  elseif used_book_text == false then
-    return _("Based on AI training data knowledge")
-  else
-    return _("Based on extracted document text")
-  end
-end
-
 --- Format a date with optional relative time suffix
 --- @param timestamp number Unix timestamp
 --- @return string Formatted date string (e.g., "2026-02-10 (3d ago)")
@@ -4029,7 +4014,7 @@ local function buildInfoPopupText(cached_entry, progress_str)
     end
     table.insert(info_lines, _("Progress:") .. " " .. progress_label)
   end
-  table.insert(info_lines, _("Source:") .. " " .. formatCacheSourceLabel(cached_entry.used_book_text, cached_entry.source_mode))
+  table.insert(info_lines, _("Source:") .. " " .. require("koassistant_action_cache").describeBookSource(cached_entry))
   if cached_entry.model then
     table.insert(info_lines, _("Model:") .. " " .. cached_entry.model)
   end
@@ -4064,12 +4049,6 @@ local function buildInlineIndicators(cached_entry, config)
   end
   if show_web_search and cached_entry.web_search_used then
     table.insert(indicators, "*[Web search was used]*")
-  end
-  -- Source mode indicator (for source_selection actions with non-default source)
-  if cached_entry.source_mode == "summary" then
-    table.insert(indicators, "*[" .. _("Based on document summary") .. "]*")
-  elseif cached_entry.source_mode == "ai_knowledge" then
-    table.insert(indicators, "*[" .. _("Based on AI knowledge only") .. "]*")
   end
   -- Show unavailable data notice (same format as chat viewer's MessageHistory)
   if cached_entry.unavailable_data_text then
@@ -4336,7 +4315,8 @@ function AskGPT:showCacheViewer(cache_info)
           configuration = configuration,
           plugin = self,
           -- Pre-computed display strings for Full View and Info dialog
-          source_label = formatCacheSourceLabel(cache_info.data.used_book_text, cache_info.data.source_mode),
+          source_label = ActionCache.describeBookSource(cache_info.data),
+          sent_book_sources = cache_info.data.sent_book_sources,
           formatted_date = cache_info.data.timestamp and formatDateWithRelative(cache_info.data.timestamp),
           previous_progress = cache_info.data.previous_progress_decimal and
               (math.floor(cache_info.data.previous_progress_decimal * 100 + 0.5) .. "%"),
@@ -4481,6 +4461,7 @@ function AskGPT:showCacheViewer(cache_info)
     title = title,
     text = inline_prefix and (inline_prefix .. cache_info.data.result) or cache_info.data.result,
     _cache_content = cache_info.data.result,
+    sent_book_sources = cache_info.data.sent_book_sources,
     simple_view = true,
     configuration = configuration,
     cache_metadata = cache_metadata,
@@ -6891,6 +6872,7 @@ function AskGPT:viewCachedAction(action, action_id, cached_entry, opts)
     title = title,
     text = inline_prefix and (inline_prefix .. cached_entry.result) or cached_entry.result,
     _cache_content = cached_entry.result,
+    sent_book_sources = cached_entry.sent_book_sources,
     simple_view = true,
     configuration = configuration,
     cache_metadata = cache_metadata,

@@ -77,7 +77,8 @@ function RequestScroll.enable(scroll, panel, quote)
         html:clearHighlight()
         scroll.v_scroll_bar:set(offset / total_height, (offset + height) / total_height)
         quote.restoreOpacity(scroll)
-        UIManager:setDirty(scroll.dialog, "ui", scroll.dimen)
+        -- Rotation can restore the offset before the quote has been painted.
+        UIManager:setDirty(scroll.dialog, function() return "ui", scroll.dimen end)
         return true
     end
 

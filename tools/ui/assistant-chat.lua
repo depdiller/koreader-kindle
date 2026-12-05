@@ -649,6 +649,9 @@ local function checkDefinitionRequestOptions(reader, output, finish)
         local sent = assert(owner._actions_menu)
         assert(sent.frame.dimen.y > header.dimen.y + header.dimen.h,
             "The source panel meets the answer header border")
+        local footer = owner.button_table:getButtonById("dictionary_actions").dimen
+        assert(sent.frame.dimen.y + sent.frame.dimen.h < footer.y,
+            "The source panel overlaps the answer footer")
         local expected = translate("Selected text") .. "\n" .. quote
         if included then expected = expected .. "\n\n" .. translate("Nearby text") .. "\n" .. nearby end
         assert(sent.title == translate("Book text sent") and sent.text == expected
@@ -1704,6 +1707,8 @@ return function(reader, point, output, finish)
         checkDelayedSelection(reader)
         checkDefinitionVocabulary(reader, point, output)
         checkReplacementRequests(reader, output)
+        local source_scenario = assert(os.getenv("KINDLE_ASSISTANT_CHAT_SCENARIO")):gsub("[^/]+$", "assistant-source.lua")
+        dofile(source_scenario).checkRequests(reader, output, replaceQuery, tap)
         local Viewer = require("koassistant_chatgptviewer")
         local language = os.getenv("KINDLE_ASSISTANT_CHAT_LANGUAGE")
         local translate = require("koassistant_gettext")
@@ -2527,7 +2532,11 @@ return function(reader, point, output, finish)
                                                     local scenario = assert(os.getenv("KINDLE_ASSISTANT_CHAT_SCENARIO"))
                                                     local scenarios_dir = assert(scenario:match("^(.*/)"))
                                                     local bulk = dofile(scenarios_dir .. "assistant-history-bulk.lua")
-                                                    bulk(reader, output, finish)
+                                                    bulk(reader, output, function(bulk_success, bulk_failure)
+                                                        if not bulk_success then return finish(false, bulk_failure) end
+                                                        local source = dofile(scenarios_dir .. "assistant-source.lua")
+                                                        source.checkLifecycle(reader, output, replaceQuery, tap, finish)
+                                                    end)
                                                 end)
                                             end)
                                         else
