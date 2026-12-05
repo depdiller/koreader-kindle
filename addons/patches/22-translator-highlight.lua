@@ -6,6 +6,9 @@ local ScrollTextWidget = require("ui/widget/scrolltextwidget")
 local ButtonTable = require("ui/widget/buttontable")
 local ButtonDialog = require("ui/widget/buttondialog")
 local FrameContainer = require("ui/widget/container/framecontainer")
+local OverlapGroup = require("ui/widget/overlapgroup")
+local IconWidget = require("ui/widget/iconwidget")
+local BD = require("ui/bidi")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local GestureRange = require("ui/gesturerange")
@@ -329,6 +332,10 @@ function TranslationView:handleTextSelection(text)
 end
 
 function TranslationView:onTapClose(arg, gesture)
+    if self.original_truncated and gesture.pos:intersectWith(self.original_preview.dimen) then
+        self:showOriginal()
+        return true
+    end
     if self.selected_translation and gesture.pos:intersectWith(self.textw.dimen) then
         self:clearTranslationSelection()
         return true
@@ -380,31 +387,39 @@ function TranslationView:init(reinit)
     local preview_padding = self.text_padding + self.text_margin
     local preview_width = self.width - 2 * preview_padding
     local preview = Quote.preview(self.context.original, preview_width, 2)
-    local show_button = preview.line_with_ellipsis ~= nil
-    local group = VerticalGroup:new{ align = "left" }
-    if full_height >= Layout.target() * 5 then
-        group[#group + 1] = Quote.heading(_("Original text"))
+    local tight = full_height < Layout.target() * 5
+    self.original_truncated = tight or preview.line_with_ellipsis ~= nil
+    if self.original_truncated then
+        preview:free()
+        preview = not tight and Quote.preview(self.context.original, preview_width, 1)
+    end
+    local heading = Quote.heading(_("Original text"))
+    local header = heading
+    if self.original_truncated then
+        local icon_size = heading:getSize().h
+        local chevron = IconWidget:new{
+            icon = BD.mirroredUILayout() and "chevron.left" or "chevron.right",
+            width = icon_size,
+            height = icon_size,
+            overlap_align = "right",
+        }
+        heading:setMaxWidth(preview_width - icon_size - Size.padding.small)
+        header = OverlapGroup:new{ dimen = { w = preview_width }, heading, chevron }
+    end
+    local group = VerticalGroup:new{ align = "left", header }
+    if preview then
         group[#group + 1] = VerticalSpan:new{ width = Size.padding.small }
         group[#group + 1] = preview
-    else
-        preview:free()
-        show_button = true
     end
-    if show_button then
-        group[#group + 1] = ButtonTable:new{
-            width = preview_width,
-            buttons = {{
-                { text = _("Read full original…"), align = "left", font_size = 18, font_bold = false,
-                    height = Layout.buttonHeight(),
-                    callback = function() self:showOriginal() end },
-            }},
-        }
+    local padding_vertical = Size.padding.default
+    if self.original_truncated then
+        padding_vertical = math.max(padding_vertical, math.ceil((Layout.target() - group:getSize().h) / 2))
     end
     local original = FrameContainer:new{
         bordersize = 0,
         padding = preview_padding,
-        padding_top = Size.padding.default,
-        padding_bottom = Size.padding.default,
+        padding_top = padding_vertical,
+        padding_bottom = padding_vertical,
         background = Quote.background,
         group,
     }

@@ -66,9 +66,10 @@ return function(reader, point, output, finish)
         local body = viewer.textw.dimen
         local dock = viewer.button_table.dimen
         if not baseline then
-            local heading, quote = source[1][1], source[1][3]
+            local heading = viewer.original_truncated and source[1][1][1] or source[1][1]
+            local quote = source[1][3]
             assert((heading.face.is_real_bold or heading.bold)
-                and not (quote.face.is_real_bold or quote.bold),
+                and (not quote or not (quote.face.is_real_bold or quote.bold)),
                 "Only the heading of the original text should be bold")
         end
         local copy = viewer.button_table:getButtonById("copy_translation")
@@ -150,15 +151,22 @@ return function(reader, point, output, finish)
         checkDock(viewer)
         assert(not viewer.button_table:getButtonById("book_note"), "Detached translation offers a book note")
         local preview = viewer.original_preview[1]
-        assert(preview[1].text == "Original text" and preview[1].fgcolor ~= preview[3].fgcolor
-            and preview[3].line_with_ellipsis and preview[3].lines_per_page == 2)
+        if not baseline then
+            local header, quote = preview[1], preview[3]
+            assert(viewer.original_truncated and header[1].text == "Original text"
+                and header[1].fgcolor ~= quote.fgcolor
+                and quote.line_with_ellipsis and quote.lines_per_page == 1 and not preview[4],
+                "The long original should use a single preview line and no extra action row")
+            assert(viewer.original_preview.dimen.h >= minimum and viewer.original_preview.dimen.h < viewer.textw.dimen.h,
+                "The compact source needs a full tap target and space for the translation")
+        end
         local body = viewer.scroll_text_w.text_widget
         assert(body:getAllLineCount() > body:getVisLineCount(), "Long translation lost scrollable space")
         viewer.scroll_text_w:scrollToBottom()
         assert(select(2, body:getVisibleHeightRatios()) == 1, "The end of the translation is unreachable")
         viewer.scroll_text_w:scrollToTop()
-        local open_original = assert(findButton(preview[4], "Read full original…"))
-        local box = open_original.dimen
+        local box = baseline and assert(findButton(preview[4], "Read full original…")).dimen
+            or viewer.original_preview.dimen
         UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{
             x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h / 2),
         } }))
@@ -420,6 +428,17 @@ return function(reader, point, output, finish)
         end
         translation, natural_short = long_translation, false
         viewer = open(original)
+        if not baseline then
+            local source_height = viewer.original_preview.dimen.h
+            viewer.text_font_size = 34
+            viewer:reinit()
+            UIManager:forceRePaint()
+            checkDock(viewer)
+            assert(viewer.original_preview.dimen.h == source_height
+                and viewer.scroll_text_w.text_widget:getVisLineCount() >= 3,
+                "Increasing the translation size made the source crowd out the answer")
+            stage("translation-large-font")
+        end
         viewer:showOriginal()
         local original_view = UIManager:getTopmostVisibleWidget()
         UIManager:close(viewer)
