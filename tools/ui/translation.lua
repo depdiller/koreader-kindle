@@ -65,7 +65,6 @@ return function(reader, point, output, finish)
         local preview = source.dimen
         local body = viewer.textw.dimen
         local dock = viewer.button_table.dimen
-        assert(body.y < preview.y, "Original appears before the translation")
         if not baseline then
             local heading, quote = source[1][1], source[1][3]
             assert((heading.face.is_real_bold or heading.bold)
@@ -81,8 +80,10 @@ return function(reader, point, output, finish)
         local lookup = viewer.button_table:getButtonById("lookup_selection")
         assert(not lookup or lookup.icon == "hl.dict")
         if not baseline then
-            assert(viewer.frame[1][#viewer.frame[1] - 1] == source and source.background == Quote.background,
-                "The original should meet the translation with its shaded background")
+            local title = viewer.titlebar.dimen
+            assert(viewer.frame[1][2] == source and source.background == Quote.background
+                and title.y + title.h <= preview.y and preview.y + preview.h <= body.y,
+                "Original text should sit below the title and above the translation")
         end
         if not viewer.selected_translation then
             assert(#viewer.button_table.buttons == 1 and #viewer.button_table.buttons[1] == 1)
@@ -157,7 +158,10 @@ return function(reader, point, output, finish)
         assert(select(2, body:getVisibleHeightRatios()) == 1, "The end of the translation is unreachable")
         viewer.scroll_text_w:scrollToTop()
         local open_original = assert(findButton(preview[4], "Read full original…"))
-        open_original.callback()
+        local box = open_original.dimen
+        UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{
+            x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h / 2),
+        } }))
         local child = UIManager:getTopmostVisibleWidget()
         assert(child ~= viewer and child.title == "Original text" and child.text == original)
         stage("translation-original-start")

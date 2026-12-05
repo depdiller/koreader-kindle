@@ -230,22 +230,23 @@ function Layout.toolbarRows(actions, width)
     return rows
 end
 
-local function selectionRows(labels, icons, max_width)
+function Layout.selectionRows(icons, labels, max_width, on_label_overflow)
     local target = Layout.target()
     local frame = 2 * (Size.border.window + Size.padding.button)
     local available = max_width - frame
     local inner, icon_height, columns = Layout.iconRowSize(icons, available)
-    local widths, label_rows = {}, {}
+    local widths, multiline, label_rows = {}, {}, {}
     for i, action in ipairs(labels) do
         action.font_size = action.font_size or 16
         action.font_bold = action.font_bold == true
         action.label_padding = action.label_padding or Size.padding.default
         widths[i], action.height = Layout.measure(action, target)
+        multiline[i] = not action.icon and action.text and action.text:find("\n", 1, true)
     end
     local i = 1
     while i <= #labels do
         local row, width = { labels[i] }, widths[i]
-        if widths[i + 1] then
+        if widths[i + 1] and not multiline[i] and not multiline[i + 1] then
             local pair_width = 2 * math.max(width, widths[i + 1]) + Size.line.medium
             if pair_width <= available then
                 row[2], width = labels[i + 1], pair_width
@@ -261,7 +262,11 @@ local function selectionRows(labels, icons, max_width)
         local height = 0
         for column, action in ipairs(row) do
             action.width = columnWidth(inner, #row, column)
-            if widths[i] > action.width then Layout.wrapLabel(action, 3) end
+            if not action.icon and (widths[i] > action.width or multiline[i]) then
+                if Layout.wrapLabel(action, 3) and on_label_overflow then
+                    on_label_overflow(action)
+                end
+            end
             i = i + 1
             height = math.max(height, action.height)
         end
@@ -288,7 +293,7 @@ function Layout.selectionMenu(actions, width)
             labels[#labels + 1] = action
         end
     end
-    return selectionRows(labels, icons, width)
+    return Layout.selectionRows(icons, labels, width)
 end
 
 -- Menus use screen-space anchors and hit regions. A changed viewport invalidates both.

@@ -632,6 +632,58 @@ local function checkLongActionLabels(highlight)
     targets:close()
 end
 
+local function checkSavedHighlight()
+    local highlight = reader.highlight
+    local dialog = select_word()
+    local original_selection = highlight.selected_text
+    local index = assert(highlight:saveHighlightFormatted(false))
+    repaint("saved-highlight", function() UIManager:close(dialog) end)
+    repaint("saved-highlight-editor", function() highlight:showHighlightDialog(index) end)
+    local editor = UIManager:getTopmostVisibleWidget()
+    assert(editor.name == "edit_highlight_dialog", "Saved highlight did not open its editor")
+    local more = editor.buttontable.buttons_layout[1][6]
+    assert(more.text == "…")
+    repaint("saved-highlight-actions", function() tapButton(more.dimen) end)
+    local actions = assert(highlight.highlight_dialog)
+    local selection = highlight.selected_text
+    local ai = assert(actions:getButtonById("highlight_ai"))
+    local extend = assert(actions:getButtonById("extend_book_selection"))
+    local geometry = assert(io.open(output .. "/saved-highlight-buttons.tsv", "w"))
+    geometry:write("action\tx\ty\tw\th\n")
+    checkTargets(actions, geometry)
+    geometry:close()
+    screen:shot(output .. "/saved-highlight.png")
+
+    assert(ai.dimen.y == extend.dimen.y and math.abs(ai.dimen.w - extend.dimen.w) <= 1,
+        "Extend and AI have unequal touch areas")
+    local first, second = unpack(actions.buttons[#actions.buttons])
+    assert(first.id == "extend_book_selection" and second.id == "highlight_ai" and not first.no_vertical_sep,
+        "The text commands need a visible divider")
+    local icons = actions.buttontable.buttons_layout[1]
+    assert(#icons == #expected_icons and icons[1].dimen.x == extend.dimen.x
+        and icons[#icons].dimen.x + icons[#icons].dimen.w == ai.dimen.x + ai.dimen.w,
+        "The icon and label rows do not span the same width")
+
+    repaint("saved-highlight-ai", function() tapButton(ai.dimen) end)
+    local child = checkSubmenu(actions, selection, "Saved highlight AI submenu")
+    local child_box = measureSelection(original_selection, child, "saved-highlight-ai", ai.dimen)
+    checkNextTo(child_box, ai.dimen, "Saved highlight AI submenu")
+    local parent_box = actions:getContentSize()
+    local margin = Size.padding.small + require("kindle_action_layout").frameClearance()
+    if parent_box.y + parent_box.h + child_box.h + margin <= screen:getHeight() then
+        assert(child_box.y >= parent_box.y + parent_box.h, "The AI submenu should open below with space")
+    end
+    repaint("saved-highlight-ai-close", function() tapButton(extend.dimen) end)
+    assert(not UIManager:isWidgetShown(child) and UIManager:getTopmostVisibleWidget() == actions)
+    repaint("saved-highlight-extend", function() tapButton(extend.dimen) end)
+    assert(highlight.select_mode and highlight.highlight_idx == index and not UIManager:isWidgetShown(actions))
+    repaint("saved-highlight-delete", function()
+        highlight.select_mode = false
+        highlight:deleteHighlight(index)
+    end)
+    checkClear()
+end
+
 local function run_cycle()
     local highlight = reader.highlight
     local started = time.now()
@@ -762,6 +814,7 @@ local function run_cycle()
         assert(not UIManager:isWidgetShown(pending), "Closing the main panel stranded the AI submenu")
         checkClear()
         repaint("direct-close")
+        checkSavedHighlight()
         checkTightAnchor()
         checkAnchoredBackdrop()
         checkAnchorEdges(highlight)

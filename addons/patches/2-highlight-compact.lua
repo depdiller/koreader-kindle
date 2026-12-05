@@ -528,39 +528,11 @@ function ReaderHighlight:onShowHighlightMenu(index)
             return
         end
     end
-    local icon_width = inner
-    local text_width = 0
-    for _, action in ipairs(tools) do
-        text_width = text_width + Layout.measure(action, target) + separator
-    end
-    inner = math.min(max_inner, math.max(inner, text_width - separator))
-    local rows = Layout.iconRows(primary, icon_width, icon_height, columns)
-
-    local row, used = {}, 0
-    for _, action in ipairs(tools) do
-        local width, height = Layout.measure(action, target)
-        if #row > 0 and used + separator + width > inner then
-            Layout.fit(row, inner)
-            rows[#rows + 1] = row
-            row, used = {}, 0
-        end
-        if width > inner or (action.text and action.text:find("\n", 1, true)) then
-            action.width, action.height = inner, height
-            if Layout.wrapLabel(action, 3) then
-                local run = action.callback
-                action.callback = function() showFullActionName(self.highlight_dialog, action.text, run) end
-            end
-            rows[#rows + 1] = { action }
-        else
-            used = used + (#row > 0 and separator or 0) + width
-            row[#row + 1] = action
-        end
-    end
-    if #row > 0 then
-        Layout.fit(row, inner)
-        rows[#rows + 1] = row
-    end
-    showHighlightDialog(self, index, rows, inner + frame)
+    local rows, width = Layout.selectionRows(primary, tools, max_inner + frame, function(action)
+        local run = action.callback
+        action.callback = function() showFullActionName(self.highlight_dialog, action.text, run) end
+    end)
+    showHighlightDialog(self, index, rows, width)
 end
 
 function ReaderHighlight:saveBookNote(selection, extend_to_sentence)

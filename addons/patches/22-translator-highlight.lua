@@ -419,8 +419,8 @@ function TranslationView:init(reinit)
     self.text = text
     self.height = full_height
     local contents = self.frame[1]
-    table.insert(contents, #contents, original)
-    self.frame[1]:resetLayout()
+    table.insert(contents, 2, original)
+    contents:resetLayout()
 
     local scroll_callback = self.scroll_text_w.scroll_callback
     self.scroll_text_w.scroll_callback = function(low, high)
