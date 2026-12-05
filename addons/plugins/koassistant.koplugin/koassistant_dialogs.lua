@@ -2095,10 +2095,8 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
 
         if action_id == "explain" then
             -- Send the captured excerpt only when it adds text beyond the selection.
-            local selection = highlightedText or ""
-            local nearby = util.trim(message_data.context)
             if message_data.dictionary_context_mode ~= "none"
-                    and nearby ~= "" and nearby ~= util.trim(selection) and nearby ~= ">>>" .. selection .. "<<<" then
+                    and ChatGPTViewer.hasNearbyText(highlightedText, message_data.context) then
                 message_data.surrounding_context = message_data.context
             end
         elseif prompt.use_surrounding_context then
@@ -2407,6 +2405,17 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
     local output_format = config.features and config.features.output_format
     local consolidated_message = buildConsolidatedMessage(prompt, context, message_data, nil, nil, true, output_format)
     history:addUserMessage(consolidated_message, true)
+    if ChatGPTViewer.nearbyDefaultKey(prompt) then
+        local nearby = message_data.surrounding_context or message_data.context
+        temp_config._sent_reading_context = {
+            nearby = message_data.dictionary_context_mode ~= "none"
+                and ChatGPTViewer.hasNearbyText(highlightedText, nearby)
+                and consolidated_message:find(nearby, 1, true) ~= nil or false,
+            book = message_data.book_title and {
+                title = message_data.book_title, author = message_data.book_author,
+            },
+        }
+    end
 
     -- Store domain in history for saving with chat
     if domain_id then
@@ -4551,6 +4560,18 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
             timeout = 2
         })
         return
+    end
+
+    local default_key = ChatGPTViewer.nearbyDefaultKey(action)
+    if not previous_viewer and default_key and plugin and plugin.settings and configuration and configuration.features then
+        local defaults = plugin.settings:readSetting("reading_request_nearby") or {}
+        local features = configuration.features
+        local nearby = features._original_context or features.dictionary_context
+        if defaults[default_key] ~= nil and ChatGPTViewer.hasNearbyText(highlighted_text, nearby) then
+            local request = createTempConfig({}, configuration)
+            ChatGPTViewer.setRequestNearby(request.features, nearby, defaults[default_key])
+            configuration = request
+        end
     end
 
     logger.info("KOAssistant: Executing quick action - " .. (action.text or action.id))

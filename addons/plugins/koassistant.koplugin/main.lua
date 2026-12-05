@@ -9522,8 +9522,14 @@ function AskGPT:syncHighlightBypass()
         logger.info("KOAssistant: Highlight bypass active, executing action: " .. action_id)
         local selection = hl_self.selected_text
         -- Release the book selection before the action can fail or open a window.
+        local nearby, mode
+        if require("koassistant_chatgptviewer").nearbyDefaultKey(action) then
+          mode = features.dictionary_context_mode or "none"
+          mode = mode == "none" and "sentence" or mode
+          nearby = Dialogs.extractSurroundingContext(self_ref.ui, selection.text, mode, features.dictionary_context_chars)
+        end
         hl_self:onClose()
-        self_ref:executeHighlightBypassAction(action, selection.text, selection)
+        self_ref:executeHighlightBypassAction(action, selection.text, selection, nearby, mode)
         return true
       else
         logger.warn("KOAssistant: Highlight bypass - action not found or no text selected")
@@ -9537,7 +9543,7 @@ function AskGPT:syncHighlightBypass()
   logger.info("KOAssistant: Highlight bypass synced")
 end
 
-function AskGPT:executeHighlightBypassAction(action, selected_text, selection)
+function AskGPT:executeHighlightBypassAction(action, selected_text, selection, nearby, mode)
   -- Build configuration
   -- IMPORTANT: Create a proper shallow copy with a NEW features object
   local config_copy = {}
@@ -9550,6 +9556,11 @@ function AskGPT:executeHighlightBypassAction(action, selected_text, selection)
     config_copy.features[k] = v
   end
   config_copy.features.selection_data = selection
+  if mode then
+    config_copy.features._original_context = nearby
+    config_copy.features._original_context_mode = mode
+    config_copy.features.dictionary_context = (config_copy.features.dictionary_context_mode or "none") ~= "none" and nearby or ""
+  end
   config_copy.context = "highlight"
 
   -- Block actions when declared requirements are unmet

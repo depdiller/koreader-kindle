@@ -497,7 +497,7 @@ local function checkReplacementRequests(reader, output)
         Dialogs.executeDirectAction(reader, quick, quote, config, plugin)
         respond(true, "Previous definition")
         local original = current("Previous definition")
-        local options_button = showMore(original):getButtonById("toggle_context")
+        local options_button = showMore(original):getButtonById("request_options")
         tapButton(options_button)
         local options = assert(original._actions_menu)
         tapButton(options.button_table:getButtonById("nearby_text"))
@@ -612,8 +612,15 @@ local function checkDefinitionRequestOptions(reader, output, finish)
     local restored_answer = "Regenerated definition from the restored option."
     local calls, complete = {}, nil
     local restore_query
+    local settings = reader.koassistant.settings
+    local defaults = settings:readSetting("reading_request_nearby")
+    local test_config = { features = {
+        dictionary_context = nearby, dictionary_context_mode = "paragraph", auto_save_all_chats = false,
+    } }
 
     local function done(ok, problem)
+        settings:saveSetting("reading_request_nearby", defaults)
+        settings:flush()
         if restore_query then restore_query() end
         finish(ok, problem)
     end
@@ -623,9 +630,10 @@ local function checkDefinitionRequestOptions(reader, output, finish)
     end
     local function getOptions(owner)
         tapButton(assert(owner.button_table:getButtonById("dictionary_actions")))
-        tapButton(assert(owner._actions_menu:getButtonById("toggle_context")))
+        screen:shot(output .. "/ai-definition-request-menu.png")
+        tapButton(assert(owner._actions_menu:getButtonById("request_options")))
         local options = assert(owner._actions_menu)
-        assert(options.title == "Nearby text" and UIManager:getTopmostVisibleWidget() == options)
+        assert(options.title == "Request options" and UIManager:getTopmostVisibleWidget() == options)
         assert(not options.show_menu and not options.titlebar.left_button
             and options.frame.dimen.h < screen:getHeight() * 0.7,
             "Nearby text lost its compact view or exposed the generic menu")
@@ -665,15 +673,14 @@ local function checkDefinitionRequestOptions(reader, output, finish)
             complete = callback
             return { _streaming = true }
         end)
-        Dialogs.executeDirectAction(reader, action, quote, { features = {
-            dictionary_context = nearby, dictionary_context_mode = "paragraph", auto_save_all_chats = false,
-        } }, reader.koassistant)
+        Dialogs.executeDirectAction(reader, action, quote, test_config, reader.koassistant)
         assertRequest(1, true, "paragraph")
         response(true, initial_answer)
         local original = assert(_G.ActiveChatViewer)
         local options = getOptions(original)
         local checked, unchecked = "☑  Include nearby text", "☐  Include nearby text"
         assert(options.button_table:getButtonById("nearby_text").text == checked)
+        assert(options.text:find("Nearby text in last request: Sent", 1, true))
         screen:shot(output .. "/ai-definition-nearby.png")
         tapButton(options.button_table:getButtonById("nearby_text"))
         assert(#calls == 1, "Toggling nearby text submitted a request")
@@ -721,9 +728,42 @@ local function checkDefinitionRequestOptions(reader, output, finish)
                 local without_nearby = assert(_G.ActiveChatViewer)
                 tapButton(assert(without_nearby.button_table:getButtonById("dictionary_actions")))
                 local menu = assert(without_nearby._actions_menu)
-                assert(not menu:getButtonById("toggle_context"), "Unavailable nearby text appeared in More")
-                tapButton(assert(menu:getButtonById("regenerate")))
+                tapButton(assert(menu:getButtonById("request_options")))
+                local unavailable = assert(without_nearby._actions_menu)
+                assert(unavailable.text:find("Nearby text in last request: Unavailable", 1, true)
+                    and not unavailable.button_table:getButtonById("nearby_text"))
+                tapButton(assert(unavailable.button_table:getButtonById("regenerate")))
                 assertRequest(6, false, "none")
+                response(true, restored_answer)
+                UIManager:close(assert(_G.ActiveChatViewer))
+
+                settings:saveSetting("reading_request_nearby", { explain = true, definition = true })
+                Dialogs.executeDirectAction(reader, action, quote, test_config, reader.koassistant)
+                assertRequest(7, true, "paragraph")
+                response(true, restored_answer)
+                local new_viewer = assert(_G.ActiveChatViewer)
+                local preferences = getOptions(new_viewer)
+                local default = assert(preferences.button_table:getButtonById("nearby_default"))
+                assert(default.text == "☑  Include nearby text by default" and not default.label_widget:isTruncated())
+                tapButton(default)
+                tapButton(preferences.button_table:getButtonById("close"))
+                UIManager:close(new_viewer)
+                local saved = settings:readSetting("reading_request_nearby")
+                assert(saved.definition == false and saved.explain == true)
+
+                Dialogs.executeDirectAction(reader, action, quote, test_config, reader.koassistant)
+                assertRequest(8, false, "none")
+                response(true, restored_answer)
+                local from_default = assert(_G.ActiveChatViewer)
+                local opts = getOptions(from_default)
+                assert(opts.text:find("Nearby text in last request: Omitted", 1, true))
+                screen:shot(output .. "/ai-definition-default-omitted.png")
+                tapButton(opts.button_table:getButtonById("nearby_default"))
+                tapButton(opts.button_table:getButtonById("close"))
+                UIManager:close(from_default)
+                assert(settings:readSetting("reading_request_nearby").definition == true)
+                Dialogs.executeDirectAction(reader, action, quote, test_config, reader.koassistant)
+                assertRequest(9, true, "paragraph")
                 response(true, restored_answer)
                 UIManager:close(assert(_G.ActiveChatViewer))
                 done(true)
