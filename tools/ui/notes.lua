@@ -488,9 +488,8 @@ return function(reader, point, output, finish)
         local menu = UIManager:getTopmostVisibleWidget()
         assert(menu:getButtonById("remove_note_text"), "More did not open the highlight note actions")
         stage("note-viewer-highlight-actions")
-        local glyph, header = more.image.dimen, highlight_note.titlebar.dimen
-        local gap = require("ui/size").padding.small
-        assert(menu.dimen.x == glyph.x and menu.dimen.y == header.y + header.h + gap,
+        local glyph = more.image.dimen
+        assert(menu.dimen.x == glyph.x and menu.dimen.y == glyph.y + glyph.h,
             "The note menu is detached from the title-bar icon")
         local edit_highlight = assert(menu:getButtonById("highlight_menu"))
         assert(edit_highlight.text == require("gettext")("Edit highlight…"))

@@ -1626,10 +1626,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             }
             local layout = package.loaded.kindle_action_layout
             if layout then
-                layout.attach(dialog, self.title_bar.left_button.dimen, {
-                    prefer_down = true, parents = { self.title_bar.dimen },
-                    frames = { self[1][1].dimen },
-                })
+                layout.attachTitleMenu(dialog, self.title_bar, self)
             end
             self._actions_menu = dialog
             Windows.show(self, dialog)

@@ -61,8 +61,7 @@ function Windows.showTextMenu(viewer, extra_actions, slot)
     menu.layout = nil -- Rebuild focus from the updated button table.
     menu:reinit()
     if viewer.titlebar.left_button then
-        local placement = not slot and {} or nil
-        Layout.attachTitleMenu(menu, viewer.titlebar, viewer, nil, placement)
+        Layout.attachTitleMenu(menu, viewer.titlebar, viewer)
     end
     Windows.track(viewer, menu, slot)
 end

@@ -560,43 +560,30 @@ function Layout.attach(dialog, trigger, options, owner)
 end
 
 function Layout.attachTitleMenu(dialog, titlebar, owner, selection, options)
-    -- Stock TextViewer, Page Browser and Book Map align to the glyph, not the hit area.
-    local icon = titlebar.left_button.image.dimen
-    local owner_frame = ownerFrame(owner)
-    local frame = owner_frame and owner_frame.dimen
-    if not (icon and frame and titlebar.dimen) then return end
+    -- Match the native Dictionary: the icon padding supplies the visible gap.
+    local button = titlebar.left_button
+    local icon = button.image.dimen
+    if not (icon and titlebar.dimen) then return end
+    local width = Screen:getWidth()
     local bottom = options and options.viewport_bottom or Screen:getHeight()
     local box = dialog.movable[1]:getSize()
-    local clearance = Layout.frameClearance()
-    local left = frame.x + clearance
-    local right = frame.x + frame.w - clearance
-    if box.w > right - left then
-        left, right = clearance, Screen:getWidth() - clearance
-    end
     local x = Bidi.mirroredUILayout() and icon.x + icon.w - box.w or icon.x
-    x = math.max(left, math.min(right - box.w, x))
-    local gap = Size.padding.small
-    local title = titlebar.dimen
-    local trigger = options and titlebar.left_button.dimen or icon
-    local function attachIfVisible(y)
-        local crosses_frame = y < frame.y + frame.h and y + box.h >= frame.y + frame.h
-        local margin = options and crosses_frame and gap or 0
-        if y - margin < clearance or y + box.h + margin > bottom - clearance then return end
-        -- A white margin separates the two outlines where the popup crosses a short viewer.
-        dialog.movable[1].margin = margin
-        Layout.attachAt(dialog, { x = x - margin, y = y - margin, w = box.w + 2 * margin, h = 0 })
-        return true
+    x = math.max(0, math.min(width - box.w, x))
+    local below = icon.y + icon.h
+    local above = icon.y - box.h
+    if below + box.h <= bottom then
+        Layout.attachAt(dialog, { x = x, y = below, w = box.w, h = 0 })
+        return
+    elseif above >= 0 and icon.y <= bottom then
+        Layout.attachAt(dialog, { x = x, y = above, w = box.w, h = 0 })
+        return
     end
-    local below = math.max(title.y + title.h, trigger.y + trigger.h) + gap
-    if attachIfVisible(below) then return end
-    local above = math.min(frame.y, title.y, trigger.y) - Size.margin.default - box.h
-    if attachIfVisible(above) then return end
-    Layout.attach(dialog, trigger, {
-        parents = { title, trigger },
+    Layout.attach(dialog, icon, {
+        parents = { titlebar.dimen, button.dimen },
         selection = selection,
         keep_selection_visible = selection ~= nil,
         prefer_down = true,
-        viewport = { x = left - clearance, y = 0, w = right - left + 2 * clearance, h = bottom },
+        viewport = { x = 0, y = 0, w = width, h = bottom },
     }, owner)
 end
 
