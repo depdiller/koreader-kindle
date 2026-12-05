@@ -1371,21 +1371,26 @@ local function checkActionsMenu(popup, trigger, expected_ids, placement)
     local frame_gap = require("kindle_action_layout").frameClearance()
     expected_x = math.max(box.x + frame_gap, math.min(expected_x, box.x + box.w - frame_gap - area.w))
     assert(area.x == expected_x, "AI actions must center on the actual trigger where space permits")
+    local below = math.max(box.y + box.h + frame_gap, trigger.y + trigger.h + gap)
+    placement = placement or (below + area.h <= screen:getHeight() - gap and "below" or "above")
     local distance = placement == "below" and area.y - trigger.y - trigger.h or trigger.y - area.y - area.h
     local max_gap = gap + frame_gap + Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)
     assert(distance >= 0 and distance <= max_gap,
         ("AI actions did not open %s the trigger within %d px (gap %d px)"):format(placement, max_gap, distance))
-    assert(#menu.buttons == math.ceil(#expected_ids / 2), "AI actions did not pack into rows")
     local minimum = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
     local i = 0
-    for _, row in ipairs(menu.buttons) do
-        for _, spec in ipairs(row) do
+    for row_index, row in ipairs(menu.buttons) do
+        assert(#row >= 1 and #row <= 2, "AI actions did not pack into one or two columns")
+        for column_index, spec in ipairs(row) do
             i = i + 1
             assert(spec.id == "koa_dictionary_" .. expected_ids[i], "Action order changed")
             local button = menu:getButtonById(spec.id)
             if expected_ids[i] == "dictionary" then assert(button.text == _("Dict AI")) end
-            assert(button.align == "center" and not button.did_truncation_tweaks,
-                "AI action label lost centered alignment or regular text size")
+            if expected_ids[i] == "quick_define" then assert(button.text == _("Dict AI · Quick Define")) end
+            assert(button.align == "center" and not button.did_truncation_tweaks
+                and not button.label_widget:isTruncated(),
+                ("AI action label in row %d, column %d lost centered alignment, size or visibility")
+                    :format(row_index, column_index))
             assertOnScreen(button.dimen)
             assert(button.dimen.w >= minimum and button.dimen.h >= minimum)
         end
@@ -1551,9 +1556,7 @@ local function checkConfiguredActions(reader, output, finish)
         end
         local actions = { "dictionary", "wiki", "quick_define", "dictionary_deep" }
         local ok, err = pcall(function()
-            local screen = Device.screen
-            local placement = screen:getWidth() > screen:getHeight() and "above" or "below"
-            local menu = checkActionsMenu(popup, more.dimen, actions, placement)
+            local menu = checkActionsMenu(popup, more.dimen, actions)
             local area = menu.movable.dimen
             local metrics = assert(io.open(output .. "/dictionary-ai-layout.tsv", "w"))
             metrics:write("box\tx\ty\tw\th\n")
@@ -1579,11 +1582,11 @@ local function checkConfiguredActions(reader, output, finish)
             end
             refresh:close()
             assert(updates_on_show > 0 and #updates > updates_on_show, "Missing menu refresh")
-            menu = checkActionsMenu(popup, more.dimen, actions, placement)
+            menu = checkActionsMenu(popup, more.dimen, actions)
             UIManager:close(menu)
             assert(not popup.menu_opened[menu] and UIManager:isWidgetShown(popup),
                 "Programmatic dismissal retained the AI menu in its dictionary")
-            menu = checkActionsMenu(popup, more.dimen, actions, placement)
+            menu = checkActionsMenu(popup, more.dimen, actions)
             popup:changeDictionary(2)
             assert(not UIManager:isWidgetShown(menu) and not popup.menu_opened[menu]
                 and UIManager:isWidgetShown(popup), "AI menu survived a dictionary result change")
@@ -1593,11 +1596,19 @@ local function checkConfiguredActions(reader, output, finish)
         dbg.v = original_log
         assert(ok, err)
 
-        -- Place the same dictionary against the bottom edge to exercise the other side of the anchor.
+        -- Give the menu room below, then force it to use the space above.
         local old_offset = popup.movable:getMovedOffset()
         local box = popup.dict_frame.dimen
+        popup.movable:setMovedOffset(Geom:new{ x = old_offset.x, y = old_offset.y - box.y })
+        UIManager:setDirty("all", "ui")
+        UIManager:forceRePaint()
+        local menu_below = checkActionsMenu(popup, more.dimen, actions, "below")
+        Device.screen:shot(output .. "/dictionary-ai-actions-below.png")
+        UIManager:close(menu_below)
+
+        local offset = popup.movable:getMovedOffset()
         popup.movable:setMovedOffset(Geom:new{
-            x = old_offset.x, y = old_offset.y + Device.screen:getHeight() - box.y - box.h,
+            x = offset.x, y = offset.y + Device.screen:getHeight() - box.y - box.h,
         })
         UIManager:setDirty("all", "ui")
         UIManager:forceRePaint()
@@ -1632,7 +1643,8 @@ local function checkConfiguredActions(reader, output, finish)
             UIManager:forceRePaint()
             assert(not single.button_table:getButtonById("koa_dictionary_more"))
             local direct = assert(single.button_table:getButtonById("koa_dictionary_quick_define"))
-            assert(not direct.did_truncation_tweaks and direct.dimen.h >= require("kindle_action_layout").target())
+            assert(direct.text == _("Dict AI · Quick Define") and not direct.did_truncation_tweaks
+                and not direct.label_widget:isTruncated() and direct.dimen.h >= require("kindle_action_layout").target())
             local vocab = assert(single.button_table:getButtonById("vocabulary"))
             assert(math.abs(vocab.dimen.w - direct.dimen.w) <= 1
                 and direct.dimen.w - direct.label_widget:getSize().w >= 2 * Size.padding.large,
