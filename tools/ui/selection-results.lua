@@ -266,7 +266,7 @@ return function(reader, point, output, finish, repaint)
             assert(sent ~= viewer and sent.title == "Book text sent" and not complete)
             return sent
         end
-        for _, action in ipairs({ { "AI Definition", "quick_define" }, { "Explain", "explain" } }) do
+        for _, action in ipairs({ { "Dict AI", "quick_define" }, { "Explain", "explain" } }) do
             pressAI(action[1])
             local answer = action[2] == "explain"
                 and ("AI fixture response. A paragraph long enough to scroll.\n\n"):rep(110)

@@ -3637,7 +3637,7 @@ end
 -- showTranslationDialog() removed - translation language is now configured
 -- via Settings → Translation Language (settings_schema.lua)
 
--- Dictionary popup hook - adds AI Dictionary button to KOReader's native dictionary popup
+-- Add KOAssistant actions to KOReader's native dictionary popup.
 -- This event is fired by KOReader when the dictionary popup is about to display
 function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
   -- Check if the hook is enabled
@@ -3676,11 +3676,10 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
   -- Helper function to create a button for an action
   local function createActionButton(action)
     local label = ActionService.getActionDisplayText(action, features)
-    local compact_label = action.id == "dictionary" and label == _("Dictionary") and _("AI Definition") or label
     return {
       id = "koa_dictionary_" .. action.id,
       text = label .. " (KOA)",
-      compact_label = compact_label,
+      compact_label = label,
       font_bold = true,
       callback = function()
         local highlight = dict_popup.highlight
@@ -8067,7 +8066,7 @@ function AskGPT:onKOAssistantAISettings(on_close_callback, scroll_offset)
   }
 
   button_defs["d_bypass"] = {
-    text = E("\u{26A1}", T(_("Skip dictionary popup: %1"), dict_bypass and _("ON") or _("OFF"))),
+    text = E("\u{26A1}", T(_("AI word lookup: %1"), dict_bypass and _("ON") or _("OFF"))),
     callback = function()
       local f = self_ref.settings:readSetting("features") or {}
       f.dictionary_bypass_enabled = not f.dictionary_bypass_enabled
@@ -8629,7 +8628,7 @@ function AskGPT:onKOAssistantToggleDictionaryBypass()
   self:syncDictionaryBypass()
 
   UIManager:show(Notification:new{
-    text = features.dictionary_bypass_enabled and _("Dictionary bypass: ON") or _("Dictionary bypass: OFF"),
+    text = features.dictionary_bypass_enabled and _("AI word lookup: ON") or _("AI word lookup: OFF"),
     timeout = 1.5,
   })
   return true
@@ -8948,7 +8947,7 @@ end
 -- Change Dictionary Language gesture handler
 function AskGPT:onKOAssistantChangeDictionaryLanguage()
   local menu_items = self:buildDictionaryLanguageMenu()
-  self:showQuickSettingsPopup(_("Dictionary Language"), menu_items)
+  self:showQuickSettingsPopup(_("Dict AI language"), menu_items)
   return true
 end
 
@@ -9288,7 +9287,14 @@ function AskGPT:syncDictionaryBypass()
     end
 
     local self_ref = self
+    local lookup = dictionary._koassistant_original_onLookupWord
     dictionary.onLookupWord = function(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback)
+      -- On this KOReader version only book word gestures pass ReaderHighlight
+      -- with unsanitized text. Explicit selections use the native method directly.
+      if not highlight or highlight ~= self_ref.ui.highlight or is_sane then
+        return lookup(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback)
+      end
+
       -- Get the bypass action from settings (default: dictionary)
       local action_id = features.dictionary_bypass_action or "dictionary"
       local bypass_action = self_ref.action_service:getAction("highlight", action_id)
@@ -9304,10 +9310,7 @@ function AskGPT:syncDictionaryBypass()
       if not bypass_action then
         -- Fallback to original if action not found
         logger.warn("KOAssistant: Dictionary bypass action not found: " .. action_id .. ", using original dictionary")
-        if dictionary._koassistant_original_onLookupWord then
-          return dictionary._koassistant_original_onLookupWord(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback)
-        end
-        return
+        return lookup(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback)
       end
 
       -- Check cache requirements before executing
@@ -9316,10 +9319,7 @@ function AskGPT:syncDictionaryBypass()
         local file = self_ref.ui and self_ref.ui.document and self_ref.ui.document.file
         if not file or not ActionCache.hasAnyXray(file) then
           logger.info("KOAssistant: Dictionary bypass - action requires X-Ray cache, falling through to dictionary")
-          if dictionary._koassistant_original_onLookupWord then
-            return dictionary._koassistant_original_onLookupWord(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback)
-          end
-          return
+          return lookup(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback)
         end
       end
 
@@ -9327,28 +9327,20 @@ function AskGPT:syncDictionaryBypass()
       -- The highlight object contains the selection state needed for context extraction.
       -- Once cleared, getSelectedWordContext() will return nil.
       -- Always extract regardless of mode, so compact view toggle can enable context later.
-      local context = ""
       local context_mode = features.dictionary_context_mode or "none"
       local context_chars = features.dictionary_context_chars or 100
       -- Use "sentence" as extraction mode when setting is "none" (for toggle availability)
       local extraction_mode = (context_mode == "none") and "sentence" or context_mode
-      if highlight and self_ref.ui and self_ref.ui.highlight then
-        context = Dialogs.extractSurroundingContext(
-          self_ref.ui,
-          word,
-          extraction_mode,
-          context_chars
-        )
-        if context and context ~= "" then
-          logger.info("KOAssistant BYPASS: Got context (" .. #context .. " chars)")
-        else
-          logger.info("KOAssistant BYPASS: No context available")
-        end
+      local context = Dialogs.extractSurroundingContext(self_ref.ui, word, extraction_mode, context_chars)
+      if context and context ~= "" then
+        logger.info("KOAssistant BYPASS: Got context (" .. #context .. " chars)")
+      else
+        logger.info("KOAssistant BYPASS: No context available")
       end
 
       -- BEFORE clearing highlight, capture selection_data for "Save to Note" feature
       local selection_data = nil
-      if highlight and highlight.selected_text then
+      if highlight.selected_text then
         local st = highlight.selected_text
         selection_data = {
           text = st.text,
@@ -9364,9 +9356,7 @@ function AskGPT:syncDictionaryBypass()
 
       -- NOW clear the selection highlight (after context and selection_data extraction)
       -- KOReader uses highlight:clear() to remove the selection highlight
-      if highlight and highlight.clear then
-        highlight:clear()
-      end
+      highlight:clear()
       -- Also call the close callback if provided (for additional cleanup)
       if dict_close_callback then
         dict_close_callback()
@@ -9411,18 +9401,9 @@ function AskGPT:syncDictionaryBypass()
           dict_config.features.is_multi_book_context = nil
 
           -- Set dictionary-specific values
-          if not highlight then
-            -- Lookups without a book selection have no page context to show.
-            dict_config.features.dictionary_context = ""
-            dict_config.features._original_context = ""
-            dict_config.features._no_context_available = true
-          else
-            -- Only include context in the request if mode is not "none"
-            dict_config.features.dictionary_context = (context_mode ~= "none") and context or ""
-            -- Always store extracted context so compact view toggle can use it
-            dict_config.features._original_context = context
-            dict_config.features._original_context_mode = extraction_mode
-          end
+          dict_config.features.dictionary_context = (context_mode ~= "none") and context or ""
+          dict_config.features._original_context = context
+          dict_config.features._original_context_mode = extraction_mode
           dict_config.features.dictionary_language = dict_language
           dict_config.features.dictionary_context_mode = features.dictionary_context_mode or "none"
           -- Store selection_data for "Save to Note" feature (word position only)

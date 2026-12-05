@@ -209,7 +209,7 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     tapBox(button.dimen)
     reader.highlight.selected_text = live_selection
     local saved = assert(vocabularyRow("AI fixture"), "AI dictionary manual action did not save")
-    assert(not saved[7] and saved[2] == "AI Dictionary lookup",
+    assert(not saved[7] and saved[2] == "Dict AI lookup",
         "An old AI response borrowed the live book's title or passage")
     assert(reader:handleEvent(Event:new("WordLookedUp", "AI verified source", "Fixture", true, {
         document_path = reader.document.file, selection = original_selection,
@@ -225,8 +225,8 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     local menu = assert(viewer._actions_menu)
     UIManager:close(viewer)
     assert(not UIManager:isWidgetShown(menu), "AI dictionary left its actions menu open")
-    local current_action = { id = "quick_define", text = "Quick Define" }
-    local alternate_action = { id = "dictionary", text = "Dictionary" }
+    local current_action = { id = "quick_define", text = "Dict AI · Quick Define" }
+    local alternate_action = { id = "dictionary", text = "Dict AI" }
     local plugin = {
         getCombinedLanguages = function() return { "English", "Russian" } end,
         action_service = { getDictionaryPopupActionObjects = function()
@@ -285,9 +285,9 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     local switch = assert(action_parent:getButtonById("switch_action")).dimen:copy()
     tapBox(switch)
     local actions = UIManager:getTopmostVisibleWidget()
-    assert(actions.title == "Dictionary Action")
+    assert(actions.title == "Dict AI action")
     local options = actions.buttontable.buttons_layout
-    assert(options[1][1].text == "Dictionary" and options[2][1].text == "AI Wiki"
+    assert(options[1][1].text == "Dict AI" and options[2][1].text == "AI Wiki"
         and #options[1] == 1 and #options[2] == 1)
     local action_box = actions.movable.dimen
     local dx = math.max(switch.x - action_box.x - action_box.w, action_box.x - switch.x - switch.w)
@@ -1329,7 +1329,7 @@ local function checkDictionaryToolbar(popup, output, scene, saved)
         end
     end
     metrics:close()
-    assert(ai.text == _(more and "AI…" or "AI Definition") and not ai.did_truncation_tweaks)
+    assert(ai.text == _(more and "AI…" or "Dict AI") and not ai.did_truncation_tweaks)
     local vocab_label, ai_label = vocab.label_widget, ai.label_widget
     assert(vocab_label.face.size == ai_label.face.size and vocab_label.bold and not ai_label.bold
         and not ai_label:isTruncated(), "Dictionary Vocabulary and AI must share a size, with only Vocabulary bold")
@@ -1383,6 +1383,7 @@ local function checkActionsMenu(popup, trigger, expected_ids, placement)
             i = i + 1
             assert(spec.id == "koa_dictionary_" .. expected_ids[i], "Action order changed")
             local button = menu:getButtonById(spec.id)
+            if expected_ids[i] == "dictionary" then assert(button.text == _("Dict AI")) end
             assert(button.align == "center" and not button.did_truncation_tweaks,
                 "AI action label lost centered alignment or regular text size")
             assertOnScreen(button.dimen)

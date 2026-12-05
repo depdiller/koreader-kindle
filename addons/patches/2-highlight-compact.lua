@@ -301,7 +301,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
     local primary, tools, ai, extra_ai, controls = {}, {}, {}, {}, {}
     local mirrored = Bidi.mirroredUILayout()
     local forward = mirrored and " ←" or " →"
-    local ai_labels = { definition = _("AI Definition"), explain = _("Explain"), ask = _("Ask AI…") .. forward }
+    local ai_labels = { definition = _("Dict AI"), explain = _("Explain"), ask = _("Ask AI…") .. forward }
     for id, factory in ffiUtil.orderedPairs(self._highlight_buttons) do
         if not EXCLUDED_BUTTONS[id] and (id ~= "01_select" or index) then
             local button = factory(self, index)
@@ -621,12 +621,13 @@ local function getSelectionBoxes(highlight, index)
 end
 
 function ReaderHighlight:lookupDict(index)
-    -- AI dictionary bypass can clear synchronously during lookup. Release the
-    -- menu first and let the dictionary (native or AI) own the selection.
     closeMenuForAction(self)
     self:highlightFromHoldPos()
     if self.selected_text then
-        self.ui.dictionary:onLookupWord(util.cleanupSelectedText(self.selected_text.text), false,
+        local dictionary = self.ui.dictionary
+        -- An explicit Dictionary action stays local even if word gestures use AI.
+        local lookup = dictionary._koassistant_original_onLookupWord or dictionary.onLookupWord
+        lookup(dictionary, util.cleanupSelectedText(self.selected_text.text), false,
             getSelectionBoxes(self, index), self)
     end
 end

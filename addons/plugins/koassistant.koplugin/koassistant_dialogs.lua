@@ -4672,7 +4672,7 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
         end
         vocabulary_entry = vocabulary_entry or {
             word = highlighted_text,
-            book_title = cfg_metadata and cfg_metadata.title or _("AI Dictionary lookup"),
+            book_title = cfg_metadata and cfg_metadata.title or _("Dict AI lookup"),
         }
     end
     local function finishRequest()

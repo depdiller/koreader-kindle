@@ -228,7 +228,7 @@ function Source.checkRequests(reader, output, replaceQuery, tap)
         local typed = direct(actions.getById("dictionary"), "typed-only", {
             _no_context_available = true, dictionary_context_mode = "sentence",
         })
-        assert(outgoing:find("typed-only", 1, true) and not typed._show_sent_book_text)
+        assert(typed.title == "Dict AI" and outgoing:find("typed-only", 1, true) and not typed._show_sent_book_text)
         close(typed)
 
         for _, include in ipairs({ false, true }) do

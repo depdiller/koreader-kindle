@@ -1767,7 +1767,7 @@ Actions.special = {
     quick_define = {
         id = "quick_define",
         enable_web_search = false,
-        text = _("Quick Define"),
+        text = _("Dict AI · Quick Define"),
         in_highlight_menu = 11,
         description = _("A brief, one-line dictionary definition of the selected word in your dictionary language."),
         context = "highlight",  -- Only for highlighted text
@@ -1797,7 +1797,7 @@ One line only. No etymology, no synonyms, no headers, no extras.]],
     dictionary = {
         id = "dictionary",
         enable_web_search = false,
-        text = _("Dictionary"),
+        text = _("Dict AI"),
         description = _("Full dictionary entry with pronunciation, definitions, etymology, and synonyms."),
         context = "highlight",  -- Only for highlighted text
         behavior_variant = "dictionary_direct",  -- Use built-in dictionary behavior

@@ -325,6 +325,7 @@ local function checkDefinitionVocabulary(reader, point, output)
         local viewer = assert(_G.ActiveChatViewer)
         local button = assert(viewer.button_table:getButtonById("vocab_add"))
         assert(viewer.text:find(response, 1, true))
+        assert(viewer.title == action.text and action.text:find("Dict AI", 1, true))
         return viewer, button
     end
     local function tapLabel(viewer, text)
@@ -521,8 +522,8 @@ local function checkReplacementRequests(reader, output)
         Device.screen:shot(output .. "/ai-switch-action-success.png")
         tapButton(showMore(updated):getButtonById("switch_action"))
         local chooser = assert(updated._actions_menu)
-        assert(chooser.title == "Dictionary Action")
-        tapLabel(chooser, "Quick Define")
+        assert(chooser.title == "Dict AI action")
+        tapLabel(chooser, "Dict AI · Quick Define")
         assertPending(updated, switch)
         UIManager:close(updated)
         respond(true, "Result after the answer was closed")
@@ -2420,7 +2421,7 @@ return function(reader, point, output, finish)
                 local first = row[1].dimen
                 found_pair = found_pair or #row == 2
                 found_bypass_pair = found_bypass_pair or (#row == 2
-                    and row[1].text == "Skip highlight menu: OFF" and row[2].text == "Skip dictionary popup: OFF")
+                    and row[1].text == "Skip highlight menu: OFF" and row[2].text == "AI word lookup: OFF")
                 for _, button in ipairs(row) do
                     assert(button.align == "center" and not button.did_truncation_tweaks,
                         "Unexpected button style: " .. button.text)

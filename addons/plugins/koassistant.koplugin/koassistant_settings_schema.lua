@@ -653,7 +653,7 @@ local SettingsSchema = {
         {
             id = "dictionary_settings",
             type = "submenu",
-            text = _("Dictionary Settings"),
+            text = _("Dict AI settings"),
             emoji = "📖",
             items = {
                 {
@@ -662,7 +662,7 @@ local SettingsSchema = {
                     text = _("AI Buttons in Dictionary Popup"),
                     path = "features.enable_dictionary_hook",
                     default = true,
-                    help_text = _("Show AI Dictionary button when tapping on a word"),
+                    help_text = _("Show Dict AI and other configured actions in KOReader’s dictionary popup"),
                 },
                 {
                     id = "dictionary_language",
@@ -770,10 +770,10 @@ local SettingsSchema = {
                 {
                     id = "dictionary_bypass_enabled",
                     type = "toggle",
-                    text = _("Bypass KOReader Dictionary"),
+                    text = _("Use AI for word lookups"),
                     path = "features.dictionary_bypass_enabled",
                     default = false,
-                    help_text = _("Skip KOReader's dictionary and go directly to AI when tapping words. Can also be toggled via gesture."),
+                    help_text = _("Run the configured AI action for a word gesture in a book. Explicit Dictionary commands still open KOReader’s dictionary."),
                     on_change = function(new_value, plugin)
                         -- Re-sync the bypass when setting changes
                         if plugin.syncDictionaryBypass then
