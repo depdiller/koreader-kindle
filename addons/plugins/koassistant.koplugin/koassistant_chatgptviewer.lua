@@ -3418,6 +3418,19 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
   end
   local viewer_type = #html > 0 and RequestOptionsView or TextViewer
   local height = options.compact and UIConstants.COMPACT_DIALOG_HEIGHT() or UIConstants.CHAT_HEIGHT()
+  local width = options.compact and math.floor(Screen:getWidth() * 0.82) or UIConstants.CHAT_WIDTH()
+  local anchor
+  if options.sent_book_text then
+    anchor = function()
+      local header = options.owner._titlebar.dimen
+      return Geom:new{
+        x = math.floor((Screen:getWidth() - width) / 2),
+        y = header.y,
+        w = width,
+        h = header.h + Size.margin.default,
+      }, true
+    end
+  end
   viewer = viewer_type:new{
     title = options.sent_book_text and _("Book text sent")
       or options.regenerate and _("Regenerate")
@@ -3427,7 +3440,8 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
     text = table.concat(sections, "\n\n"),
     request_html = addHtmlBidiAttributes(table.concat(html), { use_starts_with_rtl = true }),
     fit_passage = options.compact,
-    width = options.compact and math.floor(Screen:getWidth() * 0.82) or UIConstants.CHAT_WIDTH(),
+    width = width,
+    anchor = anchor,
     height = height,
     buttons_table = rows,
   }

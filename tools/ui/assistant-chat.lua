@@ -647,6 +647,8 @@ local function checkDefinitionRequestOptions(reader, output, finish)
             + header.inner_title_group:getSize().h + header.title_subtitle_v_padding
         tap(start_x + 1, y + math.floor(subtitle:getSize().h / 2))
         local sent = assert(owner._actions_menu)
+        assert(sent.frame.dimen.y > header.dimen.y + header.dimen.h,
+            "The source panel meets the answer header border")
         local expected = translate("Selected text") .. "\n" .. quote
         if included then expected = expected .. "\n\n" .. translate("Nearby text") .. "\n" .. nearby end
         assert(sent.title == translate("Book text sent") and sent.text == expected
