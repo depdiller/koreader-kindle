@@ -719,6 +719,17 @@ function PromptsManager:refreshMenu()
     end
 end
 
+local function nearbyOverride(settings, key)
+    local overrides = settings:readSetting("reading_request_nearby") or {}
+    return key and overrides[key]
+end
+
+local function saveNearbyOverride(settings, key, value)
+    local overrides = settings:readSetting("reading_request_nearby") or {}
+    overrides[key] = value
+    settings:saveSetting("reading_request_nearby", overrides)
+end
+
 function PromptsManager:showPromptDetails(prompt)
     local source_text
     if prompt.source == "builtin" then
@@ -890,7 +901,8 @@ function PromptsManager:showPromptDetails(prompt)
         if duplicate_btn then table.insert(row, duplicate_btn) end
         table.insert(buttons, row)
         -- Optional: [Reset to Default] row if overrides exist
-        if prompt.has_override then
+        local nearby_key = require("koassistant_chatgptviewer").nearbyDefaultKey(prompt)
+        if prompt.has_override or nearbyOverride(self.plugin.settings, nearby_key) ~= nil then
             table.insert(buttons, {
                 {
                     text = _("Reset to Default"),
@@ -3067,8 +3079,18 @@ function PromptsManager:showBuiltinSettingsEditor(prompt)
     -- Get base web search setting (tri-state: nil/true/false)
     local base_enable_web_search = base_action and base_action.enable_web_search
 
+    local nearby_key = require("koassistant_chatgptviewer").nearbyDefaultKey(prompt)
+    local nearby = nearbyOverride(self.plugin.settings, nearby_key)
+    if nearby_key and nearby == nil then
+        local features = self.plugin.settings:readSetting("features") or {}
+        nearby = (features.dictionary_context_mode or "none") ~= "none"
+    end
+
     -- Initialize state from current prompt values
     local state = {
+        nearby_key = nearby_key,
+        nearby = nearby,
+        original_nearby = nearby,
         prompt = prompt,  -- Reference to the original prompt
         behavior_variant = prompt.behavior_variant,
         behavior_override = prompt.behavior_override or "",
@@ -3253,6 +3275,18 @@ function PromptsManager:showBuiltinSettingsDialog(state)
         })
     end
 
+    if state.nearby_key then
+        table.insert(items, {
+            text = (state.nearby and "☑ " or "☐ ") .. _("Include nearby text"),
+            id = "include_nearby",
+            callback = function()
+                state.nearby = not state.nearby
+                UIManager:close(self.builtin_settings_dialog)
+                self:showBuiltinSettingsDialog(state)
+            end,
+        })
+    end
+
     if self:canUseTextExtraction(prompt) then
         table.insert(items, {
             text = (state.use_book_text and "☑ " or "☐ ") .. _("Allow text extraction"),
@@ -3382,6 +3416,9 @@ Tip: To edit the action prompt, use 'Duplicate' to create a custom copy.]]),
             text = _("Save"),
             callback = function()
                 UIManager:close(self.builtin_settings_dialog)
+                if state.nearby ~= state.original_nearby then
+                    saveNearbyOverride(self.plugin.settings, state.nearby_key, state.nearby)
+                end
                 self:saveBuiltinOverride(prompt, state)
                 self:refreshMenu()
             end,
@@ -3822,8 +3859,9 @@ function PromptsManager:saveBuiltinOverride(prompt, state)
         self.plugin.action_service.actions_cache = nil
     end
 
+    local has_override = has_any or nearbyOverride(self.plugin.settings, state.nearby_key) ~= nil
     UIManager:show(InfoMessage:new{
-        text = has_any and _("Settings saved") or _("Settings reset to default"),
+        text = has_override and _("Settings saved") or _("Settings reset to default"),
     })
 end
 
@@ -4520,6 +4558,8 @@ function PromptsManager:resetBuiltinOverride(prompt)
     all_overrides[key] = nil
 
     self.plugin.settings:saveSetting("builtin_action_overrides", all_overrides)
+    local nearby_key = require("koassistant_chatgptviewer").nearbyDefaultKey(prompt)
+    if nearby_key then saveNearbyOverride(self.plugin.settings, nearby_key, nil) end
     self.plugin.settings:flush()
 
     -- Invalidate action_service cache

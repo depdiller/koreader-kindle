@@ -2407,14 +2407,10 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
     history:addUserMessage(consolidated_message, true)
     if ChatGPTViewer.nearbyDefaultKey(prompt) then
         local nearby = message_data.surrounding_context or message_data.context
-        temp_config._sent_reading_context = {
-            nearby = message_data.dictionary_context_mode ~= "none"
-                and ChatGPTViewer.hasNearbyText(highlightedText, nearby)
-                and consolidated_message:find(nearby, 1, true) ~= nil or false,
-            book = message_data.book_title and {
-                title = message_data.book_title, author = message_data.book_author,
-            },
-        }
+        local sent_nearby = message_data.dictionary_context_mode ~= "none"
+            and ChatGPTViewer.hasNearbyText(highlightedText, nearby)
+            and consolidated_message:find(nearby, 1, true) ~= nil
+        temp_config._sent_reading_context = { nearby = sent_nearby and nearby or false }
     end
 
     -- Store domain in history for saving with chat

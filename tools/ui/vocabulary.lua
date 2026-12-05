@@ -258,19 +258,16 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     assert(#rows >= 2 and #rows[1] <= 2, "Quick Define actions did not fit into a multi-row menu")
     assert(not all_actions:getButtonById("change_language") and not all_actions:getButtonById("save_to_note"))
     assert(selected_viewer.button_table:getButtonById("open_in_chat"), "Quick Define cannot open Chat")
-    for _, action in ipairs({ "toggle_markdown", "lookup_wikipedia", "request_options", "switch_action", "expand_view" }) do
+    for _, action in ipairs({ "toggle_markdown", "lookup_wikipedia", "regenerate", "switch_action", "expand_view" }) do
         local item = assert(all_actions:getButtonById(action))
         assertOnScreen(item.dimen)
         assert(item.align == "center" and not item.did_truncation_tweaks, "AI menu label: " .. action)
         assert(item.dimen.w >= minimum and item.dimen.h >= minimum)
     end
-    assert(not all_actions:getButtonById("regenerate"), "More offers a second path to regenerate")
-    tapBox(assert(all_actions:getButtonById("request_options")).dimen)
-    local request = assert(selected_viewer._actions_menu)
-    assert(request.title == "Request options" and request.button_table:getButtonById("regenerate"),
-        "Quick Define must offer regeneration from Request options even without nearby text")
-    assert(not request.button_table:getButtonById("nearby_text"), "Unavailable nearby text can be selected")
-    request:onClose()
+    assert(not all_actions:getButtonById("request_options")
+        and all_actions:getButtonById("regenerate").text == "Regenerate",
+        "Quick Define needs one direct retry when no nearby text is available")
+    all_actions:onClose()
     UIManager:forceRePaint()
 
     tapBox(assert(selected_viewer._titlebar.left_button).dimen)

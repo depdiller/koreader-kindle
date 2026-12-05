@@ -262,18 +262,17 @@ return function(reader, point, output, finish, repaint)
             result = top()
             assert(result.text and result.text:find("AI fixture response.", 1, true), "Missing AI action result")
             if action[2] == "explain" then
-                local context = assert(result._passage_button)
-                assert(context.text == "Request…" and not context.label_widget:isTruncated())
+                assert(not result._passage_button and result._titlebar.title == "Explain · Reader")
                 UIManager:forceRePaint()
                 Device.screen:shot(output .. "/explain-quote.png")
-                tap(assert(result.button_table:getButtonById("chat_actions")))
-                UIManager:forceRePaint()
-                local menu = top()
-                assert(not menu:getButtonById("top") and not menu:getButtonById("bottom"),
-                    "Navigation belongs to the answer, not the action menu")
+                local function more()
+                    tap(assert(result.button_table:getButtonById("chat_actions")))
+                    return top()
+                end
+                local menu = more()
+                assert(not menu:getButtonById("top") and not menu:getButtonById("bottom")
+                    and not menu:getButtonById("request_options"))
                 Device.screen:shot(output .. "/explain-actions.png")
-                assert(not menu:getButtonById("request_options") and not menu:getButtonById("regenerate"),
-                    "Explain offered a duplicate path to nearby text")
                 menu:onClose()
                 UIManager:forceRePaint()
                 local beginning, ending = result.button_table:getButtonById("top"), result.button_table:getButtonById("bottom")
@@ -288,25 +287,19 @@ return function(reader, point, output, finish, repaint)
                     UIManager:forceRePaint()
                 end
                 Device.screen:shot(output .. "/explain-navigation.png")
-                tap(context)
-                local source = top()
                 local stored = result.configuration.features._original_context
-                assert(source.title == "Request options" and source.text:find("Selected passage\nReader", 1, true)
-                    and source.text:find("【Reader】", 1, true)
-                    and source.text:find("Book details · Sent", 1, true)
-                    and source.frame.dimen.h < Device.screen:getHeight() * 0.7
-                    and source.frame.background == Blitbuffer.COLOR_WHITE
-                    and stored:find(">>>Reader<<<", 1, true),
-                    "Explain should show a compact excerpt with the original selection once")
-                local checked, unchecked = "☑  Include nearby text", "☐  Include nearby text"
-                local function regenerate(with_context)
-                    local checkbox = assert(source.button_table:getButtonById("nearby_text"))
-                    assert(checkbox.text == (with_context and unchecked or checked))
-                    tap(checkbox)
-                    assert(not complete, "Toggling nearby text submitted an Explain request")
-                    UIManager:forceRePaint()
-                    Device.screen:shot(output .. "/explain-source" .. (with_context and "" or "-excluded") .. ".png")
-                    tap(assert(source.button_table:getButtonById("regenerate")))
+                local was_sent = result.configuration._sent_reading_context.nearby ~= false
+                local function regenerate(with_context, used)
+                    tap(assert(more():getButtonById("regenerate")))
+                    local source = top()
+                    assert(source.title == "Regenerate"
+                        and source.text:find("【Reader】", 1, true)
+                        and source.text:find(used and "Nearby text used" or "Nearby text available", 1, true)
+                        and source.frame.dimen.h < Device.screen:getHeight() * 0.7
+                        and not source.button_table:getButtonById("nearby_default")
+                        and stored:find(">>>Reader<<<", 1, true))
+                    Device.screen:shot(output .. (used and "/explain-request.png" or "/explain-source-excluded.png"))
+                    tap(assert(source.button_table:getButtonById(with_context and "with_nearby" or "selection_only")))
                     assert(request_prompt:find("Reader", 1, true)
                         and (request_prompt:find(stored, 1, true) ~= nil) == with_context
                         and (request_mode ~= "none") == with_context,
@@ -320,21 +313,8 @@ return function(reader, point, output, finish, repaint)
                     assert(result.text:find("Regenerated Explain response.", 1, true)
                         and not UIManager:isWidgetShown(previous))
                 end
-                local was_included = source.button_table:getButtonById("nearby_text").text == checked
-                assert(source.text:find(was_included and "Nearby text in last request: Sent" or "Nearby text in last request: Omitted", 1, true))
-                Device.screen:shot(output .. "/explain-request.png")
-                local settings = assistant.settings
-                local previous_defaults = settings:readSetting("reading_request_nearby")
-                local default = assert(source.button_table:getButtonById("nearby_default"))
-                tap(default)
-                assert(settings:readSetting("reading_request_nearby").explain == not was_included
-                    and not complete, "Changing the default must leave the current request untouched")
-                Device.screen:shot(output .. "/explain-request-default.png")
-                settings:saveSetting("reading_request_nearby", previous_defaults)
-                regenerate(not was_included)
-                tap(assert(result._passage_button))
-                source = top()
-                regenerate(was_included)
+                regenerate(not was_sent, was_sent)
+                regenerate(was_sent, not was_sent)
             end
             closeResult("ai-" .. action[2], function() UIManager:close(result) end)
 
@@ -357,16 +337,20 @@ return function(reader, point, output, finish, repaint)
         assert(complete, "Missing Explain request with a long excerpt")(true, "AI fixture response.")
         complete = nil
         result = top()
-        local more = assert(result._passage_button, "A clipped excerpt needs an expander")
-        UIManager:forceRePaint()
-        local target = require("koassistant_ui.action_grid").target()
-        assert(more.text == "Request…" and more.dimen.w >= target and more.dimen.h >= target,
-            "The excerpt control must keep a full-size tap target")
-        Device.screen:shot(output .. "/explain-quote-overflow.png")
-        tap(more)
-        local long_source = top()
-        assert(long_source.title == "Request options" and long_source.text:find(last_words, 1, true),
-            "Expanding the excerpt must reveal its end")
+        local function openExplainAction(id, title)
+            UIManager:forceRePaint()
+            tap(assert(result.button_table:getButtonById("chat_actions")))
+            UIManager:forceRePaint()
+            local button = assert(top():getButtonById(id))
+            local target = require("koassistant_ui.action_grid").target()
+            assert(button.dimen.w >= target and button.dimen.h >= target)
+            tap(button)
+            local view = top()
+            assert(view.title == title)
+            return view
+        end
+        local long_source = openExplainAction("regenerate", "Regenerate")
+        assert(long_source.text:find(last_words, 1, true), "The nearby text should include its ending")
         long_source:onClose()
         assert(top() == result, "Closing a long excerpt left Explain")
         closeResult("ai-explain-overflow", function() result:onClose() end)
@@ -386,43 +370,30 @@ return function(reader, point, output, finish, repaint)
         expected_selection = "Reader"
         result = top()
         UIManager:forceRePaint()
-        tap(assert(result._passage_button))
-        local long_request = top()
+        assert(result._titlebar.title_widget:isTruncated(), "Long selection expanded the heading")
+        local long_selection = openExplainAction("selected_passage", "Selected passage")
+        assert(long_selection.text == selected)
+        long_selection.scroll_text_w:scrollToRatio(1)
+        assert(long_selection.scroll_text_w.v_scroll_bar.high == 1)
+        UIManager:forceRePaint()
+        Device.screen:shot(output .. "/explain-selection-long-end.png")
+        long_selection:onClose()
+        local long_request = openExplainAction("regenerate", "Regenerate")
         local scroll = long_request.scroll_text_w
         local html = scroll.htmlbox_widget
-        local last_request = "Nearby text in last request:"
-        assert(html.page_count > 2 and long_request.text:find(last_request, 1, true))
+        assert(html.page_count > 1 and long_request.text:find("Beginning of context.", 1, true))
         assert(not long_request.text:find(">>>", 1, true) and long_request.text:find("[…]", 1, true)
-            and long_request.text:find("End of selection.", 1, true)
+            and not long_request.text:find("End of selection.", 1, true)
             and long_request.text:find("End of context.", 1, true))
-        local function pageWords(page_number)
-            local page = html.document:openPage(page_number)
-            local words = {}
-            for _, line in ipairs(page:getPageText()) do
-                for _, item in ipairs(line) do words[#words + 1] = item.word end
-            end
-            page:close()
-            return table.concat(words, " ")
-        end
         UIManager:forceRePaint()
         Device.screen:shot(output .. "/explain-request-long-start.png")
-        local first_page = pageWords(1)
-        assert(first_page:find(last_request, 1, true) and first_page:find("Beginning of selection.", 1, true), first_page)
-        local regenerate = assert(long_request.button_table:getButtonById("regenerate"))
+        local regenerate = assert(long_request.button_table:getButtonById("with_nearby"))
         local footer_y = regenerate.dimen.y
         scroll:scrollToRatio(1)
         UIManager:forceRePaint()
         Device.screen:shot(output .. "/explain-request-long-end.png")
-        local last_page = pageWords(html.page_count)
-        local ending = pageWords(html.page_count - 1) .. " " .. last_page
-        assert(scroll.v_scroll_bar.high == 1 and ending:find("End of context.", 1, true), ending)
-        if not last_page:find("End of context.", 1, true) then
-            -- The final page can contain only book details below the quote.
-            scroll:scrollToRatio(1 - 1 / html.page_count)
-            UIManager:forceRePaint()
-            Device.screen:shot(output .. "/explain-request-long-end.png")
-        end
-        assert(regenerate.dimen.y == footer_y and not regenerate.label_widget:isTruncated())
+        assert(scroll.v_scroll_bar.high == 1 and regenerate.dimen.y == footer_y
+            and not regenerate.label_widget:isTruncated())
         long_request:onClose()
         closeResult("ai-explain-long-request", function() result:onClose() end)
 
@@ -435,11 +406,11 @@ return function(reader, point, output, finish, repaint)
             complete = nil
             result = top()
             UIManager:forceRePaint()
-            tap(assert(result._passage_button))
-            local unavailable = top()
-            assert(unavailable.text:find("Nearby text in last request: Unavailable", 1, true)
-                and not unavailable.button_table:getButtonById("nearby_text"))
-            tap(assert(unavailable.button_table:getButtonById("regenerate")))
+            tap(assert(result.button_table:getButtonById("chat_actions")))
+            UIManager:forceRePaint()
+            local regenerate = assert(top():getButtonById("regenerate"))
+            assert(regenerate.text == "Regenerate")
+            tap(regenerate)
             assert(request_prompt:find("Reader", 1, true)
                 and not request_prompt:find("Surrounding text:", 1, true)
                 and UIManager:isWidgetShown(result))
