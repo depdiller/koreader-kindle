@@ -566,17 +566,19 @@ function Layout.attachTitleMenu(dialog, titlebar, owner, selection, options)
     local gap = Size.padding.small
     local title = titlebar.dimen
     local trigger = options and titlebar.left_button.dimen or icon
-    local y = math.max(title.y + title.h, trigger.y + trigger.h) + gap
-    local crosses_frame = y < frame.y + frame.h and y + box.h >= frame.y + frame.h
-    local margin = options and crosses_frame and gap or 0
-    if y + box.h + margin <= bottom - clearance
-            and Layout.overlapArea(x - margin, y - margin,
-                { w = box.w + 2 * margin, h = box.h + 2 * margin }, selection or {}) == 0 then
+    local function attachIfVisible(y)
+        local crosses_frame = y < frame.y + frame.h and y + box.h >= frame.y + frame.h
+        local margin = options and crosses_frame and gap or 0
+        if y - margin < clearance or y + box.h + margin > bottom - clearance then return end
         -- A white margin separates the two outlines where the popup crosses a short viewer.
         dialog.movable[1].margin = margin
         Layout.attachAt(dialog, { x = x - margin, y = y - margin, w = box.w + 2 * margin, h = 0 })
-        return
+        return true
     end
+    local below = math.max(title.y + title.h, trigger.y + trigger.h) + gap
+    if attachIfVisible(below) then return end
+    local above = math.min(title.y, trigger.y) - gap - box.h
+    if attachIfVisible(above) then return end
     Layout.attach(dialog, trigger, {
         parents = { title, trigger },
         selection = selection,

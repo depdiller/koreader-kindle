@@ -1077,9 +1077,9 @@ local function shortMenuLayout(title, buttons)
   return rows, width
 end
 
-function ChatGPTViewer:showShortMenu(trigger, title, buttons, prefer_down, parent, rows_per_page)
+function ChatGPTViewer:showShortMenu(trigger, title, buttons, prefer_down, parent, rows_per_page, titlebar)
   local rows, width = shortMenuLayout(title, buttons)
-  self:showActionsMenu(trigger, rows, width, title, prefer_down, parent, rows_per_page)
+  self:showActionsMenu(trigger, rows, width, title, prefer_down, parent, rows_per_page, titlebar)
 end
 
 function ChatGPTViewer:showAdaptiveSubmenu(trigger, title, buttons, parent, rows_per_page)
@@ -1131,6 +1131,104 @@ function ChatGPTViewer:getVocabularyAction()
     enabled = not not enabled,
     callback = function() self:activateVocabularyCard() end,
   }
+end
+
+function ChatGPTViewer:getTranslateToolbar()
+  local buttons = { {
+    icon = "hl.copy",
+    id = "copy_chat",
+    callback = function()
+      local chat_history = self._message_history or self.original_history
+      if not chat_history then
+        UIManager:show(Notification:new{
+          text = _("No translation to copy"),
+          timeout = 2,
+        })
+        return
+      end
+
+      local features = self.configuration and self.configuration.features or {}
+      local content = features.translate_copy_content or "response"
+      if content == "global" then
+        content = features.copy_content or "full"
+      end
+      local style = features.export_style or "markdown"
+
+      local function doCopy(selected_content)
+        local Export = require("koassistant_export")
+        local book_metadata = features.book_metadata
+        local books_info = features.is_multi_book_context and features.books_info or nil
+        local data = Export.fromHistory(chat_history, self.original_highlighted_text, book_metadata, books_info)
+        local text = Export.format(data, selected_content, style)
+
+        Device.input.setClipboardText(text)
+        UIManager:show(Notification:new{
+          text = _("Copied"),
+          timeout = 2,
+        })
+      end
+
+      if content == "ask" then
+        showContentPicker(self, "copy_chat", _("Copy Content"), true, doCopy)
+      else
+        doCopy(content)
+      end
+    end,
+    hold_callback = function()
+      UIManager:show(Notification:new{ text = _("Copy"), timeout = 2 })
+    end,
+  } }
+
+  if self:hasBookNoteAnchor() then
+    buttons[#buttons + 1] = {
+      icon = "hl.note",
+      id = "save_to_note",
+      callback = function() self:saveToNote() end,
+      hold_callback = function()
+        UIManager:show(Notification:new{ text = _("Save to Note"), timeout = 2 })
+      end,
+    }
+  end
+  local vocabulary = self:getVocabularyAction()
+  if vocabulary.enabled then
+    buttons[#buttons + 1] = vocabulary
+  end
+  for _, button in ipairs(buttons) do
+    button.height = ActionGrid.buttonHeight()
+  end
+  return buttons
+end
+
+function ChatGPTViewer:getTranslationLanguageAction()
+  local config = self.configuration
+  if not config._rerun_action then return end
+  local plugin = config._rerun_plugin
+  local languages = plugin and plugin.getCombinedLanguages and plugin:getCombinedLanguages() or {}
+  local current = config.features.translation_language
+  local choices, seen = {}, {}
+  for _i, language in ipairs(languages) do
+    if language ~= current and not seen[language] then
+      seen[language] = true
+      choices[#choices + 1] = {
+        text = T(_("Translate to %1"), Languages.getDisplay(language)),
+        callback = function()
+          self:rerunAction(nil, function(request)
+            request.translation_language = language
+            request.translation_use_primary = false
+          end)
+        end,
+      }
+    end
+  end
+  local action = ActionGrid.actionOrMenu(choices, {
+    text = _("Translate to…"),
+    opens_submenu = true,
+    callback = function(anchor, parent)
+      self:showAdaptiveSubmenu(anchor, _("Translate to"), choices, parent, 3)
+    end,
+  })
+  if action then action.id = "change_language" end
+  return action
 end
 
 function ChatGPTViewer:activateVocabularyCard()
@@ -1303,7 +1401,7 @@ function ChatGPTViewer:showResponseLanguage()
       end,
     }
   end
-  self:showShortMenu(self._titlebar.left_button.dimen, title, quick_choices, true)
+  self:showShortMenu(self._titlebar.left_button.dimen, title, quick_choices, true, nil, nil, self._titlebar)
 end
 
 local function splitNearbySelection(selection, nearby)
@@ -2182,177 +2280,6 @@ function ChatGPTViewer:init()
     end,
   })
 
-  -- Translate view buttons (2 rows)
-  -- Row 1: MD/Text, Copy, Save
-  -- Row 2: → Chat, Show/Hide Original, Lang, Close
-  local translate_button_row1 = {}
-  local translate_button_row2 = {}
-
-  -- Translate Row 1: MD/Text toggle
-  table.insert(translate_button_row1, {
-    text_func = function()
-      return self.render_markdown and "MD ON" or "TXT ON"
-    end,
-    id = "toggle_markdown",
-    callback = function()
-      self:toggleMarkdown()
-    end,
-    hold_callback = function()
-      UIManager:show(Notification:new{
-        text = _("Toggle between markdown and plain text display"),
-        timeout = 2,
-      })
-    end,
-  })
-
-  -- Translate Row 1: Copy button
-  table.insert(translate_button_row1, {
-    text = _("Copy"),
-    id = "copy_chat",
-    callback = function()
-      local chat_history = self._message_history or self.original_history
-      if not chat_history then
-        UIManager:show(Notification:new{
-          text = _("No translation to copy"),
-          timeout = 2,
-        })
-        return
-      end
-
-      local features = self.configuration and self.configuration.features or {}
-      local content = features.translate_copy_content or "response"
-      if content == "global" then
-        content = features.copy_content or "full"
-      end
-      local style = features.export_style or "markdown"
-
-      -- Helper to perform the copy
-      local function doCopy(selected_content)
-        local Export = require("koassistant_export")
-        local book_metadata = features.book_metadata
-        local books_info = features.is_multi_book_context and features.books_info or nil
-        local data = Export.fromHistory(chat_history, self.original_highlighted_text, book_metadata, books_info)
-        local text = Export.format(data, selected_content, style)
-
-        Device.input.setClipboardText(text)
-        UIManager:show(Notification:new{
-          text = _("Copied"),
-          timeout = 2,
-        })
-      end
-
-      if content == "ask" then
-        showContentPicker(self, "copy_chat", _("Copy Content"), true, doCopy)
-      else
-        doCopy(content)
-      end
-    end,
-    hold_callback = self.default_hold_callback,
-  })
-
-  local save_translation_to_note = {
-    text = _("Save to Note"),
-    id = "save_to_note",
-    enabled = self.selection_data ~= nil,
-    callback = function()
-      self:saveToNote(self.button_table:getButtonById("translate_save") and "translate_save" or nil)
-    end,
-    hold_callback = function()
-      UIManager:show(Notification:new{
-        text = _("Save translation as note on highlighted text"),
-        timeout = 2,
-      })
-    end,
-  }
-  if self.translate_view then
-    if self:getVocabularyAction().enabled then
-      table.insert(translate_button_row1, {
-        text = _("Save…"),
-        id = "translate_save",
-        callback = function()
-          self:showShortMenu("translate_save", _("Save"), {
-            save_translation_to_note,
-            self:getVocabularyAction(),
-          })
-        end,
-      })
-    else
-      table.insert(translate_button_row1, save_translation_to_note)
-    end
-  end
-
-  -- Translate Row 2: Open full chat button
-  table.insert(translate_button_row2, {
-    text = _("→ Chat"),
-    id = "expand_view",
-    callback = function()
-      self:expandToFullView()
-    end,
-    hold_callback = function()
-      UIManager:show(Notification:new{
-        text = _("Open full chat with all options"),
-        timeout = 2,
-      })
-    end,
-  })
-
-  -- Translate Row 2: Toggle Quote button
-  local has_original = self.original_highlighted_text and self.original_highlighted_text ~= ""
-  table.insert(translate_button_row2, {
-    text_func = function()
-      return self.translate_hide_quote and _("Show Original") or _("Hide Original")
-    end,
-    id = "toggle_quote",
-    enabled = has_original,
-    callback = function()
-      self:toggleTranslateQuoteVisibility()
-    end,
-    hold_callback = function()
-      UIManager:show(Notification:new{
-        text = self.translate_hide_quote and _("Show the original text") or _("Hide the original text"),
-        timeout = 2,
-      })
-    end,
-  })
-
-  if self.translate_view and self.configuration._rerun_action then
-    local plugin = self.configuration._rerun_plugin
-    local languages = plugin and plugin.getCombinedLanguages and plugin:getCombinedLanguages() or {}
-    local current = self.configuration.features.translation_language
-    local choices, seen = {}, {}
-    for _i, language in ipairs(languages) do
-      if language ~= current and not seen[language] then
-        seen[language] = true
-        choices[#choices + 1] = {
-          text = T(_("Translate to %1"), Languages.getDisplay(language)),
-          callback = function()
-            self:rerunAction(nil, function(request)
-              request.translation_language = language
-              request.translation_use_primary = false
-            end)
-          end,
-        }
-      end
-    end
-    local language = ActionGrid.actionOrMenu(choices, {
-      text = _("Translate to…"),
-      callback = function() self:showShortMenu("change_language", _("Translate to"), choices) end,
-    })
-    if language then
-      language.id = "change_language"
-      table.insert(translate_button_row2, language)
-    end
-  end
-
-  -- Translate Row 2: Close button
-  table.insert(translate_button_row2, {
-    text = _("Close"),
-    callback = function()
-      self:onClose()
-    end,
-    hold_callback = self.default_hold_callback,
-  })
-
   -- Simple view buttons - read-only viewer for cached analyses
   -- Row 1: Copy, [Artifacts], Export, ⇱ (top), ⇲ (bottom)
   -- Row 2: MD/Text, Info, [Update/Regenerate/Open Doc], [Delete], Close
@@ -2977,8 +2904,9 @@ function ChatGPTViewer:init()
         table.insert(buttons, row)
       end
     elseif self.translate_view then
-      table.insert(buttons, translate_button_row1)
-      table.insert(buttons, translate_button_row2)
+      local toolbar = self:getTranslateToolbar()
+      local rows = layout and layout.toolbarRows(toolbar, self.width - 2 * self.button_padding) or { toolbar }
+      for _, row in ipairs(rows) do buttons[#buttons + 1] = row end
     else
       local toolbar_width = self.width - 2 * self.button_padding
       for _, button in ipairs(chat_toolbar) do
@@ -3057,7 +2985,7 @@ function ChatGPTViewer:init()
     for i, button in ipairs(row) do
       button.font_bold = button.font_bold == true
       local next_button = row[i + 1]
-      if next_button and (self.minimal_buttons or explain
+      if next_button and (self.minimal_buttons or explain or self.translate_view
           or chat_menu.icon and (button == chat_toolbar[3] or next_button == chat_menu)) then
         button.no_vertical_sep = false
       end
@@ -3876,7 +3804,7 @@ function ChatGPTViewer:calculateDynamicHeight()
   local max_height = UIConstants.CHAT_HEIGHT()  -- Maximum: Wikipedia-style full height
 
   -- Estimate chrome height (title bar + buttons + padding)
-  -- Title bar: ~50px, buttons (2 rows for translate): ~80px, padding/margins: ~40px
+  -- Estimate space for the title, toolbar, and content padding.
   local chrome_height = Screen:scaleBySize(170)
 
   -- If no text, use a reasonable default
@@ -5240,8 +5168,6 @@ function ChatGPTViewer:toggleTranslateQuoteVisibility()
   end
 
   -- Rebuild the scroll widget
-  local textw_height = self.textw:getSize().h
-
   if self.render_markdown then
     local html_body, err = renderMarkdown(self.text)
     if err then
@@ -5287,12 +5213,6 @@ function ChatGPTViewer:toggleTranslateQuoteVisibility()
   -- Update the frame container
   self.textw:clear()
   self.textw[1] = self.scroll_text_w
-
-  -- Update button text
-  local button = self.button_table:getButtonById("toggle_quote")
-  if button then
-    button:setText(self.translate_hide_quote and _("Show Original") or _("Hide Original"), button.width)
-  end
 
   -- Refresh display
   UIManager:setDirty(self, function()
@@ -5660,6 +5580,37 @@ function ChatGPTViewer:showViewerSettings(anchor, parent)
       end,
     },
   }
+  if self.translate_view then
+    local language = self:getTranslationLanguageAction()
+    local translation_actions = language and { language } or {}
+    if self.original_highlighted_text and self.original_highlighted_text ~= "" then
+      translation_actions[#translation_actions + 1] = {
+        text = self.translate_hide_quote and _("Show Original") or _("Hide Original"),
+        id = "toggle_quote",
+        callback = function() self:toggleTranslateQuoteVisibility() end,
+      }
+    end
+    translation_actions[#translation_actions + 1] = {
+      text = self.render_markdown and _("View as plain text") or _("View formatted"),
+      id = "toggle_markdown",
+      callback = function() self:toggleMarkdown() end,
+    }
+    translation_actions[#translation_actions + 1] = {
+      text = _("Open in Chat"),
+      id = "expand_view",
+      callback = function() self:expandToFullView() end,
+    }
+    local viewer_settings = actions
+    translation_actions[#translation_actions + 1] = {
+      text = _("More settings…"),
+      id = "more_settings",
+      opens_submenu = true,
+      callback = function(anchor, menu)
+        self:showAdaptiveSubmenu(anchor, _("View settings"), viewer_settings, menu)
+      end,
+    }
+    actions = translation_actions
+  end
   if self._show_sent_book_text and not Device:isTouchDevice() and not self._language_control then
     table.insert(actions, 1, self:getSentBookTextAction())
   end

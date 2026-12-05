@@ -173,8 +173,9 @@ function Source.checkRequests(reader, output, replaceQuery, tap)
 
         local long_original = ("An almanac describes the route over the reef.\n\n"):rep(80)
         local moved = direct(actions.special.translate, long_original, { translate_hide_highlight_mode = "always_hide" })
-        local frame = moved.frame.dimen
-        moved.movable._moved_offset_y = Device.screen:getHeight() - frame.y - frame.h
+        -- Move the header close to the edge, independently of the answer toolbar height.
+        local header = moved._titlebar.dimen
+        moved.movable._moved_offset_y = Device.screen:getHeight() - header.y - 2 * header.h
         UIManager:setDirty(moved, "ui")
         UIManager:forceRePaint()
         local moved_panel = openSource(moved, tap, "Sent: selected text only", true)
