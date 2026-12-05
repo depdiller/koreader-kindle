@@ -647,7 +647,7 @@ local function checkReplacementRequests(reader, point, output)
         UIManager:forceRePaint()
         menu = openTranslationMenu(passage_translation)
         local box, title = menu:getContentSize(), passage_translation._titlebar.dimen
-        assert(box.y >= 0 and box.y + box.h <= title.y,
+        assert(box.y >= 0 and box.y + box.h <= frame.y - Size.margin.default,
             string.format("AI Translate settings should fit above the header: menu %d+%d, header %d, screen %d",
                 box.y, box.h, title.y, screen:getHeight()))
         screen:shot(output .. "/ai-translate-settings-above.png")

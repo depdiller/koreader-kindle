@@ -577,7 +577,7 @@ function Layout.attachTitleMenu(dialog, titlebar, owner, selection, options)
     end
     local below = math.max(title.y + title.h, trigger.y + trigger.h) + gap
     if attachIfVisible(below) then return end
-    local above = math.min(title.y, trigger.y) - gap - box.h
+    local above = math.min(frame.y, title.y, trigger.y) - Size.margin.default - box.h
     if attachIfVisible(above) then return end
     Layout.attach(dialog, trigger, {
         parents = { title, trigger },
