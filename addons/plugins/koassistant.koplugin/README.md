@@ -233,7 +233,7 @@ After the setup wizard, complete these steps for the best experience:
 - [ ] **Configure privacy settings** — Enable data sharing for features you want (Settings → Privacy & Data). See [Privacy & Data](#privacy--data)
 - [ ] **Set up gestures** (if you skipped the wizard) — See [Configure Quick Access Gestures](#configure-quick-access-gestures)
 - [ ] **Explore the highlight menu** — 8 actions included by default (Translate, Look up in X-Ray, ELI5, Explain, Elaborate, Summarize, Connect, Fact Check); add more via Manage Actions → hold action → "Add to Highlight Menu"
-- [ ] **Try Dictionary Bypass** — Single-word selections go straight to AI dictionary (Settings → Dictionary Settings → Bypass KOReader Dictionary)
+- [ ] **Try Dictionary Bypass** — Single-word selections go straight to AI dictionary (Settings → Dict AI settings → Use AI for word lookups)
 - [ ] **Try Highlight Bypass** — Multi-word selections trigger instant translation (Settings → Highlight Settings → Enable Highlight Bypass)
 - [ ] **Set your languages** (if you skipped the wizard) — KOAssistant auto-detects from your KOReader UI language, but you can configure additional languages or change your primary (Settings → AI Language Settings)
 - [ ] **Add custom actions to gestures** — Any book/general action can become a gesture (Manage Actions → hold → "Add to Gesture Menu", requires restart)
@@ -331,7 +331,7 @@ After basic setup, explore these features to get the most out of KOAssistant:
 | **[X-Ray Browser](#reading-analysis-actions)** | Browsable reference guide with Section X-Rays, AI Wiki, chapter tracking | Reading Features or Quick Actions → X-Ray |
 | **[Highlight Menu](#highlight-menu-actions)** | Actions in highlight popup (8 defaults including Translate, ELI5, Explain) | Manage Actions → Add to Highlight Menu |
 | **[Notebooks](#notebooks-per-book-notes)** | Per-book markdown notes with Obsidian vault support | Settings → Notebook Settings |
-| **[Dictionary Integration](#dictionary-integration)** | AI-powered word lookups when selecting single words | Settings → Dictionary Settings |
+| **[Dictionary Integration](#dictionary-integration)** | AI-powered word lookups when selecting single words | Settings → Dict AI settings |
 | **[Bypass Modes](#bypass-modes)** | Instant AI actions without menus | Settings → Dictionary/Highlight Settings |
 | **Reasoning/Thinking** | Enable deep analysis for complex questions | Settings → Advanced → Reasoning |
 | **Backup & Reset** | Backup settings, restore, and reset options | Settings → Backup & Reset |
@@ -520,7 +520,7 @@ KOAssistant works in **4 contexts**, each with its own set of built-in actions:
 
 | Context | Built-in Actions |
 |---------|------------------|
-| **Highlight** | Explain, ELI5, Summarize, Elaborate, Connect, Connect (With Notes), Explain in Context, Analyze in Context, Thematic Connection, Fact Check*, Current Context*, Translate, AI Wiki, Grammar, Dictionary, Quick Define, Deep Analysis, Look up in X-Ray† |
+| **Highlight** | Explain, ELI5, Summarize, Elaborate, Connect, Connect (With Notes), Explain in Context, Analyze in Context, Thematic Connection, Fact Check*, Current Context*, Translate, AI Wiki, Grammar, Dict AI, Dict AI · Quick Define, Deep Analysis, Look up in X-Ray† |
 | **Book** | About, Find Similar, About Author, Historical Context, Related Thinkers, Reviews*, X-Ray, X-Ray (Simple), Recap, Analyze Notes, Key Arguments, Discussion Questions, Generate Quiz, Reading Guide, Document Analysis, Document Summary, Extract Key Insights |
 | **Multi-book** | Compare, Find Common Themes, Analyze Collection, Quick Summaries, Reading Order, Recommend |
 | **General** | News Update* |
@@ -557,8 +557,8 @@ You can customize these, create your own, or disable ones you don't use. See [Ac
 | **Current Context** | Get latest information about a topic using web search ⚠️ *Requires: Web Search* |
 | **Translate** | Translate to your configured language |
 | **AI Wiki** | Wikipedia-style encyclopedia entry about the selected text, using AI knowledge. Cached as an artifact (same as X-Ray browser wiki entries). Uses web search if enabled globally. Available in dictionary popup by default |
-| **Dictionary** | Full dictionary entry: definition, etymology, synonyms, usage (also accessible via dictionary popup) |
-| **Quick Define** | Minimal lookup: brief definition only, no etymology or synonyms |
+| **Dict AI** | Full dictionary entry: definition, etymology, synonyms, usage (also accessible via dictionary popup) |
+| **Dict AI · Quick Define** | Minimal lookup: brief definition only, no etymology or synonyms |
 | **Grammar** | Sentence-level grammatical breakdown: word-by-word analysis with part of speech, morphological features, and structural role. Optional constituency parse. Language-aware (e.g., Arabic gets i'rab annotations) |
 | **Deep Analysis** | Linguistic deep-dive: morphology, word family, cognates, etymology path |
 | **Look up in X-Ray** | `[Local]` Instant search of cached X-Ray data for selected text — no AI call, works offline. Searches by name and alias across all X-Rays (main + sections). Single match shows full detail; multiple matches across X-Rays show a grouped results view. Available in highlight menu and dictionary popup. Only appears when the book has an X-Ray cache. |
@@ -947,7 +947,7 @@ There are two ways book metadata (title, author) can be included in a request:
 
 Some actions skip parts of the system message because they'd interfere:
 
-- **Translate** and **Dictionary** actions skip both **Domain** and **Language instruction** by default. Domain context can significantly alter translation/definition results since the AI follows domain instructions. The target language is already specified directly in the prompt template.
+- **Translate** and **Dict AI** actions skip both **Domain** and **Language instruction** by default. Domain context can significantly alter translation/definition results since the AI follows domain instructions. The target language is already specified directly in the prompt template.
 - Custom actions can toggle these via the **"Skip domain"** and **"Skip language instruction"** checkboxes in the action wizard.
 
 > **Tip:** When creating custom actions, experiment with domain on and off to see what produces better results for your use case. For precise linguistic tasks (translation, grammar checking), skipping domain usually helps. For analytical tasks (explaining concepts in a field), domain context improves results.
@@ -1005,10 +1005,10 @@ Don't like how a built-in action behaves? Clone and customize it:
    - **Why clone?** Preserves the original if you want to compare
 
 2. **Want different model for specific action?**
-   - **Example:** Quick Define lookups are slow with your main model
-   - **Fix:** Edit the Quick Define action → Advanced → Set provider to "anthropic" and model to "claude-haiku-4-5"
+   - **Example:** Dict AI · Quick Define lookups are slow with your main model
+   - **Fix:** Edit the Dict AI · Quick Define action → Advanced → Set provider to "anthropic" and model to "claude-haiku-4-5"
    - **Why:** Different actions benefit from different models:
-     - **Fast/cheap models** for Dictionary, Quick Define, Translate (speed matters, task is simple)
+     - **Fast/cheap models** for Dict AI, Dict AI · Quick Define, Translate (speed matters, task is simple)
      - **Standard models** for Explain, Summarize, ELI5 (balanced quality and cost)
      - **Reasoning models** for Deep Analysis, Key Arguments, academic tasks (complex thinking)
    - **Examples:** Haiku/GPT-4.1-nano/qwen2.5:0.5b for lookups; Sonnet/GPT-5/llama3.3 for general use; Opus/o3/deepseek-r1 for analysis
@@ -1145,7 +1145,7 @@ Utility placeholders provide reusable prompt fragments that can be inserted into
   - **Supplement**: Add a cache reference as bonus context alongside other data. For example, append `{xray_cache_section}` to a custom action so the AI has the character/concept reference available if it exists. The placeholder vanishes if no cache exists, so there's no downside.
 
   > *Planned feature: the ability to append files, caches, and other resources to chats and actions — including referencing one book's cache in an action on another book (e.g., comparing an X-Ray across volumes in a series).*
-- **Surrounding context**: Use `{surrounding_context_section}` in highlight actions to include text around the highlighted passage. This is live extraction (not cached), hard-capped at 2000 characters. Particularly useful for **custom dictionary-like actions** that need sentence context for single-word lookups—look at the built-in `quick_define`, `dictionary`, and `deep` actions for inspiration. Uses your Dictionary Settings for context mode (sentence, paragraph, or character count).
+- **Surrounding context**: Use `{surrounding_context_section}` in highlight actions to include text around the highlighted passage. This is live extraction (not cached), hard-capped at 2000 characters. Particularly useful for **custom dictionary-like actions** that need sentence context for single-word lookups—look at the built-in `quick_define`, `dictionary`, and `deep` actions for inspiration. Uses your Dict AI settings for context mode (sentence, paragraph, or character count).
 
 ### File-Based Actions
 
@@ -1226,7 +1226,7 @@ Add frequently-used highlight actions directly to KOReader's highlight popup for
 7. **Connect** — Draw connections to other works, thinkers, and broader context
 8. **Fact Check** — Verify claims using web search
 
-**Other built-in actions you can add**: Connect (With Notes), Explain in Context, Analyze in Context, Thematic Connection, Current Context, AI Wiki, Grammar, Dictionary, Quick Define, Deep Analysis
+**Other built-in actions you can add**: Connect (With Notes), Explain in Context, Analyze in Context, Thematic Connection, Current Context, AI Wiki, Grammar, Dict AI, Dict AI · Quick Define, Deep Analysis
 
 **Adding more actions**:
 1. Go to **Manage Actions**
@@ -1262,20 +1262,20 @@ KOAssistant integrates with KOReader's dictionary system, providing AI-powered w
 
 When you select a word in a document, KOReader normally shows its dictionary popup. With KOAssistant's dictionary integration, you can:
 
-1. **Add AI actions to the dictionary popup** — Tap "Dictionary (KOA)" or another Action button from KOReader's Dictionary popup
+1. **Add AI actions to the dictionary popup** — Tap "Dict AI" or another Action button from KOReader's Dictionary popup
 2. **Bypass the dictionary entirely** — Skip KOReader's dictionary and go directly to your selected KOAssistant Dictionary Action for word lookups
 
 **Default dictionary popup actions** (4 included):
-1. **Dictionary** — Full entry: definition, etymology, synonyms, usage
-2. **Quick Define** — Minimal: brief definition only
+1. **Dict AI** — Full entry: definition, etymology, synonyms, usage
+2. **Dict AI · Quick Define** — Minimal: brief definition only
 3. **Deep Analysis** — Linguistic deep-dive: morphology, word family, cognates
 4. **AI Wiki** — Wikipedia-style encyclopedia entry about the word
 
-You can add or substitute other highlight actions to this menu via **Manage Actions → hold action → "Add to Dictionary Popup"** or manage the actions centrally from Dictionary Settings.
+You can add or substitute other highlight actions to this menu via **Manage Actions → hold action → "Add to Dictionary Popup"** or manage the actions centrally from Dict AI settings.
 
-### Dictionary Settings
+### Dict AI settings
 
-**Settings → Dictionary Settings**
+**Settings → Dict AI settings**
 
 | Setting | Description | Default |
 |---------|-------------|---------|
@@ -1286,8 +1286,8 @@ You can add or substitute other highlight actions to this menu via **Manage Acti
 | **Disable Auto-save** | Don't auto-save dictionary lookups to chat history | On |
 | **Enable Streaming** | Stream responses in real-time (shows text as it generates) | On |
 | **Dictionary Popup Actions** | Configure which actions appear in the AI menu (reorder, add custom) | 4 built-in |
-| **Bypass KOReader Dictionary** | Skip native dictionary, go directly to your selected bypass Action | Off |
-| **Bypass Action** | Which action triggers on bypass (try Quick Define for speed) | Dictionary |
+| **Use AI for word lookups** | Run your chosen AI action for a word gesture in the book | Off |
+| **Bypass Action** | Which action triggers on bypass (try the Quick Define variant for speed) | Dict AI |
 | **Bypass: Follow Vocab Builder** | Respect KOReader's Vocabulary Builder auto-add setting during bypass | On |
 
 > **Tip:** Test different dictionary actions and context modes in the [web inspector](#testing-your-setup) to find what works best for your reading. Consider creating custom dictionary actions for your specific language pair.
@@ -1298,17 +1298,17 @@ When "AI Buttons in Dictionary Popup" is enabled, KOAssistant Dictionary Actions
 
 | Action | Purpose | Includes |
 |--------|---------|----------|
-| **Dictionary** | Standard dictionary entry | Definition, pronunciation, etymology, synonyms, usage examples |
-| **Quick Define** | Fast, minimal lookup | Brief definition only—no etymology, no synonyms |
+| **Dict AI** | Standard dictionary entry | Definition, pronunciation, etymology, synonyms, usage examples |
+| **Dict AI · Quick Define** | Fast, minimal lookup | Brief definition only—no etymology, no synonyms |
 | **Deep Analysis** | Linguistic deep-dive | Morphology (roots, affixes), word family, etymology path, cognates |
 | **AI Wiki** | Encyclopedia entry | Wikipedia-style overview: definition, history, key facts, significance |
 
-Dictionary (KOA) is the default if you turn on Bypass mode. You can set any action as the **Bypass Action** for instant one-tap lookups.
+Dict AI is the default if you turn on Bypass mode. You can set any action as the **Bypass Action** for instant one-tap lookups.
 
 **Configure this menu:**
-1. **Settings → Dictionary Settings → Dictionary Popup Actions**
+1. **Settings → Dict AI settings → Dictionary Popup Actions**
 2. Enable/disable actions, reorder them, or add custom actions
-3. Consider setting "Quick Define" as bypass action for faster responses
+3. Consider setting "Dict AI · Quick Define" as bypass action for faster responses
 
 ### Context Mode: When to Use It
 
@@ -1356,11 +1356,11 @@ The built-in dictionary actions use unified prompts that work across many scenar
 For the best results, **create custom dictionary actions tailored to your specific use case**:
 
 1. **Settings → Actions & Prompts → Manage Actions**
-2. Find "Dictionary" or "Quick Define" and tap to **duplicate**
+2. Find "Dict AI" or "Dict AI · Quick Define" and tap to **duplicate**
 3. Edit the duplicate with prompts specific to your language pair or learning style
-4. **Settings → Dictionary Settings → Dictionary Popup Actions** — add your custom action
+4. **Settings → Dict AI settings → Dictionary Popup Actions** — add your custom action
 5. Set it as the **Bypass Action** for one-tap access
-6. Consider changing the bypass action to "Quick Define" for faster responses, or to your custom action
+6. Consider changing the bypass action to "Dict AI · Quick Define" for faster responses, or to your custom action
 
 **Examples:**
 - **"EN→AR Dictionary"** — Explicit Arabic translation with English metalanguage
@@ -1375,15 +1375,15 @@ For the best results, **create custom dictionary actions tailored to your specif
 
 ### Dictionary Bypass
 
-When bypass is enabled, selecting a word skips KOReader's dictionary popup entirely and immediately triggers your chosen AI action.
+When enabled, a word gesture in the book immediately runs your chosen AI action. The explicit **Dictionary** command opens KOReader’s dictionary.
 
 **To enable:**
-1. Settings → Dictionary Settings → Bypass KOReader Dictionary → ON
-2. Settings → Dictionary Settings → Bypass Action → choose action (default: Dictionary)
+1. Settings → Dict AI settings → Use AI for word lookups → ON
+2. Settings → Dict AI settings → Bypass Action → choose action (default: Dict AI)
 
-**Recommended setup:** Set "Quick Define" or a custom lightweight action as your bypass action for faster responses. Use the full "Dictionary" action when you need etymology and synonyms.
+**Recommended setup:** Set "Dict AI · Quick Define" or a custom lightweight action as your bypass action for faster responses. Use the full "Dict AI" action when you need etymology and synonyms.
 
-**Toggle via gesture:** Assign "KOAssistant: Toggle Dictionary Bypass" to a gesture for quick on/off switching. These settings are also available in the recommended Quick Settings panel.
+**Toggle via gesture:** Assign "KOAssistant: Toggle AI word lookup" to a gesture for quick on/off switching. These settings are also available in the recommended Quick Settings panel.
 
 **Note:** Dictionary bypass (and the dictionary popup AI button) uses compact view by default for quick, focused responses. Deep Analysis uses the full-size dictionary view.
 
@@ -1391,7 +1391,7 @@ When bypass is enabled, selecting a word skips KOReader's dictionary popup entir
 
 Dictionary actions support three view modes, configurable per-action via Action Manager:
 
-**Dictionary Compact** (default for Dictionary, Quick Define) — Small 60% height popup optimized for quick lookups. Tap **Expand** to open in the full-size Dictionary view.
+**Dictionary Compact** (default for Dict AI and Dict AI · Quick Define) — Small 60% height popup optimized for quick lookups. Tap **Expand** to open in the full-size Dictionary view.
 
 **Dictionary** (default for Deep Analysis) — Full-size window with the same dictionary-specific buttons. Provides more room for detailed content like morphology and etymology. Has a **→ Chat** button to expand to the standard chat viewer.
 
@@ -1436,7 +1436,7 @@ When using dictionary lookups in compact view, KOAssistant integrates with KORea
 
 The vocab button appears in compact/minimal buttons view (dictionary bypass and popup actions).
 
-**Bypass: Follow Vocab Builder Auto-add** (Settings → Dictionary Settings): Controls whether dictionary bypass respects KOReader's Vocabulary Builder auto-add setting. Disable this if you use bypass for analyzing words you already know and don't want them added to the vocabulary builder.
+**Bypass: Follow Vocab Builder Auto-add** (Settings → Dict AI settings): Controls whether dictionary bypass respects KOReader's Vocabulary Builder auto-add setting. Disable this if you use bypass for analyzing words you already know and don't want them added to the vocabulary builder.
 
 ### Chat Saving
 
@@ -1460,7 +1460,7 @@ Skip KOReader's dictionary popup when selecting words. Useful for language learn
 2. Instead of dictionary popup → AI action triggers immediately
 3. Response appears in the action's configured view mode (compact view by default — see [Dictionary View Modes](#dictionary-view-modes))
 
-**Configure:** Settings → Dictionary Settings → Bypass KOReader Dictionary
+**Configure:** Settings → Dict AI settings → Use AI for word lookups
 
 ### Highlight Bypass
 
@@ -1479,16 +1479,16 @@ Both bypass modes let you choose which action triggers:
 
 | Bypass Mode | Default Action | Where to Configure |
 |-------------|----------------|-------------------|
-| Dictionary | Dictionary | Settings → Dictionary Settings → Bypass Action |
+| Dictionary | Dict AI | Settings → Dict AI settings → Bypass Action |
 | Highlight | Translate | Settings → Highlight Settings → Bypass Action |
 
-You can select any highlight-context action (built-in or custom) as your bypass action. **Recommended:** Set dictionary bypass to "Quick Define" or a custom lightweight action for faster responses.
+You can select any highlight-context action (built-in or custom) as your bypass action. **Recommended:** Set dictionary bypass to "Dict AI · Quick Define" or a custom lightweight action for faster responses.
 
 ### Gesture Toggles
 
 Quick toggle bypass modes without entering settings:
 
-- **KOAssistant: Toggle Dictionary Bypass** - Assign to gesture
+- **KOAssistant: Toggle AI word lookup** - Assign to gesture
 - **KOAssistant: Toggle Highlight Bypass** - Assign to gesture
 
 Toggling shows a brief notification confirming the new state.
@@ -1528,7 +1528,7 @@ Actions with gestures show a `[gesture]` indicator in the Action Manager list.
 - KOAssistant: General Chat/Action — Start a new general conversation or run a general action
 - KOAssistant: Quick Settings — Two-column settings panel
 - KOAssistant: Multi-Book Actions — Pick books from reading history for multi-book actions
-- KOAssistant: Toggle Dictionary Bypass — Toggle dictionary bypass on/off
+- KOAssistant: Toggle AI word lookup — Toggle dictionary bypass on/off
 - KOAssistant: Toggle Highlight Bypass — Toggle highlight bypass on/off
 
 **Custom Actions:**
@@ -2111,19 +2111,19 @@ The AI follows your question or selection in general actions. Translate and Dict
 
 This setup means: AI responds in English by default, translates to Spanish, defines words in Spanish (useful when reading Spanish texts). Latin available for translation if needed.
 
-### Dictionary Settings
+### Dict AI settings
 See [Dictionary Integration](#dictionary-integration) and [Bypass Modes](#bypass-modes) for details.
-- **AI Button in Dictionary Popup**: Show AI Dictionary button (opens menu with 4 built-in actions)
+- **AI Buttons in Dictionary Popup** shows Dict AI and other configured actions in KOReader’s dictionary popup.
 - **Response Language**: Language for definitions (`↵T` follows Translation Language by default)
 - **Context Mode**: Surrounding text to include: None (default), Sentence, Paragraph, or Characters
 - **Context Characters**: Character count for Characters mode (default: 100)
-- **Disable Auto-save for Dictionary**: Don't auto-save dictionary lookups (default: on)
+- **Disable Auto-save for Dict AI**: Don't auto-save dictionary lookups (default: on)
 - **Copy Content**: What to include when copying in compact dictionary view — Follow global setting, Ask every time, Full, Question + Response, or Definition only (default)
 - **Note Content**: What to include when saving dictionary results to a note via the +Note button — same options as Copy Content, defaults to Definition only
 - **Enable Streaming**: Stream dictionary responses in real-time
 - **Dictionary Popup Actions**: Configure which actions appear in the AI menu (reorder, add custom)
-- **Bypass KOReader Dictionary**: Skip dictionary popup, go directly to AI
-- **Bypass Action**: Which action to trigger when bypass is enabled (default: Dictionary). Consider "Quick Define" or a custom action for faster responses
+- **Use AI for word lookups** runs the configured AI action for a word gesture in the book.
+- **Bypass Action**: Which action to trigger when bypass is enabled (default: Dict AI). Consider "Dict AI · Quick Define" or a custom action for faster responses
 - **Bypass: Follow Vocab Builder Auto-add**: Follow KOReader's Vocabulary Builder auto-add in bypass mode
 
 > **Tip:** Create custom dictionary actions tailored to your language pair for best results. See [Custom Dictionary Actions](#custom-dictionary-actions).

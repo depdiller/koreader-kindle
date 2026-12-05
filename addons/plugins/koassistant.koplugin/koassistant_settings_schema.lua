@@ -715,7 +715,7 @@ local SettingsSchema = {
                 {
                     id = "dictionary_disable_auto_save",
                     type = "toggle",
-                    text = _("Disable Auto-save for Dictionary"),
+                    text = _("Disable Auto-save for Dict AI"),
                     path = "features.dictionary_disable_auto_save",
                     default = true,
                     help_text = _("When enabled, dictionary lookups are not auto-saved. When disabled, dictionary chats follow your general chat saving settings. You can always save manually from an expanded view."),

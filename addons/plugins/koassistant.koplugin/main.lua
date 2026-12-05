@@ -1128,7 +1128,7 @@ function AskGPT:onDispatcherRegisterActions()
   Dispatcher:registerAction("koassistant_toggle_dictionary_bypass", {
     category = "none",
     event = "KOAssistantToggleDictionaryBypass",
-    title = _("KOAssistant: Toggle Dictionary Bypass"),
+    title = _("KOAssistant: Toggle AI word lookup"),
     general = true,
   })
 
@@ -8045,9 +8045,9 @@ function AskGPT:onKOAssistantAISettings(on_close_callback, scroll_offset)
   }
 
   button_defs["dictionary_language"] = {
-    text = E("\u{1F30D}", T(_("Definition: %1"), dict_display)),
+    text = E("\u{1F30D}", T(_("Dict AI: %1"), dict_display)),
     callback = function()
-      showSettingChoices("dictionary_language", _("AI definition language"), self_ref:buildDictionaryLanguageMenu())
+      showSettingChoices("dictionary_language", _("Dict AI language"), self_ref:buildDictionaryLanguageMenu())
     end,
   }
 

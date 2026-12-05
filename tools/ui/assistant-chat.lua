@@ -2435,6 +2435,8 @@ return function(reader, point, output, finish)
             geometry:write(string.format("%s\t%d\t%d\t%d\t%d\n", spec[2], box.x, box.y, box.w, box.h))
             screen:shot(output .. "/" .. spec[2] .. ".png")
             if spec[2] == "quick-settings" then
+                local dict_ai = assert(dialog.buttontable:getButtonById("dictionary_language"))
+                assert(dict_ai.text:match("^Dict AI: "), "Quick Settings did not identify the Dict AI language")
                 local provider = assert(dialog.buttontable:getButtonById("provider"))
                 tapButton(provider)
                 local choices = assert(dialog._assistant_submenu)
