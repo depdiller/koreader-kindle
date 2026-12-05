@@ -349,6 +349,7 @@ def exercise(args, output, core, source, digest):
             EMULATE_READER_W=str(width), EMULATE_READER_H=str(height),
             EMULATE_READER_DPI=str(dpi), EMULATE_BW_SCREEN="1", EMULATE_BB_TYPE="BB8",
             KINDLE_TEST_OUTPUT=str(output), KINDLE_TEST_CYCLES=str(args.cycles), KINDLE_TEST_MENU=args.menu,
+            KINDLE_QUOTE_SCROLL_SCENARIO=str(ASSETS / "quote-scroll.lua"),
         )
         command = ["./reader.lua", str(fixture)]
         def launch():

@@ -167,6 +167,7 @@ return function(reader, point, output, finish)
             UIManager:getTopmostVisibleWidget():onClose()
             child.scroll_text_w:scrollToBottom()
         else
+            dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO")).check(child, child.scroll_text_w)
             local find = assert(child.button_table:getButtonById("find"))
             local top = assert(child.button_table:getButtonById("top"))
             local bottom = assert(child.button_table:getButtonById("bottom"))

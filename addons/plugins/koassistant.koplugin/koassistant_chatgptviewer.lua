@@ -47,6 +47,7 @@ local SpinWidget = require("ui/widget/spinwidget")
 local UIConstants = require("koassistant_ui.constants")
 local ActionGrid = require("koassistant_ui.action_grid")
 local ActionMenu = require("koassistant_ui.action_menu")
+local RequestScroll = require("koassistant_ui.request_scroll")
 local Languages = require("koassistant_languages")
 
 -- Strip markdown syntax for text mode (preserves readability without formatting)
@@ -3166,6 +3167,13 @@ p { margin: 0; }
   plain:free()
   self.scroll_text_w = scroll
   self.textw[1] = scroll
+  local quote = package.loaded.kindle_quote_style
+  if quote then
+    RequestScroll.enable(scroll, self.textw, quote)
+    if self.ges_events.HoldPanText then
+      self.ges_events.HoldPanText[1].ges = "hold_pan"
+    end
+  end
   self.frame[1][2].dimen.h = self.textw:getSize().h
   self.frame[1]:resetLayout()
 end
