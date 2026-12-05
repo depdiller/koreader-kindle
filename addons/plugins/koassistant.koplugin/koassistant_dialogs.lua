@@ -21,6 +21,7 @@ local ModelConstraints = require("model_constraints")
 local Defaults = require("koassistant_api.defaults")
 local Constants = require("koassistant_constants")
 local logger = require("logger")
+local util = require("util")
 
 -- ActionService module (for static methods like getActionDisplayText)
 local ActionServiceModule = require("action_service")
@@ -2092,9 +2093,12 @@ handlePredefinedPrompt = function(prompt_type_or_action, highlightedText, ui, co
             message_data.context = extractSurroundingContext(ui, highlightedText, context_mode, context_chars)
         end
 
-        -- Extract surrounding context for any action with use_surrounding_context flag
         if action_id == "explain" then
-            if message_data.dictionary_context_mode ~= "none" then
+            -- Send the captured excerpt only when it adds text beyond the selection.
+            local selection = highlightedText or ""
+            local nearby = util.trim(message_data.context)
+            if message_data.dictionary_context_mode ~= "none"
+                    and nearby ~= "" and nearby ~= util.trim(selection) and nearby ~= ">>>" .. selection .. "<<<" then
                 message_data.surrounding_context = message_data.context
             end
         elseif prompt.use_surrounding_context then

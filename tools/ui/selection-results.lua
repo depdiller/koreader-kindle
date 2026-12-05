@@ -342,7 +342,34 @@ return function(reader, point, output, finish, repaint)
         closeResult("ai-explain-overflow", function() result:onClose() end)
 
         if os.getenv("KINDLE_DESIGN_BASELINE") ~= "1" then
-            local request = require("koassistant_chatgptviewer").showRequestOptions("Reader",
+            highlight.getSelectedWordContext = function() return "", "" end
+            local started, err = pcall(pressAI, "Explain")
+            highlight.getSelectedWordContext = original_context
+            assert(started, err)
+            assert(complete)(true, "Explain without nearby text.")
+            complete = nil
+            result = top()
+            assert(not result._passage_button, "Explain offered a quote control without any nearby text")
+            UIManager:forceRePaint()
+            tap(assert(result.button_table:getButtonById("chat_actions")))
+            UIManager:forceRePaint()
+            tap(assert(top():getButtonById("regenerate")))
+            assert(request_prompt:find("Reader", 1, true)
+                and not request_prompt:find("Surrounding text:", 1, true)
+                and UIManager:isWidgetShown(result))
+            assert(complete)(true, "Explain regenerated without nearby text.")
+            complete = nil
+            local refreshed = top()
+            closeResult("ai-explain-no-nearby", function() refreshed:onClose() end)
+
+            local Viewer = require("koassistant_chatgptviewer")
+            local selection_only = Viewer.showRequestOptions("Reader", ">>>Reader<<<", false, { compact = true })
+            assert(selection_only.title == "Selected passage" and selection_only.text == "Reader"
+                and not selection_only.button_table:getButtonById("nearby_text"),
+                "A stored context containing only the selection should still display the passage")
+            selection_only:onClose()
+
+            local request = Viewer.showRequestOptions("Reader",
                 ("A reader followed the coast and returned to the library.\n"):rep(110), true, {})
             assert(top() == request)
             local checkQuote = dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO"))

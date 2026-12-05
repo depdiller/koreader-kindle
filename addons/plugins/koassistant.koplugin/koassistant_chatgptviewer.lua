@@ -3241,8 +3241,8 @@ function ChatGPTViewer.showRequestOptions(selection, nearby, included, options)
   end
   local before, after = splitNearbySelection(selection, nearby)
   local has_nearby = hasNearbyText(selection, nearby)
-  -- A stored context can be missing or cut inside the selection.
-  if not before and selection and selection ~= "" then
+  -- A stored context can be missing, match only the selection, or be cut inside it.
+  if (not before or not has_nearby) and selection and selection ~= "" then
     local title = options.compact and not has_nearby and "" or _("Selected passage")
     addSection(title, selection, true)
   end
