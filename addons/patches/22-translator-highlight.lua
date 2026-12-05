@@ -289,14 +289,17 @@ function TranslationView:makeDockRows()
         if not self.selected_translation then action.label_padding = math.ceil(Layout.target() / 4) end
     end
     local width = self.width - 2 * self.button_padding
-    if Layout.fit(actions, width) then return { actions } end
+    local show_separators = self.selected_translation ~= nil
+    if Layout.fit(actions, width, show_separators) then return { actions } end
     local second = { table.remove(actions) }
-    if #actions > 0 and Layout.fit(actions, width) and Layout.fit(second, width) then return { actions, second } end
+    if #actions > 0 and Layout.fit(actions, width, show_separators) and Layout.fit(second, width, show_separators) then
+        return { actions, second }
+    end
     actions[#actions + 1] = second[1]
     local rows = {}
     for _, action in ipairs(actions) do
         local row = { action }
-        Layout.fit(row, width)
+        Layout.fit(row, width, show_separators)
         rows[#rows + 1] = row
     end
     return rows

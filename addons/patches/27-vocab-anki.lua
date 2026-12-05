@@ -300,9 +300,9 @@ end
 
 local function passagePage(item, reader)
     if reader then
-        local position, source_matches = package.loaded.vocab_notes.resolveSource(item, reader)
+        local position, source_matches, range = package.loaded.vocab_notes.resolveSource(item, reader)
         local page, page_count = Passage.pageFor(reader, position)
-        return page, page_count, source_matches
+        return page, page_count, source_matches, range
     end
 end
 
@@ -311,10 +311,10 @@ local function passageUnavailable()
 end
 
 local function viewInBook(item, reader, owner, source, on_source_lost)
-    local page, page_count, source_matches = passagePage(item, reader)
+    local page, page_count, source_matches, range = passagePage(item, reader)
     if not page then return false end
     if source then source:onClose() end
-    Passage.show(owner, reader, page, page_count, source_matches, on_source_lost)
+    Passage.show(owner, reader, page, page_count, source_matches, { range = range, on_lost = on_source_lost })
     return true
 end
 

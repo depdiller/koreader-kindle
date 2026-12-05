@@ -199,6 +199,25 @@ local function canLocate(reader, position)
     return false
 end
 
+-- Keep native PDF coordinates independent of the current zoom and rotation.
+local function validNativePosition(reader, page, x, y)
+    return canLocate(reader, page)
+        and type(x) == "number" and math.abs(x) < math.huge
+        and type(y) == "number" and math.abs(y) < math.huge
+end
+
+local function packNativePosition(reader, pos)
+    if type(pos) == "table" and validNativePosition(reader, pos.page, pos.x, pos.y) then
+        return { pos.page, pos.x, pos.y }
+    end
+end
+
+local function unpackNativePosition(reader, pos)
+    if type(pos) == "table" and validNativePosition(reader, pos[1], pos[2], pos[3]) then
+        return { page = pos[1], x = pos[2], y = pos[3] }
+    end
+end
+
 local initReader = ReaderUI.init
 function ReaderUI:init(...)
     -- The file at this path can change while the engine still holds the old book.
@@ -243,10 +262,18 @@ local function capture(word, text, reader, selection)
 
     local props = reader.doc_props or {}
     -- An array keeps the encoding stable for identical source snapshots.
-    entry.source = JSON.encode({
+    local source = {
         file, fingerprint, position, quote or word,
         props.title or props.display_title or entry.book_title or "", props.authors or "",
-    })
+    }
+    local pos1 = selection.pos1
+    if reader.rolling and canLocate(reader, pos1) then
+        source[7] = { pos0, pos1 }
+    elseif reader.paging then
+        local first, last = packNativePosition(reader, pos0), packNativePosition(reader, pos1)
+        if first and last then source[7] = { first, last } end
+    end
+    entry.source = JSON.encode(source)
     return entry
 end
 
@@ -267,7 +294,20 @@ local function resolveSource(card, reader)
             and attributes.change == saved_attributes.change
     end
     if util.partialMD5(path) == source[2] and canLocate(reader, source[3]) and sourceMatches() then
-        return source[3], sourceMatches
+        local position, range = source[3], source[7]
+        if reader.rolling then
+            if type(range) == "table" and range[1] == position and canLocate(reader, range[2])
+                    and document:compareXPointers(position, range[2]) == 1 then
+                return position, sourceMatches, range
+            end
+            return position, sourceMatches, { position, quote = source[4] }
+        elseif type(range) == "table" then
+            local first, last = unpackNativePosition(reader, range[1]), unpackNativePosition(reader, range[2])
+            if first and last and first.page == position and first.page <= last.page then
+                return position, sourceMatches, { first, last }
+            end
+        end
+        return position, sourceMatches
     end
 end
 

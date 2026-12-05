@@ -614,6 +614,56 @@ local function waitForPassage(view, on_ready, finish)
     step()
 end
 
+local function previewHasHighlight(preview, box)
+    local image = preview.image
+    local screen = Device.screen
+    local header = preview.document:getHeaderHeight()
+    local scale_x = image:getWidth() / (preview.split_spread and screen:getWidth() / 2 or screen:getWidth())
+    local scale_y = image:getHeight() / (screen:getHeight() - header)
+    local left = math.ceil((box.x + 2) * scale_x)
+    local right = math.floor((box.x + box.w - 2) * scale_x)
+    local top = math.ceil((box.y - header + 2) * scale_y)
+    local bottom = math.floor((box.y - header + box.h - 2) * scale_y)
+    assert(left >= 0 and top >= 0 and right < image:getWidth() and bottom < image:getHeight())
+    -- Ignore dark glyphs. A highlight shades most of the otherwise white pixels in the box.
+    local gray, white = 0, 0
+    for y = top, bottom do
+        for x = left, right do
+            local color = image:getPixel(x, y):getColor8().a
+            if color >= 140 and color <= 210 then gray = gray + 1 end
+            if color >= 245 then white = white + 1 end
+        end
+    end
+    return gray > white
+end
+
+local function checkPreviewRanges(reader, source, quote_box, other_box, other, finish)
+    local notes = require("vocab_notes")
+    local JSON = require("json")
+    local previews = require("kindle_vocab_passage")
+    local function open()
+        local start, available, range = notes.resolveSource({ source = JSON.encode(source) }, reader)
+        assert(start and range)
+        local page, count = previews.pageFor(reader, start)
+        return previews.show(reader, reader, page, count, available, { range = range })
+    end
+    source[7] = nil -- legacy cards stored only the start and exact quote
+    local legacy = open()
+    waitForPassage(legacy, function()
+        assert(previewHasHighlight(legacy, quote_box) and not previewHasHighlight(legacy, other_box),
+            "Legacy card did not recover its exact source")
+        legacy:onClose()
+        source[3], source[4], source[7] = other.pos0, other.text, { other.pos0, other.pos1 }
+        local alternate = open()
+        waitForPassage(alternate, function()
+            assert(not previewHasHighlight(alternate, quote_box) and previewHasHighlight(alternate, other_box),
+                "A different source on the same book page hit the first card's thumbnail")
+            alternate:onClose()
+            finish(true)
+        end, finish)
+    end, finish)
+end
+
 local function checkReviewLookupOwner(reader, output, finish)
     local function openReviewLookup(on_ready)
         local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
@@ -654,6 +704,21 @@ local function checkReviewLookupOwner(reader, output, finish)
             local nested_card = UIManager:getTopmostVisibleWidget()
             viewerAction(nested_card, "Source details").callback()
             local source = UIManager:getTopmostVisibleWidget()
+            local notes = require("vocab_notes")
+            local source_data = notes.decodeSource(notes.getCard("person"))
+            local document = reader.document
+            local pos0 = source_data[3]
+            local pos1 = source_data[7] and source_data[7][2] or document:getNextVisibleWordEnd(pos0)
+            local other_start = document:getNextVisibleWordStart(pos0)
+            local other_end = document:getNextVisibleWordEnd(other_start)
+            local quote_box = assert(document:getScreenBoxesFromPositions(pos0, pos1, true)[1])
+            local other_box = assert(document:getScreenBoxesFromPositions(other_start, other_end, true)[1])
+            assert(quote_box.x + quote_box.w <= other_box.x, "Fixture must have separate highlights")
+            local unrelated = { page = other_start, pos0 = other_start, pos1 = other_end,
+                text = document:getTextFromXPointers(other_start, other_end, false), drawer = "lighten" }
+            local annotation_index = reader.annotation:addItem(unrelated)
+            reader.view.highlight.page_boxes = {}
+            reader.thumbnail:resetCache()
             local position = reader.rolling.xpointer
             local history = #reader.link.location_stack
             local queue, index = words.review_queue, words.review_index
@@ -687,6 +752,14 @@ local function checkReviewLookupOwner(reader, output, finish)
                     and following.dimen.y + following.dimen.h + Size.padding.default <= passage.dimen.h,
                     "Page controls need a full touch target and clearance from the image and screen edge")
                 Device.screen:shot(output .. "/vocabulary-book-passage.png")
+                if not baseline then
+                    assert(previewHasHighlight(passage, quote_box), "The saved source is missing its highlight")
+                    assert(not previewHasHighlight(passage, other_box), "Preview drew an unrelated book highlight")
+                end
+                assert(reader.annotation.annotations[annotation_index] == unrelated,
+                    "Preview changed a saved highlight in the live reader")
+                table.remove(reader.annotation.annotations, annotation_index)
+                reader.view.highlight.page_boxes = {}
                 local close = passage.close_button.dimen
                 local initial_page = passage.page
                 local next_page = reader.document:getNextPage(initial_page)
@@ -795,7 +868,11 @@ local function checkReviewLookupOwner(reader, output, finish)
                                 "Deleting the current card reset the review session")
                             current_lookup:onClose()
                             review:onClose()
-                            finish(true)
+                            if baseline then
+                                finish(true)
+                            else
+                                checkPreviewRanges(reader, source_data, quote_box, other_box, unrelated, finish)
+                            end
                         end)
                     end, finish)
                 end, finish)
@@ -1396,6 +1473,14 @@ local function checkDictionaryToolbar(popup, output, scene, saved)
     assert(vocab_label.face.size == ai_label.face.size and vocab_label.bold and not ai_label.bold
         and not ai_label:isTruncated(), "Dictionary Vocabulary and AI must share a size, with only Vocabulary bold")
     local navigable = toolbar:getButtonById("prev_dict") ~= nil
+    if not baseline then
+        local group = toolbar.container[#toolbar.container - 1]
+        for i = 2, #group, 2 do
+            local line = group[i][1] or group[i]
+            assert(line.background == Blitbuffer.COLOR_GRAY and line.dimen.w == toolbar.sep_width,
+                "Neighboring Dictionary actions need a thin visible divider")
+        end
+    end
     if more or navigable then
         assert(vocab.dimen.w > ai.dimen.w, "Vocabulary should have more space than the compact AI trigger")
         if more then assert(ai.dimen.w == minimum, "Short Dictionary AI trigger grew past a toolbar slot") end
@@ -1403,8 +1488,8 @@ local function checkDictionaryToolbar(popup, output, scene, saved)
             "The compact AI trigger takes more than its physical target or label width")
     else
         local row = toolbar.buttons[#toolbar.buttons]
-        assert(#row == 2 and row[1].no_vertical_sep and math.abs(vocab.dimen.w - ai.dimen.w) <= 1,
-            "The two Dictionary actions should have equal cells without a divider")
+        assert(#row == 2 and math.abs(vocab.dimen.w - ai.dimen.w) <= 1,
+            "The two Dictionary actions should have equal cells")
         assert(ai.dimen.w - ai_label:getSize().w >= 2 * Size.padding.large,
             "The direct AI action needs space on either side of its label")
     end

@@ -14,7 +14,8 @@ local Size = require("ui/size")
 local Font = require("ui/font")
 local util = require("util")
 local TextWidget = require("ui/widget/textwidget")
-local HorizontalSpan = require("ui/widget/horizontalspan")
+local CenterContainer = require("ui/widget/container/centercontainer")
+local Geom = require("ui/geometry")
 local Layout = require("kindle_action_layout")
 local Windows = require("kindle_dialog_ownership")
 local saveVocabularySelection = package.loaded.vocab_selection
@@ -148,7 +149,6 @@ local function compactDictButtons(dict, buttons, width)
         local available = width - Size.line.medium
         vocab.width = math.max(vocab_width, math.min(math.floor(available / 2), available - assistant.width))
         assistant.width = available - vocab.width
-        vocab.no_vertical_sep = true
     end
     if navigable then
         local mirrored = BD.mirroredUILayout()
@@ -162,7 +162,6 @@ local function compactDictButtons(dict, buttons, width)
     add(assistant)
     if navigable then add(next) end
     if #toolbar > 0 then result[#result + 1] = toolbar end
-    for _, row in ipairs(result) do Layout.styleToolbar(row) end
     if navigable and assistant then
         if vocab then vocab.width = vocab_width end
         return result, vocab_label_width or 0
@@ -174,12 +173,16 @@ local function spaceDictionaryToolbar(button_table, vocab_label_width)
     local columns = button_table.buttons_layout[#button_table.buttons_layout]
     -- ButtonTable ends with the toolbar HorizontalGroup and a vertical span.
     local group = button_table.container[#button_table.container - 1]
+    local function centerSeparator(index, width)
+        local line = group[index]
+        group[index] = CenterContainer:new{ dimen = Geom:new{ w = width, h = line.dimen.h }, line }
+    end
     if #columns == 3 then
         local prev, assistant, next = unpack(columns)
         local space = button_table.width - prev.dimen.w - assistant.dimen.w - next.dimen.w
         local left = math.floor(space / 2)
-        group[2] = HorizontalSpan:new{ width = left }
-        group[4] = HorizontalSpan:new{ width = space - left }
+        centerSeparator(2, left)
+        centerSeparator(4, space - left)
         group:resetLayout()
         button_table.container._size = nil
         return
@@ -201,7 +204,7 @@ local function spaceDictionaryToolbar(button_table, vocab_label_width)
     table.sort(spaces, function(a, b) return a.padding > b.padding end)
     for i, space in ipairs(spaces) do
         local width = math.max(button_table.sep_width, math.floor(remaining / (#spaces - i + 1) - space.padding))
-        group[space.index] = HorizontalSpan:new{ width = width }
+        centerSeparator(space.index, width)
         remaining = remaining - width - space.padding
     end
     group:resetLayout()
