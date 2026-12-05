@@ -310,6 +310,18 @@ return function(reader, point, output, finish, repaint)
         assert(top() == result, "Closing a long excerpt left Explain")
         closeResult("ai-explain-overflow", function() result:onClose() end)
 
+        if os.getenv("KINDLE_DESIGN_BASELINE") ~= "1" then
+            local request = require("koassistant_chatgptviewer").showRequestOptions("Reader",
+                ("A reader followed the coast and returned to the library.\n"):rep(110), true, {})
+            assert(top() == request)
+            local checkQuote = dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO"))
+            checkQuote.check(request, request.scroll_text_w)
+            checkQuote.checkHtmlSelection(request)
+            local html = request.scroll_text_w.htmlbox_widget
+            request:onClose()
+            assert(not html.document, "Closing Request options left its HTML document open")
+        end
+
         local bypass_features = {}
         for key, value in pairs(original_features or {}) do bypass_features[key] = value end
         bypass_features.highlight_bypass_enabled = true

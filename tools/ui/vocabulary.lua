@@ -1972,6 +1972,19 @@ return function(reader, point, output, finish)
                 assert(words._view_mode == "card" and words.review_item == current and not words.review_revealed,
                     "A swipe on the excerpt left the Review front")
             end
+            if not baseline then
+                local checkQuote = dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO")).check
+                checkQuote(words, quote)
+                assert(require("vocab_card")("Reader", words, reader))
+                local source_card = UIManager:getTopmostVisibleWidget()
+                viewerAction(source_card, "Source details").callback()
+                local source_details = UIManager:getTopmostVisibleWidget()
+                assert(source_details.title == "Source details")
+                checkQuote(source_details, source_details.scroll_text_w)
+                source_details:onClose()
+                source_card:onClose()
+                assert(UIManager:getTopmostVisibleWidget() == words)
+            end
             swipeQuote("south")
             UIManager:forceRePaint()
             local refreshes = {}

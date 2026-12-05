@@ -300,7 +300,7 @@ return function(reader, point, output, finish)
         assert(annotations[1].drawer == "none" and annotations[2].drawer == "none", "Note painted a highlight")
         stage("book-with-marks")
 
-        local original = string.rep("A reader returned to the original passage. ", 32) .. "The final sentence."
+        local original = string.rep("A reader returned to the original passage. ", 80) .. "The final sentence."
         annotations[1].text = original
         highlight:showChooseHighlightDialog({ 1, 2 })
         local nav = UIManager:getTopmostVisibleWidget()
@@ -362,6 +362,9 @@ return function(reader, point, output, finish)
         local full = UIManager:getTopmostVisibleWidget()
         assert(full.text == original and UIManager:isWidgetShown(nav))
         stage("note-viewer-full-passage")
+        local checkQuote = os.getenv("KINDLE_DESIGN_BASELINE") ~= "1"
+            and dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO")).check
+        if checkQuote then checkQuote(full, full.scroll_text_w) end
         full:onClose()
         assert(UIManager:getTopmostVisibleWidget() == nav)
         phase = "note-next-tap"
@@ -429,6 +432,7 @@ return function(reader, point, output, finish)
         tap(assert(details.button_table:getButtonById("full_book_passage")))
         local details_passage = UIManager:getTopmostVisibleWidget()
         assert(details_passage.text == original and UIManager:isWidgetShown(details))
+        if checkQuote then checkQuote(details_passage, details_passage.scroll_text_w) end
         details_passage:onClose()
         UIManager:forceRePaint()
         tap(viewer_button(details, 1, 3))
