@@ -6,7 +6,6 @@ local UIManager = require("ui/uimanager")
 local ButtonDialog = require("ui/widget/buttondialog")
 local Notification = require("ui/widget/notification")
 local Event = require("ui/event")
-local util = require("util")
 local saveVocabularySelection = package.loaded.vocab_selection
 local Device = require("device")
 local Screen = Device.screen
@@ -68,6 +67,7 @@ userpatch.registerPatchPluginFunc("koassistant", function()
             document_path = document_path,
             selection = self.selection_data,
             original_highlighted_text = self.original_highlighted_text,
+            vocabulary_entry = self._vocabulary_entry,
             hold_pos = hold_pos,
             scroll_text_w = self.scroll_text_w,
             append_to_notebook = function(selected_text)
@@ -139,8 +139,9 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                 end,
             }
         end
-        local word = util.cleanupSelectedText(opts.original_highlighted_text or "")
-        if saveVocabularySelection and word ~= "" and not word:find("%s") and not word:match("^[%p%d]+$") then
+        -- Use the same key as the answer's Vocabulary button, including multiword lookups.
+        local word = opts.original_highlighted_text
+        if saveVocabularySelection and word and word:find("%S") then
             actions[#actions + 1] = {
                 id = "save_definition",
                 text = _("Save as definition"),
@@ -148,7 +149,11 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                     local highlight = getBookHighlight(opts)
                     saveVocabularySelection(word, text, highlight and opts.ui, highlight and opts.selection, {
                         owner = dialog,
-                        on_saved = closeMenu,
+                        source_entry = opts.vocabulary_entry,
+                        on_saved = function()
+                            closeMenu()
+                            if owner and owner.refreshVocabularyAction then owner:refreshVocabularyAction() end
+                        end,
                     })
                 end,
             }

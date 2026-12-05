@@ -712,7 +712,7 @@
      dialog:onShowKeyboard()
  end
 
-@@ -2046,44 +1985,62 @@
+@@ -2046,44 +1985,71 @@
  end
 
  function VocabBuilder:onDictButtonsReady(dict_popup, buttons)
@@ -787,8 +787,17 @@
 -                        end)
 -                    end
 -                })
++                -- Use the active article, without the lookup hint appended by Dictionary.
++                local result = dict_popup.results[dict_popup.dict_index]
++                local definition = result and not result.no_result and result.definition
++                if definition and result.is_html then definition = util.htmlToPlainText(definition) end
++                definition = definition and util.trim(definition)
++                if not definition or definition == "" then
++                    UIManager:show(Notification:new{ text = _("No dictionary definition to save."), timeout = 2 })
++                    return
++                end
 +                local source_reader = reader and reader.document == document and reader or nil
-+                local captured, entry = pcall(notes.capture, word, nil, source_reader, source_reader and selection)
++                local captured, entry = pcall(notes.capture, word, definition, source_reader, source_reader and selection)
 +                if not captured then
 +                    vocabularyError(_("Unable to read the Vocabulary source."), entry)
 +                    return
@@ -805,7 +814,7 @@
      }})
  end
 
-@@ -2093,57 +2050,44 @@
+@@ -2093,57 +2059,44 @@
  end
 
  function VocabBuilder:onShowVocabBuilder()

@@ -8239,7 +8239,9 @@ function AskGPT:onKOAssistantAISettings(on_close_callback, scroll_offset)
           end }},
         },
       }
-      ActionMenu.show(dialog, qs_gear_dialog, dialog.title_bar.left_button.dimen, { prefer_down = true })
+      ActionMenu.show(dialog, qs_gear_dialog, dialog.title_bar.left_button.dimen, {
+        prefer_down = true, titlebar = dialog.title_bar,
+      })
     end,
     close_callback = function()
       if not opening_subdialog and on_close_callback then
@@ -8401,7 +8403,9 @@ function AskGPT:onKOAssistantQuickActions()
           end }},
         },
       }
-      ActionMenu.show(dialog, chooser_dialog, dialog.title_bar.left_button.dimen, { prefer_down = true })
+      ActionMenu.show(dialog, chooser_dialog, dialog.title_bar.left_button.dimen, {
+        prefer_down = true, titlebar = dialog.title_bar,
+      })
     end,
   }
   UIManager:show(dialog)

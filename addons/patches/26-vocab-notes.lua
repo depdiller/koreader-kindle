@@ -1,5 +1,6 @@
 local DataStorage = require("datastorage")
 local Event = require("ui/event")
+local Utf8Proc = require("ffi/utf8proc")
 local ReaderUI = require("apps/reader/readerui")
 local SQ3 = require("lua-ljsqlite3/init")
 local JSON = require("json")
@@ -39,7 +40,34 @@ local function runStatement(conn, sql, ...)
     return row
 end
 
+local function foldWord(word)
+    if word:find("%z") then return end
+    if not word:find("[\128-\255]") then return word:lower() end
+    if util.fixUtf8(word, "") == word then return Utf8Proc.lowercase(word) end
+end
+
+local function findWord(conn, word)
+    if type(word) ~= "string" or word == "" then return end
+    if runStatement(conn, "SELECT 1 FROM vocabulary WHERE word = ?", word) then return word end
+
+    -- Keep existing spellings and prefer an exact row when old databases contain case variants.
+    local folded = foldWord(word)
+    if not folded then return end
+    local stmt = conn:prepare("SELECT word FROM vocabulary ORDER BY word")
+    local found
+    for row in stmt:rows() do
+        if foldWord(row[1]) == folded then
+            found = row[1]
+            break
+        end
+    end
+    stmt:close()
+    return found
+end
+
 local function readCard(conn, word)
+    word = findWord(conn, word)
+    if not word then return false end
     local row = runStatement(conn, [[
         SELECT vocabulary.note, vocabulary.source, title.name,
             vocabulary.prev_context, vocabulary.next_context, vocabulary.highlight, vocabulary.due_time
@@ -58,7 +86,7 @@ end
 
 local function hasWord(word)
     return withDatabase("ro", function(conn)
-        return runStatement(conn, "SELECT 1 FROM vocabulary WHERE word = ?", word) ~= nil
+        return findWord(conn, word) ~= nil
     end)
 end
 
@@ -105,6 +133,10 @@ local function saveDefinition(entry, expected, word_only)
     return withDatabase("rw", function(conn)
         conn:exec("BEGIN IMMEDIATE")
         local current = readCard(conn, entry.word)
+        if expected and (not current or current.word ~= expected.word) then
+            conn:exec("ROLLBACK")
+            return nil, "Vocabulary card was removed"
+        end
         local outcome = "saved"
         if current then
             local source = entry.source or current.source
@@ -121,13 +153,10 @@ local function saveDefinition(entry, expected, word_only)
                 runStatement(conn, [[
                     UPDATE vocabulary SET note = ?, source = ?, title_id = ?,
                         prev_context = ?, next_context = ?, highlight = ? WHERE word = ?
-                ]], entry.note, source, book_id, entry.prev_context, entry.next_context, entry.highlight, entry.word)
+                ]], entry.note, source, book_id, entry.prev_context, entry.next_context, entry.highlight, current.word)
             else
-                runStatement(conn, "UPDATE vocabulary SET note = ? WHERE word = ?", entry.note, entry.word)
+                runStatement(conn, "UPDATE vocabulary SET note = ? WHERE word = ?", entry.note, current.word)
             end
-        elseif expected then
-            conn:exec("ROLLBACK")
-            return nil, "Vocabulary card was removed"
         else
             local book_id = getBookId(conn, entry)
             local timestamp = entry.time or os.time()

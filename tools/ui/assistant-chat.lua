@@ -18,6 +18,55 @@ local function tapButton(button)
     tap(box.x + math.floor(box.w / 2), box.y + 2)
 end
 
+local function selectDefinition(viewer, selected)
+    local scroll = viewer.scroll_text_w
+    local first, last
+    if scroll.htmlbox_widget then
+        local html = scroll.htmlbox_widget
+        local page = html.document:openPage(html.page_number)
+        local lines = page:getPageText()
+        page:close()
+        local words = {}
+        for word in selected:gmatch("%S+") do words[#words + 1] = word end
+        local function center(word)
+            return Geom:new{
+                x = html.dimen.x + math.floor((word.x0 + word.x1) / 2),
+                y = html.dimen.y + math.floor((word.y0 + word.y1) / 2),
+            }
+        end
+        for _, line in ipairs(lines) do
+            for start = 1, #line - #words + 1 do
+                local matched = true
+                for index, word in ipairs(words) do
+                    if line[start + index - 1].word ~= word then matched = false break end
+                end
+                if matched then first, last = center(line[start]), center(line[start + #words - 1]) break end
+            end
+            if first then break end
+        end
+    else
+        local widget = assert(scroll.text_widget)
+        local start, finish = assert(widget.text:find(selected, 1, true))
+        local split = require("util").splitToChars
+        local function center(byte)
+            local index = #split(widget.text:sub(1, byte - 1)) + 1
+            local x, y = widget:_getXYForCharPos(index)
+            return Geom:new{
+                x = widget.dimen.x + x + 1,
+                y = widget.dimen.y + y + math.floor(widget.line_height_px / 2),
+            }
+        end
+        first, last = center(start + 1), center(finish - 1)
+    end
+    assert(first and last, "Missing definition fixture: " .. selected)
+    UIManager:sendEvent(Event:new("Gesture", { ges = "hold", pos = first, time = time.now() }))
+    UIManager:sendEvent(Event:new("Gesture", { ges = "hold_pan", pos = last, time = time.now() }))
+    UIManager:sendEvent(Event:new("Gesture", { ges = "hold_release", pos = last, time = time.now() }))
+    UIManager:forceRePaint()
+    local menu = assert(viewer._text_selection_popup, "The answer selection did not open")
+    return assert(menu:getButtonById("save_definition"), "The selection has no Save as definition command")
+end
+
 local function replaceQuery(query)
     local scope = require("koassistant_dialogs").launchArtifactChat
     for index = 1, debug.getinfo(scope, "u").nups do
@@ -367,6 +416,13 @@ local function checkDefinitionVocabulary(reader, point, output)
             "Quick Define Add did not retain the original edition and selection")
         local notification = UIManager:getTopmostVisibleWidget()
         if notification ~= first then UIManager:close(notification) end
+        local selected = "Quick Define response"
+        tapButton(selectDefinition(first, selected))
+        card = assert(notes.getCard(word))
+        assert(card.note == selected and card.source == first._vocabulary_entry.source,
+            "Quick Define did not store only the selected definition with its source")
+        notification = UIManager:getTopmostVisibleWidget()
+        if notification ~= first then UIManager:close(notification) end
         UIManager:close(first)
 
         local reopened, view = openDefinition()
@@ -433,7 +489,7 @@ local function checkDefinitionVocabulary(reader, point, output)
     assert(ok, err)
 end
 
-local function checkReplacementRequests(reader, output)
+local function checkReplacementRequests(reader, point, output)
     local Dialogs = require("koassistant_dialogs")
     local Actions = require("prompts.actions")
     local quick, deep, translate = Actions.special.quick_define, Actions.special.deep, Actions.special.translate
@@ -493,6 +549,34 @@ local function checkReplacementRequests(reader, output)
     local ok, err = xpcall(function()
         service.getDictionaryPopupActionObjects = function() return { quick, deep, wiki } end
         plugin.getCombinedLanguages = function() return { "English", "Russian" } end
+        local notes = assert(package.loaded.vocab_notes)
+        local headword = "Break new ground"
+        Dialogs.executeDirectAction(reader, Actions.special.dictionary, headword, { features = {
+            dictionary_text_mode = true, auto_save_all_chats = false,
+        } }, plugin)
+        respond(true, "Make an original discovery in a particular field.")
+        local dictionary = current("Make an original discovery")
+        assert(dictionary.title == "Dict AI")
+        tapButton(selectDefinition(dictionary, "original discovery"))
+        local definition = assert(notes.getCard(headword:upper()))
+        assert(definition.word == headword and definition.note == "original discovery"
+            and dictionary.button_table:getButtonById("vocab_add").text == "View card",
+            "Dict AI did not save the selected fragment to its original expression")
+        if UIManager:getTopmostVisibleWidget() ~= dictionary then UIManager:close(UIManager:getTopmostVisibleWidget()) end
+        UIManager:close(dictionary)
+
+        local expression = "A reading expression"
+        Dialogs.executeDirectAction(reader, Actions.highlight.explain, expression, { features = {
+            auto_save_all_chats = false,
+        } }, plugin)
+        respond(true, "A shorter explanation appears here.")
+        local explanation = current("A shorter explanation")
+        tapButton(selectDefinition(explanation, "shorter explanation"))
+        assert(notes.getDefinition(expression) == "shorter explanation",
+            "Explain did not save its selected fragment against the original expression")
+        if UIManager:getTopmostVisibleWidget() ~= explanation then UIManager:close(UIManager:getTopmostVisibleWidget()) end
+        UIManager:close(explanation)
+
         local config = { features = {
             dictionary_context = nearby, dictionary_context_mode = "paragraph", auto_save_all_chats = false,
         } }
@@ -519,6 +603,9 @@ local function checkReplacementRequests(reader, output)
         respond(true, "Completed linguistic analysis")
         local updated = current("Completed linguistic analysis")
         assert(updated.dictionary_view and not updated.compact_view and not UIManager:isWidgetShown(original))
+        selectDefinition(updated, "linguistic analysis")
+        assert(updated._text_selection_popup:onClose())
+        UIManager:forceRePaint()
         Device.screen:shot(output .. "/ai-switch-action-success.png")
         tapButton(showMore(updated):getButtonById("switch_action"))
         local chooser = assert(updated._actions_menu)
@@ -537,7 +624,15 @@ local function checkReplacementRequests(reader, output)
         } }, plugin)
         respond(true, "Previous translation")
         local previous_translation = current("Previous translation")
-        local language_button = previous_translation.button_table:getButtonById("change_language")
+        local function openTranslationMenu(viewer)
+            tapButton(viewer._titlebar.left_button)
+            return assert(viewer._actions_menu)
+        end
+        local menu = openTranslationMenu(previous_translation)
+        assert(menu:getContentSize().y >= previous_translation._titlebar.dimen.y + previous_translation._titlebar.dimen.h,
+            "AI Translate settings should open below its header when they fit")
+        Device.screen:shot(output .. "/ai-translate-settings.png")
+        local language_button = assert(menu:getButtonById("change_language"))
         assert(language_button.text == "Translate to Russian")
         tapButton(language_button)
         assert(not previous_translation._actions_menu, "One alternative language opened a picker")
@@ -567,7 +662,117 @@ local function checkReplacementRequests(reader, output)
         local translated = current("Completed translation")
         assert(translated.translate_view and translated.configuration.features.translation_language == "Russian"
             and not UIManager:isWidgetShown(previous_translation))
+        local toolbar = translated.button_table
+        assert(#toolbar.buttons_layout == 1 and #toolbar.buttons_layout[1] == 2,
+            "AI Translate should display only available actions in one toolbar row")
+        local copy_button = assert(toolbar:getButtonById("copy_chat"))
+        local save_card = assert(toolbar:getButtonById("vocab_add"))
+        assert(copy_button.icon == "hl.copy" and save_card.text == "Add to Vocabulary"
+            and not save_card.label_widget:isTruncated())
+        Device.screen:shot(output .. "/ai-translate-save-card.png")
+        tapButton(copy_button)
+        assert(Device.input.getClipboardText():find("Completed translation", 1, true))
+        UIManager:close(UIManager:getTopmostVisibleWidget())
+        tapButton(save_card)
+        local saved = assert(notes.getCard(quote:lower()))
+        assert(saved.word == quote and saved.note == "Completed translation"
+            and not notes.hasWord("Unique"), "AI Translate did not save the whole selection and latest answer")
+        local notice = UIManager:getTopmostVisibleWidget()
+        if notice ~= translated then UIManager:close(notice) end
+        local save_selection = selectDefinition(translated, "Completed")
+        Device.screen:shot(output .. "/ai-translate-save-definition.png")
+        tapButton(save_selection)
+        local compare = UIManager:getTopmostVisibleWidget()
+        assert(compare.title == "Compare definitions")
+        tapLabel(compare, "Keep current")
+        assert(notes.getDefinition(quote) == "Completed translation")
+        tapButton(save_selection)
+        compare = UIManager:getTopmostVisibleWidget()
+        assert(compare.title == "Compare definitions")
+        tapLabel(compare, "Replace definition")
+        assert(notes.getDefinition(quote:upper()) == "Completed" and not translated._text_selection_popup,
+            "AI Translate did not replace the definition with the selected fragment")
+        notice = UIManager:getTopmostVisibleWidget()
+        if notice ~= translated then UIManager:close(notice) end
+        local view_card = assert(toolbar:getButtonById("vocab_add"))
+        assert(view_card == save_card and view_card.text == "View card")
+        tapButton(view_card)
+        local card = UIManager:getTopmostVisibleWidget()
+        assert(card.title == quote and card.text:find("Completed", 1, true)
+            and not card.text:find("Completed translation", 1, true))
+        Device.screen:shot(output .. "/ai-translate-vocabulary-card.png")
+        UIManager:close(card)
         UIManager:close(translated)
+
+        reader.highlight:onHold(nil, { pos = point })
+        local selection = assert(reader.highlight.selected_text)
+        reader.highlight:clear()
+        Dialogs.executeDirectAction(reader, translate, selection.text, { features = {
+            selection_data = selection, translate_hide_highlight_mode = "always_hide",
+            translation_language = "English", translation_use_primary = false, auto_save_all_chats = false,
+            translate_note_content = "response",
+        } }, plugin)
+        respond(true, "A person who reads.")
+        local passage_translation = current("A person who reads.")
+        assert(passage_translation.translate_hide_quote)
+        local original = assert(openTranslationMenu(passage_translation):getButtonById("toggle_quote"))
+        assert(original.text == "Show Original")
+        tapButton(original)
+        assert(not passage_translation.translate_hide_quote and passage_translation.text:find(selection.text, 1, true))
+        local markdown = passage_translation.render_markdown
+        tapButton(assert(openTranslationMenu(passage_translation):getButtonById("toggle_markdown")))
+        assert(passage_translation.render_markdown ~= markdown)
+        tapButton(assert(openTranslationMenu(passage_translation):getButtonById("toggle_markdown")))
+        assert(passage_translation.render_markdown == markdown)
+        local note_button = assert(passage_translation.button_table:getButtonById("save_to_note"))
+        assert(note_button.icon == "hl.note" and note_button.enabled)
+        local target = require("kindle_action_layout").target()
+        local row = passage_translation.button_table.buttons_layout
+        assert(#row == 1 and #row[1] == 3)
+        for _, button in ipairs(row[1]) do
+            assert(button.dimen.w >= target and button.dimen.h >= target, "AI Translate touch target is too small")
+        end
+        Device.screen:shot(output .. "/ai-translate-toolbar.png")
+        menu = openTranslationMenu(passage_translation)
+        tapButton(assert(menu:getButtonById("more_settings")))
+        local more_settings = assert(passage_translation._actions_menu)
+        assert(more_settings ~= menu and more_settings:getButtonById("font_size")
+            and more_settings:getButtonById("alignment"), "AI Translate hid text settings")
+        assert(more_settings:onClose())
+        assert(menu:onClose())
+        UIManager:forceRePaint()
+
+        -- Move the same short viewer to the bottom so that its menu only fits above.
+        local screen = Device.screen
+        local frame = passage_translation.frame.dimen
+        passage_translation.movable:_moveBy(0, screen:getHeight() - frame.y - frame.h, true)
+        UIManager:forceRePaint()
+        menu = openTranslationMenu(passage_translation)
+        local box, title = menu:getContentSize(), passage_translation._titlebar.dimen
+        assert(box.y >= 0 and box.y + box.h <= frame.y - Size.margin.default,
+            string.format("AI Translate settings should fit above the header: menu %d+%d, header %d, screen %d",
+                box.y, box.h, title.y, screen:getHeight()))
+        screen:shot(output .. "/ai-translate-settings-above.png")
+        UIManager:close(menu)
+        UIManager:forceRePaint()
+
+        local annotations = reader.annotation.annotations
+        local annotation_count = #annotations
+        tapButton(note_button)
+        local note_editor
+        for _, window in ipairs(UIManager._window_stack) do
+            if window.widget.title == "Edit note" and window.widget._input_widget then
+                note_editor = window.widget
+            end
+        end
+        assert(note_editor and note_editor:getInputText() == "A person who reads."
+            and #annotations == annotation_count + 1 and not UIManager:isWidgetShown(passage_translation),
+            string.format("Expected an editor with the translation: input %q, annotations %d (was %d), viewer open %s",
+                note_editor and note_editor:getInputText() or "", #annotations, annotation_count,
+                tostring(UIManager:isWidgetShown(passage_translation))))
+        tapButton(assert(note_editor.button_table:getButtonById("close")))
+        assert(#annotations == annotation_count and UIManager:getTopmostVisibleWidget() == reader,
+            "Cancelling the translation note should return to reading")
 
         -- Built-in AI Wiki stays out of the compact chooser but uses the same direct-action entry point.
         assert(wiki.exclude_from_compact)
@@ -1709,7 +1914,7 @@ return function(reader, point, output, finish)
     local ok, err = xpcall(function()
         checkDelayedSelection(reader)
         checkDefinitionVocabulary(reader, point, output)
-        checkReplacementRequests(reader, output)
+        checkReplacementRequests(reader, point, output)
         local source_scenario = assert(os.getenv("KINDLE_ASSISTANT_CHAT_SCENARIO")):gsub("[^/]+$", "assistant-source.lua")
         dofile(source_scenario).checkRequests(reader, output, replaceQuery, tap)
         local Viewer = require("koassistant_chatgptviewer")
@@ -1798,6 +2003,15 @@ return function(reader, point, output, finish)
             local inside = box.x >= frame.x + gap and box.x + box.w <= frame.x + frame.w - gap
                 and box.y >= frame.y + gap and box.y + box.h <= frame.y + frame.h - gap
             assert(inside or outside, ("%s crosses a window border: %s vs %s"):format(id, box, frame))
+        end
+
+        local function checkTitleMenu(menu, titlebar, bottom)
+            local title, box = titlebar.dimen, menu:getContentSize()
+            local clearance = require("kindle_action_layout").frameClearance()
+            if title.y + title.h + 2 * Size.padding.small + box.h <= bottom - clearance then
+                assert(box.y >= title.y + title.h, "The menu should open below its title")
+            end
+            assert(box.y + box.h <= bottom, "The menu should fit above the bottom of its viewport")
         end
 
         local function checkAttached(id, menu, trigger, parent, frame)
@@ -2393,6 +2607,8 @@ return function(reader, point, output, finish)
         tapButton(input_gear)
         local menu = assert(input_actions._assistant_submenu)
         checkAttached("input-gear", menu, input_gear, input_actions)
+        local keyboard_height = keyboard_visible and input_actions._input_widget:getKeyboardDimen().h or 0
+        checkTitleMenu(menu, input_actions.title_bar, screen:getHeight() - keyboard_height)
         screen:shot(output .. "/input-gear.png")
         tap(screen:getWidth() - 1, 0)
         assert(UIManager:isWidgetShown(input_actions) and not input_actions._assistant_submenu
@@ -2461,6 +2677,7 @@ return function(reader, point, output, finish)
             tapButton(gear)
             local child = assert(dialog._assistant_submenu)
             checkAttached(spec[2] .. "-gear", child, gear, dialog)
+            checkTitleMenu(child, dialog.title_bar, screen:getHeight())
             screen:shot(output .. "/" .. spec[2] .. "-gear.png")
             UIManager:close(dialog)
             assert(not UIManager:isWidgetShown(dialog) and not UIManager:isWidgetShown(child))

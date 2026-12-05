@@ -823,7 +823,7 @@ local function checkAmbiguousBookAliases(reader, notes)
     db:close()
 end
 
-local function checkSecondBookTitle(reader, finish)
+local function checkSecondBookTitle(reader, finish, saved_definition, output)
     local path = reader.document.file .. "-same-title.txt"
     local file = assert(io.open(path, "w"))
     file:write("Reader and Choice appear in this different book.\n")
@@ -833,6 +833,67 @@ local function checkSecondBookTitle(reader, finish)
         local ok, err = xpcall(function()
             second.doc_props.title, second.doc_props.authors = title, authors
             local canonical = title .. " - " .. authors
+            if saved_definition then
+                second.doc_props.title = "Another book"
+                second.dictionary:onLookupWord("reader", true)
+                waitForLookup(second, nil, function(popup)
+                    for index, result in ipairs(popup.results) do
+                        if result.word == "reader" then
+                            popup:changeDictionary(index)
+                            break
+                        end
+                    end
+                    assert(popup.lookupword == "reader", "The dictionary fixture did not return the lowercase headword")
+                    local action = assert(popup.button_table:getButtonById("vocabulary"))
+                    assert(action.text == "View card" and popup._vocabulary_saved,
+                        "Another book and a lowercase headword hid the existing card")
+                    action.callback()
+                    local card = UIManager:getTopmostVisibleWidget()
+                    assert(card.title == "Reader" and card.text:find(saved_definition, 1, true)
+                        and not vocabularyRow("reader"), "Opening another spelling did not reuse the original card")
+                    local notes = assert(package.loaded.vocab_notes)
+                    local unicode = notes.capture("Слово", "Unicode definition", nil)
+                    assert(notes.addWord(unicode) and notes.hasWord("СЛОВО"))
+                    assert(notes.addWord(notes.capture("СЛОВО", "Duplicate definition", second)))
+                    assert(not vocabularyRow("СЛОВО") and notes.getCard("СЛОВО").note == unicode.note)
+                    UIManager:forceRePaint()
+                    deleteCard(card)
+                    local confirmation = UIManager:getTopmostVisibleWidget()
+                    confirmation.ok_callback()
+                    assert(not vocabularyRow("Reader") and action.text == "Add to Vocabulary",
+                        "Deleting via a different spelling did not remove the original card")
+                    popup:onClose()
+                    local expression = "by and large"
+                    second.dictionary:onLookupWord(expression, true)
+                    waitForLookup(second, popup, function(found)
+                        assert(found.lookupword == expression and found.results[found.dict_index].is_html)
+                        local vocabulary = assert(found.button_table:getButtonById("vocabulary"))
+                        assert(vocabulary.text == "Add to Vocabulary")
+                        vocabulary.callback()
+                        local saved = assert(notes.getCard("BY AND LARGE"))
+                        assert(saved.word == expression and saved.note == "Mostly & generally.\nOn the whole."
+                            and not notes.hasWord("by"), "Dictionary did not save the whole HTML expression as readable text")
+                        vocabulary.callback()
+                        local expression_card = UIManager:getTopmostVisibleWidget()
+                        assert(expression_card.title == expression)
+                        UIManager:forceRePaint()
+                        Device.screen:shot(output .. "/dictionary-expression-card.png")
+                        UIManager:close(expression_card)
+                        found:onClose()
+                        local unmatched = "Qzxvjkq"
+                        second.dictionary:onLookupWord(unmatched, true)
+                        waitForLookup(second, found, function(missing)
+                            assert(missing.results[missing.dict_index].no_result)
+                            local button = assert(missing.button_table:getButtonById("vocabulary"))
+                            button.callback()
+                            assert(not notes.hasWord(unmatched), "Dictionary saved a placeholder as an article")
+                            missing:onClose()
+                            finish(true)
+                        end, finish)
+                    end, finish)
+                end, finish)
+                return
+            end
             local function addWord(word, done)
                 local previous = second.dictionary.dict_window
                 second.dictionary:onLookupWord(word, true)
@@ -866,7 +927,8 @@ end
 local function checkVocabularyMenu(reader, output)
     local db_path = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
     local db = SQ3.open(db_path)
-    db:exec("UPDATE vocabulary SET due_time = 0 WHERE word = 'Reader'")
+    -- The review still needs to support cards saved before Dictionary stored definitions.
+    db:exec("UPDATE vocabulary SET due_time = 0, note = NULL WHERE word = 'Reader'")
     db:close()
     reader:handleEvent(Event:new("ShowVocabBuilder"))
     local widget = UIManager:getTopmostVisibleWidget()
@@ -1414,6 +1476,7 @@ local function checkLocalizedToolbar(reader, output, finish)
     reader.dictionary:onLookupWord("Choice", true)
     waitForLookup(reader, nil, function(popup)
         assert(#popup.results == 2)
+        popup:changeDictionary(2)
         UIManager:forceRePaint()
         local vocab, ai = checkDictionaryToolbar(popup, output, "multiple-ru")
         local toolbar = popup.button_table
@@ -1430,7 +1493,10 @@ local function checkLocalizedToolbar(reader, output, finish)
         end
         Device.screen:shot(output .. "/dictionary-navigation-ru.png")
         local original = vocab.dimen:copy()
+        local active_definition = popup.results[popup.dict_index].definition
         vocab.callback()
+        assert(vocabularyRow("Choice")[3] == active_definition,
+            "Add to Vocabulary did not use the active Dictionary article")
         UIManager:forceRePaint()
         checkDictionaryToolbar(popup, output, "saved-ru", true)
         assert(popup._vocabulary_status.text == _("In Vocabulary") and vocab.dimen == original,
@@ -2171,7 +2237,7 @@ return function(reader, point, output, finish)
                     "Adding from the same book after renaming used source group " .. tostring(saved[2]))
                 assert(child_button.text == "View card", "Adding the word did not update its Dictionary action")
                 local seeded = notes.capture("person", "A related definition", reader, original)
-                assert(seeded.source and notes.saveDefinition(seeded))
+                assert(seeded.source and notes.saveDefinition(seeded, notes.getCard("person")))
                 child_button.callback()
                 card = UIManager:getTopmostVisibleWidget()
                 viewerAction(card, "Source details").callback()
@@ -2213,7 +2279,25 @@ return function(reader, point, output, finish)
         assert(UIManager:getTopmostVisibleWidget() == popup, "Back from View card did not return to Dictionary")
         button.callback()
         card = UIManager:getTopmostVisibleWidget()
-        deleteCard(card)
+        UIManager:forceRePaint()
+        Device.screen:shot(output .. "/dictionary-card.png")
+        card:onShowMenu()
+        UIManager:forceRePaint()
+        local card_menu = UIManager:getTopmostVisibleWidget()
+        local area, title = card_menu:getContentSize(), card.titlebar.dimen
+        Device.screen:shot(output .. "/dictionary-card-menu.png")
+        assert(row[3] == "A person who reads.", "Add to Vocabulary lost the current Dictionary definition")
+        local layout = require("kindle_action_layout")
+        local margin = card_menu.movable[1].margin
+        if title.y + title.h + 2 * Size.padding.small + area.h <= Device.screen:getHeight() - layout.frameClearance() then
+            assert(area.y + margin >= title.y + title.h + Size.padding.small,
+                "Card format menu opened above its title bar")
+            local bottom = card.frame.dimen.y + card.frame.dimen.h
+            if area.y < bottom and area.y + area.h > bottom then
+                assert(margin >= Size.padding.small, "Card and format menu borders meet")
+            end
+        end
+        viewerAction(card_menu, "Delete").callback()
         local confirmation = UIManager:getTopmostVisibleWidget()
         assert(confirmation.text == "Delete this Vocabulary card?")
         confirmation.ok_callback()
@@ -2252,7 +2336,7 @@ return function(reader, point, output, finish)
                     checkConfiguredActions(reader, output, finish)
                 end)
             else
-                finish(true)
+                checkSecondBookTitle(reader, finish, row[3], output)
             end
         end, finish)
     end
