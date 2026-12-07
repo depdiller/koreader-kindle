@@ -63,22 +63,38 @@ function ContextExtractor.getFlowFingerprint(document)
     return visible
 end
 
---- Extract text from visible page ranges using XPointers.
---- @param document table KOReader document object
---- @param ranges table Array of {start_page, end_page} from getVisiblePageRanges
---- @param total_pages number Total pages in document
---- @return string text
-local function extractVisibleText(document, ranges, total_pages)
-    if #ranges == 0 then return "" end
+-- Page XPointers mark the start of a page. For the last page there is
+-- no following page, so advance through its visible text to the end of the document.
+local function extractPageRangeText(document, start_page, end_page, total_pages)
+    local start_xp = document:getPageXPointer(start_page)
+    if not start_xp or start_xp == "" then return "" end
+
+    local end_xp = document:getPageXPointer(math.min(end_page + 1, total_pages))
+    if end_page >= total_pages then
+        local next_xp = end_xp and end_xp ~= "" and document:getNextVisibleChar(end_xp)
+        while next_xp and next_xp ~= end_xp do
+            end_xp = next_xp
+            next_xp = document:getNextVisibleChar(end_xp)
+        end
+    end
+    if not end_xp or end_xp == "" or start_xp == end_xp then return "" end
+    return document:getTextFromXPointers(start_xp, end_xp) or ""
+end
+
+-- Extract an inclusive range of pages, respecting hidden flows.
+function ContextExtractor.getReflowablePageRangeText(document, start_page, end_page)
+    local total_pages = document.info.number_of_pages or 0
+    end_page = math.min(end_page, total_pages)
+    if start_page > end_page then return "" end
+    if not document.hasHiddenFlows or not document:hasHiddenFlows() then
+        return extractPageRangeText(document, start_page, end_page, total_pages)
+    end
     local parts = {}
-    for _idx, r in ipairs(ranges) do
-        local start_xp = document:getPageXPointer(r.start_page)
-        local end_xp = document:getPageXPointer(math.min(r.end_page + 1, total_pages))
-        if start_xp and end_xp then
-            local text = document:getTextFromXPointers(start_xp, end_xp)
-            if text and text ~= "" then
-                table.insert(parts, text)
-            end
+    local ranges = ContextExtractor.getVisiblePageRanges(document, start_page, end_page)
+    for _, range in ipairs(ranges) do
+        local text = extractPageRangeText(document, range.start_page, range.end_page, total_pages)
+        if text ~= "" then
+            table.insert(parts, text)
         end
     end
     return table.concat(parts, "\n")
@@ -247,8 +263,7 @@ function ContextExtractor:getBookText(options)
                 local current_xp = document:getXPointer()
                 if not current_xp then return "" end
                 local current_page = document:getPageFromXPointer(current_xp) or total_pages
-                local ranges = ContextExtractor.getVisiblePageRanges(document, 1, current_page)
-                return extractVisibleText(document, ranges, total_pages)
+                return ContextExtractor.getReflowablePageRangeText(document, 1, current_page)
             end)
             if success then
                 book_text = text
@@ -405,8 +420,7 @@ function ContextExtractor:getBookTextRange(from_progress, to_progress, options)
         if document.hasHiddenFlows and document:hasHiddenFlows() then
             -- Flow-aware path: extract only visible (flow 0) pages in range
             local success, text = pcall(function()
-                local ranges = ContextExtractor.getVisiblePageRanges(document, from_page, to_page)
-                return extractVisibleText(document, ranges, total_pages)
+                return ContextExtractor.getReflowablePageRangeText(document, from_page, to_page)
             end)
             if success then
                 book_text = text
@@ -551,42 +565,12 @@ function ContextExtractor:getFullDocumentText(options)
     local book_text = ""
 
     if not self.ui.document.info.has_pages then
-        -- EPUB: extract from start to END (not current position)
-        local document = self.ui.document
-
-        if document.hasHiddenFlows and document:hasHiddenFlows() and total_pages > 0 then
-            -- Flow-aware path: extract only visible (flow 0) pages
-            local success, text = pcall(function()
-                local ranges = ContextExtractor.getVisiblePageRanges(document, 1, total_pages)
-                return extractVisibleText(document, ranges, total_pages)
-            end)
-            if success then
-                book_text = text
-            else
-                logger.warn("ContextExtractor: Failed to extract flow-aware full EPUB text:", text)
-            end
+        local success, text = pcall(ContextExtractor.getReflowablePageRangeText,
+            self.ui.document, 1, total_pages)
+        if success then
+            book_text = text
         else
-            -- Standard path: navigate to get start/end XPointers
-            local success, text = pcall(function()
-                local current_xp = document:getXPointer()
-
-                document:gotoPos(0)
-                local start_xp = document:getXPointer()
-
-                document:gotoPage(total_pages)
-                local end_xp = document:getXPointer()
-
-                if current_xp then
-                    document:gotoXPointer(current_xp)
-                end
-
-                return document:getTextFromXPointers(start_xp, end_xp) or ""
-            end)
-            if success then
-                book_text = text
-            else
-                logger.warn("ContextExtractor: Failed to extract full EPUB text:", text)
-            end
+            logger.warn("ContextExtractor: Failed to extract full EPUB text:", text)
         end
     else
         -- PDF: extract ALL pages
@@ -695,35 +679,12 @@ function ContextExtractor:getPageRangeText(start_page, end_page, options)
     local book_text = ""
 
     if not self.ui.document.info.has_pages then
-        -- EPUB: extract using XPointers for the page range
-        local document = self.ui.document
-
-        if document.hasHiddenFlows and document:hasHiddenFlows() then
-            -- Flow-aware: only visible pages within range
-            local success, text = pcall(function()
-                local ranges = ContextExtractor.getVisiblePageRanges(document, start_page, end_page)
-                return extractVisibleText(document, ranges, total_pages)
-            end)
-            if success then
-                book_text = text
-            else
-                logger.warn("ContextExtractor: Failed flow-aware page range extraction:", text)
-            end
+        local success, text = pcall(ContextExtractor.getReflowablePageRangeText,
+            self.ui.document, start_page, end_page)
+        if success then
+            book_text = text
         else
-            -- Standard: XPointer-based range extraction
-            local success, text = pcall(function()
-                local start_xp = document:getPageXPointer(start_page)
-                local end_xp = document:getPageXPointer(math.min(end_page + 1, total_pages))
-                if start_xp and end_xp then
-                    return document:getTextFromXPointers(start_xp, end_xp) or ""
-                end
-                return ""
-            end)
-            if success then
-                book_text = text
-            else
-                logger.warn("ContextExtractor: Failed page range EPUB extraction:", text)
-            end
+            logger.warn("ContextExtractor: Failed page range EPUB extraction:", text)
         end
     else
         -- PDF: extract specified page range

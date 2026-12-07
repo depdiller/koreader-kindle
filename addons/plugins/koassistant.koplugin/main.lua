@@ -1192,6 +1192,13 @@ function AskGPT:onDispatcherRegisterActions()
   logger.info("KOAssistant: Dispatcher actions registered successfully")
 end
 
+function AskGPT:onCloseDocument()
+  local browser = package.loaded.koassistant_xray_browser
+  if browser then
+    browser:releaseReader(self)
+  end
+end
+
 function AskGPT:registerToMainMenu()
   -- Add to KOReader's main menu
   if not self.menu_item and self.ui and self.ui.menu then

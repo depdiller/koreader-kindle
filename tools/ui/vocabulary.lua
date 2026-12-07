@@ -1655,6 +1655,13 @@ local function checkDictionaryXrayRelease(reader)
             assert(result == browser._detail_viewer and browser.menu and browser._cleanup_widgets[1] == dictionary,
                 "X-Ray lost its Dictionary source for book search")
             windows.detail = result
+            local document = reader.document
+            local last_page = document.info.number_of_pages
+            local pointer = document:getXPointer()
+            local text = browser:_getChapterText{ start_page = 1, end_page = last_page }
+            assert(text:find("Harbour marks the end of the passage.", 1, true),
+                "X-Ray missed text on the last page")
+            assert(document:getXPointer() == pointer, "X-Ray extraction moved the reading position")
         else
             assert(result.text and result.text:find(word, 1, true) and not browser.menu,
                 "A missing X-Ray entry did not show the no-results notice")

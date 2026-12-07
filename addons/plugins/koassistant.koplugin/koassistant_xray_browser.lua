@@ -150,7 +150,7 @@ local function showSearchReturnButton(return_state)
     -- Polls UIManager's widget stack: stays alive while either the search results
     -- dialog (search_dialog) or expanded input dialog (input_dialog) is showing.
     local function pollSearchActive()
-        if not XrayBrowser._search_return_overlay then return end -- already dismissed
+        if XrayBrowser._search_return_overlay ~= btn then return end
         local search = return_state.ui and return_state.ui.search
         if not search then
             dismissSearchReturnButton()
@@ -559,27 +559,6 @@ local function getPageRangeChapter(ui)
     }, { has_toc = false, max_depth = 0 }
 end
 
---- Extract text from visible page ranges using XPointers (browser-local helper).
---- @param document table KOReader document object
---- @param ranges table Array of {start_page, end_page}
---- @param total_pages number Total pages in document
---- @return string text
-local function extractVisibleText(document, ranges, total_pages)
-    if #ranges == 0 then return "" end
-    local parts = {}
-    for _idx, r in ipairs(ranges) do
-        local start_xp = document:getPageXPointer(r.start_page)
-        local end_xp = document:getPageXPointer(math.min(r.end_page + 1, total_pages))
-        if start_xp and end_xp then
-            local text = document:getTextFromXPointers(start_xp, end_xp)
-            if text and text ~= "" then
-                table.insert(parts, text)
-            end
-        end
-    end
-    return table.concat(parts, "\n")
-end
-
 --- Extract text between page boundaries
 --- @param ui table KOReader UI instance
 --- @param chapter table {start_page, end_page}
@@ -630,24 +609,9 @@ local function extractChapterText(ui, chapter, max_chars)
         end
         text = table.concat(parts, " ")
     else
-        -- EPUB/reflowable: use xpointers for page range
-        local document = ui.document
-        local total_pages = document.info.number_of_pages or 0
-        local ok, result = pcall(function()
-            if document.hasHiddenFlows and document:hasHiddenFlows() then
-                -- Flow-aware: extract only visible pages within chapter range
-                local ContextExtractor = require("koassistant_context_extractor")
-                local ranges = ContextExtractor.getVisiblePageRanges(document,
-                    chapter.start_page, math.min(chapter.end_page, total_pages))
-                return extractVisibleText(document, ranges, total_pages)
-            else
-                local start_xp = document:getPageXPointer(chapter.start_page)
-                local end_xp = document:getPageXPointer(math.min(chapter.end_page + 1, total_pages))
-                if start_xp and end_xp then
-                    return document:getTextFromXPointers(start_xp, end_xp)
-                end
-            end
-        end)
+        local ContextExtractor = require("koassistant_context_extractor")
+        local ok, result = pcall(ContextExtractor.getReflowablePageRangeText,
+            ui.document, chapter.start_page, chapter.end_page)
         if ok and result then
             text = result
         end
@@ -1010,6 +974,7 @@ function XrayBrowser:show(xray_data, metadata, ui, on_delete)
     -- Build update callback from plugin reference (works from all call sites)
     self.on_update = nil
     self.on_update_full = nil
+    self.on_update_to_100 = nil
     -- Section X-Rays: no update/redo callbacks (complete-only)
     if self.scope then
         -- No-op: section X-Rays don't support incremental update
@@ -1132,6 +1097,40 @@ function XrayBrowser:show(xray_data, metadata, ui, on_delete)
             end
         end
     end
+end
+
+local function scheduleForMenu(browser, delay, callback)
+    local menu = browser.menu
+    UIManager:scheduleIn(delay, function()
+        if menu and browser.menu == menu then callback() end
+    end)
+end
+
+-- The module outlives the ReaderUI that opened this browser.
+function XrayBrowser:releaseReader(plugin)
+    if not self.metadata or self.metadata.plugin ~= plugin then return end
+    dismissSearchReturnButton()
+    for _, key in ipairs{
+        "_spoiler_dialog", "_search_picker", "_artifacts_dialog", "_pinned_group_dialog",
+        "_section_group_dialog", "_wiki_group_dialog", "options_dialog", "_source_viewer",
+        "_detail_viewer", "menu",
+    } do
+        local widget = self[key]
+        if widget and UIManager:isWidgetShown(widget) then UIManager:close(widget) end
+        self[key] = nil
+    end
+    self.ui = nil
+    self.metadata = nil
+    self.xray_data = nil
+    self.scope = nil
+    self._cleanup_widgets = nil
+    self._dist_cache = nil
+    self._text_cache = nil
+    self.nav_stack = nil
+    self.on_delete = nil
+    self.on_update = nil
+    self.on_update_full = nil
+    self.on_update_to_100 = nil
 end
 
 --- Get chapter text with per-session caching (raw + lowered).
@@ -3001,7 +3000,7 @@ function XrayBrowser:showMentions(chapter)
     UIManager:show(Notification:new{ text = notif_text })
 
     local self_ref = self
-    UIManager:scheduleIn(0.2, function()
+    scheduleForMenu(self_ref, 0.2, function()
         local text, chapter_title
         local display_chapter = chapter  -- track what we're showing for the picker
 
@@ -3168,7 +3167,7 @@ function XrayBrowser:showChapterItemsAt(chapter)
     })
 
     local self_ref = self
-    UIManager:scheduleIn(0.2, function()
+    scheduleForMenu(self_ref, 0.2, function()
         local text = self_ref:_getChapterText(chapter)
 
         if not text or text == "" then
@@ -3262,7 +3261,7 @@ function XrayBrowser:_buildDistributionView(item, category_key, item_title, data
                 UIManager:show(Notification:new{
                     text = _("Scanning document…"),
                 })
-                UIManager:scheduleIn(0.2, function()
+                scheduleForMenu(self_ref, 0.2, function()
                     for j = 1, #chapters do
                         if chapter_counts[j] == nil then
                             local _raw, lower = self_ref:_getChapterText(chapters[j])
@@ -3320,7 +3319,7 @@ function XrayBrowser:_buildDistributionView(item, category_key, item_title, data
                         UIManager:show(Notification:new{
                             text = _("Scanning…"),
                         })
-                        UIManager:scheduleIn(0.1, function()
+                        scheduleForMenu(self_ref, 0.1, function()
                             local _raw, lower = self_ref:_getChapterText(captured_chapter)
                             local ch_count = 0
                             if lower ~= "" then
@@ -3421,9 +3420,12 @@ function XrayBrowser:_buildDistributionView(item, category_key, item_title, data
                                         if UIManager:isWidgetShown(widget) then UIManager:close(widget) end
                                     end
                                 end
+                                local plugin = self_ref.metadata.plugin
+                                local scope = self_ref.scope
                                 UIManager:close(self_ref.menu)
                                 captured_ui:handleEvent(Event:new("GotoPage", captured_chapter.start_page))
                                 UIManager:scheduleIn(0.2, function()
+                                    if not captured_ui.document then return end
                                     if use_regex then
                                         captured_ui.search.last_search_text = term
                                         captured_ui.search.use_regex = true
@@ -3434,17 +3436,14 @@ function XrayBrowser:_buildDistributionView(item, category_key, item_title, data
                                     end
                                     -- Show floating "Back to X-Ray" button after search starts
                                     UIManager:scheduleIn(0.3, function()
-                                        local return_info = {
+                                        if not captured_ui.document then return end
+                                        showSearchReturnButton{
                                             ui = captured_ui,
-                                            plugin_ref = self_ref.metadata and self_ref.metadata.plugin,
+                                            plugin_ref = plugin,
                                             category_key = category_key,
                                             item_name = item_title,
+                                            scope = scope,
                                         }
-                                        -- Thread section metadata for section X-Rays
-                                        if self_ref.scope then
-                                            return_info.scope = self_ref.scope
-                                        end
-                                        showSearchReturnButton(return_info)
                                     end)
                                 end)
                             end
@@ -3602,7 +3601,7 @@ function XrayBrowser:showItemDistribution(item, category_key, item_title, detail
     })
 
     local self_ref = self
-    UIManager:scheduleIn(0.2, function()
+    scheduleForMenu(self_ref, 0.2, function()
         -- Get all chapters (pass coverage_page for spoiler gating)
         local chapters, toc_info = getAllChapterBoundaries(self_ref.ui, nil, self_ref.coverage_page, self_ref.scope)
         if not chapters then
@@ -3778,7 +3777,7 @@ function XrayBrowser:_showCrossXrayResults(query)
         text = _("Searching other X-Rays…"),
     })
     local self_ref = self
-    UIManager:scheduleIn(0.1, function()
+    scheduleForMenu(self_ref, 0.1, function()
         local doc = self_ref.ui and self_ref.ui.document
         local grouped = ActionCache.searchAllXrays(book_file, query, doc)
 
