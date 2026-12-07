@@ -1667,7 +1667,9 @@ local function checkDictionaryXrayRelease(reader)
                 "A missing X-Ray entry did not show the no-results notice")
             UIManager:close(result)
         end
-        dictionary:onClose()
+        -- This lookup has no book selection. Avoid the upstream unhighlight timer
+        -- holding the Dictionary until after the immediate weak-reference check.
+        dictionary:onClose(true)
         assert(not UIManager:isWidgetShown(dictionary) and not reader.dictionary.dict_window)
     end
 
