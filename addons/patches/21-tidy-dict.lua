@@ -14,8 +14,6 @@ local Size = require("ui/size")
 local Font = require("ui/font")
 local util = require("util")
 local TextWidget = require("ui/widget/textwidget")
-local CenterContainer = require("ui/widget/container/centercontainer")
-local Geom = require("ui/geometry")
 local Layout = require("kindle_action_layout")
 local Windows = require("kindle_dialog_ownership")
 local saveVocabularySelection = package.loaded.vocab_selection
@@ -124,11 +122,11 @@ local function compactDictButtons(dict, buttons, width)
     end
     local navigation_width = navigable and 2 * (target + Size.line.medium) or 0
     local assistant_width = assistant and assistant.width + Size.line.medium or 0
-    local vocab_label_width, vocab_width
+    local vocab_width
     if vocab then
         vocab.font_bold = true
         -- Reserve room for both labels so saving a word cannot move the adjacent actions.
-        vocab_label_width = math.max(labelWidth(_("Add to Vocabulary"), true), labelWidth(_("View card"), true))
+        local vocab_label_width = math.max(labelWidth(_("Add to Vocabulary"), true), labelWidth(_("View card"), true))
         vocab_width = math.max(target, vocab_label_width + 2 * label_padding)
         if navigation_width + vocab_width + assistant_width > width then
             add(vocab)
@@ -156,71 +154,34 @@ local function compactDictButtons(dict, buttons, width)
         prev.icon = mirrored and "chevron.right" or "chevron.left"
         next.icon = mirrored and "chevron.left" or "chevron.right"
         prev.width, next.width = target, target
+        if assistant then
+            -- Fill the visible cells with their buttons so the dividers and tap targets agree.
+            local available = width - navigation_width
+            if vocab then
+                available = available - Size.line.medium
+                local extra = math.floor((available - vocab_width - assistant.width) / 2)
+                vocab.width = vocab_width + extra
+                available = available - vocab.width
+            end
+            assistant.width = available
+        end
         add(prev)
     end
     add(vocab)
     add(assistant)
     if navigable then add(next) end
     if #toolbar > 0 then result[#result + 1] = toolbar end
-    if navigable and assistant then
-        if vocab then vocab.width = vocab_width end
-        return result, vocab_label_width or 0
-    end
     return result
-end
-
-local function spaceDictionaryToolbar(button_table, vocab_label_width)
-    local columns = button_table.buttons_layout[#button_table.buttons_layout]
-    -- ButtonTable ends with the toolbar HorizontalGroup and a vertical span.
-    local group = button_table.container[#button_table.container - 1]
-    local function centerSeparator(index, width)
-        local line = group[index]
-        group[index] = CenterContainer:new{ dimen = Geom:new{ w = width, h = line.dimen.h }, line }
-    end
-    if #columns == 3 then
-        local prev, assistant, next = unpack(columns)
-        local space = button_table.width - prev.dimen.w - assistant.dimen.w - next.dimen.w
-        local left = math.floor(space / 2)
-        centerSeparator(2, left)
-        centerSeparator(4, space - left)
-        group:resetLayout()
-        button_table.container._size = nil
-        return
-    end
-    local prev, vocab, assistant, next = unpack(columns)
-    -- The stock chevron path runs from x=14.17 to x=33.83 in its 48-unit viewBox.
-    local prev_padding = (prev.dimen.w - math.floor(prev.icon_width * 19.67 / 48 + 0.5)) / 2
-    local next_padding = (next.dimen.w - math.floor(next.icon_width * 19.67 / 48 + 0.5)) / 2
-    local vocab_padding = (vocab.dimen.w - vocab_label_width) / 2
-    local assistant_padding = (assistant.dimen.w - assistant.label_widget:getSize().w) / 2
-    local spaces = {
-        { index = 2, padding = prev_padding + vocab_padding },
-        { index = 4, padding = vocab_padding + assistant_padding },
-        { index = 6, padding = assistant_padding + next_padding },
-    }
-    local remaining = button_table.width - prev.dimen.w - vocab.dimen.w - assistant.dimen.w - next.dimen.w
-    for _, space in ipairs(spaces) do remaining = remaining + space.padding end
-    -- Give visible gaps equal space, subject to the native minimum between touch targets.
-    table.sort(spaces, function(a, b) return a.padding > b.padding end)
-    for i, space in ipairs(spaces) do
-        local width = math.max(button_table.sep_width, math.floor(remaining / (#spaces - i + 1) - space.padding))
-        centerSeparator(space.index, width)
-        remaining = remaining - width - space.padding
-    end
-    group:resetLayout()
-    button_table.container._size = nil
 end
 
 local orig_ButtonTable_init = ButtonTable.init
 function ButtonTable:init()
     local owner = self.show_parent
-    local vocab_label_width
     if self.zero_sep and getmetatable(owner) == DictQuickLookup and not owner.is_wiki
             and not owner.is_wiki_fullpage and Device:isTouchDevice() then
-        self.buttons, vocab_label_width = compactDictButtons(owner, self.buttons, self.width)
+        self.buttons = compactDictButtons(owner, self.buttons, self.width)
     end
     orig_ButtonTable_init(self)
-    if vocab_label_width then spaceDictionaryToolbar(self, vocab_label_width) end
 end
 
 local function getBookSelection(popup)

@@ -4359,7 +4359,7 @@ end
 
 -- Handle local X-Ray lookup: search cached X-Ray data for the query
 -- @param override_best table|nil Pre-selected X-Ray result (from selection popup callback)
-local function handleLocalXrayLookup(ui, query, document_path, book_metadata, config, plugin, override_best)
+local function handleLocalXrayLookup(ui, query, document_path, book_metadata, config, plugin, cleanup_widgets, override_best)
     local logger = require("logger")
     logger.info("KOAssistant: Local X-Ray lookup for: " .. tostring(query))
 
@@ -4373,14 +4373,6 @@ local function handleLocalXrayLookup(ui, query, document_path, book_metadata, co
 
     local ActionCache = require("koassistant_action_cache")
     local doc = ui and ui.document
-
-    -- Build cleanup list: widgets to close when browser launches book text search.
-    -- Prevents dictionary popup and cross-section results from blocking search highlights.
-    local cleanup_widgets = {}
-    local source_widget = config and config.features and config.features._source_widget
-    if source_widget then
-        table.insert(cleanup_widgets, source_widget)
-    end
 
     -- Cross-section search: when multiple X-Rays exist and no override, search all
     if not override_best then
@@ -4450,7 +4442,7 @@ local function handleLocalXrayLookup(ui, query, document_path, book_metadata, co
                 text = label,
                 callback = function()
                     UIManager:close(sec_selector)
-                    handleLocalXrayLookup(ui, query, document_path, book_metadata, config, plugin,
+                    handleLocalXrayLookup(ui, query, document_path, book_metadata, config, plugin, cleanup_widgets,
                         { entry = captured_sec.data, key = captured_sec.key, is_section = true, label = captured_sec.label })
                 end,
             }})
@@ -4506,7 +4498,7 @@ local function handleLocalXrayLookup(ui, query, document_path, book_metadata, co
     else
         -- Open X-Ray browser directly
         local XrayBrowser = openXrayBrowserFromCache(ui, data, cached, config, plugin, book_metadata, best,
-            #cleanup_widgets > 0 and cleanup_widgets or nil)
+            next(cleanup_widgets) and cleanup_widgets or nil)
 
         if #results == 1 then
             -- Single result: navigate directly to item detail
@@ -4570,11 +4562,13 @@ local function handleLocalXrayLookup(ui, query, document_path, book_metadata, co
 end
 
 -- Dispatch a local (non-AI) action handler
-local function handleLocalAction(handler_name, ui, highlighted_text, document_path, book_metadata, config, plugin)
+local function handleLocalAction(handler_name, ui, highlighted_text, document_path, book_metadata, config, plugin, source_widget)
     local logger = require("logger")
 
     if handler_name == "xray_lookup" then
-        handleLocalXrayLookup(ui, highlighted_text, document_path, book_metadata, config, plugin)
+        -- Keep visible windows available for book search without owning their lifetime.
+        local cleanup_widgets = setmetatable({ source_widget }, { __mode = "v" })
+        handleLocalXrayLookup(ui, highlighted_text, document_path, book_metadata, config, plugin, cleanup_widgets)
     else
         logger.warn("KOAssistant: Unknown local handler: " .. tostring(handler_name))
         UIManager:show(InfoMessage:new{
@@ -4594,7 +4588,8 @@ local executeActionForResult
 -- @param highlighted_text string: The highlighted text
 -- @param configuration table: The configuration table
 -- @param plugin table: The plugin instance
-local function executeDirectAction(ui, action, highlighted_text, configuration, plugin, previous_viewer, vocabulary_entry)
+-- @param source_widget table|nil: Window that local X-Ray search can close before searching the book
+local function executeDirectAction(ui, action, highlighted_text, configuration, plugin, previous_viewer, vocabulary_entry, source_widget)
     local logger = require("logger")
 
     if not action then
@@ -4671,7 +4666,7 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
 
     -- Handle local-only actions (no AI call)
     if action.local_handler then
-        handleLocalAction(action.local_handler, ui, highlighted_text, document_path, book_metadata, configuration, plugin)
+        handleLocalAction(action.local_handler, ui, highlighted_text, document_path, book_metadata, configuration, plugin, source_widget)
         return
     end
 

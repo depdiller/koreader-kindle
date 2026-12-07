@@ -1192,6 +1192,13 @@ function AskGPT:onDispatcherRegisterActions()
   logger.info("KOAssistant: Dispatcher actions registered successfully")
 end
 
+function AskGPT:onCloseDocument()
+  local browser = package.loaded.koassistant_xray_browser
+  if browser then
+    browser:releaseReader(self)
+  end
+end
+
 function AskGPT:registerToMainMenu()
   -- Add to KOReader's main menu
   if not self.menu_item and self.ui and self.ui.menu then
@@ -3728,10 +3735,7 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
         if action.local_handler then
           -- Local actions don't need network or dictionary-specific config
           self_ref:updateConfigFromSettings()
-          -- Pass dictionary popup reference so X-Ray browser can close it
-          -- when launching book text search (prevents widget stack blocking)
-          configuration.features._source_widget = dict_popup
-          Dialogs.executeDirectAction(self_ref.ui, action, word, configuration, self_ref)
+          Dialogs.executeDirectAction(self_ref.ui, action, word, configuration, self_ref, nil, nil, dict_popup)
         else
           -- Ensure network is available
           NetworkMgr:runWhenOnline(function()
