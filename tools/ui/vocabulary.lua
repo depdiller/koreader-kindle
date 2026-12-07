@@ -1622,6 +1622,74 @@ local function checkLocalizedToolbar(reader, output, finish)
     end, restore)
 end
 
+local function checkDictionaryXrayRelease(reader)
+    local browser = require("koassistant_xray_browser")
+    local cache = require("koassistant_action_cache")
+    local file = reader.document.file
+    local xray = require("json").encode{
+        type = "fiction",
+        characters = { { name = "Reader", description = "A reader from the fixture." } },
+    }
+    assert(cache.setXrayCache(file, xray, 1, { full_document = true }))
+    local settings = reader.koassistant.settings
+    local previous_actions = settings:readSetting("dictionary_popup_actions")
+    settings:saveSetting("dictionary_popup_actions", { "dictionary", "xray_lookup" })
+
+    local windows = setmetatable({}, { __mode = "v" })
+    local function lookup(word, found)
+        reader.dictionary:showDict(word, {
+            { dict = "Fixture", word = word, definition = "First definition." },
+            { dict = "Other fixture", word = word, definition = "Second definition." },
+        })
+        local dictionary = assert(reader.dictionary.dict_window)
+        windows[word] = dictionary
+        UIManager:forceRePaint()
+        local trigger = assert(dictionary.button_table:getButtonById("koa_dictionary_more"))
+        tapCenter(trigger.dimen)
+        local menu = assert(dictionary._assistant_actions_menu)
+        UIManager:forceRePaint()
+        tapCenter(assert(menu:getButtonById("koa_dictionary_xray_lookup")).dimen)
+        assert(not UIManager:isWidgetShown(menu))
+        local result = UIManager:getTopmostVisibleWidget()
+        if found then
+            assert(result == browser._detail_viewer and browser.menu and browser._cleanup_widgets[1] == dictionary,
+                "X-Ray lost its Dictionary source for book search")
+            windows.detail = result
+        else
+            assert(result.text and result.text:find(word, 1, true) and not browser.menu,
+                "A missing X-Ray entry did not show the no-results notice")
+            UIManager:close(result)
+        end
+        dictionary:onClose()
+        assert(not UIManager:isWidgetShown(dictionary) and not reader.dictionary.dict_window)
+    end
+
+    local function collectClosedWindows()
+        UIManager:forceRePaint()
+        collectgarbage("collect")
+        collectgarbage("collect")
+    end
+
+    lookup("Missing", false)
+    collectClosedWindows()
+    local missing_released = windows.Missing == nil
+    lookup("Reader", true)
+    collectClosedWindows()
+    local source_released = windows.Reader == nil
+    UIManager:close(browser._detail_viewer)
+    UIManager:close(browser.menu)
+    collectClosedWindows()
+    if previous_actions then
+        settings:saveSetting("dictionary_popup_actions", previous_actions)
+    else
+        settings:delSetting("dictionary_popup_actions")
+    end
+    assert(cache.clearXrayCache(file))
+    assert(missing_released and source_released and not windows.detail,
+        ("X-Ray retained closed widgets (no results: %s, Dictionary with results: %s, details: %s)"):format(
+            tostring(not missing_released), tostring(not source_released), tostring(windows.detail ~= nil)))
+end
+
 local function checkConfiguredActions(reader, output, finish)
     local koassistant = assert(reader.koassistant)
     koassistant.settings:saveSetting("dictionary_popup_actions", {
@@ -2419,6 +2487,7 @@ return function(reader, point, output, finish)
             assert(cleared == 1 and #DictQuickLookup.window_list == 1 and UIManager:isWidgetShown(popup))
             popup:onClose()
             assert(#DictQuickLookup.window_list == 0, "Closed dictionaries retained in window_list")
+            checkDictionaryXrayRelease(reader)
             if mode == "manual-legacy" then
                 checkVocabularyMenu(reader, output)
                 checkAiDictionary(reader, output, finish, original_selection, function()

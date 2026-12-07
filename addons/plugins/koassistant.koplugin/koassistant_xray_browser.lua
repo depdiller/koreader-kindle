@@ -1781,6 +1781,11 @@ function XrayBrowser:showItemDetail(item, category_key, title, source, nav_conte
     }
     -- Store reference so wiki generation can close and re-open with fresh button state
     self._detail_viewer = viewer
+    local on_close = viewer.onCloseWidget
+    viewer.onCloseWidget = function(widget)
+        if self_ref._detail_viewer == widget then self_ref._detail_viewer = nil end
+        return on_close(widget)
+    end
     self:_watchViewport(viewer)
     UIManager:show(viewer)
 end
@@ -3412,8 +3417,8 @@ function XrayBrowser:_buildDistributionView(item, category_key, item_title, data
                                 -- Close underlying widgets that would block search highlights
                                 -- (e.g., dictionary popup, cross-section results menu)
                                 if self_ref._cleanup_widgets then
-                                    for _cw, widget in ipairs(self_ref._cleanup_widgets) do
-                                        UIManager:close(widget)
+                                    for _, widget in pairs(self_ref._cleanup_widgets) do
+                                        if UIManager:isWidgetShown(widget) then UIManager:close(widget) end
                                     end
                                 end
                                 UIManager:close(self_ref.menu)
