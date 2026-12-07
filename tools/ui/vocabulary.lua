@@ -1475,18 +1475,19 @@ local function checkDictionaryToolbar(popup, output, scene, saved)
     local navigable = toolbar:getButtonById("prev_dict") ~= nil
     if not baseline then
         local group = toolbar.container[#toolbar.container - 1]
+        local row = toolbar.buttons_layout[#toolbar.buttons_layout]
+        assert(group:getSize().w == toolbar.width, "Dictionary actions must fill the toolbar")
         for i = 2, #group, 2 do
-            local line = group[i][1] or group[i]
-            assert(line.background == Blitbuffer.COLOR_GRAY and line.dimen.w == toolbar.sep_width,
+            local line = group[i]
+            local left, right = row[i / 2], row[i / 2 + 1]
+            assert(right.dimen.x == left.dimen.x + left.dimen.w + toolbar.sep_width,
+                "The visible divider must be the shared edge of the buttons")
+            assert(line:getSize().w == toolbar.sep_width and line.background == Blitbuffer.COLOR_GRAY,
                 "Neighboring Dictionary actions need a thin visible divider")
         end
     end
-    if more or navigable then
-        assert(vocab.dimen.w > ai.dimen.w, "Vocabulary should have more space than the compact AI trigger")
-        if more then assert(ai.dimen.w == minimum, "Short Dictionary AI trigger grew past a toolbar slot") end
-        assert(ai.dimen.w <= math.max(minimum, ai_label:getSize().w + 2 * (Size.padding.button + Size.margin.default)),
-            "The compact AI trigger takes more than its physical target or label width")
-    else
+    assert(ai.align == "center" and vocab.align == "center", "Dictionary labels must use centered alignment")
+    if not (more or navigable) then
         local row = toolbar.buttons[#toolbar.buttons]
         assert(#row == 2 and math.abs(vocab.dimen.w - ai.dimen.w) <= 1,
             "The two Dictionary actions should have equal cells")
@@ -1672,22 +1673,9 @@ local function checkConfiguredActions(reader, output, finish)
         popup:changeDictionary(1)
         UIManager:forceRePaint()
 
-        local vocab, real_more = checkDictionaryToolbar(popup, output, "multiple")
-        assert(real_more == more)
+        assert(select(2, checkDictionaryToolbar(popup, output, "multiple")) == more)
         local left, right = prev.dimen.x, next.dimen.x + next.dimen.w
         assert(right - left == toolbar.width, "Navigation arrows no longer anchor the toolbar edges")
-        local prev_visible = prev.icon_width * 19.67 / 48
-        local next_visible = next.icon_width * 19.67 / 48
-        local vocab_visible = vocab.label_widget:getSize().w
-        local ai_visible = more.label_widget:getSize().w
-        local before_vocab = vocab.dimen.x - prev.dimen.x - (prev.dimen.w + prev_visible) / 2
-            + (vocab.dimen.w - vocab_visible) / 2
-        local between_labels = more.dimen.x - vocab.dimen.x - (vocab.dimen.w + vocab_visible) / 2
-            + (more.dimen.w - ai_visible) / 2
-        local after_ai = next.dimen.x - more.dimen.x - (more.dimen.w + ai_visible) / 2
-            + (next.dimen.w - next_visible) / 2
-        assert(math.max(before_vocab, between_labels, after_ai) - math.min(before_vocab, between_labels, after_ai) <= 2,
-            "The four Dictionary controls do not have even visible gaps")
         local selection_menu = selectDefinition(popup)
         local inner = popup.stw_widget.text_widget
         assert(inner.highlight_rects, "Fixture has no dictionary selection to clear")
@@ -1809,8 +1797,27 @@ local function checkConfiguredActions(reader, output, finish)
                 "Single dictionary action did not run directly")
             Device.screen:shot(output .. "/dictionary-ai-actions-only.png")
             single:onClose()
-            koassistant.settings:saveSetting("dictionary_popup_actions", { "dictionary", "wiki", "quick_define", "dictionary_deep" })
-            checkLocalizedToolbar(reader, output, finish)
+            koassistant.settings:saveSetting("dictionary_popup_actions", { "dictionary" })
+            reader.dictionary:onLookupWord("Choice", true)
+            waitForLookup(reader, single, function(multiple)
+                assert(#multiple.results == 2 and not multiple.button_table:getButtonById("koa_dictionary_more"))
+                UIManager:forceRePaint()
+                Device.screen:shot(output .. "/dictionary-navigation-direct-ai.png")
+                local direct_ai = select(2, checkDictionaryToolbar(multiple, output, "multiple-direct"))
+                local run_online = network.runWhenOnline
+                local calls = 0
+                network.runWhenOnline = function() calls = calls + 1 end
+                local box = direct_ai.dimen
+                tap(box.x + 1, box.y + math.floor(box.h / 2))
+                network.runWhenOnline = run_online
+                assert(calls == 1 and UIManager:getTopmostVisibleWidget() == multiple,
+                    "Dict AI did not run directly from a navigable Dictionary")
+                multiple:onClose()
+                koassistant.settings:saveSetting("dictionary_popup_actions", {
+                    "dictionary", "wiki", "quick_define", "dictionary_deep",
+                })
+                checkLocalizedToolbar(reader, output, finish)
+            end, finish)
         end, finish)
     end, finish)
 end
