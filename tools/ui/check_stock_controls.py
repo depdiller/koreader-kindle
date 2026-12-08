@@ -2,8 +2,10 @@
 """Compare native KOReader controls with and without the KindleHF overlay."""
 
 import argparse
+import csv
 import json
 from pathlib import Path
+import struct
 
 
 def snapshot(directory, suffix=""):
@@ -14,6 +16,45 @@ def snapshot(directory, suffix=""):
 
 def differences(base, candidate):
     return {key for key, content in base.items() if candidate[key] != content}
+
+
+def check_wikipedia(stock, project, width, height):
+    transitions = ["open-intro", "full-by-tap", "close-to-intro", "close-to-reader"]
+    controls = {
+        "intro": ("prev_dict", "highlight", "next_dict", "wikipedia", "search", "close"),
+        "full": ("save", "close"),
+    }
+    for directory, vocabulary in ((stock, "true"), (project, "false")):
+        trace = (directory / "native-wikipedia-input.tsv").read_text().splitlines()
+        if trace != [f"default-vocabulary\t{vocabulary}", *transitions]:
+            raise ValueError(f"Wikipedia input or default Vocabulary action changed: {directory}")
+
+    for state, ids in controls.items():
+        name = f"native-wikipedia-{state}"
+        geometry = (stock / f"{name}.tsv").read_bytes()
+        if (project / f"{name}.tsv").read_bytes() != geometry:
+            raise ValueError(f"Wikipedia {state} paint geometry changed with the overlay")
+        reader = csv.DictReader(geometry.decode().splitlines(), delimiter="\t")
+        boxes = {}
+        for row in reader:
+            if row["part"] != state or row["id"] in boxes:
+                raise ValueError(f"Invalid Wikipedia {state} geometry")
+            boxes[row["id"]] = tuple(int(row[key]) for key in ("x", "y", "w", "h"))
+        if tuple(boxes) != ("frame", "title", "lookup", "body", *ids):
+            raise ValueError(f"Wrong Wikipedia {state} control order")
+        frame_x, frame_y, frame_w, frame_h = boxes["frame"]
+        if frame_x + frame_w > width or frame_y + frame_h > height or min(frame_x, frame_y) < 0:
+            raise ValueError(f"Wikipedia {state} frame exceeds the screen")
+        for x, y, w, h in boxes.values():
+            if (min(w, h) <= 0 or x < frame_x or y < frame_y
+                    or x + w > frame_x + frame_w or y + h > frame_y + frame_h):
+                raise ValueError(f"Wikipedia {state} contains an out-of-frame element")
+        stock_png = (stock / f"{name}.png").read_bytes()
+        if (stock_png[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
+                or len(stock_png) < 33 or struct.unpack(">II", stock_png[16:24]) != (frame_w, frame_h)):
+            raise ValueError(f"Invalid Wikipedia {state} screenshot")
+        if (project / f"{name}.png").read_bytes() != stock_png:
+            raise ValueError(f"Wikipedia {state} pixels changed with the overlay")
 
 
 def check(stock, project):
@@ -43,7 +84,8 @@ def check(stock, project):
         raise ValueError("The text-shift probe has no start-aligned label")
     if shifted["paint geometry"].decode().splitlines() != expected:
         raise ValueError("The text-shift probe changed the wrong geometry")
-    print(f"Native controls match on {native['profile']}; the text-shift probe changed paint and pixels only")
+    check_wikipedia(stock, project, native["width"], native["height"])
+    print(f"Native buttons and Wikipedia match on {native['profile']}; the text-shift probe changed paint and pixels only")
 
 
 def main():

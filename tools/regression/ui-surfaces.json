@@ -367,8 +367,21 @@
         },
         {
           "id": "wikipedia",
-          "evidence": [],
-          "gaps": ["Нужен парный прогон штатной Wikipedia и её полноэкранного варианта при проектном слое."]
+          "evidence": [
+            {
+              "route": "menu-stock",
+              "checks": ["geometry", "png", "input", "lifecycle"],
+              "assertion": "Штатная статья открывается на фиксированном ответе, тап открывает полную статью, два закрытия возвращают в книгу. Парный тест сверяет кадры, координаты и порядок действий.",
+              "artifacts": ["native-wikipedia-intro.png", "native-wikipedia-full.png", "native-wikipedia-input.tsv"]
+            },
+            {
+              "route": "menu-project",
+              "checks": ["geometry", "png", "input", "lifecycle"],
+              "assertion": "После отключения проектом ручного Vocabulary в статье нативные действия и геометрия совпадают при общей настройке. Проверяет оба кадра и реальные тапы.",
+              "artifacts": ["native-wikipedia-intro.png", "native-wikipedia-full.png", "native-wikipedia-input.tsv"]
+            }
+          ],
+          "gaps": ["Смена языка, изображения, экспорт EPUB и обработка ошибок ответа Wikipedia требуют отдельных сценариев."]
         }
       ]
     },
