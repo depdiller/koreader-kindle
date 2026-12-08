@@ -81,6 +81,14 @@ jobs:
               --rules "$rules" --variant "$variant" \
               --evidence-root "$RUNNER_TEMP" --evidence-dir "$reports/inventory" > "$reports/inventory-$variant.json"
           done
+      - name: Replay manual installation and rollback on a temporary volume
+        run: |
+          python3 tools/test-manual-install.py \
+            --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --base-addons "$RUNNER_TEMP/base-addons-only" \
+            --candidate-addons "$RUNNER_TEMP/candidate-addons-only" \
+            > "$RUNNER_TEMP/checked-package/manual-install.json"
       - name: Save the reviewed baseline for upgrade replay
         id: baseline-artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -324,6 +332,9 @@ jobs:
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --library --output builds/ui-ci/library
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --profile "$PROFILE" --library --library-layout legacy-manual --output builds/ui-ci/library-legacy
       - name: Verify translation, original passage and selection actions
         env:
           PROFILE: ${{ matrix.profile }}
