@@ -816,7 +816,7 @@
      }})
  end
 
-@@ -2093,57 +2061,44 @@
+@@ -2093,57 +2061,51 @@
  end
 
  function VocabBuilder:onShowVocabBuilder()
@@ -828,10 +828,18 @@
 -        ui = self.ui
 +        ui = self.ui,
      }
-     UIManager:show(self.widget)
+-    UIManager:show(self.widget)
++    self:showVocabularyWidget(self.widget)
 +    return true
  end
 
++-- Keep the optional window customisation local to this plugin and supply
++-- the same DB instance used by the stock widget.
++function VocabBuilder:showVocabularyWidget(widget)
++    if self.prepareVocabularyWidget then self:prepareVocabularyWidget(widget, DB) end
++    UIManager:show(widget)
++end
++
 --- Event sent by readerdictionary "WordLookedUp"
 -function VocabBuilder:onWordLookedUp(word, title, is_manual)
 -    if not settings.enabled and not is_manual then return end

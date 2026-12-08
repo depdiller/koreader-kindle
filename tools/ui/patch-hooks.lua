@@ -9,7 +9,7 @@ local audit = assert(_G.KINDLE_PATCH_AUDIT)
 local output = assert(os.getenv("KINDLE_TEST_OUTPUT"))
 local metrics = assert(io.open(output .. "/memory.tsv", "w"))
 metrics:write("stage\trss_kib\tlua_kib\n")
-local show
+local show, prepare
 local expected = {
     ["23-koa-popup.lua"] = "koassistant",
     ["26-vocab-notes.lua"] = "vocabbuilder",
@@ -46,11 +46,17 @@ local function verify_owner(owner)
         assert(callbacks[name] == plugin.class and plugin.instance.ui == owner,
             "The callback did not reach the plugin for the current window")
     end
-    if not show then
-        show = UIManager.show
-        assert(show ~= audit.show, "Vocabulary did not install its show hook")
+    local vocabulary = created.vocabbuilder.class
+    if vocabulary.showVocabularyWidget then
+        prepare = prepare or vocabulary.prepareVocabularyWidget
+        assert(type(prepare) == "function" and vocabulary.prepareVocabularyWidget == prepare,
+            "Vocabulary did not keep its class hook across plugin recreation")
+        assert(UIManager.show == audit.show, "Vocabulary replaced UIManager.show")
+    else
+        -- The original distribution hooks all windows once per process.
+        show = show or UIManager.show
+        assert(show ~= audit.show and UIManager.show == show, "Unexpected legacy Vocabulary hook")
     end
-    assert(UIManager.show == show, "Recreating a plugin installed another vocabulary show wrapper")
     local proc = assert(io.open("/proc/self/status"))
     local rss = assert(proc:read("*a"):match("VmRSS:%s+(%d+)"))
     proc:close()

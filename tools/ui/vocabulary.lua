@@ -1107,6 +1107,13 @@ local function checkVocabularyBootstrap(widget, output)
     widget:onClose()
     local probe = class:new{ title = widget.title, vocabbuilder = plugin, ui = widget.ui }
     plugin.widget = probe
+    local function showProbe()
+        if plugin.showVocabularyWidget then
+            plugin:showVocabularyWidget(probe)
+        else
+            UIManager:show(probe) -- legacy distribution
+        end
+    end
     local original = {}
     for key, value in pairs(probe) do original[key] = value end
     local key_events = probe.key_events
@@ -1118,7 +1125,7 @@ local function checkVocabularyBootstrap(widget, output)
         footer(self)
         error("WORD_FOOTER_INJECTED_FAILURE")
     end
-    UIManager:show(probe)
+    showProbe()
     local restored = not probe._anki_patched and probe.key_events == key_events
         and key_events.Close == close and key_events.Back == back
     for _, key in ipairs({1, "dimen", "title_bar", "page_info", "main_content", "footer_left",
@@ -1139,7 +1146,7 @@ local function checkVocabularyBootstrap(widget, output)
         calls = calls + 1
         return footer(self)
     end
-    UIManager:show(probe)
+    showProbe()
     assert(calls == 2 and probe._anki_patched and probe._view_mode == "list"
         and UIManager:getTopmostVisibleWidget() == probe, "Vocabulary did not patch the same window on retry")
     probe.refreshFooter = original.refreshFooter

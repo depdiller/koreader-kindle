@@ -474,38 +474,10 @@ local function reviewInterval(DB, item, remembered)
     return formatTimeUntil(trial.due_time)
 end
 
-local show_installed = false
-userpatch.registerPatchPluginFunc("vocabbuilder", function()
-    if show_installed then return end
-    local DB = package.loaded["db"]
-    if not DB then
-        logger.warn("Vocab anki patch: DB not found")
-        return
-    end
+userpatch.registerPatchPluginFunc("vocabbuilder", function(plugin)
+    if plugin.prepareVocabularyWidget then return end
 
-    local patchVocabWidget
-
-    show_installed = true
-    local orig_uimanager_show = UIManager.show
-    function UIManager:show(widget, ...)
-        if widget and widget._populateItems and widget.vocabbuilder and not widget._anki_patched then
-            local original = {}
-            for key, value in pairs(widget) do original[key] = value end
-            local ok, err = pcall(patchVocabWidget, widget)
-            if ok then
-                widget._anki_patched = true
-            else
-                for key in pairs(widget) do
-                    if original[key] == nil then widget[key] = nil end
-                end
-                for key, value in pairs(original) do widget[key] = value end
-                logger.warn("Vocab anki patch error:", err)
-            end
-        end
-        return orig_uimanager_show(self, widget, ...)
-    end
-
-    patchVocabWidget = function(vbw)
+    local function patchVocabWidget(vbw, DB)
         -- Floating window dimensions
         local border_w = Size.border.window
         local frame_w = Screen:getWidth() - FLOAT_MARGIN * 2
@@ -1368,6 +1340,22 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
 
         vbw.covers_fullscreen = false -- The margins show the underlying window.
 
+    end
+
+    function plugin:prepareVocabularyWidget(widget, DB)
+        if widget._anki_patched then return end
+        local original = {}
+        for key, value in pairs(widget) do original[key] = value end
+        local ok, err = pcall(patchVocabWidget, widget, DB)
+        if ok then
+            widget._anki_patched = true
+        else
+            for key in pairs(widget) do
+                if original[key] == nil then widget[key] = nil end
+            end
+            for key, value in pairs(original) do widget[key] = value end
+            logger.warn("Vocab anki patch error:", err)
+        end
     end
 
     logger.info("Vocab anki patch applied successfully")

@@ -125,10 +125,13 @@ assert(checked and #warnings == 0 and #notices == 0, table.concat(warnings, "\n"
 assert(userpatch.execution_status["27-vocab-anki.lua"] and userpatch.execution_status["299-neighbor.lua"])
 local _, other = loader:createPluginInstance{ name = "other" }
 assert(other.name == "other" and ui.show == native_show)
-package.loaded.db = {}
 local _, vocabulary = loader:createPluginInstance{ name = "vocabbuilder" }
-local patched_show = ui.show
-assert(vocabulary.name == "vocabbuilder" and patched_show ~= native_show)
-loader:createPluginInstance{ name = "vocabbuilder" }
-assert(ui.show == patched_show, "Recreating Vocabulary installed the window hook twice")
-print("Packaged Vocabulary installs its hook once after the complete package loads")
+local prepare = vocabulary.prepareVocabularyWidget
+assert(type(prepare) == "function" and ui.show == native_show)
+loader:createPluginInstance(vocabulary)
+assert(vocabulary.prepareVocabularyWidget == prepare and ui.show == native_show,
+    "Recreating Vocabulary replaced a window hook")
+assert(not other.prepareVocabularyWidget)
+local _, fresh = loader:createPluginInstance{ name = "vocabbuilder" }
+assert(type(fresh.prepareVocabularyWidget) == "function" and ui.show == native_show)
+print("Packaged Vocabulary installs its own hook once per class without replacing UIManager.show")
