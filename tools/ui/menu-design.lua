@@ -620,6 +620,7 @@ local function run(remaining)
         local directory = assert(os.getenv("KINDLE_MENU_DESIGN_SCENARIO"):match("^(.+)/[^/]+$"))
         local control = dofile(directory .. "/stock-controls.lua")
         control.native(output)
+        control.dividers(output)
         if mode == "stock" then
             control.native(output, true)
             control.standalone(output, assert(os.getenv("KINDLE_STANDALONE_ASSISTANT_MODULES")))

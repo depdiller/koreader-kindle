@@ -115,6 +115,35 @@ function Control.native(output, mutation)
     UIManager:close(scene)
 end
 
+
+function Control.dividers(output)
+    local log = assert(io.open(output .. "/native-dividers.tsv", "w"))
+    for _, variant in ipairs({ "full", "hidden-with-gap", "no-gap" }) do
+        local grid = ButtonTable:new{
+            width = math.floor(math.min(screen:getWidth(), screen:getHeight()) * 0.8),
+            sep_width = variant == "no-gap" and 0 or Size.line.medium,
+            buttons = { {
+                { id = "left", text = "Previous", no_vertical_sep = variant == "hidden-with-gap" },
+                { id = "right", text = "Next" },
+            } },
+        }
+        local scene = FrameContainer:new{
+            padding = 0, bordersize = 0, background = Blitbuffer.COLOR_WHITE, covers_fullscreen = true,
+            CenterContainer:new{
+                dimen = Geom:new{ w = screen:getWidth(), h = screen:getHeight() },
+                grid,
+            },
+        }
+        UIManager:show(scene)
+        shot(output, "native-divider-" .. variant)
+        for _, name in ipairs({ "left", "right" }) do
+            saveRect(log, variant, name, grid:getButtonById(name).dimen)
+        end
+        UIManager:close(scene)
+    end
+    log:close()
+end
+
 function Control.wikipedia(reader, output, mode, done)
     local wikipedia = require("ui/wikipedia")
     local network = require("ui/network/manager")
