@@ -202,6 +202,9 @@ def main():
                             shutil.copy2(sources / runtime / path, target)
             apply_patch(override, stage)
         copy_entries(addons / "patches", stage / "koreader/patches")
+        modules = addons / "modules" / "kindlehf"
+        if modules.is_dir():
+            shutil.copytree(modules, stage / "koreader/patches/kindlehf", ignore=IGNORED)
         copy_entries(addons / "icons", stage / "koreader/icons")
         if args.with_koassistant or args.distribution:
             copy_plugin(sources / plugin, stage / "koreader/plugins" / plugin.name)

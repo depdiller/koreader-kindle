@@ -46,6 +46,15 @@ local Quote = require("kindle_quote_style")
 local Passage = require("kindle_vocab_passage")
 
 local db_location = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
+local Queries = dofile(DataStorage:getDataDir() .. "/patches/kindlehf/vocabulary/queries.lua")
+local vocabulary = Queries.new(function(...)
+    return SQ3.open(...)
+end, db_location, Utf8Proc.lowercase, os.time)
+local getWords = vocabulary.getWords
+local getDueWords = vocabulary.getDueWords
+local getReviewCard = vocabulary.getReviewCard
+local summary = vocabulary.summary
+local runStatement = Queries.runStatement
 
 local card_word_face = Font:getFace("tfont", 26)
 local card_note_face = Font:getFace("cfont", 20)
@@ -64,84 +73,6 @@ local function formatTimeUntil(future_time)
     if diff < 3600 then return T(_("%1m"), math.floor(diff / 60)) end
     if diff < 86400 then return T(_("%1h"), math.floor(diff / 3600)) end
     return T(_("%1d"), math.ceil(diff / 86400))
-end
-
-local function readVocabulary(action)
-    local opened, conn = pcall(SQ3.open, db_location, "ro")
-    if not opened then return nil, conn end
-    local ok, result = pcall(action, conn)
-    pcall(conn.close, conn)
-    if not ok then return nil, result end
-    return result
-end
-
-local function getWords(query)
-    return readVocabulary(function(conn)
-        local results = conn:exec([[
-            SELECT word, due_time, title.name as book_title FROM vocabulary
-            LEFT JOIN title ON title_id = title.id
-            WHERE COALESCE(filter, 1) = 1 ORDER BY create_time DESC, word
-        ]])
-        local items = {}
-        local needle = query and Utf8Proc.lowercase(query, true) or ""
-        for i, word in ipairs(results and results.word or {}) do
-            if needle == "" or Utf8Proc.lowercase(word, true):find(needle, 1, true) then
-                table.insert(items, {
-                    word = word, book_title = results.book_title[i], due_time = tonumber(results.due_time[i]),
-                })
-            end
-        end
-        return items
-    end)
-end
-
-local function getDueWords(cutoff)
-    return readVocabulary(function(conn)
-        local results = conn:exec([[
-            SELECT word FROM vocabulary LEFT JOIN title ON title_id = title.id
-            WHERE COALESCE(filter, 1) = 1 AND due_time <= ]] .. cutoff .. [[ ORDER BY due_time, word
-        ]])
-        return results and results.word or {}
-    end)
-end
-
-local function runStatement(conn, sql, ...)
-    local stmt = conn:prepare(sql)
-    stmt:bind(...)
-    local ok, row = pcall(stmt.step, stmt)
-    stmt:close()
-    if not ok then error(row, 0) end
-    return row
-end
-
-local function getReviewCard(word, cutoff)
-    return readVocabulary(function(conn)
-        local row = runStatement(conn, [[
-            SELECT create_time, review_time, due_time, review_count, streak_count,
-                note, source, prev_context, next_context, highlight, title.name
-            FROM vocabulary LEFT JOIN title ON title_id = title.id
-            WHERE word = ? AND due_time <= ? AND COALESCE(filter, 1) = 1
-        ]], word, cutoff)
-        if not row then return false end
-        return {
-            word = word, create_time = tonumber(row[1]), review_time = tonumber(row[2]), due_time = tonumber(row[3]),
-            review_count = tonumber(row[4]) or 0, streak_count = tonumber(row[5]) or 0,
-            note = row[6], source = row[7], prev_context = row[8], next_context = row[9],
-            highlight = row[10], book_title = row[11],
-        }
-    end)
-end
-
-local function summary()
-    return readVocabulary(function(conn)
-        local count, due, next_due = conn:rowexec([[
-            SELECT count(*),
-                sum(CASE WHEN COALESCE(filter, 1) = 1 AND due_time <= ]] .. os.time() .. [[ THEN 1 ELSE 0 END),
-                min(CASE WHEN COALESCE(filter, 1) = 1 AND due_time > ]] .. os.time() .. [[ THEN due_time END)
-            FROM vocabulary LEFT JOIN title ON title_id = title.id
-        ]])
-        return { count = tonumber(count) or 0, due = tonumber(due) or 0, next_due = tonumber(next_due) }
-    end)
 end
 
 local function writeVocabulary(message, write)
@@ -653,8 +584,6 @@ local function openCard(word, owner, reader, words)
     Windows.show(owner, viewer, "_vocab_card")
     return true
 end
-
-package.loaded.vocab_card = openCard
 
 local function reviewInterval(DB, item, remembered)
     local trial = { review_count = item.review_count, streak_count = item.streak_count }
@@ -1670,4 +1599,5 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
     logger.info("Vocab anki patch applied successfully")
 end)
 
+package.loaded.vocab_card = openCard
 logger.info("Vocab anki patch loaded")
