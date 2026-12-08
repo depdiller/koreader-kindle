@@ -72,7 +72,7 @@ end
 
 -- Preserve DocSettings location selection and sidecar migration. For this flush
 -- only, stage the new snapshot before replacing the current metadata file.
-function FileStorage.writeDocumentSettings(doc_settings, data)
+function FileStorage.writeDocumentSettings(doc_settings, data, keep_custom_metadata)
     local LuaSettings = require("luasettings")
     local util = require("util")
     local write_to_file = util.writeToFile
@@ -106,7 +106,7 @@ function FileStorage.writeDocumentSettings(doc_settings, data)
         write_err = err
         return ok
     end
-    local ok, location = pcall(doc_settings.flush, doc_settings, data)
+    local ok, location = pcall(doc_settings.flush, doc_settings, data, keep_custom_metadata)
     util.writeToFile = write_to_file
     LuaSettings.backup = backup
     if not ok then return nil, location end

@@ -61,7 +61,7 @@ function ChatHistoryManager.getDocumentSettings(document_path, ui)
     return require("docsettings"):open(document_path)
 end
 
-local function safeWriteToMetadata(doc_settings, chats)
+local function safeWriteToMetadata(doc_settings, chats, keep_custom_metadata)
     for chat_id, chat in pairs(chats) do
         local valid, err = validateChatData(chat)
         if not valid then return false, "Invalid chat " .. tostring(chat_id) .. ": " .. err end
@@ -69,7 +69,7 @@ local function safeWriteToMetadata(doc_settings, chats)
 
     local settings = copyFields(doc_settings.data)
     settings.koassistant_chats = chats
-    local location, err = FileStorage.writeDocumentSettings(doc_settings, settings)
+    local location, err = FileStorage.writeDocumentSettings(doc_settings, settings, keep_custom_metadata)
     if not location then return false, "Write failed: " .. tostring(err or "no writable metadata directory") end
 
     doc_settings:saveSetting("koassistant_chats", chats)
@@ -540,6 +540,35 @@ function ChatHistoryManager:importLegacyChats(document_path, legacy_chats)
     return ok, err
 end
 
+function ChatHistoryManager:chatRestorePaths(document_path)
+    local file = document_path == "__GENERAL_CHATS__" and self.GENERAL_CHAT_FILE
+        or document_path == "__MULTI_BOOK_CHATS__" and self.MULTI_BOOK_CHAT_FILE
+    if file then return { file } end
+
+    local settings = self.getDocumentSettings(document_path)
+    local paths = {}
+    local function addMetadata(directory)
+        if not directory then return end
+        local path = directory .. "/" .. settings.sidecar_filename
+        paths[#paths + 1] = path
+        paths[#paths + 1] = path .. ".old"
+    end
+    addMetadata(settings.doc_sidecar_dir)
+    addMetadata(settings.dir_sidecar_dir)
+    local hash_dir = settings.hash_sidecar_dir
+    if not hash_dir and G_reader_settings:readSetting("document_metadata_folder", "doc") == "hash" then
+        hash_dir = settings:getSidecarDir(document_path, "hash")
+    end
+    addMetadata(hash_dir)
+    for _, candidate in ipairs(settings.candidates or {}) do
+        paths[#paths + 1] = candidate.path
+    end
+    local previous = settings:readSetting("koassistant_chats")
+    return paths, function()
+        settings:saveSetting("koassistant_chats", previous)
+    end
+end
+
 function ChatHistoryManager:restoreChats(document_path, restored_chats, merge)
     local file = document_path == "__GENERAL_CHATS__" and self.GENERAL_CHAT_FILE
         or document_path == "__MULTI_BOOK_CHATS__" and self.MULTI_BOOK_CHAT_FILE
@@ -549,7 +578,7 @@ function ChatHistoryManager:restoreChats(document_path, restored_chats, merge)
     for id, chat in pairs(restored_chats) do chats[id] = chat end
 
     if file then return safeWriteToLuaSettings(file, chats) end
-    local ok, err = safeWriteToMetadata(settings, chats)
+    local ok, err = safeWriteToMetadata(settings, chats, true)
     if ok then self:updateChatIndex(document_path, "restore", nil, chats) end
     return ok, err
 end
