@@ -1451,11 +1451,11 @@
             {
               "route": "library-legacy",
               "checks": ["semantic"],
-              "assertion": "Проверяет позднее пользовательское предпочтение CoverBrowser и исключение старого Project: Title.",
-              "artifacts": []
+              "assertion": "Старый Project: Title остаётся на диске и исключается из загрузки. Миграция восстанавливает CoverBrowser и сохраняет последующее отключение. Одноимённый пользовательский плагин и его настройки сохраняются после перезапуска.",
+              "artifacts": ["state.tsv", "library-selected-layout.png", "library-return-from-history.png"]
             }
           ],
-          "gaps": ["Маршрут требует историю предыдущего плагина. Его наличие среди CLI сценариев не означает запуск каждой миграции в CI."]
+          "gaps": []
         }
       ]
     },
