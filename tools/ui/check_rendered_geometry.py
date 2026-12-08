@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure button alignment, divider pixels and gesture ownership on checked archives."""
+"""Measure controls and backing-frame restoration on checked archives."""
 
 import argparse
 import hashlib
@@ -23,7 +23,7 @@ SCENES = {
     "review-ratings-long": ("again", "remembered"),
 }
 PROBES = {"dictionary-single": "vocabulary", "review-ratings": "remembered"}
-CASES = ("divider-and-content", "input-edges", "stock-control", "oracle-sensitivity")
+CASES = ("divider-and-content", "input-edges", "stock-control", "oracle-sensitivity", "vocabulary-backdrop")
 VOCABULARY = ("tools/ui_test.py", "tools/ui/vocabulary.lua", "tools/ui/action-geometry.lua")
 CONTROLS = ("tools/ui_test.py", "tools/ui/menu-design.lua", "tools/ui/stock-controls.lua")
 NORMALIZATION = ["dictionary-single:row-origin"]
@@ -32,15 +32,23 @@ NATIVE_FILES = (
     "native-controls.png", "native-controls.tsv", "native-controls-input.tsv", "native-dividers.tsv",
     "native-divider-full.png", "native-divider-hidden-with-gap.png", "native-divider-no-gap.png",
     "native-wikipedia-input.tsv", "native-wikipedia-intro.tsv", "native-wikipedia-intro.png",
-    "native-wikipedia-full.tsv", "native-wikipedia-full.png",
+    "native-wikipedia-full.tsv", "native-wikipedia-full.png", *check_stock_controls.CAPTION_FILES,
 )
 STOCK_ONLY = ("native-controls-shift.png", "native-controls-shift.tsv", "native-controls-shift-input.tsv")
+BACKDROP_STATES = ("before", "overlay", "after")
+BACKDROP_FILES = tuple(f"vocabulary-backdrop-{state}.png" for state in BACKDROP_STATES) + (
+    "vocabulary-backdrop-refresh.tsv",
+)
 
 
 def fixture_files(case):
     if case == "stock-control":
         return CONTROLS
     return VOCABULARY + CONTROLS[1:] if case == "divider-and-content" else VOCABULARY
+
+
+def normalization(case):
+    return [] if case in ("stock-control", "vocabulary-backdrop") else NORMALIZATION
 
 
 def box_pil(box):
@@ -64,6 +72,29 @@ def read_pixels(path, size):
         if image.format != "PNG" or image.mode != "L" or image.size != size:
             raise ValueError(f"{path}: expected an 8-bit grayscale PNG of size {size}")
         return image.copy()
+
+
+def read_backdrop(directory, size):
+    region = (0, 0, 8, 8)
+    before, overlay, after = (read_pixels(directory / file, size) for file in BACKDROP_FILES[:-1])
+    bbox = box_pil(region)
+    if ImageChops.difference(before, overlay).getbbox() != bbox:
+        raise ValueError(f"{directory}: the overlay did not cover exactly the probe bounds")
+    tone = 0 if before.getpixel(bbox[:2]) > 127 else 255
+    if overlay.crop(bbox).getextrema() != (tone, tone):
+        raise ValueError(f"{directory}: the probe did not paint the expected contrasting tone")
+    if ImageChops.difference(before, after).getbbox() is not None:
+        raise ValueError(f"{directory}: the frame did not recover after the overlay closed")
+    refresh = (directory / BACKDROP_FILES[-1]).read_text(encoding="utf-8").splitlines()
+    if refresh != ["mode\tx\ty\tw\th", "ui\t" + "\t".join(map(str, region))]:
+        raise ValueError(f"{directory}: closing the overlay did not request exactly one regional UI update")
+    return {
+        "probe_bounds": list(region),
+        "region_pixels_sha256": {state: hashlib.sha256(frame.crop(bbox).tobytes()).hexdigest()
+                                 for state, frame in zip(BACKDROP_STATES, (before, overlay, after), strict=True)},
+        "closing_refresh": [{"mode": "ui", "bounds": list(region)}],
+        "frame_restored": True,
+    }
 
 
 def check_input(samples, cells, minimum, probe):
@@ -223,7 +254,9 @@ def evidence_files(directory, side, case):
     else:
         primary = directory / side
     items = [primary / "profile.json"]
-    if case != "stock-control":
+    if case == "vocabulary-backdrop":
+        items += [primary / file for file in BACKDROP_FILES]
+    elif case != "stock-control":
         for scene in SCENES:
             stem = f"action-geometry-{scene}"
             items += [primary / f"{stem}.tsv", primary / f"{stem}-clean.png"]
@@ -249,7 +282,11 @@ def measure(directory, profile, case):
         revision = {key: data[key] for key in ("source", "distribution_sha256")}
         environments.add(tuple(data[key] for key in ("core", "arch", "appimage_sha256")))
         observed = {}
-        if case != "stock-control":
+        if case == "vocabulary-backdrop":
+            if data.get("vocabulary") != "definition":
+                raise ValueError(f"{log.parent}: wrong Vocabulary entry point")
+            observed["backdrop"] = read_backdrop(log.parent, PROFILES[profile][:2])
+        elif case != "stock-control":
             observed["rows"] = {scene: read_scene(log.parent, scene, profile, case) for scene in SCENES}
         if case in ("stock-control", "divider-and-content"):
             stock = directory / "stock"
@@ -270,7 +307,7 @@ def measure(directory, profile, case):
         result["revisions"][side] = revision
         result["observations"][side] = observed
     if len(environments) != 1 or result["observations"]["base"] != result["observations"]["candidate"]:
-        raise ValueError("Button behavior changed between the reviewed and candidate archives")
+        raise ValueError(f"{case}: observations differ between the reviewed and candidate archives")
     return result
 
 
@@ -287,7 +324,9 @@ def build_row(directory, profile, case, root):
         log, observed = evidence_files(directory, side, case)
         metadata = json.loads((log.parent / "profile.json").read_bytes())
         return {
-            "status": "pass", "command_or_steps": "tools/ui_test.py vocabulary, menu-design and native control fixtures",
+            "status": "pass",
+            "command_or_steps": ("tools/ui_test.py --vocabulary definition" if case == "vocabulary-backdrop"
+                                 else "tools/ui_test.py vocabulary, menu-design and native control fixtures"),
             "log": describe(log, root), "observables": [describe(path, root) for path in observed],
             "distribution_sha256": metadata["distribution_sha256"], "appimage_sha256": metadata["appimage_sha256"],
             "koreader_version": metadata["core"],
@@ -298,7 +337,7 @@ def build_row(directory, profile, case, root):
         "contract": "ui.rendered-geometry", "case": case, "profile": profile, "mode": "parity",
         "input": {"fixture_sha256": sha.hexdigest()}, "base": run("base"), "candidate": run("candidate"),
         "comparison": describe(comparison, root), "oracle_version": ORACLE,
-        "normalization": [] if case == "stock-control" else NORMALIZATION, "allowed_deltas": [],
+        "normalization": normalization(case), "allowed_deltas": [],
     }
 
 

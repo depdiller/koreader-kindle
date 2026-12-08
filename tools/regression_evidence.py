@@ -76,6 +76,8 @@ DISTRIBUTION_CASES = {
     ("ui.rendered-geometry", "input-edges"),
     ("ui.rendered-geometry", "stock-control"),
     ("ui.rendered-geometry", "oracle-sensitivity"),
+    ("ui.rendered-geometry", "vocabulary-backdrop"),
+    ("assistant.file-manager-actions", "file-browser-action-menus"),
     ("selection.menus", "actions-and-order"),
     ("selection.menus", "refresh-and-clear"),
     ("notes.pdf-partial-write", "fail-then-cancel"),
@@ -516,7 +518,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
         elif key[0] == "ui.rendered-geometry":
             from ui import check_rendered_geometry
 
-            normalization = [] if key[1] == "stock-control" else check_rendered_geometry.NORMALIZATION
+            normalization = check_rendered_geometry.normalization(key[1])
             if (row["oracle_version"] != check_rendered_geometry.ORACLE
                     or row["normalization"] != normalization or row["allowed_deltas"]):
                 raise ValueError(f"Unexpected rendered geometry oracle for {'/'.join(key)}")
@@ -812,6 +814,17 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
             rebuilt = check_assistant_book_picker.build_row(comparison.parent, key[2], artifacts.root, archive_paths, refs)
             if row != rebuilt:
                 raise ValueError("Book picker evidence differs from independently measured results")
+        elif key[0] == "assistant.file-manager-actions":
+            from ui import check_file_manager_actions
+
+            if not archive_paths:
+                raise ValueError("FileManager comparison requires both measured ZIPs")
+            verify_fixture(row, evidence, check_file_manager_actions.FIXTURES)
+            rebuilt = check_file_manager_actions.build_row(
+                comparison.parent, key[2], artifacts.root, archive_paths["base"], evidence["base"]["commit"],
+                archive_paths["candidate"], evidence["candidate"]["commit"])
+            if row != rebuilt:
+                raise ValueError("FileManager evidence differs from independently measured results")
         elif key[0] in ("ui.native-primitives", "vocab.passage", "assistant.configuration",
                         "assistant.provider-editor", "assistant.provider-repair", "assistant.local-provider",
                         "ui.vocab-sync-settings") or key[:2] == (

@@ -1,3 +1,4 @@
+local Bidi = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
 local Button = require("ui/widget/button")
 local ButtonDialog = require("ui/widget/buttondialog")
@@ -10,14 +11,16 @@ local Geom = require("ui/geometry")
 local Size = require("ui/size")
 local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
+local VerticalSpan = require("ui/widget/verticalspan")
+local gettext = require("gettext")
 local time = require("ui/time")
 
 local Control = {}
 local screen = Device.screen
 
-local function gesture(kind, box, x)
+local function gesture(kind, box, x, y)
     UIManager:sendEvent(Event:new("Gesture", {
-        ges = kind, pos = Geom:new{ x = box.x + x, y = box.y + math.floor(box.h / 2) }, time = time.now(),
+        ges = kind, pos = Geom:new{ x = box.x + x, y = box.y + (y or math.floor(box.h / 2)) }, time = time.now(),
     }))
 end
 
@@ -30,7 +33,7 @@ local function shot(output, name)
     screen:shot(output .. "/" .. name .. ".png")
 end
 
-local function nativeFixture(calls)
+local function nativeFixture(calls, captions)
     local function spec(id, text, enabled)
         return {
             id = id, text = text, enabled = enabled ~= false,
@@ -39,39 +42,51 @@ local function nativeFixture(calls)
         }
     end
     local width = math.floor(math.min(screen:getWidth(), screen:getHeight()) * 0.8)
-    local standalone = spec("start", "Start aligned")
-    standalone.align, standalone.width = "left", math.floor(width / 2)
-    local button = Button:new(standalone)
-    local wrapped = spec("wrap", "A reasonably long native button label")
+    local short = spec("start", captions and captions.short or "Start aligned")
+    short.align, short.width = captions and "center" or "left", math.floor(width / 2)
+    local button = Button:new(short)
+    local long = captions and captions.long or "A reasonably long native button label"
+    local wrapped = spec("wrap", long)
     wrapped.width = math.floor(width / 3)
     local grid = ButtonTable:new{
         width = width, zero_sep = true,
+        sep_width = captions and 3 or nil,
         buttons = {
-            { spec("disabled", "Disabled", false), spec("enabled", "Enabled") },
-            { wrapped, spec("neighbor", "Next") },
+            { spec("disabled", captions and captions.next or "Disabled", false),
+                spec("enabled", captions and captions.short or "Enabled") },
+            { wrapped, spec("neighbor", captions and captions.next or "Next") },
         },
     }
+    local content = VerticalGroup:new{ align = "center", button }
+    local buttons = { { id = "start", widget = button } }
+    if captions then
+        local direct = spec("direct-wrap", long)
+        direct.width = wrapped.width
+        local multiline = Button:new(direct)
+        content[#content + 1] = VerticalSpan:new{ width = Size.span.vertical_default }
+        content[#content + 1] = multiline
+        buttons[#buttons + 1] = { id = "direct-wrap", widget = multiline }
+    end
+    content[#content + 1] = grid
     local scene = FrameContainer:new{
         padding = 0, bordersize = 0, background = Blitbuffer.COLOR_WHITE, covers_fullscreen = true,
         CenterContainer:new{
             dimen = Geom:new{ w = screen:getWidth(), h = screen:getHeight() },
-            VerticalGroup:new{ align = "center", button, grid },
+            content,
         },
     }
     UIManager:show(scene)
-    local buttons = { { id = "start", widget = button } }
     for _, id in ipairs({ "disabled", "enabled", "wrap", "neighbor" }) do
         buttons[#buttons + 1] = { id = id, widget = assert(grid:getButtonById(id)) }
     end
-    local label = buttons[4].widget.label_widget
+    local label = grid:getButtonById("wrap").label_widget
     assert(label.getAllLineCount and label:getAllLineCount() > 1, "Native wrapping fixture is no longer multiline")
     return scene, buttons
 end
 
-function Control.native(output, mutation)
+local function native(output, name, mutation, captions)
     local calls = {}
-    local scene, buttons = nativeFixture(calls)
-    local name = "native-controls" .. (mutation and "-shift" or "")
+    local scene, buttons = nativeFixture(calls, captions)
     local log = assert(io.open(output .. "/" .. name .. ".tsv", "w"))
     local renders, restore = {}, {}
     for _, entry in ipairs(buttons) do
@@ -91,6 +106,13 @@ function Control.native(output, mutation)
             local button = entry.widget
             saveRect(log, "cell", entry.id, button.dimen)
             saveRect(log, "paint", entry.id, assert(renders[entry.id], entry.id))
+            if captions then
+                local label = button.label_widget
+                local lines = label.getAllLineCount and label:getAllLineCount() or 1
+                local visible = label.getVisLineCount and label:getVisLineCount() or 1
+                local height = label.getLineHeight and label:getLineHeight() or renders[entry.id].h
+                log:write(("lines\t%s\t%d\t%d\t%d\n"):format(entry.id, lines, visible, height))
+            end
         end
     end, debug.traceback)
     for _, reset in ipairs(restore) do reset() end
@@ -100,19 +122,45 @@ function Control.native(output, mutation)
     local input = assert(io.open(output .. "/" .. name .. "-input.tsv", "w"))
     for _, entry in ipairs(buttons) do
         local box = entry.widget.dimen
+        local cx, cy = math.floor(box.w / 2), math.floor(box.h / 2)
         for _, kind in ipairs({ "tap", "hold" }) do
-            local before = #calls
-            local x = kind == "tap" and box.w - 1 or 0
-            gesture(kind, box, x)
-            local seen = table.concat(calls, ",", before + 1)
-            local expected = entry.id ~= "disabled" and kind .. ":" .. entry.id or ""
-            input:write(("%s\t%s\t%d\t%d\t%s\n"):format(kind, entry.id, box.x + x,
-                box.y + math.floor(box.h / 2), seen))
-            assert(seen == expected, "Native button input mismatch: " .. kind .. " " .. entry.id .. " → " .. seen)
+            local points = captions and { { cx, cy }, { 0, cy }, { box.w - 1, cy }, { cx, 0 }, { cx, box.h - 1 } }
+                or { { kind == "tap" and box.w - 1 or 0, cy } }
+            for _, point in ipairs(points) do
+                local x, y = unpack(point)
+                local before = #calls
+                gesture(kind, box, x, y)
+                local seen = table.concat(calls, ",", before + 1)
+                local expected = entry.id ~= "disabled" and kind .. ":" .. entry.id or ""
+                input:write(("%s\t%s\t%d\t%d\t%s\n"):format(kind, entry.id, box.x + x, box.y + y, seen))
+                assert(seen == expected, "Native button input mismatch: " .. kind .. " " .. entry.id .. " → " .. seen)
+            end
         end
     end
     input:close()
     UIManager:close(scene)
+end
+
+function Control.native(output, mutation)
+    native(output, "native-controls" .. (mutation and "-shift" or ""), mutation)
+end
+
+function Control.captions(output)
+    local language = gettext.current_lang
+    local ok, err = xpcall(function()
+        Bidi.setup("en")
+        assert(not Bidi.mirroredUILayout() and not Bidi.rtlUIText())
+        native(output, "native-captions-ltr", false, {
+            short = "Open", next = "Return", long = "A reasonably long button label",
+        })
+        Bidi.setup("ar")
+        assert(Bidi.mirroredUILayout() and Bidi.rtlUIText())
+        native(output, "native-captions-rtl", false, {
+            short = "فتح", next = "رجوع", long = "تعديل تعريف الكلمة في قاموس القراءة",
+        })
+    end, debug.traceback)
+    Bidi.setup(language)
+    assert(ok, err)
 end
 
 

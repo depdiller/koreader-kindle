@@ -147,6 +147,11 @@
       "source": "tools/ui/assistant-book-picker.lua",
       "entry": "tools/ui/check_assistant_book_picker.py"
     },
+    "assistant-file-manager-actions": {
+      "args": ["--menu-design", "project"],
+      "source": "tools/ui/file-manager-actions.lua",
+      "entry": "tools/ui/check_file_manager_actions.py"
+    },
     "assistant-action-editor": {
       "args": ["--menu-design", "project"],
       "source": "tools/ui/assistant-action-edit.lua",
@@ -550,9 +555,9 @@
           "evidence": [
             {
               "route": "vocabulary-definition",
-              "checks": ["png", "geometry", "refresh"],
-              "assertion": "Проверяет программные пиксели тёмной подложки и восстановление буфера после закрытия панели, записывает области обновлений.",
-              "artifacts": ["vocabulary-backdrop-refresh.tsv", "vocabulary-backdrop-after.png"]
+              "checks": ["png", "geometry", "refresh", "semantic"],
+              "assertion": "Тестовый слой закрашивает только открытую область фона 8×8 px. После закрытия весь буфер совпадает с исходным, а журнал содержит ровно одно обновление ui в этой области.",
+              "artifacts": ["vocabulary-backdrop-before.png", "vocabulary-backdrop-overlay.png", "vocabulary-backdrop-after.png", "vocabulary-backdrop-refresh.tsv"]
             }
           ],
           "gaps": []
@@ -1256,7 +1261,7 @@
               "artifacts": ["write.tsv", "read.tsv", "created.lua", "renamed.lua", "cold.lua", "request.json"]
             }
           ],
-          "gaps": ["Стабильные ID после удаления соседнего действия, остальные поля, шаблоны, перенос названий, Reset и геометрия редактора остаются открыты."]
+          "gaps": ["Остальные поля, шаблоны, перенос названий, Reset и геометрия редактора остаются открыты."]
         },
         {
           "id": "context-menu-order-and-toggle-config",
@@ -1321,12 +1326,19 @@
       "id": "assistant.file-manager-actions",
       "owner": "assistant",
       "sources": ["addons/plugins/koassistant.koplugin/main.lua", "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua"],
-      "contracts": ["assistant.integration-modes", "platform.locale-and-library"],
+      "contracts": ["assistant.file-manager-actions", "assistant.integration-modes", "platform.locale-and-library"],
       "states": [
         {
           "id": "file-browser-action-menus",
-          "evidence": [],
-          "gaps": ["Нет штатного прогона action menu из FileManager, многострочного выбора и состояний без открытой книги."]
+          "evidence": [
+            {
+              "route": "assistant-file-manager-actions",
+              "checks": ["semantic", "input", "png", "lifecycle", "geometry"],
+              "assertion": "В FileManager без открытой книги проверяет меню файла и папки, перенос длинного имени, выбор 0/1/2 книг, прямой вызов из меню книги, черновик и возврат с прежними пикселями.",
+              "artifacts": ["file-actions.json", "file-actions-book-menu.png", "file-actions-composer.png", "file-actions-returned.png", "file-actions-single-return.png"]
+            }
+          ],
+          "gaps": []
         }
       ]
     },
@@ -1613,11 +1625,11 @@
             {
               "route": "menu-project",
               "checks": ["geometry", "input", "png"],
-              "assertion": "Парный tools/ui/check_stock_controls.py требует идентичные PNG, paint и реакции Tap/Hold с menu-stock.",
-              "artifacts": ["native-controls.png", "native-controls-input.tsv"]
+              "assertion": "Штатная и проектная отрисовка совпадают для коротких и двухстрочных английских и арабских подписей. Измеряются центр текста и разделитель, проверяются RTL и реакция на крайние касания.",
+              "artifacts": ["native-controls.png", "native-controls-input.tsv", "native-captions-ltr.png", "native-captions-rtl.png"]
             }
           ],
-          "gaps": ["Парная проба использует фиксированный набор captions, переносов и локалей. Другие штатные классы описаны отдельным состоянием."]
+          "gaps": ["Другие размеры шрифта, длинные подписи с обрезанием и кадры проектных экранов требуют своих проверок."]
         },
         {
           "id": "other-protected-primitives",

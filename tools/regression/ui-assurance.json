@@ -315,6 +315,10 @@
       "semantic"
     ],
     "assistant.file-manager-actions/file-browser-action-menus": [
+      "geometry",
+      "input",
+      "lifecycle",
+      "png",
       "semantic"
     ],
     "xray.details/entry-and-details-selection": [
@@ -576,13 +580,23 @@
         ]
       }
     ],
+    "vocabulary.words/menu-backdrop": [
+      {
+        "case": "ui.rendered-geometry/vocabulary-backdrop",
+        "checks": [
+          "geometry",
+          "png",
+          "refresh",
+          "semantic"
+        ]
+      }
+    ],
     "vocabulary.review/ratings-and-retry": [
       {
         "case": "vocab.storage-and-review/write-and-grade",
         "checks": [
           "semantic",
-          "input",
-          "png"
+          "input"
         ]
       },
       {
@@ -599,8 +613,7 @@
         "case": "vocab.storage-and-review/write-and-grade",
         "checks": [
           "semantic",
-          "input",
-          "png"
+          "input"
         ]
       }
     ],
@@ -630,7 +643,6 @@
           "semantic",
           "input",
           "png",
-          "refresh",
           "lifecycle"
         ]
       }
@@ -698,7 +710,6 @@
           "semantic",
           "input",
           "png",
-          "refresh",
           "lifecycle"
         ]
       }
@@ -894,12 +905,8 @@
     ],
     "assistant.file-manager-actions/file-browser-action-menus": [
       {
-        "case": "assistant.startup-retention/close-before-registration",
-        "checks": [
-          "semantic",
-          "input",
-          "lifecycle"
-        ]
+        "case": "assistant.file-manager-actions/file-browser-action-menus",
+        "checks": ["semantic", "input", "png", "lifecycle", "geometry"]
       }
     ],
     "xray.details/entry-and-details-selection": [

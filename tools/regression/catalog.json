@@ -421,8 +421,8 @@
           "fixture": "Одинаковые обычные Button и ButtonTable без проектного владельца. Есть выравнивание к началу, disabled и перенос",
           "exercise": "Открыть одно контрольное окно в чистом AppImage и с комплектом KindleHF. Снять картинку, позиции и события ввода.",
           "oracle": "Обе стороны сохраняют исходную геометрию, видимые пиксели и штатные команды.",
-          "currentEvidence": "proposed",
-          "entry": "Новый контрольный сценарий AppImage на чистом и установленном комплекте"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_rendered_geometry.py + tools/ui/check_stock_controls.py"
         },
         {
           "id": "oracle-sensitivity",
@@ -434,8 +434,17 @@
           "fixture": "Сохранённый исправленный Dictionary или Review и отдельно внесённые контрольные поломки",
           "exercise": "Сдвинуть текст на 2 px в paint, укоротить линию на 2 px при прежнем dimen, перенаправить крайнее касание соседу. Запускать поломки по одной.",
           "oracle": "Чистый сценарий зелёный. Каждая поломка красная только по соответствующему свойству. PNG независимо видит первые две, журнал ввода различает третью.",
-          "currentEvidence": "proposed",
-          "entry": "Новые изолированные контрольные мутации стенда"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_rendered_geometry.py"
+        },
+        {
+          "id": "vocabulary-backdrop",
+          "profiles": ["compact", "paperwhite12", "paperwhite12-landscape"],
+          "fixture": "Реальное окно Vocabulary и контрольная область 8 × 8 в одном кадре",
+          "exercise": "Показать и закрыть контрольный верхний слой в штатном сценарии Vocabulary definition.",
+          "oracle": "Восстанавливаются все пиксели. Граница изменённых пикселей совпадает с единственной запрошенной областью ui.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_rendered_geometry.py"
         }
       ]
     },
@@ -1562,6 +1571,29 @@
           "oracle": "Скрытый выбор удерживается, в редактор передаются точные файлы, черновик сохраняется, касания, PNG и выход проверены.",
           "currentEvidence": "ci-typed",
           "entry": "tools/ui/check_assistant_book_picker.py"
+        }
+      ]
+    },
+    {
+      "id": "assistant.file-manager-actions",
+      "owner": "KOAssistant integration",
+      "mode": "parity",
+      "surfaces": ["assistant", "geometry", "library"],
+      "sources": [
+        "tools/ui/check_file_manager_actions.py",
+        "tools/ui/file-manager-actions.lua",
+        "addons/plugins/koassistant.koplugin/main.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua"
+      ],
+      "cases": [
+        {
+          "id": "file-browser-action-menus",
+          "profiles": ["compact", "paperwhite12", "paperwhite12-landscape"],
+          "fixture": "Пустая папка и два EPUB с разными названиями и авторами",
+          "exercise": "Открыть меню папки и книги с длинным именем, вызвать действие одной книги и сравнение при выборе 0/1/2 книг, ввести черновик и закрыть диалог.",
+          "oracle": "Заголовок переносится в границах меню. Сравнение открывается при двух выбранных книгах. Контекст соответствует видимому пути, а выбор и фон восстанавливаются.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_file_manager_actions.py"
         }
       ]
     },

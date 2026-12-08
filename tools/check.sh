@@ -49,6 +49,9 @@ luajit tools/test-ffi-subprocess.lua "$temp/install/koreader/ffi/util.lua" "$tem
 mkdir "$temp/assistant-storage"
 luajit tools/test-koassistant-storage.lua "$temp/install/koreader/frontend" \
     "$temp/install/koreader/plugins/koassistant.koplugin" "$temp/assistant-storage"
+mkdir "$temp/assistant-action-ids"
+luajit tools/test-koassistant-action-ids.lua "$temp/install/koreader/frontend" \
+    "$temp/install/koreader/plugins/koassistant.koplugin" "$temp/assistant-action-ids"
 luajit tools/test-vocab-queries.lua "$temp/install/koreader" "$temp/vocab-queries.sqlite3"
 mkdir "$temp/vocab-sync"
 luajit tools/test-vocab-sync.lua "$temp/install/koreader" "$temp/vocab-sync"

@@ -833,6 +833,8 @@ jobs:
           done
           /usr/bin/python3 tools/ui/check_row_layout.py "$layout/review" --case review-rating-inset \
             "${row_args[@]}" > "$layout/review/row.json"
+          /usr/bin/python3 tools/ui/check_rendered_geometry.py "$layout/review" --case vocabulary-backdrop \
+            --profile "$PROFILE" --evidence-root "$root" > "$layout/review/row-vocabulary-backdrop.json"
           /usr/bin/python3 tools/ui/check_row_layout.py "$layout/quick" --case assistant-quick-grid \
             "${row_args[@]}" > "$layout/quick/row.json"
       - name: Verify native reader variants and integrated assistant flows
@@ -944,6 +946,14 @@ jobs:
             --candidate "$GITHUB_SHA" --candidate-zip "$candidate_zip")
           /usr/bin/python3 tools/ui/check_assistant_book_picker.py "$pair" "${picker_args[@]}" --appimage "$image"
           /usr/bin/python3 tools/ui/check_assistant_book_picker.py "$pair" "${picker_args[@]}" --record
+          pair="$root/file-manager-actions/$PROFILE"
+          /usr/bin/python3 tools/ui/check_file_manager_actions.py run --profile "$PROFILE" --output "$pair/base" \
+            --ref "$base" --distribution-zip "$base_zip" --appimage "$image"
+          /usr/bin/python3 tools/ui/check_file_manager_actions.py run --profile "$PROFILE" --output "$pair/candidate" \
+            --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" --appimage "$image"
+          /usr/bin/python3 tools/ui/check_file_manager_actions.py compare "$pair" --profile "$PROFILE" \
+            --evidence-root "$root" --base-ref "$base" --base-zip "$base_zip" \
+            --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip"
           if [[ "$PROFILE" == compact ]]; then
             /usr/bin/python3 tools/ui/check_local_provider.py "$root/local-provider/$PROFILE" \
               --profile "$PROFILE" --evidence-root "$root" --base "$base" --base-zip "$base_zip" \
@@ -1161,7 +1171,9 @@ jobs:
             evidence-ui-state/data-overrides/*/row-*.json evidence-ui-state/native-primitives/*/row-*.json \
             evidence-ui-state/assistant-startup/*/row.json evidence-ui-state/vocabulary-review/*/source-identity/row.json \
             evidence-ui-state/assistant-configuration/*/row-*.json evidence-ui-state/vocab-sync-settings/*/row.json \
-            evidence-ui-state/assistant-book-picker/*/row.json evidence-ui-state/local-provider/*/row-*.json \
+            evidence-ui-state/assistant-book-picker/*/row.json evidence-ui-state/file-manager-actions/*/row-*.json \
+            evidence-ui-state/local-provider/*/row-*.json \
+            evidence-ui-state/rows/*/review/row-vocabulary-backdrop.json \
             evidence-ui-state/assistant-action-repair/*/row-*.json \
             --base "$base" --phase local > evidence-ui-state/ui-state.json
           mkdir -p evidence-ui-inventory
