@@ -1738,16 +1738,18 @@ local function checkLocalizedToolbar(reader, output, finish)
         Device.screen:shot(output .. "/dictionary-saved-ru.png")
         local heading = popup.lookup_word_text
         local paint_heading = heading.paintTo
-        local heading_left
+        local heading_left, word_right
         heading.paintTo = function(self, bb, x, y)
             heading_left = x
+            word_right = x + self:getSize().w
             return paint_heading(self, bb, x, y)
         end
         local long_word = ("Сверхдлинноеслово"):rep(15)
         local status = popup._vocabulary_status
         local paint_status = status.paintTo
-        local status_right
+        local status_left, status_right
         status.paintTo = function(self, bb, x, y)
+            status_left = x
             status_right = x + self:getSize().w
             return paint_status(self, bb, x, y)
         end
@@ -1758,13 +1760,15 @@ local function checkLocalizedToolbar(reader, output, finish)
         local heading_right = assert(heading_left) + popup._vocabulary_word_width
         Device.screen:shot(output .. "/dictionary-long-saved-ru.png")
         local metrics = assert(io.open(output .. "/dictionary-long-saved-ru.tsv", "w"))
-        metrics:write("text_intact\tvisible_bytes\tellipsis\tbadge_right\theading_right\n")
-        metrics:write(string.format("%s\t%d\t%s\t%s\t%d\n", tostring(heading.text == long_word), #fitted,
-            tostring(ellipsis), tostring(status_right), heading_right))
+        local gap = assert(status_left) - word_right
+        metrics:write("text_intact\tvisible_bytes\tellipsis\tbadge_right\theading_right\tgap\n")
+        metrics:write(string.format("%s\t%d\t%s\t%d\t%d\t%d\n", tostring(heading.text == long_word), #fitted,
+            tostring(ellipsis), status_right, heading_right, gap))
         metrics:close()
         assert(heading.text == long_word and ellipsis and status_right
             and status_right <= heading_right,
             "Long Russian heading hides the saved badge or overruns the dictionary controls")
+        assert(gap == Device.screen:scaleByDPI(11), "Saved badge has the wrong gap before the label")
         popup:onClose()
         restore(true)
     end, restore)

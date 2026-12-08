@@ -275,7 +275,7 @@ function DictQuickLookup:updateVocabularyStatus(saved)
     local changed = saved ~= self._vocabulary_badge_visible
     self._vocabulary_badge_visible = saved
     local status = self._vocabulary_status
-    local reserve = status:getSize().w + Size.padding.default
+    local reserve = status:getSize().w + self._vocabulary_status_gap
     word:setMaxWidth(saved and math.max(1, self._vocabulary_word_width - reserve) or self._vocabulary_word_width)
     if changed and UIManager:isWidgetShown(self) then UIManager:setDirty(self, "ui", self.dict_frame[1][3].dimen) end
 end
@@ -308,14 +308,15 @@ function DictQuickLookup:init()
     local word = self.lookup_word_text
     local status = TextWidget:new{ text = _("In Vocabulary"), face = Font:getFace("cfont", 15) }
     self._vocabulary_status = status
+    local status_gap = Screen:scaleByDPI(11)
+    self._vocabulary_status_gap = status_gap
     self._vocabulary_word_width = word.max_width
     local paintWord = word.paintTo
     word.paintTo = function(widget, bb, x, y)
         paintWord(widget, bb, x, y)
         if self._vocabulary_badge_visible then
-            local gap = Size.padding.default
-            local status_x = BD.mirroredUILayout() and x - status:getSize().w - gap
-                or x + widget:getSize().w + gap
+            local status_x = BD.mirroredUILayout() and x - status:getSize().w - status_gap
+                or x + widget:getSize().w + status_gap
             status:paintTo(bb, status_x, y + math.floor((widget:getSize().h - status:getSize().h) / 2))
         end
     end
