@@ -2,6 +2,7 @@
 """Measure row allocation, navigation, rating dividers and quick panels from exact ZIPs."""
 
 import argparse
+from contextlib import redirect_stdout
 import csv
 import hashlib
 import json
@@ -292,7 +293,8 @@ def run_dictionary(archive, ref, profile, appimage, output):
             try:
                 sys.argv = ["ui_test.py", "--appimage", str(appimage), "--ref", ref, "--distribution-zip", str(archive),
                             "--profile", profile, "--vocabulary", "manual", "--output", str(output)]
-                ui_test.main()
+                with redirect_stdout(sys.stderr):
+                    ui_test.main()
             finally:
                 sys.argv = original_argv
         finally:
