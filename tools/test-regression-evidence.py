@@ -71,11 +71,12 @@ class EvidenceTest(unittest.TestCase):
     def verify_rows(self, report, digests=None):
         evidence.verify_rows(report, self.catalog, self.artifacts, digests or {})
 
-    def test_evidence_passes_current_schema_and_catalog(self):
+    def test_evidence_schema_does_not_replace_a_semantic_oracle(self):
         Draft202012Validator.check_schema(self.schema)
         report = self.report(self.row)
         Draft202012Validator(self.schema).validate(report)
-        self.verify_rows(report)
+        with self.assertRaisesRegex(ValueError, "No verified oracle"):
+            self.verify_rows(report)
 
     def test_required_profile_cannot_be_omitted(self):
         with self.assertRaisesRegex(ValueError, "Missing.*failed-bootstrap.*host"):
@@ -129,6 +130,19 @@ class EvidenceTest(unittest.TestCase):
             self.assertEqual(method, "full")
             self.assertEqual(set(contracts), {row["id"] for row in self.catalog["contracts"]})
 
+    def test_ui_consumers_expand_the_same_contract_scope(self):
+        registry = evidence.read_json(evidence.REGISTRY)
+        affected = evidence.impact(self.catalog, registry, ["addons/patches/27-vocab-anki.lua"])
+        self.assertEqual(affected["method"], "scoped")
+        self.assertLessEqual({"ui.rendered-geometry", "vocab.passage", "windows.stack"},
+                             set(affected["contracts"]))
+        shared = evidence.impact(self.catalog, registry, ["addons/patches/2-action-layout.lua"])
+        self.assertIn("ui.rendered-geometry", shared["contracts"])
+        self.assertGreaterEqual(len(shared["surfaces"]), 32)
+        unknown = evidence.impact(self.catalog, registry, ["addons/patches/299-new-window.lua"])
+        self.assertEqual(unknown["method"], "full")
+        self.assertEqual(len(unknown["surfaces"]), len(registry["surfaces"]))
+
     def test_distribution_source_identity_and_checksum(self):
         stage = self.root / "source/koreader"
         file = stage / "patches/kindlehf/ui.lua"
@@ -173,12 +187,13 @@ class EvidenceTest(unittest.TestCase):
             {"comparison": self.descriptor(comparison), "variant": "distribution", "allowed_paths": expected}
         ]
         digests = {name: archive["sha256"] for name, archive in zips.items()}
-        evidence.verify_inventory(report, self.artifacts, digests)
+        rules = {"distribution": expected.copy()}
+        evidence.verify_inventory(report, self.artifacts, digests, rules)
         expected.remove("koreader/reader.lua")
-        with self.assertRaisesRegex(ValueError, "Unexpected.*reader.lua"):
-            evidence.verify_inventory(report, self.artifacts, digests)
+        with self.assertRaisesRegex(ValueError, "allowed paths differ"):
+            evidence.verify_inventory(report, self.artifacts, digests, rules)
         with self.assertRaisesRegex(ValueError, "different candidate distribution"):
-            evidence.verify_inventory(report, self.artifacts, dict(digests, candidate="0" * 64))
+            evidence.verify_inventory(report, self.artifacts, dict(digests, candidate="0" * 64), rules)
 
 
 if __name__ == "__main__":

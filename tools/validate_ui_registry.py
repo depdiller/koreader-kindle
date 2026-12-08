@@ -7,11 +7,10 @@ from pathlib import Path
 import re
 
 import dependencies
-from regression_evidence import CATALOG, changed_paths, commit_id, read_json, safe_relative
+from regression_evidence import CATALOG, REGISTRY, changed_paths, commit_id, impact, read_json, safe_relative
 from ui_test import argument_parser
 
 
-REGISTRY = CATALOG.with_name("ui-surfaces.json")
 CHECKS = {"semantic", "input", "png", "geometry", "refresh", "lifecycle"}
 IDS = re.compile(r"[a-z0-9]+(?:[.-][a-z0-9]+)*")
 
@@ -111,31 +110,6 @@ def validate(data, catalog):
             raise ValueError(f"{label}: unknown UI consumers {sorted(unknown)}")
 
 
-def impact(data, paths):
-    changed = set(paths)
-    affected = set()
-    registered = set()
-    for surface in data["surfaces"]:
-        sources = set(surface["sources"])
-        registered.update(sources)
-        if changed & sources:
-            affected.add(surface["id"])
-    for group in data["sharedImpact"]:
-        sources = set(group["sources"])
-        registered.update(sources)
-        if changed & sources:
-            affected.update(group["consumers"])
-    unknown = changed - registered
-    # A new project source or a change to the test harness can affect any surface.
-    full = any(path.startswith(("addons/", "runtime/", "tools/ui/", "tools/regression/"))
-               or path in {"tools/build.py", "tools/ui_test.py"} for path in unknown)
-    return {
-        "method": "full" if full else "scoped",
-        "surfaces": sorted({surface["id"] for surface in data["surfaces"]} if full else affected),
-        "unmapped_paths": sorted(unknown),
-    }
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base")
@@ -143,12 +117,13 @@ def main():
     args = parser.parse_args()
     try:
         data = read_json(REGISTRY)
-        validate(data, read_json(CATALOG))
+        catalog = read_json(CATALOG)
+        validate(data, catalog)
         states = [state for surface in data["surfaces"] for state in surface["states"]]
         output = {"surfaces": len(data["surfaces"]), "states": len(states), "routes": len(data["routes"]),
                   "states_with_gaps": sum(bool(state["gaps"]) for state in states)}
         if args.base:
-            output["impact"] = impact(data, changed_paths(commit_id(args.base), commit_id(args.candidate)))
+            output["impact"] = impact(catalog, data, changed_paths(commit_id(args.base), commit_id(args.candidate)))
         print(json.dumps(output, indent=2))
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, f"UI registry failed: {error}\n")

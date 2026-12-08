@@ -16,6 +16,8 @@ import dependencies
 
 CATALOG = dependencies.ROOT / "tools/regression/catalog.json"
 SCHEMA = CATALOG.with_name("evidence.schema.json")
+REGISTRY = CATALOG.with_name("ui-surfaces.json")
+INSTALL_DELTA = CATALOG.with_name("install-delta.json")
 DISTRIBUTION_CASES = {
     ("release.package", "first-book-open"),
     ("notes.pdf-partial-write", "fail-then-cancel"),
@@ -59,14 +61,13 @@ def under(path, source):
     return path == source or path.startswith(source + "/")
 
 
-def impact_for(catalog, changed):
+def impact(catalog, registry, changed):
     shared = {
         ".github/workflows", "runtime", "addons/modules", "tools/build.py", "tools/check.sh",
-        "tools/regression", "tools/regression_evidence.py", "tools/ui_test.py",
+        "tools/regression", "tools/regression_evidence.py", "tools/ui", "tools/ui_test.py",
+        "tools/validate_ui_registry.py",
     }
     paths = set(changed)
-    if not paths or any(under(path, source) for path in paths for source in shared):
-        return "full", [contract["id"] for contract in catalog["contracts"]]
     edges = catalog.get("observedStructure", {}).get("observedCrossPackageEdges", [])
     pending = list(paths)
     while pending:
@@ -75,14 +76,39 @@ def impact_for(catalog, changed):
             if edge["producer"] == path and edge["consumer"] not in paths:
                 paths.add(edge["consumer"])
                 pending.append(edge["consumer"])
-    owners = {
+
+    surfaced = registry["surfaces"]
+    groups = registry["sharedImpact"]
+    registered = {path for entry in surfaced + groups for path in entry["sources"]}
+    unknown_project = {path for path in paths if under(path, "addons") and path not in registered}
+    affected = {entry["id"] for entry in surfaced if paths.intersection(entry["sources"])}
+    for group in groups:
+        if paths.intersection(group["sources"]):
+            affected.update(group["consumers"])
+
+    contracts_by_path = {
         path: {contract["id"] for contract in catalog["contracts"]
                if any(under(path, source) for source in contract["sources"])}
         for path in paths
     }
-    if any(not names for names in owners.values()):
-        return "full", [contract["id"] for contract in catalog["contracts"]]
-    return "scoped", sorted(set.union(*owners.values()))
+    unknown = {path for path, names in contracts_by_path.items() if not names and path not in registered}
+    full = not paths or unknown or unknown_project or any(
+        under(path, source) for path in paths for source in shared
+    )
+    if full:
+        affected = {entry["id"] for entry in surfaced}
+        selected = {contract["id"] for contract in catalog["contracts"]}
+    else:
+        selected = {contract for names in contracts_by_path.values() for contract in names}
+        selected.update(contract for entry in surfaced if entry["id"] in affected for contract in entry["contracts"])
+
+    return {"method": "full" if full else "scoped", "surfaces": sorted(affected),
+            "contracts": sorted(selected), "unmapped_paths": sorted(unknown | unknown_project)}
+
+
+def impact_for(catalog, changed):
+    affected = impact(catalog, read_json(REGISTRY), changed)
+    return affected["method"], affected["contracts"]
 
 
 def changed_paths(base, candidate):
@@ -216,7 +242,9 @@ def compare_package_inventory(base, candidate, rules, variant):
     return report
 
 
-def verify_inventory(evidence, artifacts, zip_digests):
+def verify_inventory(evidence, artifacts, zip_digests, rules=None):
+    if rules is None:
+        rules = read_json(INSTALL_DELTA)
     seen = set()
     for item in evidence.get("inventory_delta", []):
         variant = item["variant"]
@@ -234,7 +262,10 @@ def verify_inventory(evidence, artifacts, zip_digests):
                 raise ValueError(f"Inventory references a different {side} distribution")
         before, after = (read_file_inventory(artifacts.check(report[side])) if variant != "distribution"
                          else file_inventory(artifacts.check(report[side])) for side in ("base", "candidate"))
-        verify_inventory_delta(before, after, set(item["allowed_paths"]), variant)
+        allowed = set(rules[variant])
+        if allowed != set(item["allowed_paths"]):
+            raise ValueError(f"Inventory allowed paths differ from the checked-in rules for {variant}")
+        verify_inventory_delta(before, after, allowed, variant)
     if evidence["phase"] == "release" and seen != INVENTORY_VARIANTS:
         raise ValueError(f"Release requires inventory for all variants: {', '.join(sorted(INVENTORY_VARIANTS - seen))}")
 
@@ -292,7 +323,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                 if (measured[side]["source"] != evidence[side]["commit"] or
                         measured[side]["distribution_sha256"] != row[side]["distribution_sha256"]):
                     raise ValueError(f"Wrong {side} revision or ZIP for Dictionary pencil")
-        if key[0] == "notes.pdf-partial-write":
+        elif key[0] == "notes.pdf-partial-write":
             from ui import check_pdf_repair
 
             if (row["oracle_version"] != check_pdf_repair.ORACLE
@@ -306,6 +337,8 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                 if (measured[side]["source"] != evidence[side]["commit"] or
                         measured[side]["distribution_sha256"] != row[side]["distribution_sha256"]):
                     raise ValueError(f"Wrong {side} revision or ZIP for PDF note")
+        else:
+            raise ValueError(f"No verified oracle for {'/'.join(key)}")
 
 
 
