@@ -93,6 +93,11 @@
       "args": ["--assistant-standalone"],
       "source": "tools/ui/assistant-standalone.lua"
     },
+    "assistant-standalone-history": {
+      "args": ["--assistant-standalone"],
+      "source": "tools/ui/assistant-standalone-history.lua",
+      "entry": "tools/ui/check_assistant_integration.py"
+    },
     "assistant-stream": {
       "args": ["--assistant-stream"],
       "source": "tools/ui/assistant-stream.lua"
@@ -1032,9 +1037,15 @@
               "checks": ["geometry", "input", "semantic", "lifecycle"],
               "assertion": "Загружает из проверяемого ZIP только KOAssistant. Открывает обе панели реальным плагином, проверяет 24 команды, цель 8.5 мм, прокрутку, верхний и последний тапы и якорь меню Provider.",
               "artifacts": ["standalone-panels.tsv", "standalone-settings-first.png", "standalone-settings-last.png", "standalone-actions-first.png", "standalone-actions-last.png"]
+            },
+            {
+              "route": "assistant-standalone-history",
+              "checks": ["semantic", "input", "lifecycle"],
+              "assertion": "В автономном плагине проверяет возврат к черновику, запись в Notebook, отказ экспорта и повтор после смены книги, удаление и повторное чтение сессии из хранилища.",
+              "artifacts": ["standalone-history.tsv", "standalone-history-clipboard.md", "standalone-notebook.md"]
             }
           ],
-          "gaps": ["Прогоны записи истории и экспорта покрывают интегрированный чат. Самостоятельный режим здесь ограничен панелями."]
+          "gaps": []
         },
         {
           "id": "standalone-grid-and-menu-stub",

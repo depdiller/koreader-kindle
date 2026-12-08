@@ -826,12 +826,11 @@
     "assistant.quick-panels/standalone-quick-panels": [
       {
         "case": "assistant.integration-modes/standalone-actions",
-        "checks": [
-          "semantic",
-          "input",
-          "png",
-          "geometry"
-        ]
+        "checks": ["semantic", "input", "lifecycle", "png", "geometry"]
+      },
+      {
+        "case": "assistant.integration-modes/history-export-and-reload",
+        "checks": ["semantic", "input", "lifecycle"]
       }
     ],
     "assistant.quick-panels/standalone-grid-and-menu-stub": [
