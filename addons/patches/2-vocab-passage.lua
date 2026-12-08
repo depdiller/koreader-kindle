@@ -1,6 +1,7 @@
 local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
 local CenterContainer = require("ui/widget/container/centercontainer")
+local DataStorage = require("datastorage")
 local Device = require("device")
 local Font = require("ui/font")
 local Geom = require("ui/geometry")
@@ -19,6 +20,7 @@ local _ = require("gettext")
 local T = require("ffi/util").template
 local util = require("util")
 local Screen = Device.screen
+local Preview = dofile(DataStorage:getDataDir() .. "/patches/kindlehf/ui/page-preview.lua")
 
 local Passage = InputContainer:extend{
     modal = true,
@@ -305,7 +307,7 @@ function Passage:loadPage(page)
     UIManager:scheduleIn(15, self.page_timeout)
     local area = self.page_area
     if self.vocab_source then
-        local range = page >= self.source_first_page and page <= self.source_last_page and self.source_range or nil
+        local range = Preview.rangeOnPage(page, self.source_first_page, self.source_last_page, self.source_range)
         requestSourcePage(self.thumbnails, page, area.w, area.h, batch, range, finish)
     else
         self.thumbnails:getPageThumbnail(page, area.w, area.h, batch, finish)
@@ -313,8 +315,8 @@ function Passage:loadPage(page)
 end
 
 function Passage:neighbor(direction)
-    local page = direction < 0 and self.document:getPrevPage(self.page) or self.document:getNextPage(self.page)
-    if page >= 1 and page <= self.page_count and page ~= self.page then return page end
+    local getNeighbor = direction < 0 and self.document.getPrevPage or self.document.getNextPage
+    return Preview.neighbor(self.page, getNeighbor(self.document, self.page), self.page_count)
 end
 
 function Passage:turn(direction)
@@ -387,9 +389,8 @@ local function pageFor(reader, position)
         if not ok then return end
     end
     local page_count = document:getPageCount()
-    if type(page) == "number" and page >= 1 and page <= page_count and page % 1 == 0 then
-        return page, page_count
-    end
+    page = Preview.pageNumber(page, page_count)
+    if page then return page, page_count end
 end
 
 local function show(owner, reader, page, page_count, source_matches, vocab_source)
