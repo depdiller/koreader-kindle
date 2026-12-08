@@ -1,5 +1,6 @@
 -- Run with the assembled koreader directory and an empty fixture directory.
 local install, scratch = arg[1], arg[2]
+local reset_only = arg[3] == "--reset-only"
 assert(install and scratch, "Usage: luajit tools/test-vocab-sync.lua KOREADER_DIR FIXTURE_DIR")
 package.path = install .. "/?.lua;" .. install .. "/common/?.lua;" .. package.path
 
@@ -315,7 +316,7 @@ local function seedCache(path, base, target)
     local current = readFile(path)
     writeFile(path, readFile(base))
     transport(path, { { download_status = 404, upload_status = 201 } }, target)
-    assert(run(path, nil, target), "Could not establish a common ancestor fixture")
+    assert(run(path, nil, target), warnings[#warnings] or "Could not establish a common ancestor fixture")
     writeFile(path, current)
 end
 
@@ -331,15 +332,18 @@ local function hasTargetMarker(path)
     end)
 end
 
-local function expectSchedule(path, expected, message)
-    withDatabase(path, function(conn)
+local function reviewSchedule(path)
+    return withDatabase(path, function(conn)
         local due, reviews, streak, review_time = conn:rowexec([[
             SELECT due_time, review_count, streak_count, review_time FROM vocabulary WHERE word = 'word'
         ]])
-        assert(tonumber(due) == expected[1] and tonumber(reviews) == expected[2]
-            and tonumber(streak) == expected[3] and tonumber(review_time) == expected[4],
-            message or "Sync did not preserve the complete review schedule")
+        return table.concat({ tonumber(due), tonumber(reviews), tonumber(streak), tonumber(review_time) }, "\t")
     end)
+end
+
+local function expectSchedule(path, expected)
+    assert(reviewSchedule(path) == table.concat(expected, "\t"),
+        "Sync did not preserve the complete review schedule")
 end
 
 local function setSchedule(path, due, reviews, streak, review_time)
@@ -354,6 +358,7 @@ end
 
 local before_reset = { 3000, 4, 3, 500 }
 local after_reset = { 1000, 0, 0, 500 }
+local all_resets_preserved = true
 for _, first in ipairs({ "reset device", "unchanged device" }) do
     local suffix = first:gsub(" ", "-")
     local remote = fixture("reset-remote-" .. suffix, { word = "base" })
@@ -371,27 +376,52 @@ for _, first in ipairs({ "reset device", "unchanged device" }) do
     local device_a, device_b = newDevice("a"), newDevice("b")
     setSchedule(device_a, unpack(after_reset))
 
+    local attempt = 0
+    local reset_preserved = true
     local function syncSchedule(path, expected)
+        attempt = attempt + 1
+        local uploaded = scratch .. "/reset-upload-" .. suffix .. "-" .. attempt .. ".db"
         local snapshot = transport(path, { {
             remote = remote, upload_status = 204, expected = { word = "base" },
             on_upload = function(staged)
-                expectSchedule(staged, expected, "SYNC_RESET_RESTORED_REMOTE_SCHEDULE")
+                if reset_only then writeFile(uploaded, readFile(staged)) end
                 writeFile(remote, readFile(staged))
             end,
         } })
         assert(run(path), warnings[#warnings] or "Review schedule sync failed")
         local downloads, uploads = snapshot()
         assert(downloads == 1 and uploads == 1)
-        expectSchedule(path, expected)
-        expectSchedule(path .. ".sync", expected)
-        assert(hasTargetMarker(path .. ".sync") and not hasTargetMarker(remote) and not hasTargetMarker(path))
+        local schedule = reviewSchedule(path)
+        assert(reviewSchedule(path .. ".sync") == schedule and reviewSchedule(remote) == schedule,
+            "The committed review schedule differs from the accepted upload")
+        assert(not hasTargetMarker(remote) and not hasTargetMarker(path))
+        if reset_only then
+            print(table.concat({ "reset_sync", suffix, attempt, path == device_a and "a" or "b",
+                schedule, downloads, uploads }, "\t"))
+            reset_preserved = reset_preserved and schedule == table.concat(expected, "\t")
+        else
+            expectSchedule(path, expected)
+            assert(hasTargetMarker(path .. ".sync"))
+        end
     end
 
     if first == "unchanged device" then syncSchedule(device_b, before_reset) end
     syncSchedule(device_a, after_reset)
     syncSchedule(device_b, after_reset)
     syncSchedule(device_a, after_reset)
-    expectSchedule(device_b, after_reset)
+    if reset_only then
+        print(table.concat({ "reset_complete", suffix, tostring(reset_preserved) }, "\t"))
+        all_resets_preserved = all_resets_preserved and reset_preserved
+    else
+        expectSchedule(device_b, after_reset)
+    end
+end
+if reset_only then
+    if not all_resets_preserved then
+        io.stderr:write("SYNC_RESET_RESTORED_REMOTE_SCHEDULE\n")
+        os.exit(1)
+    end
+    return
 end
 
 -- A foreign or pre-upgrade cache must never justify a delete on a different target.

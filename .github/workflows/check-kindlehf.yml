@@ -670,7 +670,13 @@ jobs:
           /usr/bin/python3 tools/ui/check_ownership_repair.py evidence-window-ownership/host child-close-throws \
             --profile host --evidence-root . --base-zip checked-baseline/kindle.zip \
             --candidate-zip checked-package/kindle.zip > evidence-window-ownership/host/row.json
-          /usr/bin/python3 tools/regression_evidence.py assemble checked-package/package-evidence/*-row.json evidence-window-ownership/host/row.json --root . \
+          mkdir -p evidence-vocabulary-reset
+          /usr/bin/python3 tools/check_vocab_reset_evidence.py evidence-vocabulary-reset \
+            --evidence-root . --base-zip checked-baseline/kindle.zip \
+            --candidate-zip checked-package/kindle.zip > evidence-vocabulary-reset/row.json
+          /usr/bin/python3 tools/regression_evidence.py assemble --root . \
+            checked-package/package-evidence/*-row.json evidence-window-ownership/host/row.json \
+            evidence-vocabulary-reset/row.json \
             --group evidence-first-book/first-book.json \
             --group evidence-window-ownership/ai-note.json \
             --group evidence-window-budget/window-budget.json \
@@ -703,6 +709,7 @@ jobs:
             evidence-window-budget/
             evidence-window-ownership/
             evidence-vocabulary/
+            evidence-vocabulary-reset/
             evidence-selection/
           if-no-files-found: error
           retention-days: 30

@@ -26,6 +26,7 @@ DISTRIBUTION_CASES = {
     ("runtime.module-install", "failed-bootstrap"),
     ("runtime.resource-budget", "cycles-after-warmup"),
     ("notes.pdf-annotation", "pdf-save-delete"),
+    ("vocab.sync-reset", "unilateral-reset"),
     ("windows.close-error", "ai-note-owner"),
     ("windows.close-error", "child-close-throws"),
     ("ui.rendered-geometry", "divider-and-content"),
@@ -522,6 +523,27 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                 if measured["revisions"][side] != {"source": evidence[side]["commit"],
                                                    "distribution_sha256": row[side]["distribution_sha256"]}:
                     raise ValueError(f"Wrong {side} revision or ZIP for window budget")
+        elif key[:2] == ("vocab.sync-reset", "unilateral-reset"):
+            import check_vocab_reset_evidence
+
+            if (row["oracle_version"] != check_vocab_reset_evidence.ORACLE
+                    or row["normalization"] or row["allowed_deltas"] != check_vocab_reset_evidence.ALLOWED_DELTAS):
+                raise ValueError(f"Unexpected Vocabulary reset oracle for {'/'.join(key)}")
+            verify_fixture(row, evidence, check_vocab_reset_evidence.FIXTURES)
+            archives = {}
+            for side in ("base", "candidate"):
+                log = artifacts.check(row[side]["log"])
+                recorded = [artifacts.check(item) for item in row[side]["observables"]]
+                if log != comparison.parent / f"{side}.log" or len(recorded) != 1:
+                    raise ValueError(f"Missing measured Vocabulary reset artifacts for {side}")
+                archives[side] = recorded[0]
+            measured = check_vocab_reset_evidence.measure(comparison.parent, archives, dependencies.ROOT)
+            if measured != read_json(comparison):
+                raise ValueError("Vocabulary reset comparison differs from independently replayed results")
+            for side in ("base", "candidate"):
+                for field in ("distribution_sha256", "koreader_version"):
+                    if measured[side][field] != row[side][field]:
+                        raise ValueError(f"Wrong {side} {field} for Vocabulary reset")
         elif key[:2] == ("notes.pdf-annotation", "pdf-save-delete"):
             from ui import check_pdf_persistence
 
