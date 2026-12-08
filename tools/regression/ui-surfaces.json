@@ -1637,6 +1637,7 @@
       "sources": [
         "addons/patches/2-vocab-passage.lua",
         "addons/modules/kindlehf/ui/page-preview.lua",
+        "addons/modules/kindlehf/ui/source-thumbnails.lua",
         "runtime/kindlehf-v2025.10/koreader/frontend/apps/reader/modules/readerthumbnail.lua"
       ],
       "consumers": ["reader.saved-highlight", "reader.pdf-range", "vocabulary.source-and-passage", "notes.editor", "notes.view-and-bookmarks"]
