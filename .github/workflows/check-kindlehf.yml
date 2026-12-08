@@ -324,7 +324,7 @@ jobs:
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
             --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
-            --profile "$PROFILE" --lifecycle 12 --output builds/ui-ci/lifecycle
+            --profile "$PROFILE" --lifecycle 100 --output builds/ui-ci/lifecycle
       - name: Verify Simple UI and protected PDF entry
         env:
           PROFILE: ${{ matrix.profile }}

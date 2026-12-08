@@ -78,7 +78,7 @@
       "source": "tools/ui/notes.lua"
     },
     "lifecycle": {
-      "args": ["--lifecycle", "12"],
+      "args": ["--lifecycle", "100"],
       "source": "tools/ui/lifecycle.lua"
     },
     "assistant-chat-en": {
