@@ -1334,13 +1334,13 @@
               "route": "first-book-epub",
               "checks": ["input", "semantic", "lifecycle"],
               "assertion": "Открывает EPUB из FileManager, сохраняет аннотацию выделения, перелистывает страницу и проверяет восстановление позиции, аннотации и настройки после перезапуска.",
-              "artifacts": ["first-book.png", "first-book-turn.png", "first-book-position.tsv", "first-book-resume.png"]
+              "artifacts": ["first-book.png", "first-book-turn.png", "first-book-position.tsv", "first-book-state.tsv", "first-book-resume.png", "first-book-update-turn.png", "first-book-rollback.png"]
             },
             {
               "route": "first-book-pdf",
               "checks": ["input", "semantic", "lifecycle"],
               "assertion": "Та же первая сессия для PDF с открытием и повторным входом.",
-              "artifacts": ["first-book.png", "first-book-turn.png", "first-book-position.tsv", "first-book-resume.png"]
+              "artifacts": ["first-book.png", "first-book-turn.png", "first-book-position.tsv", "first-book-state.tsv", "first-book-resume.png", "first-book-update-turn.png", "first-book-rollback.png"]
             }
           ],
           "gaps": ["Не измеряет каждый контрол Reader, TOC, Book map и штатные настройки чтения."]

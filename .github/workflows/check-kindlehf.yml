@@ -207,13 +207,20 @@ jobs:
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile paperwhite12 --vocabulary manual-legacy --legacy-russian-ui \
             --output builds/ui-ci/vocabulary-manual-legacy
-      - name: Verify the first manual definition and its source
+      - name: Verify the first definition and compare Review with the checked baseline
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --vocabulary definition --output builds/ui-ci/vocabulary-definition
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --profile "$PROFILE" --vocabulary definition --output builds/ui-ci/vocabulary-definition-baseline
+          python3 tools/ui/compare_renders.py --scene review \
+            builds/ui-ci/vocabulary-definition-baseline builds/ui-ci/vocabulary-definition \
+            > builds/ui-ci/vocabulary-review-comparison.json
       - name: Verify the KOAssistant stream with offline responses
         env:
           PROFILE: ${{ matrix.profile }}
@@ -321,7 +328,7 @@ jobs:
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
               --profile "$PROFILE" --first-book-open "$format" --output "builds/ui-ci/first-book-$format"
           done
-      - name: Open, annotate and resume EPUB and PDF across an update
+      - name: Open, annotate and resume EPUB and PDF across an update and rollback
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -333,6 +340,10 @@ jobs:
               --upgrade-from "$baseline" --upgrade-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
               --profile "$PROFILE" --first-book-open "$format" --output "builds/ui-ci/upgrade-$format"
           done
+          python3 tools/ui/check_first_book.py builds/ui-ci --profile "$PROFILE" \
+            --base "$baseline" --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --candidate "$GITHUB_SHA" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            > builds/ui-ci/first-book-evidence.json
       - name: Save screenshots, logs and measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
