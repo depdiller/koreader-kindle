@@ -49,6 +49,7 @@ local modules = DataStorage:getDataDir() .. "/patches/kindlehf/vocabulary/"
 local SQLite = dofile(modules .. "sqlite.lua")
 local Queries = dofile(modules .. "queries.lua")
 local Writes = dofile(modules .. "writes.lua")
+local Review = dofile(modules .. "review.lua")
 local Viewer = dofile(modules .. "viewer.lua")
 local function openVocabulary(...)
     return SQ3.open(...)
@@ -274,7 +275,7 @@ local function reviewAttribution(self, item, book)
             padding_v = 0, padding_h = padding, margin = 0, bordersize = 0,
             text_font_size = font_size, text_font_bold = false,
             callback = function()
-                if self.review_item == item and not viewInBook(item, self.ui, self, nil, hideUnavailableAction) then
+                if self._review.item == item and not viewInBook(item, self.ui, self, nil, hideUnavailableAction) then
                     hideUnavailableAction()
                     passageUnavailable()
                 end
@@ -305,7 +306,7 @@ end
 
 local function renderReviewContent(self, item, has_definition)
     local quote, book = citation(item)
-    local revealed = self.review_revealed
+    local revealed = self._review.revealed
     local padding = Size.padding.default
     local body_h = self._float_h - self._title_height - touchTarget() - action_rule_height - 2 * padding
     local stack = VerticalGroup:new{ align = "left", VerticalSpan:new{ width = padding } }
@@ -587,10 +588,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         vbw.main_content = VerticalGroup:new{}
 
         -- Review state
-        vbw.review_queue = nil
-        vbw.review_index = 0
-        vbw.review_revealed = false
-        vbw.review_stats = { total = 0, correct = 0 }
+        vbw._review = Review.new()
 
         -- List view state
         vbw._view_mode = "list"
@@ -599,7 +597,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         vbw._list_selected = {}
         vbw._list_items_per_page = nil
         vbw._list_pages = 1
-        vbw._review_status = nil
 
         -- Override _populateItems (dispatcher)
         function vbw:_populateItems()
@@ -616,9 +613,9 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                         { _("Retry"), function() self:reloadItems() end },
                     })
                 end
-            elseif self._review_status == "error" then
+            elseif self._review.status == "error" then
                 self:_showReviewStatus(_("Couldn’t load your cards"), nil, { _("Retry"), function() self:_startReview() end })
-            elseif self._review_status == "done" or self._review_status == "empty" then
+            elseif self._review.status == "done" or self._review.status == "empty" then
                 self:_showReviewComplete()
             else
                 self:_renderCurrentCard()
@@ -626,15 +623,8 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         end
 
         function vbw:_startReview()
-            self.review_cutoff = os.time()
-            local queue, err = getDueWords(self.review_cutoff)
+            local err = self._review:start(os.time(), getDueWords)
             self._view_mode = "card"
-            self.review_index = 1
-            self.review_revealed = false
-            self.review_queue = queue
-            self.review_item = nil
-            self.review_stats = { total = 0, correct = 0 }
-            self._review_status = not queue and "error" or (#queue == 0 and "empty" or nil)
             if err then logger.warn("Vocab Review: unable to load queue", err) end
             self:_populateItems()
         end
@@ -642,10 +632,8 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         function vbw:_backToWords()
             self._view_mode = "list"
             self._list_items = nil
-            self.review_queue = nil
-            self.review_item = nil
+            self._review:clear()
             self._review_lookup_callback = nil
-            self._review_status = nil
             self:_populateItems()
         end
 
@@ -711,44 +699,31 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         end
 
         function vbw:_renderCurrentCard()
-            local queue = self.review_queue
-            local item = self.review_item
-            while not item and queue and queue[self.review_index] do
-                local loaded, err = getReviewCard(queue[self.review_index], self.review_cutoff)
-                if loaded == nil then
-                    logger.warn("Vocab Review: unable to read the current card", err)
-                    self:_showReviewStatus(_("Couldn’t load your cards"), nil, {
-                        _("Retry"), function() self:_renderCurrentCard() end, true,
-                    })
-                    return
-                end
-                item = loaded
-                if not item then
-                    -- A card removed, hidden, or postponed since this session began is no longer eligible.
-                    self.review_index = self.review_index + 1
-                    self.review_revealed = false
-                end
+            local item, err = self._review:current(getReviewCard)
+            if item == nil then
+                logger.warn("Vocab Review: unable to read the current card", err)
+                self:_showReviewStatus(_("Couldn’t load your cards"), nil, {
+                    _("Retry"), function() self:_renderCurrentCard() end, true,
+                })
+                return
             end
             if not item then
-                self.review_queue = nil
-                self._review_status = "done"
                 self:_showReviewComplete()
                 return
             end
-            self.review_item = item
             self.main_content:clear()
             if self._main_group then self._main_group:resetLayout() end
             self.layout = {}
             self:_showOverlayFooter(false)
             self.title_bar:setLeftIcon(BD.mirroredUILayout() and "chevron.right" or "chevron.left")
-            self.title_bar:setTitle(T(_("Review · %1 of %2"), self.review_index, #self.review_queue), true)
+            self.title_bar:setTitle(T(_("Review · %1 of %2"), self._review.index, #self._review.queue), true)
 
             local has_definition = item.note and item.note ~= ""
-            local revealed = self.review_revealed
+            local revealed = self._review.revealed
 
             local function refreshDefinition()
-                if self.review_item == item then
-                    self.review_item = nil
+                if self._review.item == item then
+                    self._review.item = nil
                     self:_renderCurrentCard()
                 end
             end
@@ -756,7 +731,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             local actions
             if not revealed then
                 actions = {{ _("Show answer"), function()
-                    self.review_revealed = true
+                    self._review.revealed = true
                     self:_renderCurrentCard()
                 end, true }}
             elseif not has_definition then
@@ -788,28 +763,25 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         end
 
         function vbw:_reviewAnswer(is_got, item)
-            if not self.review_revealed or not item or self.review_item ~= item or not item.note or item.note == "" then return end
+            if not self._review:canGrade(item) then return end
             local saved = writeVocabulary(_("Unable to save review progress."),
                 writes.saveReview, DB, item, is_got)
             if saved == nil then return end
             if not saved then
-                self.review_item = nil
-                self.review_revealed = false
+                self._review.item = nil
+                self._review.revealed = false
                 self:_renderCurrentCard()
-                if self.review_item and self.review_item.word == item.word then
+                if self._review.item and self._review.item.word == item.word then
                     UIManager:show(Notification:new{ text = _("This card changed. Show the answer again.") })
                 end
                 return
             end
-            self.review_stats.total = self.review_stats.total + 1
-            if is_got then self.review_stats.correct = self.review_stats.correct + 1 end
+            self._review:recordGrade(is_got)
             self:advanceReview()
         end
 
         function vbw:advanceReview()
-            self.review_index = self.review_index + 1
-            self.review_revealed = false
-            self.review_item = nil
+            self._review:advance()
             self:_renderCurrentCard()
         end
 
@@ -821,15 +793,15 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 return
             end
             local parts = {}
-            if self._review_status == "done" then
-                table.insert(parts, T(_("Reviewed: %1 · Remembered: %2"), self.review_stats.total, self.review_stats.correct))
+            if self._review.status == "done" then
+                table.insert(parts, T(_("Reviewed: %1 · Remembered: %2"), self._review.stats.total, self._review.stats.correct))
             end
             if counts.due > 0 then
                 table.insert(parts, T(_.ngettext("%1 card due", "%1 cards due", counts.due), counts.due))
             elseif counts.next_due then
                 table.insert(parts, T(_("Next review in %1"), formatTimeUntil(counts.next_due)))
             end
-            self:_showReviewStatus(self._review_status == "done" and _("Review complete") or _("No cards due"),
+            self:_showReviewStatus(self._review.status == "done" and _("Review complete") or _("No cards due"),
                 table.concat(parts, "\n\n"))
         end
 
@@ -1232,7 +1204,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     if not writeVocabulary(_("Unable to delete vocabulary."), writes.deleteWords, words) then return end
                     self._list_selected = {}
                     self._list_items = nil
-                    self.review_queue = nil
+                    self._review.queue = nil
                     local ok2, err2 = pcall(self._populateItems, self)
                     if not ok2 then logger.warn("Vocab anki: delete refresh error:", err2) end
                     UIManager:show(Notification:new{
@@ -1257,8 +1229,8 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         function vbw:vocabularyCardChanged(word)
             if self._view_mode == "list" then
                 self:reloadItems()
-            elseif self.review_item and self.review_item.word == word then
-                self.review_item = nil
+            elseif self._review.item and self._review.item.word == word then
+                self._review.item = nil
                 self:_renderCurrentCard()
             end
         end
@@ -1342,8 +1314,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         -- Close the window and refresh the exposed screen.
         local orig_onClose = vbw.onClose
         function vbw:onClose()
-            self.review_queue = nil
-            self.review_item = nil
+            self._review:clear()
             self._review_lookup_callback = nil
             if orig_onClose then
                 local ok, err = pcall(orig_onClose, self)

@@ -483,7 +483,7 @@
     {
       "id": "vocabulary.review",
       "owner": "vocabulary",
-      "sources": ["addons/patches/27-vocab-anki.lua", "addons/overrides/vocabbuilder.patch", "addons/modules/kindlehf/vocabulary/queries.lua", "addons/modules/kindlehf/vocabulary/sqlite.lua", "addons/modules/kindlehf/vocabulary/writes.lua"],
+      "sources": ["addons/patches/27-vocab-anki.lua", "addons/overrides/vocabbuilder.patch", "addons/modules/kindlehf/vocabulary/queries.lua", "addons/modules/kindlehf/vocabulary/sqlite.lua", "addons/modules/kindlehf/vocabulary/writes.lua", "addons/modules/kindlehf/vocabulary/review.lua"],
       "contracts": ["vocab.storage-and-review", "ui.row-layout", "ui.rendered-geometry"],
       "states": [
         {

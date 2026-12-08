@@ -21,6 +21,14 @@ if not baseline then
     action_geometry = dofile(directory .. "/action-geometry.lua")
 end
 
+local function reviewState(widget)
+    -- Base and candidate use the same test and keep the same observable session state.
+    return widget._review or {
+        queue = widget.review_queue, index = widget.review_index, revealed = widget.review_revealed,
+        item = widget.review_item, stats = widget.review_stats, status = widget._review_status,
+    }
+end
+
 local function vocabularyRow(word)
     local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
     local query = db:prepare([[
@@ -756,12 +764,12 @@ local function checkReviewLookupOwner(reader, output, finish)
         local words = UIManager:getTopmostVisibleWidget()
         assert(words._view_mode == "list")
         widgetAction(words, "Start review").callback()
-        assert(words.review_item.word == "person")
+        assert(reviewState(words).item.word == "person")
         widgetAction(words, "Show answer").callback()
         local grade = words.layout[#words.layout][2]
         assert(grade.text:find("^Remembered"))
         grade.callback()
-        assert(words.review_item.word == "Reader" and words.review_stats.total == 1)
+        assert(reviewState(words).item.word == "Reader" and reviewState(words).stats.total == 1)
         widgetAction(words, "Show answer").callback()
         local previous = reader.dictionary.dict_window
         widgetAction(words, "Look up").callback()
@@ -802,7 +810,7 @@ local function checkReviewLookupOwner(reader, output, finish)
             reader.thumbnail:resetCache()
             local position = reader.rolling.xpointer
             local history = #reader.link.location_stack
-            local queue, index = words.review_queue, words.review_index
+            local queue, index = reviewState(words).queue, reviewState(words).index
             local opening_updates = {}
             local original_log = dbg.v
             dbg.v = function(self, message, update, ...)
@@ -906,8 +914,8 @@ local function checkReviewLookupOwner(reader, output, finish)
                         and not UIManager:isWidgetShown(passage), "Return did not reveal the original card")
                     assert(reader.rolling.xpointer == position and #reader.link.location_stack == history,
                         "Preview moved the original reading position or changed history")
-                    assert(words.review_queue == queue and words.review_index == index
-                        and words.review_revealed and words.review_stats.total == 1,
+                    assert(reviewState(words).queue == queue and reviewState(words).index == index
+                        and reviewState(words).revealed and reviewState(words).stats.total == 1,
                         "Preview changed Review progress")
                     nested_card:onClose()
                     child:onHoldClose()
@@ -926,9 +934,9 @@ local function checkReviewLookupOwner(reader, output, finish)
                                 "The open preview kept browsing the replaced book")
                         end, true)
                         tapCenter(review_passage.close_button.dimen)
-                        assert(UIManager:getTopmostVisibleWidget() == words and words.review_queue == queue
-                            and words.review_index == index and words.review_revealed
-                            and words.review_stats.total == 1 and reader.rolling.xpointer == position,
+                        assert(UIManager:getTopmostVisibleWidget() == words and reviewState(words).queue == queue
+                            and reviewState(words).index == index and reviewState(words).revealed
+                            and reviewState(words).stats.total == 1 and reader.rolling.xpointer == position,
                             "Return did not restore the revealed review card")
                         assert(not pcall(widgetAction, words, "View in book"),
                             "Review kept the source action after a replacement was detected")
@@ -945,7 +953,7 @@ local function checkReviewLookupOwner(reader, output, finish)
                                 and UIManager:getTopmostVisibleWidget() == current_lookup
                                 and view_card.text == "Add to Vocabulary" and not current_lookup._vocabulary_saved,
                                 "Deleting a card did not update the lookup it was opened from")
-                            assert(review._review_status == "done" and review.review_stats.total == 1 and review.review_stats.correct == 1,
+                            assert(reviewState(review).status == "done" and reviewState(review).stats.total == 1 and reviewState(review).stats.correct == 1,
                                 "Deleting the current card reset the review session")
                             current_lookup:onClose()
                             review:onClose()
@@ -1153,7 +1161,7 @@ local function checkVocabularyMenu(reader, output)
         and start.detail == "1 card due" and not start.did_truncation_tweaks,
         "Words must present a full-width review action with a separate due count")
     start.callback()
-    assert(widget._view_mode == "card" and widget.review_queue, "Vocabulary did not enter Review")
+    assert(widget._view_mode == "card" and reviewState(widget).queue, "Vocabulary did not enter Review")
     UIManager:forceRePaint()
     Device.screen:shot(output .. "/vocabulary-review-front.png")
     local answer = widgetAction(widget, "Show answer")
@@ -1175,12 +1183,12 @@ local function checkVocabularyMenu(reader, output)
         and source_button.dimen.y + source_button.dimen.h <= answer.dimen.y,
         "View in book should share the attribution row and leave the footer clear")
     withUnavailableSource(reader, function()
-        local queue, item = widget.review_queue, widget.review_item
+        local queue, item = reviewState(widget).queue, reviewState(widget).item
         tapCenter(source_button.dimen)
         dismissNotification("This passage is no longer available.")
         assert(UIManager:getTopmostVisibleWidget() == widget and not widget._book_passage
-            and not widget.review_revealed and not source_button.enabled
-            and source_button.text == "" and widget.review_queue == queue and widget.review_item == item,
+            and not reviewState(widget).revealed and not source_button.enabled
+            and source_button.text == "" and reviewState(widget).queue == queue and reviewState(widget).item == item,
             "The missing file left Review or retained its source action")
     end)
     widget:handleEvent(Event:new("Back"))
@@ -1188,11 +1196,11 @@ local function checkVocabularyMenu(reader, output)
         "System Back left Vocabulary from an active review")
     widgetAction(widget, "Start review").callback()
     widgetAction(widget, "Show answer").callback()
-    assert(widget.review_revealed)
+    assert(reviewState(widget).revealed)
     UIManager:forceRePaint()
     Device.screen:shot(output .. "/vocabulary-review-no-definition.png")
     widgetAction(widget, "Skip").callback()
-    assert(widget._review_status == "done" and widget.review_stats.total == 0,
+    assert(reviewState(widget).status == "done" and reviewState(widget).stats.total == 0,
         "Skipping an undefined card changed review progress")
     widgetAction(widget, "Back to Words").callback()
     assert(widget._view_mode == "list" and widget._list_page == 1)
@@ -1273,14 +1281,14 @@ local function checkVocabularyMenu(reader, output)
     widgetAction(widget, "Start review").callback()
     local original_location = reader.rolling.xpointer
     local reviewed = vocabularyRow("Reader")
-    local queue = widget.review_queue
+    local queue = reviewState(widget).queue
     tapCenter(widgetAction(widget, "View in book").dimen)
     local passage = assert(widget._book_passage)
     assert(UIManager:getTopmostVisibleWidget() == passage
         and UIManager:isWidgetShown(widget), "Preview closed Review")
     passage:handleEvent(Event:new("Back"))
-    assert(UIManager:getTopmostVisibleWidget() == widget and widget.review_queue == queue
-        and widget.review_index == 1 and not widget.review_revealed and not widget._book_passage
+    assert(UIManager:getTopmostVisibleWidget() == widget and reviewState(widget).queue == queue
+        and reviewState(widget).index == 1 and not reviewState(widget).revealed and not widget._book_passage
         and reader.rolling.xpointer == original_location and vocabularyRow("Reader")[9] == reviewed[9],
         "Closing an unfinished preview changed the review or reading position")
     widget:handleEvent(Event:new("Back"))
@@ -2295,12 +2303,12 @@ return function(reader, point, output, finish)
             local started, start_err = pcall(start_review.callback)
             SQ3.open = open
             assert(started, start_err)
-            assert(type(words.review_queue[1]) == "string"
-                and table.concat(words.review_queue, ",") == "Reader,Postponed Review fixture,Next Review fixture",
+            assert(type(reviewState(words).queue[1]) == "string"
+                and table.concat(reviewState(words).queue, ",") == "Reader,Postponed Review fixture,Next Review fixture",
                 "Review should queue due keys in due order without loading their payloads")
-            assert(words.review_index == 1 and not words.review_item and words.review_stats.total == 0)
+            assert(reviewState(words).index == 1 and not reviewState(words).item and reviewState(words).stats.total == 0)
             widgetAction(words, "Retry").callback()
-            local current = assert(words.review_item)
+            local current = assert(reviewState(words).item)
             assert(current.note == long_answer and current.source == updated[7])
             local quote = words.main_content[1][1][4][1]
             assert(quote.text == before .. "【Reader】" .. after and quote.text_widget:getAllLineCount() > 36,
@@ -2315,7 +2323,7 @@ return function(reader, point, output, finish)
                         y = quote_area.y + math.floor(quote_area.h / 2) },
                     time = time.now(),
                 }))
-                assert(words._view_mode == "card" and words.review_item == current and not words.review_revealed,
+                assert(words._view_mode == "card" and reviewState(words).item == current and not reviewState(words).revealed,
                     "A swipe on the excerpt left the Review front")
             end
             if not baseline then
@@ -2361,7 +2369,7 @@ return function(reader, point, output, finish)
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-excerpt-end.png")
             widgetAction(words, "Show answer").callback()
-            assert(words.review_item == current, "Showing the answer discarded the current card")
+            assert(reviewState(words).item == current, "Showing the answer discarded the current card")
             local review = words.main_content[1][1][4]
             assert(review.text == long_answer, "The answer scroll area must start with the definition and keep the full text")
             UIManager:forceRePaint()
@@ -2373,7 +2381,7 @@ return function(reader, point, output, finish)
                     pos = Geom:new{ x = area.x + math.floor(area.w / 2), y = area.y + math.floor(area.h / 2) },
                     time = time.now(),
                 }))
-                assert(words.review_item == current and words.review_revealed and words.review_stats.total == 0
+                assert(reviewState(words).item == current and reviewState(words).revealed and reviewState(words).stats.total == 0
                     and vocabularyRow("Reader")[9] == updated[9], "Review body swipe recorded a grade: " .. direction)
             end
             assert(review.text_widget.virtual_line_num > start_line, "The long answer did not scroll vertically")
@@ -2420,41 +2428,41 @@ return function(reader, point, output, finish)
             ]])
             grade.callback()
             dismissNotification("Unable to save review progress.")
-            assert(vocabularyRow("Reader")[9] == updated[9] and words.review_revealed
-                and words.review_stats.total == 0, "A failed review write advanced the card or changed its schedule")
+            assert(vocabularyRow("Reader")[9] == updated[9] and reviewState(words).revealed
+                and reviewState(words).stats.total == 0, "A failed review write advanced the card or changed its schedule")
             db:exec("DROP TRIGGER reject_review")
             db:exec("UPDATE vocabulary SET due_time = " .. (os.time() + 3600) .. " WHERE word = 'Postponed Review fixture'")
             local earliest_due = os.time() + 30 * 60
             UIManager:forceRePaint()
             tap(grade.dimen.x, grade.dimen.y + math.floor(grade.dimen.h / 2))
-            assert(words.review_stats.correct == 1, "The near edge of Remembered did not record the correct grade")
+            assert(reviewState(words).stats.correct == 1, "The near edge of Remembered did not record the correct grade")
             grade.callback()
             local reviewed = assert(vocabularyRow("Reader"))
             assert(tonumber(reviewed[9]) == tonumber(updated[9]) + 1 and tonumber(reviewed[8]) >= earliest_due
-                and tonumber(reviewed[8]) <= os.time() + 30 * 60 and words.review_stats.total == 1,
+                and tonumber(reviewed[8]) <= os.time() + 30 * 60 and reviewState(words).stats.total == 1,
                 "Retry or repeat changed the native grading result")
-            assert(words.review_index == 3 and words.review_item.word == "Next Review fixture" and not words.review_revealed,
+            assert(reviewState(words).index == 3 and reviewState(words).item.word == "Next Review fixture" and not reviewState(words).revealed,
                 "A card postponed during Review entered the session or the next card was revealed")
             widgetAction(words, "Show answer").callback()
             grade.callback()
-            assert(words.review_stats.total == 1, "The previous card's callback graded the next card")
+            assert(reviewState(words).stats.total == 1, "The previous card's callback graded the next card")
             local next_grade = words.layout[#words.layout][2]
             db:exec("UPDATE vocabulary SET note = 'Updated elsewhere' WHERE word = 'Next Review fixture'")
             next_grade.callback()
             dismissNotification("This card changed. Show the answer again.")
-            assert(words.review_item.note == "Updated elsewhere" and not words.review_revealed
-                and tonumber(vocabularyRow("Next Review fixture")[9]) == 0 and words.review_stats.total == 1,
+            assert(reviewState(words).item.note == "Updated elsewhere" and not reviewState(words).revealed
+                and tonumber(vocabularyRow("Next Review fixture")[9]) == 0 and reviewState(words).stats.total == 1,
                 "A concurrent definition update was graded without revealing the new answer")
             widgetAction(words, "Show answer").callback()
             next_grade = words.layout[#words.layout][2]
             db:exec("UPDATE vocabulary SET due_time = " .. (os.time() + 3600) .. " WHERE word = 'Next Review fixture'")
             db:close()
             next_grade.callback()
-            assert(tonumber(vocabularyRow("Next Review fixture")[9]) == 0 and words.review_stats.total == 1
-                and words._review_status == "done", "A concurrently rescheduled card was graded again")
+            assert(tonumber(vocabularyRow("Next Review fixture")[9]) == 0 and reviewState(words).stats.total == 1
+                and reviewState(words).status == "done", "A concurrently rescheduled card was graded again")
             widgetAction(words, "Back to Words").callback()
             widgetAction(words, "Start review").callback()
-            assert(words._review_status == "empty" and words.title_bar.title_widget.text == "No cards due")
+            assert(reviewState(words).status == "empty" and words.title_bar.title_widget.text == "No cards due")
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-no-due.png")
             widgetAction(words, "Back to Words").callback()
@@ -2466,7 +2474,7 @@ return function(reader, point, output, finish)
             db:close()
             words:reloadItems()
             widgetAction(words, "Start review").callback()
-            assert(words.review_item.word == long_word)
+            assert(reviewState(words).item.word == long_word)
             widgetAction(words, "Show answer").callback()
             local answer
             for _, widget in ipairs(words.main_content[1][1]) do
@@ -2488,7 +2496,7 @@ return function(reader, point, output, finish)
             local forgotten = assert(vocabularyRow(long_word))
             assert(tonumber(forgotten[9]) == 1 and tonumber(forgotten[8]) >= earliest_again
                 and tonumber(forgotten[8]) <= os.time() + 5 * 60
-                and words.review_stats.total == 1 and words.review_stats.correct == 0,
+                and reviewState(words).stats.total == 1 and reviewState(words).stats.correct == 0,
                 "The near edge of Again did not record the expected grade exactly once")
             widgetAction(words, "Back to Words").callback()
             db = SQ3.open(db_path)
