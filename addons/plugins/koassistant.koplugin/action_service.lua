@@ -410,34 +410,65 @@ local function retiredSlot(i)
 end
 
 local function slotNumber(id)
-    if type(id) == "number" then return id end -- previous service API
     return type(id) == "string" and tonumber(id:match("^ui_([1-9]%d*)$")) or nil
 end
 
+-- An older build could remove the final action without removing its pins.
+-- Read stored references directly: menu getters prune missing actions.
+local function reservedSlots(settings)
+    local used = {}
+    local function remember(id)
+        if type(id) ~= "string" then return end
+        local slot = slotNumber(id:match("([^:]+)$"))
+        if slot then used[slot] = true end
+    end
+    for key, items in pairs(settings.data or {}) do
+        if type(key) == "string" and key ~= "custom_actions" and type(items) == "table"
+                and (key:match("_actions$") or key == "quick_actions_list") then
+            for k, item in pairs(items) do
+                remember(k) -- disabled_actions is keyed by context:id
+                remember(type(item) == "table" and item.id or item)
+            end
+        end
+    end
+    local features = settings:readSetting("features") or {}
+    remember(features.highlight_bypass_action)
+    remember(features.dictionary_bypass_action)
+    for id in pairs(features.gesture_actions or {}) do remember(id) end
+    return used
+end
+
 -- Legacy records have no ui_id. Preserve their original position, and restore
--- explicit IDs first if an imported list was reordered. Never let a duplicate
+-- explicit IDs if an imported list was reordered. Never let a duplicate
 -- displace the record already in its own slot or reuse a retired slot.
 function ActionService:_userActions()
     local actions = self.settings:readSetting("custom_actions") or {}
     local slots, pending, last, count = {}, {}, 0, 0
+    local migrated = false
     for i, action in pairs(actions) do
         if type(i) == "number" and i > 0 and i == math.floor(i) and type(action) == "table" then
             last = math.max(last, i)
             count = count + 1
             if action.ui_id == "ui_" .. i then
                 slots[i] = action
+            elseif not slotNumber(action.ui_id) then
+                -- Old builds address this row by position, even for an
+                -- imported non-string ID. Keep that identity before collisions.
+                slots[i] = self:copyAction(action)
+                slots[i].ui_id = "ui_" .. i
+                migrated = true
             else
                 table.insert(pending, i)
             end
         end
     end
-    if #pending == 0 and count == last then return actions end
+    if not migrated and #pending == 0 and count == last then return actions end
 
     -- A valid backup includes retired slots. Never expand to an arbitrary
     -- imported ui_id, and bound gaps left by validation of damaged backups.
     if last > count + 1024 then error("Invalid sparse custom action list") end
     table.sort(pending)
-    local displaced = {}
+    local displaced, reserved = {}, reservedSlots(self.settings)
     for _, i in ipairs(pending) do
         local action = actions[i]
         local slot = slotNumber(action.ui_id)
@@ -449,13 +480,9 @@ function ActionService:_userActions()
     end
     for _, i in ipairs(displaced) do
         local action = self:copyAction(actions[i])
-        local slot = i
-        if action.ui_id ~= nil or slots[i] then
-            last = last + 1
-            slot = last
-        end
-        action.ui_id = "ui_" .. slot
-        slots[slot] = action
+        repeat last = last + 1 until not reserved[last]
+        action.ui_id = "ui_" .. last
+        slots[last] = action
     end
     for i = 1, last do
         if not slots[i] then slots[i] = retiredSlot(i) end
@@ -474,6 +501,8 @@ end
 function ActionService:addUserAction(action_data)
     local actions = self:_userActions()
     local action = self:copyAction(action_data)
+    local reserved = reservedSlots(self.settings)
+    while reserved[#actions + 1] do table.insert(actions, retiredSlot(#actions + 1)) end
     action.ui_id = "ui_" .. (#actions + 1)
     table.insert(actions, action)
     self:_saveUserActions(actions)
@@ -482,7 +511,7 @@ end
 
 function ActionService:updateUserAction(id, action_data)
     local actions = self:_userActions()
-    local i = slotNumber(id)
+    local i = type(id) == "number" and id or slotNumber(id) -- previous service API
     if not actions[i] or not actions[i].context then return false end
     local action = self:copyAction(action_data)
     action.ui_id = "ui_" .. i
@@ -493,7 +522,7 @@ end
 
 function ActionService:deleteUserAction(id)
     local actions = self:_userActions()
-    local i = slotNumber(id)
+    local i = type(id) == "number" and id or slotNumber(id) -- previous service API
     if not actions[i] or not actions[i].context then return false end
     actions[i] = retiredSlot(i)
     self:_saveUserActions(actions)
