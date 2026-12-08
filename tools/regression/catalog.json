@@ -440,6 +440,41 @@
       ]
     },
     {
+      "id": "ui.surface-inventory",
+      "owner": "shared_ui",
+      "mode": "parity",
+      "surfaces": [
+        "geometry",
+        "selection",
+        "translate",
+        "dictionary",
+        "vocab",
+        "notes",
+        "assistant",
+        "xray",
+        "library",
+        "pdf"
+      ],
+      "sources": [
+        "tools/check_ui_inventory.py",
+        "tools/regression/ui-surfaces.json",
+        "tools/validate_ui_registry.py"
+      ],
+      "cases": [
+        {
+          "id": "inventory-and-impact",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Реестр screen/state/element с владельцами, профилями и маршрутами. Образец нового элемента без маршрута",
+          "exercise": "Сопоставить каталог с доступными маршрутами и трассами. Проверить изменение изолированного экрана и изменение общего примитива. Убрать одну обязательную запись для проверки CI.",
+          "oracle": "Все установленные проектные Lua-файлы совпадают с ревизией и имеют владельца. Изменение общего примитива выбирает всех потребителей. Незарегистрированный файл требует полной матрицы.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/check_ui_inventory.py"
+        }
+      ]
+    },
+    {
       "id": "ui.surface-coverage",
       "owner": "shared_ui",
       "mode": "parity",
@@ -463,17 +498,6 @@
         "addons/plugins/koassistant.koplugin"
       ],
       "cases": [
-        {
-          "id": "inventory-and-impact",
-          "profiles": [
-            "host"
-          ],
-          "fixture": "Реестр screen/state/element с владельцами, профилями и маршрутами. Образец нового элемента без маршрута",
-          "exercise": "Сопоставить каталог с доступными маршрутами и трассами. Проверить изменение изолированного экрана и изменение общего примитива. Убрать одну обязательную запись для проверки CI.",
-          "oracle": "Активные маршруты охватывают все затронутые элементы. Общий примитив включает всех своих потребителей. CI обнаруживает пропуск, исключение требует владельца и свидетельства.",
-          "currentEvidence": "proposed",
-          "entry": "Предлагаемая сверка каталога и трасс в CI"
-        },
         {
           "id": "modified-surfaces",
           "profiles": [
@@ -505,7 +529,9 @@
         "addons/overrides/vocabbuilder.patch",
         "addons/modules/kindlehf/vocabulary/queries.lua",
         "tools/test-vocab-read-parity.lua",
-        "tools/check_vocab_reads.py"
+        "tools/check_vocab_reads.py",
+        "tools/ui/vocab-review-passage.lua",
+        "tools/ui/check_vocab_review_passage.py"
       ],
       "cases": [
         {
@@ -530,7 +556,7 @@
           "exercise": "Add, открыть карточку из Dictionary/Translate/AI, раскрыть, оценить, удалить. Повторить с устаревшим снимком и ошибкой записи.",
           "oracle": "Штатный интервал и запись источника подтверждены SQL после переоткрытия. При отказе очередь и UI не опережают commit. Свайп и прокрутка не выставляют оценку.",
           "currentEvidence": "ci-partial",
-          "entry": "tools/ui_test.py --vocabulary manual-legacy и --vocabulary definition; расписание и базы тестировать отдельно"
+          "entry": "tools/ui/check_vocab_review_passage.py"
         }
       ]
     },
@@ -546,7 +572,9 @@
       ],
       "sources": [
         "addons/patches/2-vocab-passage.lua",
-        "tools/ui/vocabulary.lua"
+        "tools/ui/vocabulary.lua",
+        "tools/ui/vocab-review-passage.lua",
+        "tools/ui/check_vocab_review_passage.py"
       ],
       "cases": [
         {
@@ -560,7 +588,7 @@
           "exercise": "Открыть View in book через карточку и Review, пролистать, закрыть, затем повторить с потерянным источником.",
           "oracle": "Страница и выделенный диапазон верны. Закрытие возвращает в то же окно, сохраняет позицию книги, review-очередь и временное выделение. При потере источника цитата остаётся, кнопка скрыта.",
           "currentEvidence": "ci-partial",
-          "entry": "tools/ui_test.py --vocabulary definition"
+          "entry": "tools/ui/check_vocab_review_passage.py"
         }
       ]
     },
@@ -1357,6 +1385,66 @@
           "oracle": "Сохраняются сторонний плагин, его настройки и пользовательский layout. Отмена пароля и вытеснение диалога освобождают PDF. В штатном и Simple UI повторный запуск подтверждает сохранённый режим и настройки CoverBrowser.",
           "currentEvidence": "ci-typed",
           "entry": "tools/ui/check_locale_library.py"
+        }
+      ]
+    },
+    {
+      "id": "assistant.startup-retention",
+      "owner": "KOAssistant integration",
+      "mode": "repair",
+      "surfaces": [
+        "assistant",
+        "lifecycle",
+        "library"
+      ],
+      "sources": [
+        "addons/plugins/koassistant.koplugin/main.lua",
+        "tools/ui/assistant-startup.lua",
+        "tools/ui/check_assistant_startup.py"
+      ],
+      "cases": [
+        {
+          "id": "close-before-registration",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Открытие EPUB напрямую, открытие из File Manager и следующее открытие после закрытия.",
+          "exercise": "Закрыть книгу до первого отложенного действия. Пройти меню истории, файлового диалога и выбора нескольких книг. Проверить слабые ссылки после очереди.",
+          "oracle": "Отложенные callbacks отменены. Reader и плагин освобождены. Меню открывают действия для текущего экземпляра.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_startup.py",
+          "expectedBaseFailure": "CLOSED_READER_RETAINED_BY_FILE_DIALOG_REGISTRATION"
+        }
+      ]
+    },
+    {
+      "id": "ui.native-primitives",
+      "owner": "shared_ui",
+      "mode": "parity",
+      "surfaces": [
+        "geometry",
+        "windows",
+        "native"
+      ],
+      "sources": [
+        "tools/ui/check_native_primitives.py",
+        "tools/ui/native-primitives.lua"
+      ],
+      "cases": [
+        {
+          "id": "title-dialog-text",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Штатные TitleBar, ButtonDialog, InputDialog, TextBoxWidget и TextWidget. Латиница с диакритикой, кириллица, две строки, английская экранная клавиатура.",
+          "exercise": "Сравнить штатный рендерер и проект. Пройти Tap и Hold по центрам кнопок и значка, набрать q, снять кадры до и после ввода.",
+          "oracle": "Совпадают области, поля, положение глифов, ввод и полный RGB-кадр в каждом зафиксированном состоянии.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_native_primitives.py"
         }
       ]
     }
@@ -2408,7 +2496,7 @@
         "owner": "platform",
         "disposition": "keep-override",
         "contracts": [
-          "runtime.data-overrides"
+          "runtime.data-repairs"
         ]
       },
       {
@@ -2427,7 +2515,7 @@
         "owner": "platform",
         "disposition": "keep-override",
         "contracts": [
-          "runtime.data-overrides",
+          "runtime.data-repairs",
           "release.input-overrides"
         ]
       },

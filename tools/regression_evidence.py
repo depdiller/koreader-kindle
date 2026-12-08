@@ -19,6 +19,11 @@ SCHEMA = CATALOG.with_name("evidence.schema.json")
 REGISTRY = CATALOG.with_name("ui-surfaces.json")
 INSTALL_DELTA = CATALOG.with_name("install-delta.json")
 DISTRIBUTION_CASES = {
+    ("ui.surface-inventory", "inventory-and-impact"),
+    ("ui.native-primitives", "title-dialog-text"),
+    ("assistant.startup-retention", "close-before-registration"),
+    ("vocab.storage-and-review", "write-and-grade"),
+    ("vocab.passage", "source-identity"),
     ("runtime.data-overrides", "ffi-process-lifetime"),
     ("runtime.data-overrides", "clock-local-refresh"),
     ("runtime.data-repairs", "sidecar-copy-move"),
@@ -788,6 +793,41 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
             rebuilt = check_vocab_reads.build_row(comparison.parent, artifacts.root, archive_paths)
             if row != rebuilt:
                 raise ValueError("Vocabulary read evidence differs from independent SQLite replay")
+        elif key[0] in ("ui.native-primitives", "vocab.passage") or key[:2] == (
+                "vocab.storage-and-review", "write-and-grade"):
+            if key[0] == "ui.native-primitives":
+                from ui import check_native_primitives as checker
+            else:
+                from ui import check_vocab_review_passage as checker
+            if not archive_paths:
+                raise ValueError(f"{key[0]} requires both measured ZIPs")
+            verify_fixture(row, evidence, checker.FIXTURES)
+            rebuilt = checker.build_row(comparison.parent, key[2], artifacts.root, archive_paths, key[1])
+            measured = read_json(comparison)
+            if row != rebuilt or any(measured["runs"][side]["source"] != evidence[side]["commit"]
+                                     for side in ("base", "candidate")):
+                raise ValueError(f"{key[0]} evidence differs from independently measured results")
+        elif key[0] == "assistant.startup-retention":
+            from ui import check_assistant_startup
+
+            if not archive_paths:
+                raise ValueError("Assistant startup verification requires both measured ZIPs")
+            verify_fixture(row, evidence, tuple(path.relative_to(dependencies.ROOT).as_posix()
+                                               for path in check_assistant_startup.FILES))
+            rebuilt = check_assistant_startup.build_row(
+                comparison.parent, key[2], artifacts.root, archive_paths["base"], evidence["base"]["commit"],
+                archive_paths["candidate"], evidence["candidate"]["commit"])
+            if row != rebuilt:
+                raise ValueError("Assistant startup evidence differs from independently measured results")
+        elif key[0] == "ui.surface-inventory":
+            import check_ui_inventory
+
+            if not archive_paths:
+                raise ValueError("UI inventory verification requires both measured ZIPs")
+            verify_fixture(row, evidence, check_ui_inventory.FIXTURES)
+            refs = {side: evidence[side]["commit"] for side in ("base", "candidate")}
+            if row != check_ui_inventory.build_row(comparison.parent, artifacts.root, archive_paths, refs):
+                raise ValueError("UI inventory evidence differs from the installed project owners")
         elif key[0] == "platform.locale-and-library":
             from ui import check_locale_library
 
