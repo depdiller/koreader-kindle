@@ -450,12 +450,13 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
                     or row["normalization"] or row["allowed_deltas"]):
                 raise ValueError("Unexpected packaging oracle or allowed delta")
             verify_fixture(row, evidence, check_package_evidence.CASES[key[1]])
+            package_root = check_package_evidence.proof_root(comparison, key[1])
             for side in ("base", "candidate"):
-                log, files = check_package_evidence.files(artifacts.root, key[1], side)
+                log, files = check_package_evidence.files(package_root, key[1], side)
                 recorded = {artifacts.check(item) for item in row[side]["observables"]}
                 if log != artifacts.check(row[side]["log"]) or recorded != set(files):
                     raise ValueError(f"Missing measured packaging artifacts for {side}")
-            measured = check_package_evidence.measure(artifacts.root, key[1], replay=True)
+            measured = check_package_evidence.measure(package_root, key[1], replay=True)
             if measured != read_json(comparison) or any(
                     measured["distribution_sha256"][side] != row[side]["distribution_sha256"]
                     for side in ("base", "candidate")):
@@ -467,11 +468,12 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
                     or row["normalization"] or row["allowed_deltas"]):
                 raise ValueError("Unexpected Vocabulary module oracle or allowed delta")
             verify_fixture(row, evidence, check_package_evidence.BOOTSTRAP_FIXTURE)
-            log, archive = check_package_evidence.bootstrap_files(artifacts.root)
+            package_root = check_package_evidence.proof_root(comparison, key[1])
+            log, archive = check_package_evidence.bootstrap_files(package_root)
             recorded = {artifacts.check(item) for item in row["candidate"]["observables"]}
             if log != artifacts.check(row["candidate"]["log"]) or recorded != {archive}:
                 raise ValueError("Missing packaged Vocabulary module artifacts")
-            measured = check_package_evidence.measure_bootstrap(artifacts.root, replay=True)
+            measured = check_package_evidence.measure_bootstrap(package_root, replay=True)
             if measured != read_json(comparison) or measured["distribution_sha256"] != row["candidate"]["distribution_sha256"]:
                 raise ValueError("Module comparison differs from independently replayed results")
         elif key[0] == "ui.rendered-geometry":
@@ -641,6 +643,55 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
                 rebuilt = json.loads(json.dumps({"oracle": check_note_editor.ORACLE, **observed}))
                 if rebuilt != expected:
                     raise ValueError(f"Note editor comparison differs from measured results for {side}")
+        elif key[:2] == ("windows.stack", "close-in-order"):
+            from ui import check_window_stack
+
+            if (row["oracle_version"] != check_window_stack.ORACLE
+                    or row["normalization"] != check_window_stack.NORMALIZATION or row["allowed_deltas"]):
+                raise ValueError(f"Unexpected window stack oracle for {'/'.join(key)}")
+            if not archive_paths:
+                raise ValueError("Window stack verification requires both measured ZIPs")
+            verify_fixture(row, evidence, check_window_stack.FIXTURES)
+            expected = read_json(comparison)
+            for side in ("base", "candidate"):
+                run, observed = check_window_stack.measure(
+                    comparison.parent / side, archive_paths[side], evidence[side]["commit"], key[2], artifacts.root)
+                if run != row[side]:
+                    raise ValueError(f"Wrong measured window stack artifacts or metadata for {side}")
+                rebuilt = json.loads(json.dumps({"oracle": check_window_stack.ORACLE, **observed}))
+                if rebuilt != expected:
+                    raise ValueError(f"Window stack comparison differs from measured results for {side}")
+        elif key[0] in ("assistant.integration-modes", "assistant.history-rotation"):
+            from ui import check_assistant_integration
+
+            case = key[1]
+            if (row["oracle_version"] != check_assistant_integration.ORACLE
+                    or row["normalization"] != check_assistant_integration.CASE_NORMALIZATIONS[case]
+                    or row["allowed_deltas"] != check_assistant_integration.ALLOWED_DELTAS[case]):
+                raise ValueError(f"Unexpected standalone assistant oracle for {'/'.join(key)}")
+            verify_fixture(row, evidence, check_assistant_integration.FIXTURES)
+            measured = check_assistant_integration.measure(comparison.parent, case, key[2])
+            if measured != read_json(comparison):
+                raise ValueError("Standalone assistant comparison differs from independently measured results")
+            for side in ("base", "candidate"):
+                log, files = check_assistant_integration.evidence_files(comparison.parent, case, side)
+                recorded = {artifacts.check(item) for item in row[side]["observables"]}
+                if log != artifacts.check(row[side]["log"]) or recorded != set(files):
+                    raise ValueError(f"Missing measured standalone assistant artifacts for {side}")
+                if measured["revisions"][side] != {"source": evidence[side]["commit"],
+                                                   "distribution_sha256": row[side]["distribution_sha256"]}:
+                    raise ValueError(f"Wrong {side} revision or ZIP for standalone assistant")
+        elif key[0] == "platform.locale-and-library":
+            from ui import check_locale_library
+
+            if not archive_paths:
+                raise ValueError("Library and locale verification requires both measured ZIPs")
+            verify_fixture(row, evidence, check_locale_library.FIXTURES)
+            rebuilt = check_locale_library.build_row(comparison.parent, key[2], artifacts.root, archive_paths, key[1])
+            measured = read_json(comparison)
+            if row != rebuilt or any(measured["runs"][side]["source"] != evidence[side]["commit"]
+                                     for side in ("base", "candidate")):
+                raise ValueError("Library or locale comparison differs from independently measured results")
         elif key[0] == "vocab.sync-compatibility":
             import check_vocab_compatibility
 

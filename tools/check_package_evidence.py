@@ -34,6 +34,13 @@ BOOTSTRAP_OUTPUT = (
 ROOT = dependencies.ROOT
 
 
+def proof_root(comparison, case):
+    root = comparison.parents[2]
+    if comparison != root / "checked-package" / "package-evidence" / f"{case}.json":
+        raise ValueError(f"Unexpected packaging comparison path: {comparison}")
+    return root
+
+
 def files(root, case, side):
     stage = root / ("checked-baseline" if side == "base" else "checked-package")
     archive = stage / "kindle.zip"

@@ -680,9 +680,94 @@ jobs:
           path: builds/ui-ci/
           retention-days: 30
 
+  ui-state:
+    name: Saved state and dialog transitions (${{ matrix.profile }})
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [compact, paperwhite12, paperwhite12-landscape]
+    steps:
+      - name: Check out the installation sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: false
+          persist-credentials: false
+      - name: Download the checked distribution
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/checked-package
+      - name: Download the tested upgrade baseline
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.baseline_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/checked-baseline
+      - name: Download the matching upstream AppImage
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open("runtime/dependencies.json"))["kindlehf"]["version"])')
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/koreader/koreader/releases/download/$version/koreader-appimage-x86_64-$version.AppImage" \
+            --output "$RUNNER_TEMP/KOReader.AppImage"
+      - name: Check parsed images
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pil
+      - name: Verify locale migration, library recovery and window stacks
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          image="$RUNNER_TEMP/KOReader.AppImage"
+          root=builds/ui-state-evidence
+          stack="$root/window-stack/$PROFILE"
+          locale="$root/locale-library/$PROFILE"
+          mkdir -p "$stack" "$locale"
+          /usr/bin/python3 tools/ui/check_window_stack.py run --ref "$base" --distribution-zip "$base_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$stack/base"
+          /usr/bin/python3 tools/ui/check_window_stack.py run --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$stack/candidate"
+          /usr/bin/python3 tools/ui/check_window_stack.py compare "$stack" --profile "$PROFILE" \
+            --evidence-root "$root" --base-ref "$base" --base-zip "$base_zip" \
+            --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" > "$stack/row.json"
+          /usr/bin/python3 tools/ui/check_locale_library.py "$locale" --profile "$PROFILE" \
+            --base "$base" --candidate "$GITHUB_SHA" --base-zip "$base_zip" --candidate-zip "$candidate_zip" \
+            --appimage "$image" --evidence-root "$root"
+      - name: Verify standalone assistant settings, export and rotation from the ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          for case in standalone-actions history-export-and-reload keep-reply-draft restore-picker-child
+          do
+            pair="$root/assistant/$PROFILE/$case"
+            mkdir -p "$pair"
+            /usr/bin/python3 tools/ui/check_assistant_integration.py "$pair" --case "$case" --profile "$PROFILE" \
+              --evidence-root "$root" --run --base-ref "$base" --candidate-ref "$GITHUB_SHA" \
+              --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --appimage "$RUNNER_TEMP/KOReader.AppImage" > "$pair/row.json"
+          done
+      - name: Save window, library and standalone assistant observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-state-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/ui-state-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+
   measured-repair-evidence:
     name: Verify archive regression evidence
-    needs: [package, ui]
+    needs: [package, ui, ui-state]
     outputs:
       installable_sha256: ${{ steps.verify-archive.outputs.installable_sha256 }}
     runs-on: ubuntu-24.04
@@ -757,6 +842,11 @@ jobs:
           pattern: patch-hooks-evidence-*-${{ github.run_attempt }}
           merge-multiple: true
           path: evidence-patch-hooks
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ui-state-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-ui-state
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.package.outputs.artifact_id }}
@@ -845,6 +935,9 @@ jobs:
               --evidence-root . --base-zip checked-baseline/kindle.zip \
               --candidate-zip checked-package/kindle.zip > "$pair/row.json"
           done
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-ui-state/window-stack/*/row.json \
+            evidence-ui-state/locale-library/*/row-*.json evidence-ui-state/assistant/*/*/row.json \
+            --base "$base" --phase local > evidence-ui-state/ui-state.json
           /usr/bin/python3 tools/regression_evidence.py assemble --root . \
             checked-package/package-evidence/*-row.json evidence-window-ownership/host/row.json \
             checked-package/release-inputs/*-row.json \
@@ -856,6 +949,7 @@ jobs:
             --group evidence-page-preview/page-preview.json \
             --group evidence-note-editor/note-editor.json \
             --group evidence-lookup-results/lookup-results.json \
+            --group evidence-ui-state/ui-state.json \
             --group evidence-rendered-geometry/geometry.json \
             --group evidence/pencil-repair.json \
             --group evidence-pdf/pdf-repair.json \
@@ -889,6 +983,7 @@ jobs:
             evidence-pdf-persistence/
             evidence-window-budget/
             evidence-page-preview/
+            evidence-ui-state/
             evidence-patch-hooks/
             evidence-window-ownership/
             evidence-vocabulary/

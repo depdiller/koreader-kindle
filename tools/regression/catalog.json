@@ -751,7 +751,9 @@
         "addons/patches/2-dialog-ownership.lua",
         "tools/ui/lifecycle.lua",
         "tools/ui/xray.lua",
-        "tools/ui/vocabulary.lua"
+        "tools/ui/vocabulary.lua",
+        "tools/ui/window-stack.lua",
+        "tools/ui/check_window_stack.py"
       ],
       "cases": [
         {
@@ -763,9 +765,9 @@
           ],
           "fixture": "Книга, Translator/Dictionary/KOAssistant, открытая карточка и отрывок, результат X-Ray",
           "exercise": "Закрыть родителя, повторить открытие и закрытие, повернуть, закрыть книгу с отложенным действием X-Ray.",
-          "oracle": "Дочерние окна закрываются по обратному порядку. Нет удержанных ссылок/таймеров к освобождённому Reader или изменённой позиции книги.",
-          "currentEvidence": "ci-partial",
-          "entry": "tools/ui_test.py --lifecycle 100 и --xray, Dictionary → X-Ray в --vocabulary manual/definition"
+          "oracle": "Дочерние окна закрываются по обратному порядку. После старта приложения таймер X-Ray и запрос предпросмотра сняты. После закрытия результаты и Reader освобождаются, позиция книги сохраняется.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_window_stack.py run и compare"
         }
       ]
     },
@@ -1187,7 +1189,10 @@
         "tools/ui_test.py",
         "tools/ui/assistant-chat.lua",
         "tools/ui/assistant-history-bulk.lua",
-        "addons/plugins/koassistant.koplugin/koassistant_ui/action_grid.lua"
+        "addons/plugins/koassistant.koplugin/koassistant_ui/action_grid.lua",
+        "tools/ui/assistant-standalone.lua",
+        "tools/ui/assistant-standalone-history.lua",
+        "tools/ui/check_assistant_integration.py"
       ],
       "cases": [
         {
@@ -1200,8 +1205,8 @@
           "fixture": "Закреплённый KOAssistant без project patches",
           "exercise": "Открыть Quick Settings и Quick Actions через настоящий плагин. Проверить отсутствие kindle_action_layout, порог, верхнюю и последнюю строки.",
           "oracle": "Сработал fallback, ряды и подписи удовлетворяют вариантам, порядок callback и границы сохранены.",
-          "currentEvidence": "ci-partial",
-          "entry": "tools/ui_test.py --assistant-standalone из ZIP; порог в --menu-design stock"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_integration.py --run"
         },
         {
           "id": "history-export-and-reload",
@@ -1213,8 +1218,57 @@
           "fixture": "Длинная сессия, Notebook, папка назначения и отказ записи",
           "exercise": "Открыть историю, экспортировать, повернуть, сменить книгу, удалить сессию и повторить отказ.",
           "oracle": "Метки, исходная книга, черновик, файлы и запись UI соответствуют действиям. Повтор безопасен и наблюдаем.",
-          "currentEvidence": "ci-partial",
-          "entry": "Сценарии --assistant-chat и история + раздельные ассерты"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_integration.py --run"
+        }
+      ]
+    },
+    {
+      "id": "assistant.history-rotation",
+      "owner": "assistant",
+      "mode": "repair",
+      "surfaces": [
+        "assistant",
+        "history",
+        "lifecycle",
+        "export"
+      ],
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant_chat_history_dialog.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/action_menu.lua",
+        "tools/ui/assistant-standalone-history.lua",
+        "tools/ui/check_assistant_integration.py"
+      ],
+      "cases": [
+        {
+          "id": "keep-reply-draft",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Открытая сохранённая сессия автономного KOAssistant с несохранённым ответом и вложением.",
+          "exercise": "Повернуть экран при открытом редакторе ответа.",
+          "oracle": "Тот же черновик, позиция курсора, видимость клавиатуры и активное вложение сохранены после пересоздания окна.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_integration.py --run",
+          "expectedBaseFailure": "STANDALONE_HISTORY_DRAFT_LOST_ON_ROTATION"
+        },
+        {
+          "id": "restore-picker-child",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Экспорт сохранённой сессии из автономного KOAssistant с активным подтверждением папки.",
+          "exercise": "Повернуть экран в подтверждении, отменить и повторить экспорт.",
+          "oracle": "Дочернее подтверждение восстановлено у живого владельца, старое закрыто, Cancel освобождает окно, повтор сохраняет отдельную точную копию.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_integration.py --run",
+          "expectedBaseFailure": "STANDALONE_HISTORY_PICKER_CONFIRMATION_LOST_ON_ROTATION"
         }
       ]
     },
@@ -1232,7 +1286,9 @@
         "addons/patches/1-english-interface.lua",
         "addons/patches/291-locked-pdf-lifecycle.lua",
         "addons/patches/292-library-compatibility.lua",
-        "tools/ui/library.lua"
+        "tools/ui/library.lua",
+        "tools/ui/locale-library.lua",
+        "tools/ui/check_locale_library.py"
       ],
       "cases": [
         {
@@ -1245,8 +1301,8 @@
           "fixture": "Русский старый и новый формат клавиатуры, английский профиль, повторное создание",
           "exercise": "Запустить с исходным профилем, перезапустить и сверить сохранённые настройки и первый экран.",
           "oracle": "English применяется один раз. Сохранены допустимая раскладка, резервный язык и локаль содержимого.",
-          "currentEvidence": "ci-partial",
-          "entry": "tools/ui_test.py --legacy-russian-ui + сравнение настроек"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_locale_library.py"
         },
         {
           "id": "library-recovery",
@@ -1257,9 +1313,9 @@
           ],
           "fixture": "Штатный layout, SimpleUI, ранее поставлявшийся и пользовательский Project: Title",
           "exercise": "Открыть библиотеку и защищённый PDF с неверным и верным паролями, запустить миграцию профиля и повтор.",
-          "oracle": "Сохранён сторонний плагин и его настройки. Недоступные таблицы и отмена пароля не держат ресурс. Законный вид и cover настройки корректны.",
-          "currentEvidence": "ci-partial",
-          "entry": "tools/ui_test.py --library и исторический маршрут --library-layout legacy-manual"
+          "oracle": "Сохраняются сторонний плагин, его настройки и пользовательский layout. Отмена пароля и вытеснение диалога освобождают PDF. В штатном и Simple UI повторный запуск подтверждает сохранённый режим и настройки CoverBrowser.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_locale_library.py"
         }
       ]
     }
