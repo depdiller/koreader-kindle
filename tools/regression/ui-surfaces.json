@@ -1488,19 +1488,19 @@
       "id": "reader.locked-pdf",
       "owner": "platform",
       "sources": ["addons/patches/291-locked-pdf-lifecycle.lua"],
-      "contracts": ["platform.reader"],
+      "contracts": ["platform.reader", "platform.locale-and-library"],
       "states": [
         {
           "id": "long-title-password-retry-cancel",
           "evidence": [
             {
               "route": "library-simpleui",
-              "checks": ["input", "semantic", "lifecycle"],
-              "assertion": "Реальный защищённый PDF, полный длинный заголовок, неверный пароль, повтор, отмена и успешный вход.",
-              "artifacts": []
+              "checks": ["input", "semantic", "lifecycle", "png", "geometry"],
+              "assertion": "Реальный защищённый PDF, полный длинный заголовок, неверный пароль, повтор, отмена и успешный вход. При повторной проверке library-recovery измеряются видимые границы поля, кнопок и клавиатуры на трёх профилях. Пиксели диалога и клавиатуры совпадают с эталоном.",
+              "artifacts": ["pdf-password.png", "pdf-error.png", "pdf-full-name.png"]
             }
           ],
-          "gaps": ["Фактические края кнопок и клавиатура в портрете и альбоме не измеряются по PNG."]
+          "gaps": []
         }
       ]
     },

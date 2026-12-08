@@ -907,6 +907,10 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
             if row != rebuilt or any(measured["runs"][side]["source"] != evidence[side]["commit"]
                                      for side in ("base", "candidate")):
                 raise ValueError("Library or locale comparison differs from independently measured results")
+            if key[1] == check_locale_library.LIBRARY:
+                from ui import check_locked_pdf_pixels
+
+                check_locked_pdf_pixels.compare(comparison.parent)
         elif key[0] == "vocab.sync-compatibility":
             import check_vocab_compatibility
 

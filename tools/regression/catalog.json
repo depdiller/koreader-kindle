@@ -1408,7 +1408,8 @@
         "addons/patches/292-library-compatibility.lua",
         "tools/ui/library.lua",
         "tools/ui/locale-library.lua",
-        "tools/ui/check_locale_library.py"
+        "tools/ui/check_locale_library.py",
+        "tools/ui/check_locked_pdf_pixels.py"
       ],
       "cases": [
         {
@@ -1433,7 +1434,7 @@
           ],
           "fixture": "Штатный layout, SimpleUI, ранее поставлявшийся и пользовательский Project: Title",
           "exercise": "Открыть библиотеку и защищённый PDF с неверным и верным паролями, запустить миграцию профиля и повтор.",
-          "oracle": "Сохраняются сторонний плагин, его настройки и пользовательский layout. Отмена пароля и вытеснение диалога освобождают PDF. В штатном и Simple UI повторный запуск подтверждает сохранённый режим и настройки CoverBrowser.",
+          "oracle": "Сохраняются сторонний плагин, его настройки и пользовательский layout. Отмена пароля и вытеснение диалога освобождают PDF. В штатном и Simple UI повторный запуск подтверждает сохранённый режим и настройки CoverBrowser. Независимая проверка PNG измеряет поле ввода и три кнопки над пятью рядами клавиатуры на всех профилях.",
           "currentEvidence": "ci-typed",
           "entry": "tools/ui/check_locale_library.py"
         }

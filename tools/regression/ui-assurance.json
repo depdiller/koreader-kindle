@@ -354,8 +354,10 @@
       "semantic"
     ],
     "reader.locked-pdf/long-title-password-retry-cancel": [
+      "geometry",
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "reader.first-book-and-native-shell/open-resume-and-first-render": [
@@ -976,8 +978,14 @@
         "checks": [
           "semantic",
           "input",
-          "png",
           "lifecycle"
+        ]
+      },
+      {
+        "case": "platform.locale-and-library/library-recovery",
+        "checks": [
+          "png",
+          "geometry"
         ]
       }
     ],
