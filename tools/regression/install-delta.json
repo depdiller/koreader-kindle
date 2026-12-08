@@ -113,10 +113,6 @@
     "koreader/patches/kindlehf/vocabulary/viewer.lua",
     "koreader/patches/kindlehf/vocabulary/words-row.lua",
     "koreader/patches/kindlehf/vocabulary/writes.lua",
-    "koreader/plugins/koassistant.koplugin/koassistant_chat_history_dialog.lua",
-    "koreader/plugins/koassistant.koplugin/koassistant_dialogs.lua",
-    "koreader/plugins/koassistant.koplugin/koassistant_ui/action_menu.lua",
-    "koreader/plugins/koassistant.koplugin/main.lua",
     "koreader/plugins/vocabbuilder.koplugin/db.lua",
     "koreader/plugins/vocabbuilder.koplugin/main.lua"
   ]
