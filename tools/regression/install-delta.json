@@ -2,6 +2,7 @@
   "addons-only": [
     "koreader/MUPDF-NOTICES.txt",
     "koreader/frontend/apps/cloudstorage/syncservice.lua",
+    "koreader/frontend/apps/filemanager/filemanagerbookinfo.lua",
     "koreader/frontend/apps/reader/modules/readerbookmark.lua",
     "koreader/frontend/document/document.lua",
     "koreader/frontend/document/koptinterface.lua",
@@ -43,6 +44,7 @@
     "README-KINDLE.md",
     "koreader/MUPDF-NOTICES.txt",
     "koreader/frontend/apps/cloudstorage/syncservice.lua",
+    "koreader/frontend/apps/filemanager/filemanagerbookinfo.lua",
     "koreader/frontend/apps/reader/modules/readerbookmark.lua",
     "koreader/frontend/document/document.lua",
     "koreader/frontend/document/koptinterface.lua",
@@ -82,6 +84,7 @@
   "full": [
     "koreader/MUPDF-NOTICES.txt",
     "koreader/frontend/apps/cloudstorage/syncservice.lua",
+    "koreader/frontend/apps/filemanager/filemanagerbookinfo.lua",
     "koreader/frontend/apps/reader/modules/readerbookmark.lua",
     "koreader/frontend/document/document.lua",
     "koreader/frontend/document/koptinterface.lua",
