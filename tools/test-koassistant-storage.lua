@@ -22,14 +22,12 @@ local function attributes(path, key)
         ffi.C.closedir(directory)
         mode = "directory"
     else
-        local file = io.open(path, "rb")
-        if file then
-            size = file:seek("end")
-            file:close()
-            mode = "file"
-        end
+        local file, err, errno = io.open(path, "rb")
+        if not file then return nil, err, errno end
+        size = file:seek("end")
+        file:close()
+        mode = "file"
     end
-    if not mode then return end
     if key == "mode" then return mode end
     if key == "modification" then return modification_times[path] end
     if not key then return { mode = mode, size = size } end
@@ -45,7 +43,14 @@ preload("datastorage", {
     getDocSettingsDir = function() return app_directory end,
     getDocSettingsHashDir = function() return scratch .. "/missing-hash" end,
 })
-preload("libs/libkoreader-lfs", { attributes = attributes, symlinkattributes = attributes })
+preload("libs/libkoreader-lfs", {
+    attributes = attributes,
+    symlinkattributes = attributes,
+    touch = function(path, _, modification)
+        modification_times[path] = modification
+        return true
+    end,
+})
 preload("ffi/sha2", { md5 = function(value) return value end })
 preload("logger", { dbg = noop, info = noop, warn = noop, err = noop })
 preload("koassistant_gettext", function(value) return value end)
@@ -64,6 +69,7 @@ end
 function util.writeToFile() error("DocSettings bypassed the checked writer") end
 preload("util", util)
 preload("ffi/util", {
+    dirname = function(path) return path:match("^(.*)/[^/]+$") end,
     fsyncOpenedFile = function() return true end,
     fsyncDirectory = function() return true end,
     orderedPairs = pairs,
@@ -105,8 +111,8 @@ end
 local open_file = io.open
 local function injectFailure(target, fault)
     io.open = function(path, mode)
-        local file, err = open_file(path, mode)
-        if not file or mode ~= "wb" or not target(path) then return file, err end
+        local file, err, errno = open_file(path, mode)
+        if not file or mode ~= "wb" or not target(path) then return file, err, errno end
         return {
             write = function(_, ...)
                 if fault == "write" then
@@ -365,12 +371,15 @@ end
 local json_file = scratch .. "/koassistant_chats.json"
 writeFixture(json_file, "{}")
 local general_before_restore = read(general)
+local metadata_before_restore = read(metadata_file)
 injectFailure(staged(general), "write")
 local imported, import_error = Backup:restoreChatsFromJSON(json_file, false)
 io.open = open_file
-assert(not imported and import_error and read(general) == general_before_restore)
-assert(doc_settings.data.koassistant_chats.restored and not doc_settings.data.koassistant_chats.a)
+assert(not imported and import_error:find("disk full", 1, true))
+assert(read(general) == general_before_restore and read(metadata_file) == metadata_before_restore)
+assert(doc_settings.data.koassistant_chats.a and not doc_settings.data.koassistant_chats.restored)
 assert(Backup:restoreChatsFromJSON(json_file, true) and History:getGeneralChatById("new"))
+assert(doc_settings.data.koassistant_chats.a and doc_settings.data.koassistant_chats.restored)
 
 -- Reject a partial backup before publication, and release its lock for a retry.
 local creating = setmetatable({ BACKUP_DIR = scratch, PLUGIN_DIR = scratch, SETTINGS_DIR = scratch },

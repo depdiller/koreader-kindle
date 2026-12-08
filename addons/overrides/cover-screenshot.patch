@@ -1,5 +1,15 @@
 --- a/koreader/frontend/apps/filemanager/filemanagerbookinfo.lua
 +++ b/koreader/frontend/apps/filemanager/filemanagerbookinfo.lua
+@@ -451,7 +451,8 @@
+         if custom_cover then
+             local cover_doc = DocumentRegistry:openDocument(custom_cover)
+             if cover_doc then
+-                cover_bb = cover_doc:getCoverPageImage()
++                -- The sidecar image may have been replaced within one mtime tick.
++                cover_bb = cover_doc:getCoverPageImage(true)
+                 cover_doc:close()
+                 return cover_bb, custom_cover
+             end
 @@ -516,15 +516,17 @@
 
  function BookInfo:setCustomCoverFromImage(file, image_file)
@@ -39,3 +49,107 @@
                  end,
              },
          },
+--- a/koreader/frontend/document/document.lua
++++ b/koreader/frontend/document/document.lua
+@@ -137,7 +137,7 @@
+
+ -- this might be overridden by a document implementation
+-function Document:getNativePageDimensions(pageno)
+-    local hash = "pgdim|"..self.file.."|"..self.mod_time.."|"..pageno
+-    local cached = DocCache:check(hash)
++function Document:getNativePageDimensions(pageno, uncached)
++    local hash = not uncached and ("pgdim|"..self.file.."|"..self.mod_time.."|"..pageno)
++    local cached = hash and DocCache:check(hash)
+     if cached then
+         return cached[1]
+@@ -146,5 +146,5 @@
+     local page_size_w, page_size_h = page:getSize(self.dc_null)
+     local page_size = Geom:new{ w = page_size_w, h = page_size_h }
+-    DocCache:insert(hash, CacheItem:new{ page_size })
++    if hash then DocCache:insert(hash, CacheItem:new{ page_size }) end
+     page:close()
+     return page_size
+@@ -405,22 +405,23 @@
+ end
+
+-function Document:renderPage(pageno, rect, zoom, rotation, gamma, hinting)
++-- Supplying fresh native dimensions skips the shared page tile cache.
++function Document:renderPage(pageno, rect, zoom, rotation, gamma, hinting, uncached_native_size)
+     -- If rect contains a nested scaled_rect object, our caller handled scaling itself (e.g., drawPagePart)
+     local is_prescaled = rect and rect.scaled_rect ~= nil or false
+
+     local hash, hash_excerpt, tile
+-    if is_prescaled then
+-        hash = self:getPagePartHash(pageno, zoom, rotation, gamma, rect)
+-
+-        tile = DocCache:check(hash, TileCacheItem)
+-    else
+-        hash = self:getFullPageHash(pageno, zoom, rotation, gamma)
+-
+-        tile = DocCache:check(hash, TileCacheItem)
+-
+-        -- In the is_prescaled branch above, we're *already* only rendering part of the page
+-        if not tile and rect then
+-            hash_excerpt = hash.."|"..tostring(rect)
+-            tile = DocCache:check(hash_excerpt)
++    if not uncached_native_size then
++        if is_prescaled then
++            hash = self:getPagePartHash(pageno, zoom, rotation, gamma, rect)
++            tile = DocCache:check(hash, TileCacheItem)
++        else
++            hash = self:getFullPageHash(pageno, zoom, rotation, gamma)
++            tile = DocCache:check(hash, TileCacheItem)
++
++            -- In the is_prescaled branch above, we're *already* only rendering part of the page
++            if not tile and rect then
++                hash_excerpt = hash.."|"..tostring(rect)
++                tile = DocCache:check(hash_excerpt)
++            end
+         end
+     end
+@@ -440,5 +441,6 @@
+     end
+
+-    local page_size = self:getPageDimensions(pageno, zoom, rotation)
++    local page_size = uncached_native_size and self:transformRect(uncached_native_size, zoom, rotation)
++                      or self:getPageDimensions(pageno, zoom, rotation)
+
+     -- This will be the actual render size (i.e., the BB's dimensions)
+@@ -507,5 +509,5 @@
+     page:draw(dc, tile.bb, size.x, size.y, self.render_mode)
+     page:close()
+-    DocCache:insert(hash, tile)
++    if not uncached_native_size then DocCache:insert(hash, tile) end
+
+     if hinting then
+--- a/koreader/frontend/document/koptinterface.lua
++++ b/koreader/frontend/document/koptinterface.lua
+@@ -381,11 +381,12 @@
+ Get first page image.
+ --]]
+-function KoptInterface:getCoverPageImage(doc)
+-    local native_size = Document.getNativePageDimensions(doc, 1)
++function KoptInterface:getCoverPageImage(doc, uncached)
++    local native_size = Document.getNativePageDimensions(doc, 1, uncached)
+     local canvas_size = CanvasContext:getSize()
+     local zoom = math.min(canvas_size.w / native_size.w, canvas_size.h / native_size.h)
+-    local tile = Document.renderPage(doc, 1, nil, zoom, 0, 1.0)
++    local tile = Document.renderPage(doc, 1, nil, zoom, 0, 1.0, nil, uncached and native_size)
+     if tile then
+-        return tile.bb:copy()
++        -- An uncached tile is owned by this caller, so transfer its buffer.
++        return uncached and tile.bb or tile.bb:copy()
+     end
+ end
+--- a/koreader/frontend/document/pdfdocument.lua
++++ b/koreader/frontend/document/pdfdocument.lua
+@@ -373,7 +373,7 @@
+ end
+
+-function PdfDocument:getCoverPageImage()
+-    return self.koptinterface:getCoverPageImage(self)
++function PdfDocument:getCoverPageImage(uncached)
++    return self.koptinterface:getCoverPageImage(self, uncached)
+ end
+
+ function PdfDocument:findText(pattern, origin, reverse, case_insensitive, page)

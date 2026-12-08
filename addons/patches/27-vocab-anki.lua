@@ -676,18 +676,24 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
     show_installed = true
     local orig_uimanager_show = UIManager.show
     function UIManager:show(widget, ...)
-        if widget and widget._populateItems and widget.vocabbuilder then
+        if widget and widget._populateItems and widget.vocabbuilder and not widget._anki_patched then
+            local original = {}
+            for key, value in pairs(widget) do original[key] = value end
             local ok, err = pcall(patchVocabWidget, widget)
-            if not ok then logger.warn("Vocab anki patch error:", err) end
+            if ok then
+                widget._anki_patched = true
+            else
+                for key in pairs(widget) do
+                    if original[key] == nil then widget[key] = nil end
+                end
+                for key, value in pairs(original) do widget[key] = value end
+                logger.warn("Vocab anki patch error:", err)
+            end
         end
         return orig_uimanager_show(self, widget, ...)
     end
 
     patchVocabWidget = function(vbw)
-        if not vbw or not vbw._populateItems then return end
-        if vbw._anki_patched then return end
-        vbw._anki_patched = true
-
         -- Floating window dimensions
         local border_w = Size.border.window
         local frame_w = Screen:getWidth() - FLOAT_MARGIN * 2
@@ -739,8 +745,12 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         }
         vbw._title_height = title_panel:getSize().h
         if vbw.key_events.Close then
-            vbw.key_events.Back = vbw.key_events.Close
-            vbw.key_events.Close = nil
+            -- Keep the original key event table intact until initialization succeeds.
+            local events = {}
+            for key, value in pairs(vbw.key_events) do events[key] = value end
+            events.Back = events.Close
+            events.Close = nil
+            vbw.key_events = events
         end
 
         -- Rebuild footer (temporarily set dimen to float size for width calculations)
@@ -1092,9 +1102,17 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 dimen = Geom:new{ w = cm_zone_w, h = row_h },
                 checkmark,
             }
+            local function rowTouchRange(container)
+                return function()
+                    -- Geom:contains includes its right edge. Each seam pixel belongs to one zone.
+                    local box = container.dimen
+                    return Geom:new{ x = box.x, y = box.y, w = box.w - 1, h = box.h }
+                end
+            end
+            local checkbox_range = rowTouchRange(cm_container)
             cm_container.ges_events = {
-                Tap = { GestureRange:new{ ges = "tap", range = function() return cm_container.dimen end } },
-                Hold = { GestureRange:new{ ges = "hold", range = function() return cm_container.dimen end } },
+                Tap = { GestureRange:new{ ges = "tap", range = checkbox_range } },
+                Hold = { GestureRange:new{ ges = "hold", range = checkbox_range } },
             }
             cm_container.onTap = function()
                 list_self:_toggleListSelection(item)
@@ -1118,9 +1136,10 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     text_group,
                 },
             }
+            local text_range = rowTouchRange(text_container)
             text_container.ges_events = {
-                Tap = { GestureRange:new{ ges = "tap", range = function() return text_container.dimen end } },
-                Hold = { GestureRange:new{ ges = "hold", range = function() return text_container.dimen end } },
+                Tap = { GestureRange:new{ ges = "tap", range = text_range } },
+                Hold = { GestureRange:new{ ges = "hold", range = text_range } },
             }
             text_container.onTap = function()
                 openCard(item.word, list_self, list_self.ui, list_self)

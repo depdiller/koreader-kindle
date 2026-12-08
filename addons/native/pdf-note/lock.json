@@ -1,0 +1,24 @@
+{
+  "koreader_commit": "8726233277a86575c3139b7bcb1ce735361dafc9",
+  "koreader_base_commit": "1ec45dcacb39b20a9b60916b8c9721519447cd5e",
+  "mupdf_version": "1.26.10",
+  "source_sha256": {
+    "note-transaction.c": "191cea6252fdf6b2c749862cd0d316b534d2211b6e07b4741e8ee20d6fea4107",
+    "note-transaction.h": "46191e2ce21ca621b0a8b3c3aaef3af3b6558eb75c7afe6679882fbdec4da636"
+  },
+  "targets": {
+    "kindlehf": {
+      "stock_sha256": "49fdc42670691d6f8dda0c892495ea3a034d11c28270b89fbb9a6c657fa2517a",
+      "binary_sha256": "80817e1ede056f644acaf944e7c495dea47410a0895f4d9c367648bc4eb2918c"
+    },
+    "aarch64": {
+      "stock_sha256": "66d4adf8b7b0d2442af38fd01cc3010d82d13c8e98ca564cccd383c93b306732",
+      "binary_sha256": "2ff85a65a43c42a2a445d23a7e23543d0be0d15a308f1e5280fe08c3bf995cb0"
+    },
+    "x86_64": {
+      "stock_sha256": "ca00b1434befa4ae0cf8093af99ef61e49e52851d51fab066068c9c218fce9f4",
+      "binary_sha256": "554006b2897366930f3f6f40924528b9e01380aca7c74cf962301c24278f8227"
+    }
+  },
+  "notices_sha256": "8b572553f5697d6bece79d812184ecb35376da8e9fe8f4b554e78d6869d847e1"
+}
