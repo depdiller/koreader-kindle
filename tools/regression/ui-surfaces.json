@@ -57,6 +57,10 @@
       "args": ["--vocabulary", "manual-legacy", "--legacy-russian-ui"],
       "source": "tools/ui/vocabulary.lua"
     },
+    "vocabulary-bootstrap": {
+      "args": ["--vocabulary", "bootstrap"],
+      "source": "tools/ui/vocabulary.lua"
+    },
     "vocabulary-definition": {
       "args": ["--vocabulary", "definition"],
       "source": "tools/ui/vocabulary.lua"
@@ -437,17 +441,29 @@
     {
       "id": "vocabulary.words",
       "owner": "vocabulary",
-      "sources": ["addons/patches/27-vocab-anki.lua", "addons/overrides/vocabbuilder.patch", "addons/modules/kindlehf/vocabulary/queries.lua", "addons/modules/kindlehf/vocabulary/sqlite.lua", "addons/modules/kindlehf/vocabulary/writes.lua"],
+      "sources": ["addons/patches/27-vocab-anki.lua", "addons/overrides/vocabbuilder.patch", "addons/modules/kindlehf/vocabulary/queries.lua", "addons/modules/kindlehf/vocabulary/sqlite.lua", "addons/modules/kindlehf/vocabulary/writes.lua", "addons/modules/kindlehf/vocabulary/words-row.lua"],
       "contracts": ["vocab.storage-and-review", "ui.rendered-geometry"],
       "states": [
+        {
+          "id": "initialization-and-retry",
+          "evidence": [
+            {
+              "route": "vocabulary-bootstrap",
+              "checks": ["semantic", "lifecycle"],
+              "assertion": "Ошибка после обновления штатного футера оставляет рабочее исходное окно. Повторный показ того же окна устанавливает оформление ровно один раз.",
+              "artifacts": ["vocabulary-bootstrap.tsv", "vocabulary-bootstrap-native.png", "vocabulary-bootstrap-retry.png"]
+            }
+          ],
+          "gaps": ["Отказ внедряется в штатное обновление футера. Ошибки каждой операции создания виджетов отдельно не проверяются."]
+        },
         {
           "id": "empty-one-page-and-multipage",
           "evidence": [
             {
               "route": "vocabulary-legacy",
               "checks": ["geometry", "input", "semantic"],
-              "assertion": "Проверяет пустой вид, список, страницы и крайние действия, выбор и удаление слова.",
-              "artifacts": ["vocabulary-empty.png", "vocabulary-pagination.tsv", "vocabulary-word-actions.tsv"]
+              "assertion": "Проверяет пустой вид, страницы, крайние действия и точную границу между флажком и текстом при касании и удержании.",
+              "artifacts": ["vocabulary-empty.png", "vocabulary-pagination.tsv", "vocabulary-word-actions.tsv", "vocabulary-list-input.tsv"]
             }
           ],
           "gaps": ["Нет пиксельной проверки всех комбинаций состояния стрелок и всех длинных ярлыков."]

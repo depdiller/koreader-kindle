@@ -15,7 +15,6 @@ local CenterContainer = require("ui/widget/container/centercontainer")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
-local InputContainer = require("ui/widget/container/inputcontainer")
 local LineWidget = require("ui/widget/linewidget")
 local OverlapGroup = require("ui/widget/overlapgroup")
 local BottomContainer = require("ui/widget/container/bottomcontainer")
@@ -30,7 +29,6 @@ local InputDialog = require("ui/widget/inputdialog")
 local Event = require("ui/event")
 local Utf8Proc = require("ffi/utf8proc")
 local GestureRange = require("ui/gesturerange")
-local CheckMark = require("ui/widget/checkmark")
 local Notification = require("ui/widget/notification")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
@@ -51,6 +49,7 @@ local Queries = dofile(modules .. "queries.lua")
 local Writes = dofile(modules .. "writes.lua")
 local Review = dofile(modules .. "review.lua")
 local Viewer = dofile(modules .. "viewer.lua")
+local WordsRow = dofile(modules .. "words-row.lua")
 local function openVocabulary(...)
     return SQ3.open(...)
 end
@@ -836,105 +835,17 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         end
 
         function vbw:_buildListItem(item, content_w)
-            local is_selected = self._list_selected[item.word] == true
-            local pad = Size.padding.default
-            local row_h = self._list_row_height
-            local list_self = self
-
-            local checkmark = CheckMark:new{
-                checked = is_selected,
-                face = Font:getFace("smallinfofont"),
-            }
-            local cm_zone_w = touchTarget()
-
-            local word_max_w = content_w - cm_zone_w - 2 * pad
-            local word_widget = TextWidget:new{
-                text = item.word:gsub("[\r\n]+", " "),
-                face = list_word_face,
-                bold = true,
-                max_width = word_max_w,
-            }
-
-            local info_text = (item.book_title or ""):gsub("[\r\n]+", " ")
-            if item.due_time and item.due_time <= os.time() then
-                info_text = info_text == "" and _("Due") or T(_("Due · %1"), info_text)
-            end
-            local info_widget = TextWidget:new{
-                text = info_text,
-                face = list_info_face,
-                fgcolor = subtitle_color,
-                max_width = word_max_w,
-            }
-
-            local text_group = VerticalGroup:new{
-                align = "left",
-                word_widget,
-                VerticalSpan:new{ width = Screen:scaleBySize(2) },
-                info_widget,
-            }
-            local text_h = text_group:getSize().h
-            local text_y = math.floor((row_h - text_h) / 2)
-
-            -- Checkbox zone: separate InputContainer for reliable tap handling
-            local cm_container = InputContainer:new{
-                dimen = Geom:new{ w = cm_zone_w, h = row_h },
-            }
-            cm_container[1] = CenterContainer:new{
-                dimen = Geom:new{ w = cm_zone_w, h = row_h },
-                checkmark,
-            }
-            cm_container.ges_events = {
-                Tap = { GestureRange:new{ ges = "tap", range = function() return cm_container.dimen end } },
-                Hold = { GestureRange:new{ ges = "hold", range = function() return cm_container.dimen end } },
-            }
-            cm_container.onTap = function()
-                list_self:_toggleListSelection(item)
-                return true
-            end
-            cm_container.onHold = function()
-                list_self:_toggleListSelection(item)
-                return true
-            end
-
-            local text_zone_w = content_w - cm_zone_w
-            local text_container = InputContainer:new{
-                dimen = Geom:new{ w = text_zone_w, h = row_h },
-                FrameContainer:new{
-                    width = text_zone_w,
-                    height = row_h,
-                    padding = 0,
-                    padding_left = pad,
-                    padding_top = math.max(text_y, 0),
-                    bordersize = 0,
-                    text_group,
-                },
-            }
-            text_container.ges_events = {
-                Tap = { GestureRange:new{ ges = "tap", range = function() return text_container.dimen end } },
-                Hold = { GestureRange:new{ ges = "hold", range = function() return text_container.dimen end } },
-            }
-            text_container.onTap = function()
-                openCard(item.word, list_self, list_self.ui, list_self)
-                return true
-            end
-            text_container.onHold = function()
-                list_self:_toggleListSelection(item)
-                return true
-            end
-
-            local row_bg = FrameContainer:new{
+            return WordsRow.new{
                 width = content_w,
-                height = row_h,
-                padding = 0,
-                bordersize = 0,
-                background = is_selected and Blitbuffer.COLOR_LIGHT_GRAY or Blitbuffer.COLOR_WHITE,
-                HorizontalGroup:new{
-                    cm_container,
-                    text_container,
-                },
+                height = self._list_row_height,
+                check_width = touchTarget(),
+                word = item.word,
+                book_title = item.book_title,
+                due = item.due_time and item.due_time <= os.time(),
+                selected = self._list_selected[item.word] == true,
+                open = function() openCard(item.word, self, self.ui, self) end,
+                toggle = function() self:_toggleListSelection(item) end,
             }
-
-            return row_bg
         end
 
         function vbw:_showNoMatchingWords(query)

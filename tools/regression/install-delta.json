@@ -22,6 +22,7 @@
     "koreader/patches/kindlehf/vocabulary/review.lua",
     "koreader/patches/kindlehf/vocabulary/sqlite.lua",
     "koreader/patches/kindlehf/vocabulary/viewer.lua",
+    "koreader/patches/kindlehf/vocabulary/words-row.lua",
     "koreader/patches/kindlehf/vocabulary/writes.lua",
     "koreader/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
     "koreader/plugins/vocabbuilder.koplugin/db.lua",
@@ -52,6 +53,7 @@
     "koreader/patches/kindlehf/vocabulary/review.lua",
     "koreader/patches/kindlehf/vocabulary/sqlite.lua",
     "koreader/patches/kindlehf/vocabulary/viewer.lua",
+    "koreader/patches/kindlehf/vocabulary/words-row.lua",
     "koreader/patches/kindlehf/vocabulary/writes.lua",
     "koreader/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
     "koreader/plugins/vocabbuilder.koplugin/db.lua",
@@ -80,6 +82,7 @@
     "koreader/patches/kindlehf/vocabulary/review.lua",
     "koreader/patches/kindlehf/vocabulary/sqlite.lua",
     "koreader/patches/kindlehf/vocabulary/viewer.lua",
+    "koreader/patches/kindlehf/vocabulary/words-row.lua",
     "koreader/patches/kindlehf/vocabulary/writes.lua",
     "koreader/plugins/vocabbuilder.koplugin/db.lua",
     "koreader/plugins/vocabbuilder.koplugin/main.lua"

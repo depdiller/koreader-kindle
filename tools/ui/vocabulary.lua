@@ -1564,7 +1564,33 @@ local function checkVocabularyMenu(reader, output)
     assert(widget._list_page == 2, "Next-page swipe did not reach the last page")
 
     local word = widget._list_items[#widget._list_items].word
-    widget:_toggleListSelection(widget._list_items[#widget._list_items])
+    local samples = assert(io.open(output .. "/vocabulary-list-input.tsv", "w"))
+    samples:write("gesture\tzone\tx\ty\tresult\n")
+    local function rowInput(kind, zone, expected)
+        UIManager:forceRePaint()
+        local content = widget.main_content[2][1][1]
+        local check, text = content[1].dimen, content[2].dimen
+        assert(check.x + check.w == text.x and check.y == text.y and check.h == text.h,
+            "The Words row has a gap or overlapping touch zones")
+        local x = zone == "checkbox" and text.x - 1 or text.x
+        local y = text.y + math.floor(text.h / 2)
+        UIManager:sendEvent(Event:new("Gesture", {
+            ges = kind, pos = Geom:new{ x = x, y = y }, time = time.now(),
+        }))
+        local active = UIManager:getTopmostVisibleWidget()
+        local result = active == widget and (widget._list_selected[word] and "selected" or "unselected")
+            or active.title == word and "card" or "unexpected window"
+        assert(result == expected, "Wrong action at the Words row boundary")
+        samples:write(("%s\t%s\t%d\t%d\t%s\n"):format(kind, zone, x, y, result))
+        if result == "card" then
+            UIManager:close(active)
+            assert(UIManager:getTopmostVisibleWidget() == widget and not next(widget._list_selected))
+        end
+    end
+    rowInput("tap", "text", "card")
+    rowInput("hold", "checkbox", "selected")
+    rowInput("hold", "text", "unselected")
+    rowInput("tap", "checkbox", "selected")
     UIManager:forceRePaint()
     Device.screen:shot(output .. "/vocabulary-list-selected.png")
     local actions = widget.layout[#widget.layout]
@@ -1574,7 +1600,8 @@ local function checkVocabularyMenu(reader, output)
         and delete.dimen.h >= minimum and clear.dimen.h >= minimum)
     tapCenter(clear.dimen)
     assert(not next(widget._list_selected) and widgetAction(widget, "Start review"))
-    widget:_toggleListSelection(widget._list_items[#widget._list_items])
+    rowInput("tap", "checkbox", "selected")
+    samples:close()
     tapCenter(widgetAction(widget, "Delete").dimen)
     local confirmation = UIManager:getTopmostVisibleWidget()
     confirmation.ok_callback()
