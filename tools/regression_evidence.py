@@ -30,6 +30,8 @@ DISTRIBUTION_CASES = {
     ("notes.pdf-annotation", "pdf-save-delete"),
     ("vocab.sync-reset", "unilateral-reset"),
     ("vocab.sync-shared-service", "statistics-original-call"),
+    ("vocab.sync-compatibility", "transport-faults"),
+    ("vocab.sync-compatibility", "mixed-versions"),
     ("windows.close-error", "ai-note-owner"),
     ("windows.close-error", "child-close-throws"),
     ("ui.rendered-geometry", "divider-and-content"),
@@ -591,6 +593,29 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                 if measured["revisions"][side] != {"source": evidence[side]["commit"],
                                                    "distribution_sha256": row[side]["distribution_sha256"]}:
                     raise ValueError(f"Wrong {side} revision or ZIP for page preview")
+        elif key[0] == "vocab.sync-compatibility":
+            import check_vocab_compatibility
+
+            if (row["oracle_version"] != check_vocab_compatibility.ORACLE
+                    or row["normalization"] or row["allowed_deltas"]):
+                raise ValueError(f"Unexpected Vocabulary compatibility oracle for {'/'.join(key)}")
+            verify_fixture(row, evidence, check_vocab_compatibility.FIXTURES[key[1]])
+            archives = {}
+            for side in ("base", "candidate"):
+                log = artifacts.check(row[side]["log"])
+                recorded = [artifacts.check(item) for item in row[side]["observables"]]
+                mixed_peer = key[1] == check_vocab_compatibility.MIXED and side == "candidate"
+                if (log != comparison.parent / f"{side}.log" or len(recorded) != (2 if mixed_peer else 1)
+                        or mixed_peer and recorded[1] != archives["base"]):
+                    raise ValueError(f"Missing measured Vocabulary compatibility artifacts for {side}")
+                archives[side] = recorded[0]
+            measured = check_vocab_compatibility.measure(comparison.parent, key[1], archives)
+            if measured != read_json(comparison):
+                raise ValueError("Vocabulary compatibility comparison differs from independently replayed results")
+            for side in ("base", "candidate"):
+                for field in ("distribution_sha256", "koreader_version"):
+                    if measured[side][field] != row[side][field]:
+                        raise ValueError(f"Wrong {side} {field} for shared Vocabulary compatibility")
         elif key[:2] == ("vocab.sync-shared-service", "statistics-original-call"):
             import check_vocab_stats_evidence
 

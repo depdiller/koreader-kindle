@@ -581,7 +581,7 @@
           "exercise": "Создать/синхронизировать, потерять ответ PUT, вернуть HTTP 412, записать параллельно, заново открыть.",
           "oracle": "Исходные слова и определения целы, устаревшая запись не перезаписывает новую, повтор идемпотентен, файл общей базы корректен для проверенного обмена.",
           "currentEvidence": "ci-partial",
-          "entry": "bash tools/check.sh, tools/test-vocab-sync.lua"
+          "entry": "tools/check_vocab_compatibility.py transport-faults на двух ZIP"
         },
         {
           "id": "mixed-versions",
@@ -591,8 +591,8 @@
           "fixture": "Старая и новая копии клиента, новый пустой профиль, WAL и копия прежнего .sync",
           "exercise": "Поменять провайдера, имитировать принятие upload до сбоя commit/rename, повторить обмен со старым клиентом.",
           "oracle": "Не использовать неподтверждённую базу как общий ancestor. Ни одна сторона не теряет подтверждённые определения и источники, читаются прежние схемы и поддерживаемый откат.",
-          "currentEvidence": "proposed",
-          "entry": "Расширение tools/test-vocab-sync.lua"
+          "currentEvidence": "ci-partial",
+          "entry": "tools/check_vocab_compatibility.py mixed-versions с двумя версиями клиента и временным SQLite"
         }
       ]
     },

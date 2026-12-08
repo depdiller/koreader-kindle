@@ -785,10 +785,19 @@ jobs:
           /usr/bin/python3 tools/check_vocab_stats_evidence.py evidence-statistics-sync \
             --evidence-root . --base-zip checked-baseline/kindle.zip \
             --candidate-zip checked-package/kindle.zip > evidence-statistics-sync/row.json
+          for case in transport-faults mixed-versions
+          do
+            pair="evidence-vocabulary-compatibility/$case"
+            mkdir -p "$pair"
+            /usr/bin/python3 tools/check_vocab_compatibility.py "$pair" "$case" \
+              --evidence-root . --base-zip checked-baseline/kindle.zip \
+              --candidate-zip checked-package/kindle.zip > "$pair/row.json"
+          done
           /usr/bin/python3 tools/regression_evidence.py assemble --root . \
             checked-package/package-evidence/*-row.json evidence-window-ownership/host/row.json \
             checked-package/release-inputs/*-row.json \
             evidence-vocabulary-reset/row.json evidence-statistics-sync/row.json evidence-patch-hooks/*/row.json \
+            evidence-vocabulary-compatibility/*/row.json \
             --group evidence-first-book/first-book.json \
             --group evidence-window-ownership/ai-note.json \
             --group evidence-window-budget/window-budget.json \
@@ -830,6 +839,7 @@ jobs:
             evidence-window-ownership/
             evidence-vocabulary/
             evidence-vocabulary-reset/
+            evidence-vocabulary-compatibility/
             evidence-statistics-sync/
             evidence-selection/
           if-no-files-found: error

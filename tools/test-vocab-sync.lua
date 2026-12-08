@@ -432,6 +432,20 @@ local function hasTargetMarker(path)
     end)
 end
 
+if arg[3] == "--mixed-versions" or arg[3] == "--transport-faults" then
+    local helper_dir = assert(arg[0]:match("^(.*[/])"))
+    local mixed = arg[3] == "--mixed-versions"
+    local helper = mixed and "test-vocab-mixed.lua" or "test-vocab-transports.lua"
+    assert(loadfile(helper_dir .. helper))({
+        mode = arg[4], shared = arg[5], scratch = scratch, install = install,
+        ffi = ffi, sqlite = SQ3, fixture = fixture, withDatabase = withDatabase,
+        readFile = readFile, writeFile = writeFile, expect = expect, run = run,
+        transport = transport, seedCache = seedCache, hasTargetMarker = hasTargetMarker,
+        server = server, warnings = warnings, preload = preload, noop = noop,
+    })
+    return
+end
+
 local function reviewSchedule(path)
     return withDatabase(path, function(conn)
         local due, reviews, streak, review_time = conn:rowexec([[
