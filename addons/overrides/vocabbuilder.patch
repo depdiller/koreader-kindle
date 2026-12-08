@@ -13,7 +13,7 @@
  local util = require("util")
  local _ = require("gettext")
  local C_ = _.pgettext
-@@ -57,12 +57,40 @@
+@@ -57,12 +57,42 @@
  local subtitle_italic_face = Font:getFace("NotoSans-Italic.ttf", 12)
  local subtitle_color = Blitbuffer.COLOR_DARK_GRAY
  local dim_color = Blitbuffer.COLOR_GRAY_3
@@ -30,11 +30,13 @@
 +end
 +
 +local function mergeVocabulary(local_path, cached_path, income_path)
-+    local ok, conflict = DB.onSync(local_path, cached_path, income_path)
++    local ok, conflict, kind = DB.onSync(local_path, cached_path, income_path)
 +    if conflict then
 +        UIManager:nextTick(function()
 +            UIManager:show(InfoMessage:new{
-+                text = T(_("The definition for \"%1\" differs between devices. Make the definitions match, then sync again."), conflict),
++                text = kind == "schedule"
++                    and T(_("The review schedule for \"%1\" differs between devices. Both schedules were kept."), conflict)
++                    or T(_("The definition for \"%1\" differs between devices. Make the definitions match, then sync again."), conflict),
 +            })
 +        end)
 +    end
@@ -43,10 +45,10 @@
 +
 +local function syncVocabulary(server, widget)
 +    if not server then return end
-+    SyncService.sync(server, DB.path, mergeVocabulary, false, function(path, sync_files, merge)
++    SyncService.sync(server, DB.path, mergeVocabulary, false, function(path, sync_files, merge, target)
 +        if settings.server ~= server then return end -- A connection may have been deferred.
 +        DB:batchUpdateItems(widget.item_table)
-+        if DB.withSyncFiles(path, sync_files, merge) and UIManager:isWidgetShown(widget) then
++        if DB.withSyncFiles(path, sync_files, merge, target) and UIManager:isWidgetShown(widget) then
 +            widget:reloadItems()
 +        end
 +    end)
@@ -55,7 +57,7 @@
  --[[--
  Menu dialogue widget
  --]]--
-@@ -104,54 +132,6 @@
+@@ -104,54 +134,6 @@
  function MenuDialog:setupPluginMenu()
      local size = Screen:getSize()
      local width = math.floor(size.w * 0.9)
@@ -110,7 +112,7 @@
 
      local filter_button = {
          text = _("Filter books"),
-@@ -209,81 +189,10 @@
+@@ -209,81 +191,10 @@
          end,
      }
 
@@ -193,7 +195,7 @@
          end
      }
      local search_button = {
-@@ -297,6 +206,7 @@
+@@ -297,6 +208,7 @@
      local buttons = ButtonTable:new{
          width = width,
          buttons = {
@@ -201,7 +203,7 @@
              {reverse_button},
              {sync_button},
              {search_button},
-@@ -317,65 +227,29 @@
+@@ -317,65 +229,29 @@
              background = Blitbuffer.COLOR_WHITE,
              bordersize = Size.border.window,
              radius = Size.radius.window,
@@ -276,7 +278,7 @@
                  if item == sort_item then
                      if not item.checked_func() then
                          item.callback() -- toggle checkmark
-@@ -384,68 +258,86 @@
+@@ -384,68 +260,86 @@
                      item.callback()
                  end
              end
@@ -394,7 +396,7 @@
  end
 
  function MenuDialog:onShow()
-@@ -476,29 +368,6 @@
+@@ -476,29 +370,6 @@
      return true
  end
 
@@ -424,7 +426,7 @@
  --[[--
  Individual word info dialogue widget
  --]]--
-@@ -575,8 +444,7 @@
+@@ -575,8 +446,7 @@
      local update_button = {
          text = _("Overwrite"),
          callback = function()
@@ -434,7 +436,7 @@
          end
      }
 
-@@ -632,6 +500,7 @@
+@@ -632,6 +502,7 @@
      self:mergeLayoutInVertical(focus_button)
 
      local has_context = self.prev_context or self.next_context
@@ -442,7 +444,7 @@
      self[1] = CenterContainer:new{
          dimen = Screen:getSize(),
          MovableContainer:new{
-@@ -667,7 +536,14 @@
+@@ -667,7 +538,14 @@
                                  alignment = self.title_align or "left",
                              }
                              or VerticalSpan:new{ width = Size.padding.default },
@@ -458,7 +460,7 @@
                              TextBoxWidget:new{
                                  text = self.dates,
                                  width = width,
-@@ -1062,6 +938,7 @@
+@@ -1062,6 +940,7 @@
      local date_str = T(_("Added on %1"), os.date("%Y-%m-%d", self.item.create_time))
      -- @translators Used in vocabbuilder: %1 time
      local time_str = T(_("Review scheduled at %1"), os.date("%Y-%m-%d %H:%M", self.item.due_time))
@@ -466,7 +468,7 @@
      local dialogue = WordInfoDialog:new{
          title = self.item.word,
          highlighted_word = self.item.highlight,
-@@ -1069,6 +946,7 @@
+@@ -1069,6 +948,7 @@
          dates = date_str .. " | " .. time_str,
          prev_context = self.item.prev_context,
          next_context = self.item.next_context,
@@ -474,7 +476,7 @@
          remove_callback = function()
              self:remover()
          end,
-@@ -1502,26 +1380,10 @@
+@@ -1502,26 +1382,10 @@
          margin = 0,
          show_parent = self,
          callback = function()
@@ -504,7 +506,7 @@
              end
          end
      }
-@@ -1777,6 +1639,82 @@
+@@ -1777,6 +1641,82 @@
      end
      self.reload_time = os.time()
      self:_populateItems()
@@ -587,7 +589,7 @@
  end
 
  function VocabularyBuilderWidget:onShowMenu()
-@@ -1808,30 +1746,32 @@
+@@ -1808,30 +1748,32 @@
 
 
  function VocabularyBuilderWidget:onShowFilter()
@@ -631,7 +633,7 @@
              end,
          })
      end
-@@ -1840,13 +1780,16 @@
+@@ -1840,13 +1782,16 @@
          title = _("Filter words from books"),
          item_table = sort_items,
          sort_disabled = true,
@@ -653,7 +655,7 @@
          end,
          show_parent = self
      }
-@@ -1861,10 +1804,11 @@
+@@ -1861,10 +1806,11 @@
          end
      end
 
@@ -667,7 +669,7 @@
      local dialog
      dialog = InputDialog:new {
          title = _("Change book title to:"),
-@@ -1882,31 +1826,26 @@
+@@ -1882,31 +1828,26 @@
                      text = _("Change title"),
                      is_enter_default = true,
                      callback = function()
@@ -712,7 +714,7 @@
      dialog:onShowKeyboard()
  end
 
-@@ -2046,44 +1985,71 @@
+@@ -2046,44 +1987,71 @@
  end
 
  function VocabBuilder:onDictButtonsReady(dict_popup, buttons)
@@ -814,7 +816,7 @@
      }})
  end
 
-@@ -2093,57 +2059,44 @@
+@@ -2093,57 +2061,51 @@
  end
 
  function VocabBuilder:onShowVocabBuilder()
@@ -826,10 +828,18 @@
 -        ui = self.ui
 +        ui = self.ui,
      }
-     UIManager:show(self.widget)
+-    UIManager:show(self.widget)
++    self:showVocabularyWidget(self.widget)
 +    return true
  end
 
++-- Keep the optional window customisation local to this plugin and supply
++-- the same DB instance used by the stock widget.
++function VocabBuilder:showVocabularyWidget(widget)
++    if self.prepareVocabularyWidget then self:prepareVocabularyWidget(widget, DB) end
++    UIManager:show(widget)
++end
++
 --- Event sent by readerdictionary "WordLookedUp"
 -function VocabBuilder:onWordLookedUp(word, title, is_manual)
 -    if not settings.enabled and not is_manual then return end
@@ -1122,7 +1132,7 @@
  end
 
  function VocabularyBuilder:resetProgress()
-@@ -414,105 +394,323 @@
+@@ -414,105 +394,390 @@
  end
 
 
@@ -1178,6 +1188,42 @@
 +    ]] .. changed .. " LIMIT 1")
 +end
 +
++local schedule_columns = { "create_time", "review_time", "due_time", "review_count", "streak_count" }
++local function scheduleTuple(side)
++    local prefix = side .. "."
++    return "(" .. prefix .. table.concat(schedule_columns, ", " .. prefix) .. ")"
++end
++
++local function reconcileSchedules(conn, cached)
++    local base_join, local_is_base, remote_is_base = "", "false", "false"
++    local local_schedule = scheduleTuple("existing")
++    local remote_schedule = scheduleTuple("incoming")
++    if cached then
++        base_join = " LEFT JOIN cached_db.vocabulary AS base ON base.word = incoming.word"
++        local base_schedule = scheduleTuple("base")
++        local_is_base = local_schedule .. " IS " .. base_schedule
++        remote_is_base = remote_schedule .. " IS " .. base_schedule
++    end
++
++    -- The incarnation and all review fields form one version. A partial maximum
++    -- can undo a reset or associate a due date with the wrong review.
++    local conflict = conn:rowexec([[
++        SELECT incoming.word FROM income_db.vocabulary AS incoming
++        JOIN main.vocabulary AS existing ON existing.word = incoming.word
++    ]] .. base_join .. " WHERE " .. local_schedule .. " IS NOT " .. remote_schedule
++        .. " AND NOT (" .. local_is_base .. " OR " .. remote_is_base .. ")"
++        .. " ORDER BY incoming.word LIMIT 1")
++    if conflict then return nil, conflict end
++
++    local fields = {}
++    local keep_local = "existing.word IS NOT NULL AND " .. remote_is_base
++    for _, column in ipairs(schedule_columns) do
++        fields[#fields + 1] = "CASE WHEN " .. keep_local
++            .. " THEN existing." .. column .. " ELSE incoming." .. column .. " END"
++    end
++    return table.concat(fields, ", "), base_join
++end
++
  -- Synchronization
  function VocabularyBuilder.onSync(local_path, cached_path, income_path)
 -    -- we try to open income db
@@ -1211,12 +1257,12 @@
 +    local lfs = require("libs/libkoreader-lfs")
 +    if not lfs.attributes(income_path) then return true end -- First sync.
 +
-+    local conn, conflict
++    local conn, conflict, conflict_kind
 +    local started = false
 +    local ok, err = pcall(function()
 +        conn = SQ3.open(local_path, "rw")
 +        assert(attachVocabulary(conn, income_path, "income_db"), "Downloaded vocabulary has no schema")
-+        local cached = lfs.attributes(cached_path) and attachVocabulary(conn, cached_path, "cached_db")
++        local cached = cached_path and lfs.attributes(cached_path) and attachVocabulary(conn, cached_path, "cached_db")
 +        local incoming_columns = vocabularyColumns(conn, "income_db")
 +        local cached_columns = cached and vocabularyColumns(conn, "cached_db") or {}
 +        local cached_notes = cached_columns.note
@@ -1239,7 +1285,13 @@
 +            ]])
 +        end
 +
-+        local note_column, note_update = "", ""
++        local schedule, base_join = reconcileSchedules(conn, cached)
++        if not schedule then
++            conflict, conflict_kind = base_join, "schedule"
++            return
++        end
++
++        local note_column, incoming_note, note_update = "", "", ""
 +        local incoming_source = incoming_columns.note and incoming_columns.source
 +        local main_columns = vocabularyColumns(conn, "main")
 +        local use_source = "false"
@@ -1250,7 +1302,7 @@
 +            conflict = definitionConflict(conn, cached_notes)
 +            if conflict then return end
 +
-+            note_column = ", note"
++            note_column, incoming_note = ", note", ", incoming.note"
 +            local unchanged = cached_notes and [[
 +                OR EXISTS (
 +                    SELECT 1 FROM cached_db.vocabulary AS base
@@ -1333,6 +1385,7 @@
 +                conflict = sourceConflict(conn, cached_columns.source)
 +                if conflict then return end
 +                note_column = note_column .. ", source"
++                incoming_note = incoming_note .. ", incoming.source"
 +                -- Keep the source paired with the winning definition. An older client can
 +                -- update a definition without supplying a new source.
 +                local source_unchanged = cached_columns.source and [[
@@ -1368,7 +1421,8 @@
 +        end
 +
 +        -- A remote database from an older KOReader may have no highlight column.
-+        local incoming_highlight = incoming_columns.highlight and "highlight" or "NULL"
++        local incoming_highlight = incoming_columns.highlight and "incoming.highlight" or "NULL"
++        local schedule_fields = table.concat(schedule_columns, ", ")
 +        conn:exec([[
 +            INSERT INTO title (name) SELECT name FROM income_db.title WHERE name NOT IN (SELECT name FROM title);
 +
@@ -1381,26 +1435,19 @@
 +            ), title_id);
 +
 +            INSERT INTO vocabulary
-+                (word, create_time, review_time, due_time, review_count, prev_context, next_context, title_id, streak_count, highlight
++                (word, ]] .. schedule_fields .. [[, prev_context, next_context, title_id, highlight
 +        ]] .. note_column .. [[)
-+            SELECT word, create_time, review_time, due_time, review_count, prev_context, next_context, title_id, streak_count,
-+        ]] .. incoming_highlight .. note_column .. [[
-+            FROM income_db.vocabulary WHERE true
++            SELECT incoming.word, ]] .. schedule .. [[, incoming.prev_context, incoming.next_context, incoming.title_id,
++        ]] .. incoming_highlight .. incoming_note .. [[
++            FROM income_db.vocabulary AS incoming
++            LEFT JOIN main.vocabulary AS existing ON existing.word = incoming.word
++        ]] .. base_join .. [[
++            WHERE true
 +            ON CONFLICT(word) DO UPDATE SET
-+                due_time = MAX(due_time, excluded.due_time),
-+                review_count = CASE
-+                    WHEN create_time = excluded.create_time THEN MAX(review_count, excluded.review_count)
-+                    ELSE review_count + excluded.review_count
-+                END,
++                (]] .. schedule_fields .. ") = " .. scheduleTuple("excluded") .. [[,
 +                prev_context = ]] .. mergeSourceField("prev_context") .. [[,
 +                next_context = ]] .. mergeSourceField("next_context") .. [[,
 +                highlight = ]] .. mergeSourceField("highlight") .. [[,
-+                streak_count = CASE
-+                    WHEN review_time > excluded.review_time THEN streak_count
-+                    ELSE excluded.streak_count
-+                END,
-+                review_time = MAX(review_time, excluded.review_time),
-+                create_time = excluded.create_time,
 +                title_id = ]] .. mergeSourceField("title_id") .. note_update)
 +        conn:exec("COMMIT")
 +        started = false
@@ -1415,7 +1462,7 @@
 +        conn:close()
 +    end
 +    if not ok then logger.warn("Vocabulary sync failed:", err) end
-+    if conflict then return false, conflict end
++    if conflict then return false, conflict, conflict_kind end
 +    return ok
 +end
 +
@@ -1456,7 +1503,29 @@
 +    ]] .. table.concat(updates, ", "))
 +end
 +
-+function VocabularyBuilder.withSyncFiles(local_path, sync_files, merge)
++local function cacheTarget(path)
++    local conn
++    local ok, target = pcall(function()
++        conn = SQ3.open(path, "ro")
++        return conn:rowexec("SELECT target FROM kindlehf_sync_target LIMIT 1")
++    end)
++    if conn then conn:close() end
++    return ok and target or nil
++end
++
++local function identifyCache(path, target)
++    assert(target:match("^[0-9a-f]+$"), "Invalid vocabulary sync target")
++    local conn = SQ3.open(path, "rw")
++    local ok, err = pcall(conn.exec, conn, [[
++        CREATE TABLE IF NOT EXISTS kindlehf_sync_target (target TEXT PRIMARY KEY NOT NULL);
++        DELETE FROM kindlehf_sync_target;
++        INSERT INTO kindlehf_sync_target VALUES (']] .. target .. "');")
++    conn:close()
++    if not ok then error(err) end
++end
++
++function VocabularyBuilder.withSyncFiles(local_path, sync_files, merge, target)
++    assert(target, "Expected vocabulary sync target")
 +    local ffiutil = require("ffi/util")
 +    local lfs = require("libs/libkoreader-lfs")
 +    local directory = local_path .. ".sync-stage"
@@ -1520,11 +1589,19 @@
 +            live:exec(success and "COMMIT" or "ROLLBACK")
 +            started = false
 +            live:exec("DETACH staged")
-+            if success then assert(os.rename(path, cache_path)) end
++            if success then
++                -- Bind the confirmed SQLite snapshot after upload. The marker stays
++                -- local, and the snapshot and its identity are published together.
++                identifyCache(path, target)
++                assert(os.rename(path, cache_path))
++            end
 +            return status
 +        end
 +
-+        return sync_files(upload_path, cache_path, income_path, mergeAttempt, publishAttempt)
++        -- Older installations and other cloud targets may leave an unbound .sync.
++        -- Keep its bytes until a sync is confirmed, but do not use it as an ancestor.
++        local confirmed_base = cacheTarget(cache_path) == target and cache_path or nil
++        return sync_files(upload_path, confirmed_base, income_path, mergeAttempt, publishAttempt)
 +    end)
 +
 +    if snapshot then snapshot:close() end
@@ -1574,7 +1651,7 @@
 
      local fail_msg = _("Something went wrong when syncing, please check your network connection and try again later.")
      local show_msg = function(msg)
-@@ -149,53 +152,101 @@
+@@ -149,53 +152,150 @@
          show_msg(_("Wrong server type."))
          return
      end
@@ -1616,19 +1693,54 @@
 +            return api:uploadFile(remote_path, server.username, server.password, path, validator, create_only)
 +        end
 +
++        local function download()
++            os.remove(income_file_path)
++            local code, validator, missing
++            if is_dropbox then
++                code, validator, missing = api:downloadFile(remote_path, token, income_file_path, nil, publish ~= nil)
++                if not publish then missing = code == 404 or code == 409 end
++            else
++                code, validator = api:downloadFile(remote_path, server.username, server.password, income_file_path)
++                missing = code == 404
++            end
++            return code, validator, missing
++        end
++
++        local function validValidator(validator)
++            return type(validator) == "string" and (is_dropbox or validator:match('^"[^"%z\1-\32\127]*"$') ~= nil)
++        end
++
++        local function matchesUpload(path)
++            local ok, code, validator = pcall(download)
++            if not ok or code ~= 200 or not validValidator(validator) then return false end
++            local staged = io.open(path, "rb")
++            if not staged then return false end
++            local received = io.open(income_file_path, "rb")
++            if not received then
++                staged:close()
++                return false
++            end
++            local equal = false
++            while true do
++                local left, left_err = staged:read(64 * 1024)
++                local right, right_err = received:read(64 * 1024)
++                if left_err or right_err or left ~= right then break end
++                if not left then
++                    equal = true
++                    break
++                end
++            end
++            staged:close()
++            received:close()
++            return equal
++        end
++
 +        local code_response = 412 -- Write precondition failed.
 +        local attempts = 0
 +        while code_response == 412 and (not publish or attempts < 3) do
 +            attempts = attempts + 1
-+            os.remove(income_file_path)
 +            local validator, missing
-+            if is_dropbox then
-+                code_response, validator, missing = api:downloadFile(remote_path, token, income_file_path, nil, publish ~= nil)
-+                if not publish then missing = code_response == 404 or code_response == 409 end
-+            else
-+                code_response, validator = api:downloadFile(remote_path, server.username, server.password, income_file_path)
-+                missing = code_response == 404
-+            end
++            code_response, validator, missing = download()
 +            if code_response ~= 200 and not missing then
 +                show_msg()
 +                return
@@ -1638,7 +1750,7 @@
 +                    -- The download may have left an error response instead of a database.
 +                    os.remove(income_file_path)
 +                    validator = nil
-+                elseif not validator or (not is_dropbox and not validator:match('^"[^"%z\1-\32\127]*"$')) then
++                elseif not validValidator(validator) then
 +                    require("logger").warn("sync service: remote file has no usable write validator")
 +                    show_msg()
 +                    return
@@ -1652,7 +1764,14 @@
 +            end
 +            if publish then
 +                code_response = publish(function(path, revision)
-+                    return upload(path, revision, missing)
++                    local sent, status = pcall(upload, path, revision, missing)
++                    if sent and (status == 200 or status == 201 or status == 204
++                        or (type(status) == "number" and status >= 300 and status < 500)) then
++                        return status
++                    end
++                    -- A lost or asynchronous response can follow a committed upload.
++                    -- Confirm the exact bytes before committing the local merge.
++                    if matchesUpload(path) then return 200 end
 +                end, upload_path, validator)
 +            else
 +                code_response = upload(upload_path, validator)
@@ -1684,7 +1803,14 @@
 +    end
 +
 +    if with_sync_files then
-+        local ok, err = pcall(with_sync_files, file_path, sync_files, sync_cb)
++        local ok, err = pcall(function()
++            local fields = { server.type, server.address or "", server.url or "", server.username or "", file_name }
++            -- Dropbox credentials select the account and app namespace. Fingerprint
++            -- that configuration without storing the credentials in the cache.
++            if server.type == "dropbox" then fields[#fields + 1] = server.password or "" end
++            local target = require("ffi/sha2").sha256(require("json").encode(fields))
++            return with_sync_files(file_path, sync_files, sync_cb, target)
++        end)
 +        if not ok then
 +            require("logger").warn("sync service staging failed:", err)
              show_msg()

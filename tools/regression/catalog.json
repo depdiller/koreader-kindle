@@ -1,0 +1,2887 @@
+{
+  "version": 3,
+  "reviewedBase": "32335ffe8b81827dc6cb5f74f382a474c0b8328d",
+  "reviewedTree": "65c61a417ca815011e0b500e720b851fe712e858",
+  "notes": [
+    "currentEvidence описывает имеющееся покрытие. Строка каталога задаёт предлагаемую проверку целиком.",
+    "В PR каждый затронутый контракт требует один результат на каждый обязательный сценарий и профиль применимой фазы. Пропуск блокирует приёмку.",
+    "Идентификаторы ожидаемых падений предлагаются для будущих тестов; текущие пробы отмечены отдельно.",
+    "mode задаёт исходную классификацию. known-defect допускает зафиксированное воспроизведение до исправления. Разовый repair или candidate-only переводится в parity после принятия.",
+    "Исторические замеры UI относятся к прошлому исправлению. Полный трассировщик и проверка состава покрытия входят в план, статус planned.",
+    "Все обязательные проверки выполняются до установки ZIP на Kindle. Paperwhite 12 в профилях обозначает размеры экрана AppImage. Пользовательская установка и чтение находятся за границей тестового процесса."
+  ],
+  "contracts": [
+    {
+      "id": "release.package",
+      "owner": "build/KUAL",
+      "mode": "parity",
+      "surfaces": [
+        "build",
+        "install",
+        "shared"
+      ],
+      "sources": [
+        "tools/build.py",
+        "tools/compare_install.py",
+        "tools/check.sh",
+        "addons/kual/koreader-ext.sh",
+        "runtime/dependencies.json"
+      ],
+      "cases": [
+        {
+          "id": "distribution",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Два чистых каталога, закреплённые пакеты, старая и актуальная ревизии",
+          "exercise": "Собрать дважды при разных TZ. Проверить полный ZIP, addons-only и сборку старого --ref.",
+          "oracle": "Два ZIP каждой ревизии побайтно равны. SHA-256 путей, содержимое и разрешённые изменения манифеста сверены. База и кандидат отличаются только по внесённым в реестр путям.",
+          "currentEvidence": "ci-partial",
+          "entry": "bash tools/check.sh"
+        },
+        {
+          "id": "upgrade-rollback",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Старая установка, локальные файлы, управляемое дерево и локально изменённый управляемый файл",
+          "exercise": "Установить, прервать установку и откат, восстановить, повторить. Проверить nested paths, коллизии регистра и retired path.",
+          "oracle": "Неуправляемые файлы побайтно целы. Локальная модификация под защитой. После завершения все ожидаемые пути и SHA совпадают с манифестом.",
+          "currentEvidence": "ci-partial",
+          "entry": "tools/test-kual-update.py и tools/compare_install.py"
+        },
+        {
+          "id": "manual-overlay",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Установка с прежними патчами, включая пользовательские файлы",
+          "exercise": "Установить поверх по docs/deployment.md, затем откатить по документированной процедуре.",
+          "oracle": "Управляемые файлы с устаревшими входами не исполняются. Пользовательские файлы сохранены. Происхождение каждого оставшегося управляемого пути проверено.",
+          "currentEvidence": "proposed",
+          "entry": "Сценарий установки по USB из docs/deployment.md"
+        },
+        {
+          "id": "first-book-open",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "ZIP базы и кандидата с SHA-256, соответствующие AppImage, идентичный проектный слой, контрольные EPUB/PDF и чистый/обновлённый профиль.",
+          "exercise": "В AppImage открыть контрольную книгу из FileManager, снять первый кадр, перелистнуть, закрыть, перезапустить и восстановить позицию.",
+          "oracle": "Лог без неожиданных ошибок. На первом кадре видны текст и доступные команды. Сохранены позиция, настройки и аннотации профиля. SHA слоя соответствует содержимому проверяемого ZIP.",
+          "currentEvidence": "proposed",
+          "entry": "tools/build.py и tools/ui_test.py + предлагаемый сценарий первого открытия и сверки manifest"
+        }
+      ]
+    },
+    {
+      "id": "runtime.patch-hooks",
+      "owner": "runtime integration",
+      "mode": "parity",
+      "surfaces": [
+        "load",
+        "hooks",
+        "shared"
+      ],
+      "sources": [
+        "runtime/kindlehf-v2025.10/koreader/frontend/userpatch.lua",
+        "addons/patches"
+      ],
+      "cases": [
+        {
+          "id": "order-and-repeat",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "KO_HOME отдельно от cwd, чистый и прежний профили, соседние пользовательские патчи",
+          "exercise": "Запустить, открыть книгу A, библиотеку, книгу B. Записать порядок известных хуков, число вызовов и владельцев.",
+          "oracle": "Фазы и захват ссылок совпадают с инвентарём. Метод и аргументы доходят до оригинала один раз. После повторного создания класса/экземпляра действует один слой обёрток.",
+          "currentEvidence": "ci-partial",
+          "entry": "tools/test-patch-hooks.py и tools/ui/check_patch_hooks.py на обоих точных ZIP и двух вариантах профиля"
+        }
+      ]
+    },
+    {
+      "id": "runtime.module-install",
+      "owner": "runtime integration",
+      "mode": "candidate-only",
+      "surfaces": [
+        "load",
+        "build",
+        "hooks"
+      ],
+      "sources": [
+        "addons/patches",
+        "tools/build.py",
+        "tools/ui_test.py"
+      ],
+      "cases": [
+        {
+          "id": "failed-bootstrap",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Неполный внутренний пакет и исходный метод-свидетель",
+          "exercise": "Обеспечить ошибку на загрузке второго модуля и ошибку временно подменённого метода.",
+          "oracle": "Функциональный пакет не публикует полухук. Оригинальный метод восстановлен. Другие входы и соседние патчи продолжают работать.",
+          "currentEvidence": "proposed",
+          "entry": "LuaJIT тест вокруг существующего вызова dofile/hook"
+        }
+      ]
+    },
+    {
+      "id": "vocab.window-recovery",
+      "owner": "vocabulary",
+      "mode": "repair",
+      "surfaces": [
+        "words",
+        "load"
+      ],
+      "sources": [
+        "addons/patches/27-vocab-anki.lua"
+      ],
+      "cases": [
+        {
+          "id": "footer-error-then-retry",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "expectedBaseFailure": "WORD_WINDOW_LEFT_PARTIALLY_PATCHED",
+          "fixture": "Исходный и исправленный ZIP, существующее окно Words.",
+          "exercise": "Вызвать исключение после штатного обновления футера и показать то же окно повторно.",
+          "oracle": "Исходные поля, контейнеры и события восстановлены. После второго вызова виден Words. Третий показ не устанавливает хуки повторно.",
+          "currentEvidence": "measured",
+          "entry": "tools/ui/check_vocabulary_repairs.py bootstrap"
+        }
+      ]
+    },
+    {
+      "id": "vocab.words-touch",
+      "owner": "vocabulary",
+      "mode": "repair",
+      "surfaces": [
+        "words",
+        "touch"
+      ],
+      "sources": [
+        "addons/patches/27-vocab-anki.lua",
+        "addons/modules/kindlehf/vocabulary/words-row.lua"
+      ],
+      "cases": [
+        {
+          "id": "first-text-pixel",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "expectedBaseFailure": "WORDS_BOUNDARY_TAP_SELECTED_CHECKBOX",
+          "fixture": "Исходный и исправленный ZIP со списком Words на второй странице.",
+          "exercise": "Касаться и удерживать по обе стороны пиксельной границы текста и флажка.",
+          "oracle": "Первый пиксель текста открывает карточку. Последний пиксель флажка отмечает слово. Удержание меняет выбор, открытая карточка закрывается в исходный список.",
+          "currentEvidence": "measured",
+          "entry": "tools/ui/check_vocabulary_repairs.py words-boundary"
+        }
+      ]
+    },
+    {
+      "id": "selection.menus",
+      "owner": "reader_ui",
+      "mode": "parity",
+      "surfaces": [
+        "geometry",
+        "highlight",
+        "selection"
+      ],
+      "sources": [
+        "addons/patches/2-highlight-compact.lua",
+        "addons/modules/kindlehf/selection/actions.lua",
+        "addons/patches/2-action-layout.lua",
+        "tools/ui/highlight.lua"
+      ],
+      "cases": [
+        {
+          "id": "actions-and-order",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Выделение TXT из одного слова и нескольких строк, короткий и длинный набор действий",
+          "exercise": "Открыть меню и AI, нажать каждый action ID. Проверить текст и payload команды.",
+          "oracle": "Ровно принятый порядок, набор и число действий. Нет пропусков и дублей. Позиция меню и соседство с триггером в допустимых ограничениях.",
+          "currentEvidence": "ci-partial",
+          "entry": "tools/ui_test.py и --menu defaults; в P0 усилить проверку порядка"
+        },
+        {
+          "id": "refresh-and-clear",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "То же выделение у края, настройка подавления мигания в обоих состояниях",
+          "exercise": "Открыть и закрыть меню, закрыть результаты и снять выделение, сравнить PNG, geometry и refresh.",
+          "oracle": "Страница восстановлена по точному сопоставимому PNG. Режим, порядок и область обновления согласно утверждённой трассе, координаты в viewport.",
+          "currentEvidence": "ci-partial",
+          "entry": "tools/ui_test.py --translation и --avoid-flashing-ui"
+        }
+      ]
+    },
+    {
+      "id": "lookup.results",
+      "owner": "reader_ui",
+      "mode": "parity",
+      "surfaces": [
+        "dictionary",
+        "translate",
+        "ai",
+        "geometry"
+      ],
+      "sources": [
+        "addons/patches/21-tidy-dict.lua",
+        "addons/patches/22-translator-highlight.lua",
+        "addons/patches/23-koa-popup.lua",
+        "addons/patches/2-quote-style.lua"
+      ],
+      "cases": [
+        {
+          "id": "stacked-results",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "StarDict с двумя определениями, фиксированный перевод и офлайн AI",
+          "exercise": "Открыть результат из выделения, выделить его текст, открыть вложенный словарь и вернуться.",
+          "oracle": "Колбэк получает выбранный текст. Касания у краёв нижних кнопок работают, hitbox не перекрывает соседнюю команду. Цитата, прокрутка, фокус и очистка выделения совпадают с базой.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_lookup_results.py --run"
+        }
+      ]
+    },
+    {
+      "id": "lookup.pencil-target",
+      "owner": "reader_ui",
+      "mode": "repair",
+      "surfaces": [
+        "dictionary",
+        "geometry"
+      ],
+      "sources": [
+        "addons/patches/21-tidy-dict.lua",
+        "tools/ui/vocabulary.lua"
+      ],
+      "cases": [
+        {
+          "id": "usable-edges",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Dictionary с доступным редактированием карточки, прежние PNG и TSV",
+          "exercise": "Измерить обе оси hitbox, нажать у допустимых краёв и вне кнопки.",
+          "oracle": "Обе оси не меньше 9,6 мм на данном профиле с тем же правилом округления, что использует Layout.target. Края активируют карандаш, соседние области и видимый глиф сохранены.",
+          "currentEvidence": "measured",
+          "entry": "tools/ui_test.py --vocabulary manual + новый точный assert",
+          "expectedBaseFailure": "PENCIL_HITBOX_BELOW_PROFILE_TARGET"
+        }
+      ]
+    },
+    {
+      "id": "ui.row-layout",
+      "owner": "shared_ui",
+      "mode": "parity",
+      "surfaces": [
+        "geometry",
+        "dictionary",
+        "vocab",
+        "assistant"
+      ],
+      "sources": [
+        "addons/patches/2-action-layout.lua",
+        "addons/patches/21-tidy-dict.lua",
+        "addons/patches/27-vocab-anki.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/action_grid.lua",
+        "tools/test-action-layout-compat.lua",
+        "tools/ui/dictionary-navigation.lua",
+        "tools/ui/check_row_layout.py"
+      ],
+      "cases": [
+        {
+          "id": "allocations-and-thresholds",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Чётная и нечётная ширина, размеры коротких и длинных подписей, размеры разделителя",
+          "exercise": "Прогнать подходящие ряды старых строителей и общего расчёта на пороге ширины и на ±1 px. Для каждого варианта проверить объявленный выбор ряда.",
+          "oracle": "Целочисленные ячейки и явные промежутки исчерпывают ширину. Остаток, порядок, парность и перенос соответствуют варианту. Границы не перекрываются.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_row_layout.py"
+        },
+        {
+          "id": "dictionary-navigation",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "StarDict с несколькими статьями, AI в кнопке и в AI…, короткая и длинная русская подпись Vocabulary",
+          "exercise": "Открыть нижние ряды, пройти стрелками по статьям, сохранить слово. Проверить перенос и зеркальность при RTL.",
+          "oracle": "Крайние стрелки симметричны, промежутки и полный вертикальный диапазон совпадают со спецификацией. Центр, обрезка и команды проверены на отрисованных кнопках.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_row_layout.py"
+        },
+        {
+          "id": "review-rating-inset",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Again и Remembered с коротким и длинным интервалами",
+          "exercise": "Открыть рецензирование карточки, показать ответ и нажать обе оценки у соседних границ на отдельных фикстурах.",
+          "oracle": "Группы подпись + интервал центрированы и помещаются. Видны оба конца укороченной линии. На обеих сторонах срабатывает правильная оценка ровно один раз.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_row_layout.py"
+        },
+        {
+          "id": "assistant-quick-grid",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Quick Settings и Quick Actions с короткой подписью и длинным названием модели",
+          "exercise": "Проверить порог укладки пары, неравные ячейки, одинарную строку, прокрутку длинного списка, вариант штатного адаптера и автономный fallback.",
+          "oracle": "Порядок команд сохранён. Каждый вариант удовлетворяет своему выравниванию, границам линии и порогу высоты. Первая и последняя доступные команды принимают касания.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_row_layout.py"
+        }
+      ]
+    },
+    {
+      "id": "ui.rendered-geometry",
+      "owner": "shared_ui",
+      "mode": "parity",
+      "surfaces": [
+        "geometry",
+        "refresh",
+        "reader",
+        "input"
+      ],
+      "sources": [
+        "tools/ui_test.py",
+        "tools/ui/vocabulary.lua",
+        "tools/ui/assistant-chat.lua",
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/buttontable.lua",
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/container/centercontainer.lua"
+      ],
+      "cases": [
+        {
+          "id": "divider-and-content",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Варианты full / inset / hidden-with-gap / no-gap и покрытые варианты выравнивания",
+          "exercise": "Собрать фактические координаты paintTo и отсечение. Независимо сравнить полосу и области подписи и иконки по PNG.",
+          "oracle": "Для центра отклонение разности удвоенных координат центров по каждой оси не превышает 1. Вариант определяет допустимый диапазон, тон и непрерывность линии, видимый текст и отсечение.",
+          "currentEvidence": "local-partial",
+          "entry": "tools/ui_test.py + предлагаемый замер paintTo и отдельный анализ PNG"
+        },
+        {
+          "id": "input-edges",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Соседние активные кнопки, выключенная кнопка, скрытая и видимая линия",
+          "exercise": "Ввести tap и hold по центру, на крайних допустимых пикселях ячеек и в области разделителя. Включить строчку после прокрутки.",
+          "oracle": "Зона после отсечения отвечает порогу профиля. Идентификатор действия и количество вызовов соответствуют типу события и политике границы. Выключенная кнопка не получает действия.",
+          "currentEvidence": "ci-partial",
+          "entry": "Существующие сценарии AppImage + проверка подписчиков и ввода на границе"
+        },
+        {
+          "id": "stock-control",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Одинаковые обычные Button и ButtonTable без проектного владельца. Есть выравнивание к началу, disabled и перенос",
+          "exercise": "Открыть одно контрольное окно в чистом AppImage и с комплектом KindleHF. Снять картинку, позиции и события ввода.",
+          "oracle": "Обе стороны сохраняют исходную геометрию, видимые пиксели и штатные команды.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_rendered_geometry.py + tools/ui/check_stock_controls.py"
+        },
+        {
+          "id": "oracle-sensitivity",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Сохранённый исправленный Dictionary или Review и отдельно внесённые контрольные поломки",
+          "exercise": "Сдвинуть текст на 2 px в paint, укоротить линию на 2 px при прежнем dimen, перенаправить крайнее касание соседу. Запускать поломки по одной.",
+          "oracle": "Чистый сценарий зелёный. Каждая поломка красная только по соответствующему свойству. PNG независимо видит первые две, журнал ввода различает третью.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_rendered_geometry.py"
+        },
+        {
+          "id": "vocabulary-backdrop",
+          "profiles": ["compact", "paperwhite12", "paperwhite12-landscape"],
+          "fixture": "Реальное окно Vocabulary и контрольная область 8 × 8 в одном кадре",
+          "exercise": "Показать и закрыть контрольный верхний слой в штатном сценарии Vocabulary definition.",
+          "oracle": "Восстанавливаются все пиксели. Граница изменённых пикселей совпадает с единственной запрошенной областью ui.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_rendered_geometry.py"
+        },
+        {
+          "id": "vocabulary-review-prompt",
+          "profiles": ["compact", "paperwhite12", "paperwhite12-landscape"],
+          "fixture": "Карточка Review с длинным отрывком и пустая очередь",
+          "exercise": "Прочитать отрывок до конца, открыть ответ, прокрутить и повторить после ошибки SQLite.",
+          "oracle": "Для каждого состояния кадр совпадает. После чтения отрывка меняются только пиксели внутри зарегистрированной области обновления.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_rendered_geometry.py"
+        },
+        {
+          "id": "vocabulary-search-and-filter",
+          "profiles": ["compact", "paperwhite12", "paperwhite12-landscape"],
+          "fixture": "Длинное слово, пустой поиск, редактор запроса и фильтр книги",
+          "exercise": "Выполнить поиск и отбор по книге, в том числе со сбоями чтения и записи SQLite.",
+          "oracle": "Кадры поиска и фильтра совпадают. Пустой результат занимает меньше половины высоты и не перекрывает ширину экрана.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_rendered_geometry.py"
+        }
+      ]
+    },
+    {
+      "id": "ui.surface-inventory",
+      "owner": "shared_ui",
+      "mode": "parity",
+      "surfaces": [
+        "geometry",
+        "selection",
+        "translate",
+        "dictionary",
+        "vocab",
+        "notes",
+        "assistant",
+        "xray",
+        "library",
+        "pdf"
+      ],
+      "sources": [
+        "tools/check_ui_inventory.py",
+        "tools/regression/ui-surfaces.json",
+        "tools/validate_ui_registry.py"
+      ],
+      "cases": [
+        {
+          "id": "inventory-and-impact",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Реестр screen/state/element с владельцами, профилями и маршрутами. Образец нового элемента без маршрута",
+          "exercise": "Сопоставить каталог с доступными маршрутами и трассами. Проверить изменение изолированного экрана и изменение общего примитива. Убрать одну обязательную запись для проверки CI.",
+          "oracle": "Все установленные проектные Lua-файлы совпадают с ревизией и имеют владельца. Изменение общего примитива выбирает всех потребителей. Незарегистрированный файл требует полной матрицы.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/check_ui_inventory.py"
+        }
+      ]
+    },
+    {
+      "id": "ui.surface-coverage",
+      "owner": "shared_ui",
+      "mode": "parity",
+      "surfaces": [
+        "geometry",
+        "selection",
+        "translate",
+        "dictionary",
+        "vocab",
+        "notes",
+        "assistant",
+        "xray",
+        "library",
+        "pdf"
+      ],
+      "sources": [
+        "docs/testing.md",
+        "docs/ui-design.md",
+        "tools/ui_test.py",
+        "addons/patches",
+        "addons/plugins/koassistant.koplugin",
+        "tools/check_ui_surface_scope.py",
+        "tools/regression/ui-assurance.json"
+      ],
+      "cases": [
+        {
+          "id": "all-surfaces",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Тестовые состояния выделения, Dictionary, Translate, Vocabulary и источника, заметок, KOAssistant, X-Ray, библиотеки и Unlock PDF",
+          "exercise": "Открыть каждый обязательный экран штатным маршрутом. По риску включить локализацию, RTL, отключение, перенос, клавиатуру, края, поворот и прокрутку.",
+          "oracle": "Для каждого зарегистрированного состояния всех трёх профилей присутствуют нужные наблюдения точного ZIP. Открытый автоматический пробел блокирует готовность.",
+          "currentEvidence": "ci-partial",
+          "entry": "tools/check_ui_surface_scope.py"
+        }
+      ]
+    },
+    {
+      "id": "vocab.storage-and-review",
+      "owner": "vocabulary",
+      "mode": "parity",
+      "surfaces": [
+        "vocab",
+        "sqlite",
+        "review"
+      ],
+      "sources": [
+        "addons/patches/20-vocab-selection.lua",
+        "addons/patches/26-vocab-notes.lua",
+        "addons/patches/27-vocab-anki.lua",
+        "addons/overrides/vocabbuilder.patch",
+        "addons/modules/kindlehf/vocabulary/queries.lua",
+        "tools/test-vocab-read-parity.lua",
+        "tools/check_vocab_reads.py",
+        "tools/ui/vocab-review-passage.lua",
+        "tools/ui/check_vocab_review_passage.py"
+      ],
+      "cases": [
+        {
+          "id": "read-query",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Пустая БД, предыдущая схема, Unicode, NULL, крупная синтетическая БД, записи с равным сроком",
+          "exercise": "Сравнить SQLite вызовы и результат запросов списка/очереди. Ввести ошибку чтения.",
+          "oracle": "Одинаковые записи, порядок, лимиты, поиск, фильтры, дедупликация, коды ошибок и отсутствие побочных записей.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/check_vocab_reads.py"
+        },
+        {
+          "id": "write-and-grade",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Карточка с определением и источником, фиксированные часы, старая настройка, отказ SQLite",
+          "exercise": "Add, открыть карточку из Dictionary/Translate/AI, раскрыть, оценить, удалить. Повторить с устаревшим снимком и ошибкой записи.",
+          "oracle": "Штатный интервал и запись источника подтверждены SQL после переоткрытия. При отказе очередь и UI не опережают commit. Свайп и прокрутка не выставляют оценку.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_vocab_review_passage.py"
+        }
+      ]
+    },
+    {
+      "id": "vocab.passage",
+      "owner": "vocabulary",
+      "mode": "parity",
+      "surfaces": [
+        "vocab",
+        "preview",
+        "selection",
+        "window"
+      ],
+      "sources": [
+        "addons/patches/2-vocab-passage.lua",
+        "tools/ui/vocabulary.lua",
+        "tools/ui/vocab-review-passage.lua",
+        "tools/ui/check_vocab_review_passage.py"
+      ],
+      "cases": [
+        {
+          "id": "source-identity",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "EPUB/PDF, существующее выделение, устаревшая или отсутствующая позиция, подменённая книга",
+          "exercise": "Открыть View in book через карточку и Review, пролистать, закрыть, затем повторить с потерянным источником.",
+          "oracle": "Страница и выделенный диапазон верны. Закрытие возвращает в то же окно, сохраняет позицию книги, review-очередь и временное выделение. При потере источника цитата остаётся, кнопка скрыта.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_vocab_review_passage.py"
+        }
+      ]
+    },
+    {
+      "id": "vocab.sync-compatibility",
+      "owner": "vocabulary",
+      "mode": "parity",
+      "surfaces": [
+        "sync",
+        "sqlite",
+        "provider"
+      ],
+      "sources": [
+        "addons/overrides/vocabbuilder.patch",
+        "tools/test-vocab-sync.lua"
+      ],
+      "cases": [
+        {
+          "id": "transport-faults",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Две локальные SQLite, прежние схемы, эмулированные WebDAV и Dropbox, WAL",
+          "exercise": "Создать/синхронизировать, потерять ответ PUT, вернуть HTTP 412, записать параллельно, заново открыть.",
+          "oracle": "Исходные слова и определения целы, устаревшая запись не перезаписывает новую, повтор идемпотентен, файл общей базы корректен для проверенного обмена.",
+          "currentEvidence": "ci-partial",
+          "entry": "tools/check_vocab_compatibility.py transport-faults на двух ZIP"
+        },
+        {
+          "id": "mixed-versions",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Старая и новая копии клиента, новый пустой профиль, WAL и копия прежнего .sync",
+          "exercise": "Поменять провайдера, имитировать принятие upload до сбоя commit/rename, повторить обмен со старым клиентом.",
+          "oracle": "Не использовать неподтверждённую базу как общий ancestor. Ни одна сторона не теряет подтверждённые определения и источники, читаются прежние схемы и поддерживаемый откат.",
+          "currentEvidence": "ci-partial",
+          "entry": "tools/check_vocab_compatibility.py mixed-versions с двумя версиями клиента и временным SQLite"
+        }
+      ]
+    },
+    {
+      "id": "vocab.sync-reset",
+      "owner": "vocabulary",
+      "mode": "repair",
+      "surfaces": [
+        "sync",
+        "sqlite",
+        "review"
+      ],
+      "sources": [
+        "addons/patches/27-vocab-anki.lua",
+        "addons/overrides/vocabbuilder.patch",
+        "tools/test-vocab-sync.lua"
+      ],
+      "cases": [
+        {
+          "id": "unilateral-reset",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "A и B имеют подтверждённый общий снимок, одинаковые word/create_time, due=3000, review_count=4, streak=3, review_time=500, now=1000",
+          "exercise": "Сбросить A, оставить B без изменения, выполнить обмен в обе стороны и повторить. Повторить с обратным порядком первого обращения.",
+          "oracle": "На обеих копиях (due, count, streak, review_time)=(1000,0,0,500). Карточка доступна к повторению в now. База общей версии согласована.",
+          "currentEvidence": "reproduced-probe",
+          "entry": "Расширение tools/test-vocab-sync.lua; аудит подтвердил обратное на SQL in-memory",
+          "expectedBaseFailure": "SYNC_RESET_RESTORED_REMOTE_SCHEDULE"
+        }
+      ]
+    },
+    {
+      "id": "notes.editor",
+      "owner": "notes",
+      "mode": "parity",
+      "surfaces": [
+        "notes",
+        "editor",
+        "selection"
+      ],
+      "sources": [
+        "addons/modules/kindlehf/ui/book-note.lua",
+        "addons/patches/24-highlight-nav.lua",
+        "addons/patches/25-editnote-margins.lua",
+        "tools/ui/notes.lua",
+        "tools/ui/epub-selection.lua"
+      ],
+      "cases": [
+        {
+          "id": "editor-entry-and-return",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "EPUB с пересекающимися отметками и заметка без подсветки",
+          "exercise": "Выбрать нужное пересечение, открыть редактор из книги и результатов, Save/Back/Cancel, проверить очередной запуск.",
+          "oracle": "Правильный индекс/текст, клавиатура и фокус, черновик и marker, позиция книги и состояние после перезапуска, без лишних окон.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_note_editor.py run и compare"
+        }
+      ]
+    },
+    {
+      "id": "notes.pdf-annotation",
+      "owner": "notes",
+      "mode": "parity",
+      "surfaces": [
+        "notes",
+        "pdf",
+        "sidecar"
+      ],
+      "sources": [
+        "addons/modules/kindlehf/ui/book-note.lua",
+        "addons/patches/24-highlight-nav.lua",
+        "addons/patches/25-editnote-margins.lua",
+        "tools/ui/pdf-selection.lua"
+      ],
+      "cases": [
+        {
+          "id": "pdf-save-delete",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Многостраничный PDF с пустым промежуточным фрагментом и без него, режим записи в PDF и marker-only",
+          "exercise": "Сохранить, очистить текст, удалить аннотацию, закрыть и открыть документ.",
+          "oracle": "Точные PDF-аннотации на ожидаемых страницах и значения в sidecar. Для drawer=none PDF не изменяется.",
+          "currentEvidence": "local-partial",
+          "entry": "tools/ui_test.py --pdf-selection"
+        }
+      ]
+    },
+    {
+      "id": "notes.pdf-partial-write",
+      "owner": "notes",
+      "mode": "repair",
+      "surfaces": [
+        "notes",
+        "pdf",
+        "sidecar"
+      ],
+      "sources": [
+        "addons/modules/kindlehf/ui/book-note.lua",
+        "addons/patches/24-highlight-nav.lua",
+        "addons/patches/25-editnote-margins.lua",
+        "runtime/kindlehf-v2025.10/koreader/ffi/mupdf.lua",
+        "addons/modules/kindlehf/pdf/note-contents.lua",
+        "addons/overrides/pdf-note-transaction.patch",
+        "addons/native/pdf-note"
+      ],
+      "cases": [
+        {
+          "id": "fail-then-cancel",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Настоящий многостраничный PDF, известный исходный текст каждой страницы, fault injector до/после изменения N",
+          "exercise": "Сохранить с ошибкой на второй странице, Cancel, закрыть и открыть PDF с sidecar.",
+          "oracle": "Обе страницы и sidecar содержат прежние значения. Проверка при невозможной компенсации обязана получить явную ошибку, а успешное сохранение не объявляется.",
+          "currentEvidence": "automated",
+          "entry": "tools/ui_test.py --pdf-selection --pdf-write-failure и tools/ui/check_pdf_repair.py",
+          "expectedBaseFailure": "PDF_PARTIAL_PAGE_WRITE_PERSISTED"
+        },
+        {
+          "id": "fail-then-retry",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Такой же PDF, ошибка второй страницы снимается после первой попытки",
+          "exercise": "На первом Save проверить конфликт страниц, затем повторить и переоткрыть документ.",
+          "oracle": "Перед успешным повтором черновик доступен и прежнее состояние восстановлено. После повтора новый текст виден во всех размещениях и sidecar.",
+          "currentEvidence": "automated",
+          "entry": "tools/ui_test.py --pdf-selection --pdf-write-failure и tools/ui/check_pdf_repair.py",
+          "expectedBaseFailure": "PDF_PARTIAL_PAGE_WRITE_BEFORE_RETRY"
+        }
+      ]
+    },
+    {
+      "id": "windows.stack",
+      "owner": "runtime UI",
+      "mode": "parity",
+      "surfaces": [
+        "window",
+        "lifecycle",
+        "xray",
+        "preview"
+      ],
+      "sources": [
+        "addons/patches/2-dialog-ownership.lua",
+        "tools/ui/lifecycle.lua",
+        "tools/ui/xray.lua",
+        "tools/ui/vocabulary.lua",
+        "tools/ui/window-stack.lua",
+        "tools/ui/check_window_stack.py"
+      ],
+      "cases": [
+        {
+          "id": "close-in-order",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Книга, Translator/Dictionary/KOAssistant, открытая карточка и отрывок, результат X-Ray",
+          "exercise": "Закрыть родителя, повторить открытие и закрытие, повернуть, закрыть книгу с отложенным действием X-Ray.",
+          "oracle": "Дочерние окна закрываются по обратному порядку. После старта приложения таймер X-Ray и запрос предпросмотра сняты. После закрытия результаты и Reader освобождаются, позиция книги сохраняется.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_window_stack.py run и compare"
+        }
+      ]
+    },
+    {
+      "id": "windows.close-error",
+      "owner": "runtime UI",
+      "mode": "repair",
+      "surfaces": [
+        "window",
+        "lifecycle",
+        "editor"
+      ],
+      "sources": [
+        "addons/patches/2-dialog-ownership.lua",
+        "addons/patches/25-editnote-margins.lua",
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/uimanager.lua"
+      ],
+      "cases": [
+        {
+          "id": "child-close-throws",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Родитель и двое детей, два варианта исключения: FlushSettings и CloseWidget",
+          "exercise": "Вызвать закрытие владельца, восстановить ошибавшийся обработчик, повторить закрытие.",
+          "oracle": "Учёт и стек согласованы после исключения. После второго вызова нет сирот и stuck-флага. Чужой стек не изменился. Ошибка исходного события наблюдаема.",
+          "currentEvidence": "reproduced-probe",
+          "entry": "LuaJIT с моделью UIManager и реальным Windows.watch, затем интеграция",
+          "expectedBaseFailure": "WINDOW_CLOSE_RETRY_ORPHANS"
+        },
+        {
+          "id": "ai-note-owner",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Результат Quick Define/ответ AI с открытым Book note",
+          "exercise": "Закрыть результат с активным редактором, отдельно пересоздать окно при повороте. Повторить закрытие новой книги.",
+          "oracle": "Редактор следует явно заданному владельцу. Судьба черновика и возврат определены существующим контрактом Notes. Зависших окон и callback нет.",
+          "currentEvidence": "source-only",
+          "entry": "Дополнить --assistant-chat и --lifecycle",
+          "expectedBaseFailure": "AI_NOTE_OUTLIVES_RESULT"
+        }
+      ]
+    },
+    {
+      "id": "assistant.flows",
+      "owner": "KOAssistant integration",
+      "mode": "parity",
+      "surfaces": [
+        "ai",
+        "stream",
+        "storage",
+        "xray"
+      ],
+      "sources": [
+        "addons/plugins/koassistant.koplugin",
+        "tools/ui/assistant-chat.lua",
+        "tools/ui/assistant-stream.lua",
+        "tools/test-koassistant-storage.lua",
+        "tools/ui/check_assistant_flows.py",
+        "tools/ui/assistant-document-lifetime.lua"
+      ],
+      "cases": [
+        {
+          "id": "chat-and-stream",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Русский и английский профили, офлайн SSE/NDJSON, частичный ответ и клавиатура",
+          "exercise": "Запустить из книги, ответить, остановить, повторить после обрыва, открыть сохранённую историю и действия текста.",
+          "oracle": "Тексты, порядок и ограничения обновлений, клавиатура, черновик, история и перенос выделенного текста в действие совпадают с принятыми трассами. Нет активного запроса после закрытия.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_flows.py"
+        },
+        {
+          "id": "document-lifetime",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Книга из одной страницы и EPUB из нескольких страниц, локальный X-Ray cache",
+          "exercise": "Получить контекст видимой/скрытой книги, открыть Dictionary → X-Ray, закрыть книгу и проверить очередь.",
+          "oracle": "Последняя страница включена, чтение не сдвигается, закрытые окна и Reader не удерживаются через config/очередь.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_flows.py"
+        }
+      ]
+    },
+    {
+      "id": "platform.reader",
+      "owner": "device integration",
+      "mode": "parity",
+      "surfaces": [
+        "device",
+        "refresh",
+        "scroll",
+        "locked-pdf",
+        "library",
+        "language"
+      ],
+      "sources": [
+        "addons/patches/1-english-interface.lua",
+        "addons/patches/28-reset-scroll-on-input-reset.lua",
+        "addons/patches/29-refresh-after-kindle-screensaver.lua",
+        "addons/patches/291-locked-pdf-lifecycle.lua",
+        "addons/patches/292-library-compatibility.lua",
+        "runtime/kindlehf-v2025.10/koreader/ffi/framebuffer_mxcfb.lua",
+        "tools/ui/check_platform_reader.py",
+        "tools/ui/platform-reader.lua",
+        "tools/ui/platform-framebuffer.lua",
+        "tools/test-scroll-reset.lua",
+        "tools/test-locked-pdf-release.lua"
+      ],
+      "cases": [
+        {
+          "id": "input-and-wake",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Прерванный жест, оба режима обновления, штатные и повторные события Kindle",
+          "exercise": "Сбросить ввод, закрыть Reader, открыть снова. Пройти OutOfSS, ExitingSS и несвязанные события.",
+          "oracle": "Инерция остановлена, позиция сохранена, полное обновление поставлено один раз в нужный момент. Следующий жест работает.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_platform_reader.py"
+        },
+        {
+          "id": "locked-and-library",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Защищённый PDF, нестандартная обложка, legacy Project: Title, прежний русский профиль",
+          "exercise": "Cancel, неверный и верный пароль, принудительный отказ открытия, смена оформления, перезапуск, новый выбор языка.",
+          "oracle": "Отменённый PDF освобождён, успешный передан Reader. Старое оформление и язык мигрируют в ожидаемый момент, последующий предпочтительный выбор сохраняется.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_platform_reader.py"
+        },
+        {
+          "id": "waveform-contract",
+          "profiles": [
+            "host",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Записанные события wake, поворота и прокрутки, задержанный ответ, соответствующий профиль Kindle и mock на границе framebuffer.",
+          "exercise": "Вызвать реальные функции патчей и адаптера на стенде. Подать обычные, повторные и отменённые события. Пройти длинный поток и возврат к странице через AppImage.",
+          "oracle": "Наблюдаемые режим, координаты и порядок обновлений, позиция чтения, первый жест и конечный PNG соответствуют принятому контракту. Команды проверяются до границы ОС.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_platform_reader.py"
+        }
+      ]
+    },
+    {
+      "id": "platform.scroll-reset",
+      "owner": "device integration",
+      "mode": "parity",
+      "surfaces": ["scroll", "refresh", "reader"],
+      "sources": [
+        "addons/patches/28-reset-scroll-on-input-reset.lua",
+        "tools/ui/scroll-reset.lua",
+        "tools/ui/check_scroll_reset.py"
+      ],
+      "cases": [
+        {
+          "id": "interrupted-pan",
+          "profiles": ["compact", "paperwhite12", "paperwhite12-landscape"],
+          "fixture": "Длинная книга EPUB и прерванный жест прокрутки в штатном Reader.",
+          "exercise": "Прервать прокрутку сбросом ввода, провести новый жест и закрыть книгу во время другого жеста.",
+          "oracle": "Видимый кадр и позиция сохраняются при сбросе. Следующий жест прокручивает книгу. Закрытие сохраняет позицию.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_scroll_reset.py"
+        }
+      ]
+    },
+    {
+      "id": "runtime.resource-budget",
+      "owner": "runtime integration",
+      "mode": "parity",
+      "surfaces": [
+        "lifecycle",
+        "performance",
+        "stream"
+      ],
+      "sources": [
+        "docs/testing.md",
+        "tools/ui/lifecycle.lua",
+        "tools/ui/xray.lua"
+      ],
+      "cases": [
+        {
+          "id": "cycles-after-warmup",
+          "profiles": [
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Одинаковый runner, фиксированное число циклов, те же книги и кеши",
+          "exercise": "Снять несколько повторов базы и кандидата после прогрева; выполнить по 100 циклов диалогов.",
+          "oracle": "Нет удержанных отслеживаемых окон, незакрытых процессов и новых дескрипторов после финальной отложенной очистки. RSS, heap и задержка в заранее согласованном допуске по повторяемой базе.",
+          "currentEvidence": "local-partial",
+          "entry": "tools/ui_test.py --lifecycle 100, журнал релизного X-Ray"
+        }
+      ]
+    },
+    {
+      "id": "release.input-overrides",
+      "owner": "build/KUAL",
+      "mode": "parity",
+      "surfaces": [
+        "build",
+        "install",
+        "runtime"
+      ],
+      "sources": [
+        "tools/build.py",
+        "runtime/overrides/reader.patch",
+        "addons/kual/project-launch.patch",
+        "addons/overrides",
+        "tools/test-kual-update.py"
+      ],
+      "cases": [
+        {
+          "id": "apply-order-and-composition",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Чистый runtime, закреплённые версии, полный ZIP, addons-only и distribution",
+          "exercise": "Снять точный порядок применения diffs. Сверить общий ffi/util.lua, действующий и старый ref с fallback reader.patch.",
+          "oracle": "Точные целевые bytes, права и пути всех слоёв совпадают за пределами разрешённых изменений. Порядок патчей над общей целью проверен. Манифест проверен на фактическом ZIP.",
+          "currentEvidence": "measured",
+          "entry": "tools/check_build_composition.py + повторная сборка в валидаторе отчёта"
+        },
+        {
+          "id": "launcher-and-ota",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Релизный ZIP с SHA-256, распакованные KUAL menu и shell-скрипты, чистый и прежний профили, записывающие заглушки служб Kindle.",
+          "exercise": "Выполнить оба режима Start, exit, отказ и повторный запуск. Проверить OTA, обновление и восстановление на копии состояния.",
+          "oracle": "Меню передаёт ожидаемые argv. Оба режима сохраняют ожидаемую последовательность команд запуска и восстановления framework. Тест проверяет блокировку, проектный канал обновления и неизменность пользовательских данных.",
+          "currentEvidence": "measured",
+          "entry": "tools/test-kindle-launch.py и tools/test-kual-update.py на обоих точных ZIP"
+        }
+      ]
+    },
+    {
+      "id": "runtime.data-overrides",
+      "owner": "platform",
+      "mode": "parity",
+      "surfaces": [
+        "ffi",
+        "sidecar",
+        "cover",
+        "library"
+      ],
+      "sources": [
+        "addons/overrides/ffi-subprocess.patch",
+        "addons/overrides/sidecar-copy.patch",
+        "addons/overrides/cover-screenshot.patch",
+        "addons/overrides/simpleui-clock.patch",
+        "tools/test-ffi-subprocess.lua",
+        "tools/ui/check_data_overrides.py",
+        "tools/ui/data-host.lua",
+        "tools/ui/data-library.lua"
+      ],
+      "cases": [
+        {
+          "id": "ffi-process-lifetime",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Успешная, аварийная и отменённая дочерняя работа",
+          "exercise": "Пройти API subprocess, completion и повтор, затем проверить процессы и дескрипторы.",
+          "oracle": "Статус и данные корректны. Никаких живых дочерних процессов, незакрытых fd и отложенного вызова удалённого владельца.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_data_overrides.py"
+        },
+        {
+          "id": "clock-local-refresh",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "SimpleUI верхняя панель и модуль часов, смена минуты, следующий кадр",
+          "exercise": "Дать часам обновиться, повторить после закрытия библиотеки или отсутствия внутреннего индекса.",
+          "oracle": "Цифры правильные, область обновления локальна или явно используется штатный fallback. Кадр и dirty rect согласованы.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_data_overrides.py"
+        }
+      ]
+    },
+    {
+      "id": "runtime.data-repairs",
+      "owner": "platform",
+      "mode": "repair",
+      "surfaces": [
+        "ffi",
+        "sidecar",
+        "cover",
+        "library"
+      ],
+      "sources": [
+        "addons/overrides/sidecar-copy.patch",
+        "addons/overrides/cover-screenshot.patch",
+        "addons/plugins/koassistant.koplugin/main.lua",
+        "tools/build.py",
+        "tools/ui/check_data_overrides.py",
+        "tools/ui/data-overrides.lua"
+      ],
+      "cases": [
+        {
+          "id": "sidecar-copy-move",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Книга с .sdr, существующая цель, отказ записи и переименования",
+          "exercise": "Вызвать реальные операции копирования и переноса. Снимки файлов и метаданных по обе стороны.",
+          "oracle": "Книга, оригинальный sidecar и пользовательские данные восстанавливаемы. Настройки и аннотации следуют совместимому сценарию назначения, частичный отказ различим.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_data_overrides.py",
+          "expectedBaseFailure": "SIDECAR_COPY_PURGED_SOURCE_AND_DELETE_RAISED"
+        },
+        {
+          "id": "cover-after-flush",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Сохранённый скрин, совпадающий путь и отказ flushCustomCover",
+          "exercise": "Назначить скрин обложкой через штатный UI, повторить на ошибке и при совпадении путей.",
+          "oracle": "Исходный снимок сохраняется при отказе и совпадении путей; после успеха проверяются изображение обложки и обновление библиотеки.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_data_overrides.py",
+          "expectedBaseFailure": "COVER_RELOAD_STALE_AFTER_FLUSH"
+        }
+      ]
+    },
+    {
+      "id": "windows.page-preview",
+      "owner": "reader_ui",
+      "mode": "parity",
+      "surfaces": [
+        "notes",
+        "vocab",
+        "pagebrowser",
+        "lifecycle"
+      ],
+      "sources": [
+        "addons/patches/2-vocab-passage.lua",
+        "addons/patches/24-highlight-nav.lua",
+        "addons/patches/27-vocab-anki.lua"
+      ],
+      "cases": [
+        {
+          "id": "notes-and-card-preview",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Заметка, карточка с источником и штатный PageBrowser",
+          "exercise": "Открыть все три маршрута, повернуть, закрыть, сменить книгу при незавершённой плитке.",
+          "oracle": "У каждой просьбы свой владелец, поздняя плитка не обновляет закрытый экран, освобождены ресурсы. Обычный PageBrowser и позиция основного чтения сохранены.",
+          "currentEvidence": "measured",
+          "entry": "tools/ui/check_page_preview.py сравнивает PNG, геометрию, смену книги и освобождение запросов на двух ZIP"
+        }
+      ]
+    },
+    {
+      "id": "vocab.sync-shared-service",
+      "owner": "storage",
+      "mode": "parity",
+      "surfaces": [
+        "sync",
+        "vocab",
+        "statistics"
+      ],
+      "sources": [
+        "addons/overrides/vocabbuilder.patch",
+        "runtime/kindlehf-v2025.10/koreader/plugins/statistics.koplugin/main.lua",
+        "tools/test-vocab-sync.lua"
+      ],
+      "cases": [
+        {
+          "id": "statistics-original-call",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Статистика двух клиентов, штатный вызов SyncService.sync с тремя аргументами",
+          "exercise": "Проверить реальный штатный вызов с успешным обменом, конфликтом и повтором для поддержанного транспорта.",
+          "oracle": "Совместима прежняя сигнатура, статистика сохраняет данные и собственный путь. Опциональный путь Vocabulary не вызывает побочных изменений.",
+          "currentEvidence": "ci-partial",
+          "entry": "tools/check_vocab_stats_evidence.py проверяет штатный Statistics на SQLite из обоих ZIP"
+        }
+      ]
+    },
+    {
+      "id": "ui.reader-variants",
+      "owner": "reader_ui",
+      "mode": "parity",
+      "surfaces": [
+        "selection",
+        "xray",
+        "geometry",
+        "refresh"
+      ],
+      "sources": [
+        "tools/ui_test.py",
+        "tools/ui/epub-selection.lua",
+        "tools/ui/pdf-selection.lua",
+        "tools/ui/xray.lua",
+        "tools/ui/highlight.lua",
+        "tools/ui/check_reader_variants.py",
+        "tools/ui/reader-variants.lua"
+      ],
+      "cases": [
+        {
+          "id": "epub-selection",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "EPUB со ссылкой, арабским текстом и аннотацией",
+          "exercise": "Войти по ссылке, выделить несколько строк, открыть меню, сменить ориентацию при наличии маршрута и вернуться.",
+          "oracle": "Точная позиция и источник, правильные действия, сохранность аннотации, читаемая панель.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_reader_variants.py"
+        },
+        {
+          "id": "pdf-range",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "PDF с пустой страницей внутри диапазона и обычным/Reflow режимом",
+          "exercise": "Выделить диапазон, отменить и повторить, открыть словарь, проверить якорь и повторное открытие аннотации.",
+          "oracle": "Фактические диапазон, источник и позиция совпадают. Кадр, геометрия и обновление проверены.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_reader_variants.py"
+        },
+        {
+          "id": "xray-details",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Current State, длинный список Details и вложенный словарь",
+          "exercise": "Выделить нижнюю строку, открыть словарь, прокрутить к концу, открыть Settings, повернуть и закрыть.",
+          "oracle": "Кнопки доступны, действие получает выбранный текст, позиция чтения сохранена, закрытое окно не удерживается.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_reader_variants.py"
+        }
+      ]
+    },
+    {
+      "id": "assistant.integration-modes",
+      "owner": "assistant",
+      "mode": "parity",
+      "surfaces": [
+        "assistant",
+        "geometry",
+        "export",
+        "history"
+      ],
+      "sources": [
+        "tools/ui_test.py",
+        "tools/ui/assistant-chat.lua",
+        "tools/ui/assistant-history-bulk.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/action_grid.lua",
+        "tools/ui/assistant-standalone.lua",
+        "tools/ui/assistant-standalone-history.lua",
+        "tools/ui/check_assistant_integration.py"
+      ],
+      "cases": [
+        {
+          "id": "standalone-actions",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Закреплённый KOAssistant без project patches",
+          "exercise": "Открыть Quick Settings и Quick Actions через настоящий плагин. Проверить отсутствие kindle_action_layout, порог, верхнюю и последнюю строки.",
+          "oracle": "Сработал fallback, ряды и подписи удовлетворяют вариантам, порядок callback и границы сохранены.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_integration.py --run"
+        },
+        {
+          "id": "history-export-and-reload",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Длинная сессия, Notebook, папка назначения и отказ записи",
+          "exercise": "Открыть историю, экспортировать, повернуть, сменить книгу, удалить сессию и повторить отказ.",
+          "oracle": "Метки, исходная книга, черновик, файлы и запись UI соответствуют действиям. Повтор безопасен и наблюдаем.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_integration.py --run"
+        }
+      ]
+    },
+    {
+      "id": "assistant.history-rotation",
+      "owner": "assistant",
+      "mode": "repair",
+      "surfaces": [
+        "assistant",
+        "history",
+        "lifecycle",
+        "export"
+      ],
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant_chat_history_dialog.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/action_menu.lua",
+        "tools/ui/assistant-standalone-history.lua",
+        "tools/ui/check_assistant_integration.py"
+      ],
+      "cases": [
+        {
+          "id": "keep-reply-draft",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Открытая сохранённая сессия автономного KOAssistant с несохранённым ответом и вложением.",
+          "exercise": "Повернуть экран при открытом редакторе ответа.",
+          "oracle": "Тот же черновик, позиция курсора, видимость клавиатуры и активное вложение сохранены после пересоздания окна.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_integration.py --run",
+          "expectedBaseFailure": "STANDALONE_HISTORY_DRAFT_LOST_ON_ROTATION"
+        },
+        {
+          "id": "restore-picker-child",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Экспорт сохранённой сессии из автономного KOAssistant с активным подтверждением папки.",
+          "exercise": "Повернуть экран в подтверждении, отменить и повторить экспорт.",
+          "oracle": "Дочернее подтверждение восстановлено у живого владельца, старое закрыто, Cancel освобождает окно, повтор сохраняет отдельную точную копию.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_integration.py --run",
+          "expectedBaseFailure": "STANDALONE_HISTORY_PICKER_CONFIRMATION_LOST_ON_ROTATION"
+        }
+      ]
+    },
+    {
+      "id": "platform.locale-and-library",
+      "owner": "platform",
+      "mode": "parity",
+      "surfaces": [
+        "settings",
+        "library",
+        "pdf",
+        "device"
+      ],
+      "sources": [
+        "addons/patches/1-english-interface.lua",
+        "addons/patches/291-locked-pdf-lifecycle.lua",
+        "addons/patches/292-library-compatibility.lua",
+        "tools/ui/library.lua",
+        "tools/ui/locale-library.lua",
+        "tools/ui/check_locale_library.py",
+        "tools/ui/check_locked_pdf_pixels.py"
+      ],
+      "cases": [
+        {
+          "id": "legacy-locale-idempotent",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Русский старый и новый формат клавиатуры, английский профиль, повторное создание",
+          "exercise": "Запустить с исходным профилем, перезапустить и сверить сохранённые настройки и первый экран.",
+          "oracle": "English применяется один раз. Сохранены допустимая раскладка, резервный язык и локаль содержимого.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_locale_library.py"
+        },
+        {
+          "id": "library-recovery",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Штатный layout, SimpleUI, ранее поставлявшийся и пользовательский Project: Title",
+          "exercise": "Открыть библиотеку и защищённый PDF с неверным и верным паролями, запустить миграцию профиля и повтор.",
+          "oracle": "Сохраняются сторонний плагин, его настройки и пользовательский layout. Отмена пароля и вытеснение диалога освобождают PDF. В штатном и Simple UI повторный запуск подтверждает сохранённый режим и настройки CoverBrowser. Независимая проверка PNG измеряет поле ввода и три кнопки над пятью рядами клавиатуры на всех профилях.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_locale_library.py"
+        }
+      ]
+    },
+    {
+      "id": "assistant.startup-retention",
+      "owner": "KOAssistant integration",
+      "mode": "repair",
+      "surfaces": [
+        "assistant",
+        "lifecycle",
+        "library"
+      ],
+      "sources": [
+        "addons/plugins/koassistant.koplugin/main.lua",
+        "tools/ui/assistant-startup.lua",
+        "tools/ui/check_assistant_startup.py"
+      ],
+      "cases": [
+        {
+          "id": "close-before-registration",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Открытие EPUB напрямую, открытие из File Manager и следующее открытие после закрытия.",
+          "exercise": "Закрыть книгу до первого отложенного действия. Пройти меню истории, файлового диалога и выбора нескольких книг. Проверить слабые ссылки после очереди.",
+          "oracle": "Отложенные callbacks отменены. Reader и плагин освобождены. Меню открывают действия для текущего экземпляра.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_startup.py",
+          "expectedBaseFailure": "CLOSED_READER_RETAINED_BY_FILE_DIALOG_REGISTRATION"
+        }
+      ]
+    },
+    {
+      "id": "ui.native-primitives",
+      "owner": "shared_ui",
+      "mode": "parity",
+      "surfaces": [
+        "geometry",
+        "windows",
+        "native"
+      ],
+      "sources": [
+        "tools/ui/check_native_primitives.py",
+        "tools/ui/native-primitives.lua"
+      ],
+      "cases": [
+        {
+          "id": "title-dialog-text",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Штатные TitleBar, ButtonDialog, InputDialog, TextBoxWidget и TextWidget. Латиница с диакритикой, кириллица, две строки, английская экранная клавиатура.",
+          "exercise": "Сравнить штатный рендерер и проект. Пройти Tap и Hold по центрам кнопок и значка, набрать q, снять кадры до и после ввода.",
+          "oracle": "Совпадают области, поля, положение глифов, ввод и полный RGB-кадр в каждом зафиксированном состоянии.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_native_primitives.py"
+        }
+      ]
+    },
+    {
+      "id": "assistant.configuration",
+      "owner": "KOAssistant integration",
+      "mode": "parity",
+      "surfaces": [
+        "assistant",
+        "geometry"
+      ],
+      "sources": [
+        "tools/ui/check_assistant_configuration.py",
+        "tools/ui/assistant-configuration.lua",
+        "addons/plugins/koassistant.koplugin"
+      ],
+      "cases": [
+        {
+          "id": "editors-and-dictionary",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Локальные настройки, встроенный шаблон Full, пустые списки Behaviors и Domains",
+          "exercise": "Через UI включить AI Dictionary, создать Behavior с шаблоном и длинным текстом, создать Domain.",
+          "oracle": "Совпадают содержимое и реальные изменения настроек, геометрия, события и PNG выбранных состояний.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_configuration.py"
+        }
+      ]
+    },
+    {
+      "id": "assistant.provider-editor",
+      "owner": "KOAssistant integration",
+      "mode": "parity",
+      "surfaces": [
+        "assistant",
+        "geometry"
+      ],
+      "sources": [
+        "tools/ui/check_assistant_configuration.py",
+        "tools/ui/assistant-configuration.lua",
+        "addons/plugins/koassistant.koplugin/main.lua"
+      ],
+      "cases": [
+        {
+          "id": "provider-form",
+          "profiles": [
+            "compact",
+            "paperwhite12"
+          ],
+          "fixture": "Формы добавления и редактирования custom provider с открытой клавиатурой",
+          "exercise": "Нажать нижний край кнопок Add и Save, перечитать настройки из изолированного профиля.",
+          "oracle": "Кнопки принимают нажатия и сохраняют поля. Исходные кадры и координаты совпадают.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_configuration.py"
+        }
+      ]
+    },
+    {
+      "id": "assistant.provider-repair",
+      "owner": "KOAssistant integration",
+      "mode": "repair",
+      "surfaces": [
+        "assistant",
+        "geometry"
+      ],
+      "sources": [
+        "tools/ui/check_assistant_configuration.py",
+        "tools/ui/assistant-configuration.lua",
+        "addons/plugins/koassistant.koplugin/main.lua"
+      ],
+      "cases": [
+        {
+          "id": "provider-form",
+          "profiles": [
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Альбомный профиль, Add/Edit custom provider и открытая экранная клавиатура",
+          "exercise": "Нажать нижний край реальных кнопок и сохранить обе формы.",
+          "oracle": "В базе клавиатура получает касание Add. Кандидат сохраняет поля, сохраняя геометрию клавиатуры и высоту кнопок.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_configuration.py",
+          "expectedBaseFailure": "PROVIDER_BUTTON_OCCLUDED_BY_KEYBOARD"
+        }
+      ]
+    },
+    {
+      "id": "assistant.book-picker",
+      "owner": "KOAssistant integration",
+      "mode": "parity",
+      "surfaces": [
+        "assistant",
+        "geometry",
+        "library"
+      ],
+      "sources": [
+        "tools/ui/check_assistant_book_picker.py",
+        "tools/ui/assistant-book-picker.lua",
+        "addons/plugins/koassistant.koplugin"
+      ],
+      "cases": [
+        {
+          "id": "multi-book-selection-and-filters",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Локальная история из доступных и одной отсутствующей книги",
+          "exercise": "Открыть выбор штатным действием KOAssistantMultiBookActions из Reader, искать по названию и автору, фильтровать статус, выбрать книги, раскрыть действия редактора.",
+          "oracle": "Скрытый выбор удерживается, в редактор передаются точные файлы, черновик сохраняется, касания, PNG и выход проверены.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_book_picker.py"
+        }
+      ]
+    },
+    {
+      "id": "assistant.file-manager-actions",
+      "owner": "KOAssistant integration",
+      "mode": "parity",
+      "surfaces": ["assistant", "geometry", "library"],
+      "sources": [
+        "tools/ui/check_file_manager_actions.py",
+        "tools/ui/file-manager-actions.lua",
+        "addons/plugins/koassistant.koplugin/main.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua"
+      ],
+      "cases": [
+        {
+          "id": "file-browser-action-menus",
+          "profiles": ["compact", "paperwhite12", "paperwhite12-landscape"],
+          "fixture": "Пустая папка и два EPUB с разными названиями и авторами",
+          "exercise": "Открыть меню папки и книги с длинным именем, вызвать действие одной книги и сравнение при выборе 0/1/2 книг, ввести черновик и закрыть диалог.",
+          "oracle": "Заголовок переносится в границах меню. Сравнение открывается при двух выбранных книгах. Контекст соответствует видимому пути, а выбор и фон восстанавливаются.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_file_manager_actions.py"
+        }
+      ]
+    },
+    {
+      "id": "ui.vocab-sync-settings",
+      "owner": "vocabulary",
+      "mode": "parity",
+      "surfaces": [
+        "vocab",
+        "sync",
+        "geometry"
+      ],
+      "sources": [
+        "tools/ui/check_vocab_sync_settings.py",
+        "tools/ui/vocab-sync-settings.lua",
+        "addons/overrides/vocabbuilder.patch"
+      ],
+      "cases": [
+        {
+          "id": "choose-and-retry",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Рабочая SQLite с карточкой, штатный CloudStorage и локальные ответы WebDAV",
+          "exercise": "Войти из Words, выбрать и изменить цель, повторить ошибочный запрос, закрыть уведомления и удалить настройку.",
+          "oracle": "Правильные команды и адрес, неизменная SQLite, одинаковые PNG и геометрия, Reader восстановлен.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_vocab_sync_settings.py"
+        }
+      ]
+    },
+    {
+      "id": "assistant.local-provider",
+      "owner": "KOAssistant integration",
+      "mode": "repair",
+      "surfaces": [
+        "assistant",
+        "geometry"
+      ],
+      "sources": [
+        "tools/ui/check_local_provider.py",
+        "tools/ui/local-provider.lua",
+        "addons/plugins/koassistant.koplugin/main.lua"
+      ],
+      "cases": [
+        {
+          "id": "preset-and-manual-auth",
+          "profiles": [
+            "compact"
+          ],
+          "fixture": "LM Studio и вручную добавленный провайдер с одним URL и пустым ключом",
+          "exercise": "Добавить обе формы, перечитать настройки и отправить запросы через автономную границу транспорта.",
+          "oracle": "База требует ключ и от пресета. Кандидат отправляет запрос от пресета один раз, ручному провайдеру по-прежнему нужен ключ.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_local_provider.py",
+          "expectedBaseFailure": "LOCAL_PRESET_REQUIRES_API_KEY"
+        }
+      ]
+    },
+    {
+      "id": "assistant.action-repair",
+      "owner": "assistant",
+      "mode": "repair",
+      "surfaces": [
+        "assistant"
+      ],
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant_ui/prompts_manager.lua",
+        "tools/ui/assistant-action-edit.lua",
+        "tools/ui/check_assistant_action_edit.py"
+      ],
+      "cases": [
+        {
+          "id": "custom-action-rename",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Пользовательское действие с Never и Dictionary при включённом глобальном Web Search",
+          "exercise": "Создать действие, изменить только название и сформировать запрос после холодного запуска без сети.",
+          "oracle": "База теряет обе настройки и включает поиск в запросе. Кандидат сохраняет обе настройки и не посылает инструмент поиска.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_action_edit.py",
+          "expectedBaseFailure": "ACTION_RENAME_LOSES_NEVER_AND_DICTIONARY_VIEW"
+        }
+      ]
+    }
+  ],
+  "observedStructure": {
+    "scope": "Статический снимок всех 18 файлов addons/patches и проектных override. Якоря отмечают внешние присваивания и объявления указанных классов, а inventory для динамических per-widget цепочек дополняется трассами этапа 0.",
+    "order": "Фазы 1 и 2. Порядок внутри фазы задаёт frontend/userpatch.lua через sort.natsort_cmp(); порядок записей JSON алфавитный.",
+    "patches": [
+      {
+        "source": "addons/patches/1-english-interface.lua",
+        "phase": 1,
+        "anchorContract": "platform.reader",
+        "projectImports": [],
+        "packageLoadedExports": [],
+        "pluginCallbacksAfterInit": [],
+        "externalMethodAnchors": {},
+        "observedNotes": "Миграция settings.reader.lua перед выбором gettext и профиля клавиатуры."
+      },
+      {
+        "source": "addons/patches/2-action-layout.lua",
+        "phase": 2,
+        "anchorContract": "selection.menus",
+        "projectImports": [],
+        "packageLoadedExports": [
+          "kindle_action_layout"
+        ],
+        "pluginCallbacksAfterInit": [],
+        "externalMethodAnchors": {},
+        "observedNotes": "Общая геометрия, wrapped label и адаптация Button/ButtonTable на уровне виджета."
+      },
+      {
+        "source": "addons/patches/2-dialog-ownership.lua",
+        "phase": 2,
+        "anchorContract": "windows.stack",
+        "projectImports": [],
+        "packageLoadedExports": [
+          "kindle_dialog_ownership"
+        ],
+        "pluginCallbacksAfterInit": [],
+        "externalMethodAnchors": {},
+        "observedNotes": "Windows.track ставит одно обёртывание onCloseWidget на экземпляре; порядок закрытия обратный."
+      },
+      {
+        "source": "addons/patches/2-highlight-compact.lua",
+        "phase": 2,
+        "anchorContract": "selection.menus",
+        "projectImports": [
+          "kindle_action_layout",
+          "kindle_dialog_ownership"
+        ],
+        "packageLoadedExports": [],
+        "pluginCallbacksAfterInit": [],
+        "externalMethodAnchors": {
+          "ReaderHighlight.onClose": [
+            56
+          ],
+          "ReaderHighlight.onHighlightSearch": [
+            61
+          ],
+          "ReaderHighlight.clear": [
+            66
+          ],
+          "ReaderHighlight.onHold": [
+            83
+          ],
+          "ReaderHighlight.onHoldRelease": [
+            89
+          ],
+          "ReaderHighlight.onTap": [
+            94
+          ],
+          "ReaderHighlight.init": [
+            106
+          ],
+          "ReaderHighlight.onShowHighlightMenu": [
+            293
+          ],
+          "ReaderHighlight.saveBookNote": [
+            538
+          ],
+          "ReaderHighlight.addNote": [
+            547
+          ],
+          "ReaderHighlight.lookupDict": [
+            595
+          ],
+          "ReaderHighlight._getHighlightAnchor": [
+            607
+          ],
+          "ReaderHighlight._getSubmenuAnchor": [
+            617
+          ],
+          "ReaderHighlight.saveHighlightFormatted": [
+            632
+          ]
+        },
+        "observedNotes": "Класс ReaderHighlight и обратные вызовы выбранного меню; 24 позднее оборачивает onShowHighlightMenu."
+      },
+      {
+        "source": "addons/patches/2-quote-style.lua",
+        "phase": 2,
+        "anchorContract": "lookup.results",
+        "projectImports": [],
+        "packageLoadedExports": [
+          "kindle_quote_style"
+        ],
+        "pluginCallbacksAfterInit": [],
+        "externalMethodAnchors": {},
+        "observedNotes": "Цитата и обработчики прокрутки на экземпляре ScrollTextWidget."
+      },
+      {
+        "source": "addons/patches/2-vocab-passage.lua",
+        "phase": 2,
+        "anchorContract": "vocab.passage",
+        "projectImports": [
+          "kindle_action_layout",
+          "kindle_dialog_ownership"
+        ],
+        "packageLoadedExports": [
+          "kindle_vocab_passage"
+        ],
+        "pluginCallbacksAfterInit": [],
+        "externalMethodAnchors": {
+          "ReaderThumbnail.startTileGeneration": [
+            94
+          ]
+        },
+        "observedNotes": "Общая очередь ReaderThumbnail, собственный ключ и жизненный цикл preview."
+      },
+      {
+        "source": "addons/patches/20-vocab-selection.lua",
+        "phase": 2,
+        "anchorContract": "vocab.storage-and-review",
+        "projectImports": [
+          "kindle_action_layout",
+          "kindle_dialog_ownership"
+        ],
+        "packageLoadedExports": [
+          "vocab_windows",
+          "vocab_selection"
+        ],
+        "pluginCallbacksAfterInit": [],
+        "externalMethodAnchors": {},
+        "observedNotes": "vocab_notes запрашивается при действии. Callback экспортируется для 21–23 до их загрузки."
+      },
+      {
+        "source": "addons/patches/21-tidy-dict.lua",
+        "phase": 2,
+        "anchorContract": "lookup.results",
+        "projectImports": [
+          "kindle_action_layout",
+          "kindle_dialog_ownership"
+        ],
+        "packageLoadedExports": [],
+        "pluginCallbacksAfterInit": [],
+        "externalMethodAnchors": {
+          "ButtonTable.init": [
+            178
+          ],
+          "DictQuickLookup.onClose": [
+            203
+          ],
+          "ReaderDictionary.showDict": [
+            215
+          ],
+          "DictQuickLookup.onCloseWidget": [
+            231
+          ],
+          "DictQuickLookup.updateVocabularyStatus": [
+            258
+          ],
+          "DictQuickLookup.update": [
+            271
+          ],
+          "DictQuickLookup.init": [
+            284
+          ]
+        },
+        "observedNotes": "Захватывает vocab_selection при загрузке. Передача владельца в словарь ограничена одним показом."
+      },
+      {
+        "source": "addons/patches/22-translator-highlight.lua",
+        "phase": 2,
+        "anchorContract": "lookup.results",
+        "projectImports": [
+          "kindle_action_layout",
+          "kindle_dialog_ownership",
+          "kindle_quote_style",
+          "vocab_windows"
+        ],
+        "packageLoadedExports": [],
+        "pluginCallbacksAfterInit": [],
+        "externalMethodAnchors": {
+          "Translator.showTranslation": [
+            624
+          ],
+          "Translator._showTranslation": [
+            648
+          ]
+        },
+        "observedNotes": "Захватывает vocab_selection при загрузке. vocab_card/vocab_notes разрешает при действии."
+      },
+      {
+        "source": "addons/patches/23-koa-popup.lua",
+        "phase": 2,
+        "anchorContract": "assistant.flows",
+        "projectImports": [
+          "kindle_action_layout",
+          "kindle_dialog_ownership"
+        ],
+        "packageLoadedExports": [],
+        "pluginCallbacksAfterInit": [
+          "koassistant"
+        ],
+        "externalMethodAnchors": {
+          "ChatGPTViewer.handleEvent": [
+            27
+          ],
+          "ChatGPTViewer.handleTextSelection": [
+            39
+          ],
+          "ChatGPTViewer.closeTextSelectionPopup": [
+            48
+          ],
+          "ChatGPTViewer.showTextSelectionPopup": [
+            57
+          ],
+          "ChatGPTViewer.buildTextSelectionPopup": [
+            91
+          ],
+          "ChatGPTViewer._compact_selection_popup_installed": [
+            232
+          ]
+        },
+        "observedNotes": "Захватывает vocab_selection при загрузке. Ставит обработчики ChatGPTViewer после создания plugin, с class guard."
+      },
+      {
+        "source": "addons/patches/24-highlight-nav.lua",
+        "phase": 2,
+        "anchorContract": "notes.pdf-annotation",
+        "projectImports": [
+          "kindle_action_layout",
+          "kindle_dialog_ownership",
+          "kindle_quote_style",
+          "kindle_vocab_passage"
+        ],
+        "packageLoadedExports": [
+          "kindle_book_passage"
+        ],
+        "pluginCallbacksAfterInit": [],
+        "externalMethodAnchors": {
+          "ReaderUI.onClose": [
+            74
+          ],
+          "ReaderHighlight.getExtendedHighlightPage": [
+            219
+          ],
+          "ReaderHighlight.writePdfAnnotation": [
+            250
+          ],
+          "ReaderHighlight.removeBookNoteText": [
+            275
+          ],
+          "ReaderHighlight.showChooseHighlightDialog": [
+            285
+          ],
+          "ReaderHighlight.showHighlightNoteOrDialog": [
+            300
+          ],
+          "ReaderHighlight.showHighlightDialog": [
+            310
+          ],
+          "ReaderHighlight.showHighlightStyleDialog": [
+            343
+          ],
+          "ReaderHighlight.showHighlightColorDialog": [
+            344
+          ],
+          "ReaderHighlight.onShowHighlightMenu": [
+            345
+          ],
+          "ReaderHighlight._showNavigableNote": [
+            347
+          ]
+        },
+        "observedNotes": "Оборачивает уже изменённый ReaderHighlight:onShowHighlightMenu. Экспорт kindle_book_passage нужен 25."
+      },
+      {
+        "source": "addons/patches/25-editnote-margins.lua",
+        "phase": 2,
+        "anchorContract": "notes.editor",
+        "projectImports": [
+          "kindle_action_layout",
+          "kindle_book_passage",
+          "kindle_dialog_ownership"
+        ],
+        "packageLoadedExports": [],
+        "pluginCallbacksAfterInit": [],
+        "externalMethodAnchors": {
+          "Screen.getHeight": [
+            39,
+            41
+          ],
+          "ReaderBookmark.init": [
+            86
+          ],
+          "ReaderBookmark.showBookmarkDetails": [
+            97
+          ],
+          "TextViewer.new": [
+            105,
+            106,
+            178
+          ],
+          "ReaderBookmark.editHighlightedText": [
+            188
+          ],
+          "InputDialog.new": [
+            195,
+            196,
+            209,
+            263,
+            264,
+            330
+          ],
+          "ReaderBookmark.getBookmarkItemIndex": [
+            230
+          ],
+          "ReaderBookmark.setBookmarkNote": [
+            256
+          ],
+          "ReaderBookmark.deleteItemNote": [
+            375
+          ]
+        },
+        "observedNotes": "Временно заменяет Screen.getHeight, TextViewer.new и InputDialog.new, выбор владельца происходит перед открытием."
+      },
+      {
+        "source": "addons/patches/26-vocab-notes.lua",
+        "phase": 2,
+        "anchorContract": "vocab.storage-and-review",
+        "projectImports": [],
+        "packageLoadedExports": [
+          "vocab_notes"
+        ],
+        "pluginCallbacksAfterInit": [
+          "vocabbuilder"
+        ],
+        "externalMethodAnchors": {
+          "ReaderUI.init": [
+            222
+          ]
+        },
+        "observedNotes": "Открывает SQLite через DataStorage. Post-init callback vocabbuilder мигрирует столбцы."
+      },
+      {
+        "source": "addons/patches/27-vocab-anki.lua",
+        "phase": 2,
+        "anchorContract": "vocab.storage-and-review",
+        "projectImports": [
+          "kindle_action_layout",
+          "kindle_dialog_ownership",
+          "kindle_quote_style",
+          "kindle_vocab_passage",
+          "vocab_windows"
+        ],
+        "packageLoadedExports": [
+          "vocab_card"
+        ],
+        "pluginCallbacksAfterInit": [
+          "vocabbuilder"
+        ],
+        "externalMethodAnchors": {
+          "UIManager.show": [
+            678
+          ]
+        },
+        "observedNotes": "vocab_card публикуется до post-init hook. package.loaded['db'] захватывается при установке UIManager.show один раз. Входы 20, 26 и KOAssistant связаны callback карточки."
+      },
+      {
+        "source": "addons/patches/28-reset-scroll-on-input-reset.lua",
+        "phase": 2,
+        "anchorContract": "platform.reader",
+        "projectImports": [],
+        "packageLoadedExports": [],
+        "pluginCallbacksAfterInit": [],
+        "externalMethodAnchors": {
+          "UIManager.currently_scrolling": [
+            7
+          ],
+          "Input.resetState": [
+            28
+          ],
+          "ReaderUI.onClose": [
+            37
+          ],
+          "UIManager.close": [
+            47
+          ]
+        },
+        "observedNotes": "Держит цепочку ReaderUI:onClose после 24. Оборачивает Input.resetState и UIManager.close."
+      },
+      {
+        "source": "addons/patches/29-refresh-after-kindle-screensaver.lua",
+        "phase": 2,
+        "anchorContract": "platform.reader",
+        "projectImports": [],
+        "packageLoadedExports": [],
+        "pluginCallbacksAfterInit": [],
+        "externalMethodAnchors": {
+          "Device.intoScreenSaver": [
+            13
+          ],
+          "Device.outofScreenSaver": [
+            18
+          ],
+          "Device.exitingScreenSaver": [
+            25
+          ]
+        },
+        "observedNotes": "Ставит три метода только для подходящего класса Kindle, хранит этапы запроса/подтверждения."
+      },
+      {
+        "source": "addons/patches/291-locked-pdf-lifecycle.lua",
+        "phase": 2,
+        "anchorContract": "platform.reader",
+        "projectImports": [
+          "kindle_action_layout"
+        ],
+        "packageLoadedExports": [],
+        "pluginCallbacksAfterInit": [],
+        "externalMethodAnchors": {
+          "ReaderUI.doShowReader": [
+            22
+          ],
+          "ReaderUI.unlockDocumentWithPassword": [
+            49
+          ],
+          "PdfDocument.getCoverPageImage": [
+            184
+          ]
+        },
+        "observedNotes": "Перехватывает открытие, unlock и обложку; явно передаёт владение PDF."
+      },
+      {
+        "source": "addons/patches/292-library-compatibility.lua",
+        "phase": 2,
+        "anchorContract": "platform.reader",
+        "projectImports": [
+          "kindle_action_layout"
+        ],
+        "packageLoadedExports": [],
+        "pluginCallbacksAfterInit": [],
+        "externalMethodAnchors": {
+          "PluginLoader._discover": [
+            47
+          ],
+          "FileManager.setupLayout": [
+            65,
+            90
+          ],
+          "PluginLoader.createPluginInstance": [
+            85
+          ],
+          "PluginLoader.all_plugins": [
+            175
+          ],
+          "FileManagerMenu.setUpdateItemTable": [
+            208
+          ]
+        },
+        "observedNotes": "Оборачивает текущий PluginLoader:createPluginInstance, включая цепочку зарегистрированных callbacks; перехватывает устаревшие Simple UI hooks."
+      }
+    ],
+    "overrides": [
+      {
+        "source": "addons/overrides/cover-screenshot.patch",
+        "targets": [
+          "koreader/frontend/apps/filemanager/filemanagerbookinfo.lua",
+          "koreader/frontend/ui/widget/screenshoter.lua"
+        ]
+      },
+      {
+        "source": "addons/overrides/ffi-subprocess.patch",
+        "targets": [
+          "koreader/ffi/util.lua"
+        ]
+      },
+      {
+        "source": "addons/overrides/sidecar-copy.patch",
+        "targets": [
+          "koreader/ffi/util.lua",
+          "koreader/frontend/docsettings.lua",
+          "koreader/frontend/util.lua"
+        ]
+      },
+      {
+        "source": "addons/overrides/simpleui-clock.patch",
+        "targets": [
+          "simpleui.koplugin/sui_topbar.lua",
+          "simpleui.koplugin/desktop_modules/module_clock.lua"
+        ]
+      },
+      {
+        "source": "addons/overrides/vocabbuilder.patch",
+        "targets": [
+          "koreader/plugins/vocabbuilder.koplugin/main.lua",
+          "koreader/plugins/vocabbuilder.koplugin/db.lua",
+          "koreader/frontend/apps/cloudstorage/syncservice.lua",
+          "koreader/frontend/apps/cloudstorage/webdavapi.lua",
+          "koreader/frontend/apps/cloudstorage/dropboxapi.lua"
+        ]
+      },
+      {
+        "source": "addons/kual/project-launch.patch",
+        "targets": [
+          "koreader/koreader.sh",
+          "koreader/frontend/ui/otamanager.lua"
+        ]
+      },
+      {
+        "source": "runtime/overrides/reader.patch",
+        "targets": [
+          "koreader/reader.lua"
+        ],
+        "observedNotes": "Комментарий в поставке; полный слой, fallback runtime/recovered/reader.patch для старых ref при отсутствии текущего пути."
+      }
+    ],
+    "observedCrossPackageEdges": [
+      {
+        "symbol": "vocab_selection",
+        "producer": "addons/patches/20-vocab-selection.lua",
+        "consumer": "addons/patches/21-tidy-dict.lua",
+        "line": 19,
+        "kind": "captured-on-load"
+      },
+      {
+        "symbol": "vocab_selection",
+        "producer": "addons/patches/20-vocab-selection.lua",
+        "consumer": "addons/patches/22-translator-highlight.lua",
+        "line": 31,
+        "kind": "captured-on-load"
+      },
+      {
+        "symbol": "vocab_selection",
+        "producer": "addons/patches/20-vocab-selection.lua",
+        "consumer": "addons/patches/23-koa-popup.lua",
+        "line": 9,
+        "kind": "captured-on-load"
+      },
+      {
+        "symbol": "vocab_notes",
+        "producer": "addons/patches/26-vocab-notes.lua",
+        "consumer": "addons/patches/20-vocab-selection.lua",
+        "line": 91,
+        "kind": "runtime-lookup"
+      },
+      {
+        "symbol": "vocab_card",
+        "producer": "addons/patches/27-vocab-anki.lua",
+        "consumer": "addons/patches/22-translator-highlight.lua",
+        "line": 170,
+        "kind": "runtime-lookup"
+      },
+      {
+        "symbol": "vocab_notes",
+        "producer": "addons/patches/26-vocab-notes.lua",
+        "consumer": "addons/patches/22-translator-highlight.lua",
+        "line": 205,
+        "kind": "runtime-lookup"
+      },
+      {
+        "symbol": "vocab_selection",
+        "producer": "addons/patches/20-vocab-selection.lua",
+        "consumer": "addons/patches/27-vocab-anki.lua",
+        "line": 505,
+        "kind": "runtime-lookup"
+      },
+      {
+        "symbol": "vocab_notes",
+        "producer": "addons/patches/26-vocab-notes.lua",
+        "consumer": "addons/patches/27-vocab-anki.lua",
+        "line": 303,
+        "kind": "runtime-lookup"
+      },
+      {
+        "symbol": "kindle_vocab_passage",
+        "producer": "addons/patches/2-vocab-passage.lua",
+        "consumer": "addons/patches/24-highlight-nav.lua",
+        "line": 20,
+        "kind": "require-on-load"
+      },
+      {
+        "symbol": "kindle_vocab_passage",
+        "producer": "addons/patches/2-vocab-passage.lua",
+        "consumer": "addons/patches/27-vocab-anki.lua",
+        "line": 46,
+        "kind": "require-on-load"
+      },
+      {
+        "symbol": "kindle_action_layout",
+        "producer": "addons/patches/2-action-layout.lua",
+        "consumer": "addons/overrides/vocabbuilder.patch",
+        "line": 351,
+        "kind": "runtime-lookup"
+      },
+      {
+        "symbol": "vocab_windows",
+        "producer": "addons/patches/20-vocab-selection.lua",
+        "consumer": "addons/overrides/vocabbuilder.patch",
+        "line": 392,
+        "kind": "runtime-lookup"
+      },
+      {
+        "symbol": "vocab_card",
+        "producer": "addons/patches/27-vocab-anki.lua",
+        "consumer": "addons/overrides/vocabbuilder.patch",
+        "line": 846,
+        "kind": "runtime-lookup"
+      },
+      {
+        "symbol": "kindle_action_layout",
+        "producer": "addons/patches/2-action-layout.lua",
+        "consumer": "addons/plugins/koassistant.koplugin/koassistant_ui/action_grid.lua",
+        "line": 11,
+        "kind": "optional-runtime-lookup"
+      },
+      {
+        "symbol": "kindle_dialog_ownership",
+        "producer": "addons/patches/2-dialog-ownership.lua",
+        "consumer": "addons/plugins/koassistant.koplugin/koassistant_ui/action_menu.lua",
+        "line": 7,
+        "kind": "optional-runtime-lookup"
+      },
+      {
+        "symbol": "kindle_action_layout",
+        "producer": "addons/patches/2-action-layout.lua",
+        "consumer": "addons/plugins/koassistant.koplugin/koassistant_xray_browser.lua",
+        "line": 1725,
+        "kind": "optional-runtime-lookup"
+      },
+      {
+        "symbol": "vocab_notes",
+        "producer": "addons/patches/26-vocab-notes.lua",
+        "consumer": "addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
+        "line": 1106,
+        "kind": "runtime-lookup"
+      }
+    ],
+    "observedCrossPackageEdgesScope": "Явные решающие связи проверенного дерева; расширяется полным статическим и динамическим реестром в W00.",
+    "overrideApplicationOrder": [
+      {
+        "stage": "full-runtime-bootstrap",
+        "path": "runtime/overrides/reader.patch",
+        "legacyFallback": "runtime/recovered/reader.patch"
+      },
+      {
+        "stage": "runtime-overrides",
+        "path": "addons/overrides/vocabbuilder.patch"
+      },
+      {
+        "stage": "runtime-overrides",
+        "path": "addons/overrides/ffi-subprocess.patch"
+      },
+      {
+        "stage": "runtime-overrides",
+        "path": "addons/overrides/sidecar-copy.patch"
+      },
+      {
+        "stage": "runtime-overrides",
+        "path": "addons/overrides/reader-menu-widgets.patch",
+        "legacyOnly": true
+      },
+      {
+        "stage": "runtime-overrides",
+        "path": "addons/overrides/cover-screenshot.patch"
+      },
+      {
+        "stage": "distribution",
+        "path": "addons/kual/project-launch.patch"
+      },
+      {
+        "stage": "distribution-optional-plugin",
+        "path": "addons/overrides/simpleui-clock.patch"
+      }
+    ]
+  },
+  "execution": {
+    "workstreams": [
+      {
+        "id": "W00",
+        "requires": [],
+        "contracts": [
+          "release.package",
+          "runtime.patch-hooks",
+          "ui.surface-coverage"
+        ],
+        "status": "planned"
+      },
+      {
+        "id": "W01",
+        "requires": [
+          "W00"
+        ],
+        "contracts": [
+          "release.package",
+          "release.input-overrides",
+          "runtime.module-install",
+          "runtime.patch-hooks"
+        ],
+        "status": "planned"
+      },
+      {
+        "id": "W02",
+        "requires": [
+          "W00",
+          "W01"
+        ],
+        "contracts": [
+          "ui.row-layout",
+          "ui.rendered-geometry",
+          "lookup.results"
+        ],
+        "status": "planned"
+      },
+      {
+        "id": "W03",
+        "requires": [
+          "W00",
+          "W01"
+        ],
+        "contracts": [
+          "vocab.storage-and-review",
+          "vocab.passage"
+        ],
+        "status": "planned"
+      },
+      {
+        "id": "W04",
+        "requires": [
+          "W00"
+        ],
+        "contracts": [
+          "vocab.sync-compatibility",
+          "vocab.sync-reset",
+          "vocab.sync-shared-service"
+        ],
+        "status": "planned"
+      },
+      {
+        "id": "W05",
+        "requires": [
+          "W00",
+          "W01"
+        ],
+        "contracts": [
+          "windows.stack",
+          "windows.close-error",
+          "windows.page-preview",
+          "runtime.resource-budget"
+        ],
+        "status": "planned"
+      },
+      {
+        "id": "W06",
+        "requires": [
+          "W00"
+        ],
+        "contracts": [
+          "notes.editor",
+          "notes.pdf-annotation",
+          "notes.pdf-partial-write",
+          "windows.page-preview"
+        ],
+        "status": "planned"
+      },
+      {
+        "id": "W07",
+        "requires": [
+          "W00",
+          "W01",
+          "W02",
+          "W05"
+        ],
+        "contracts": [
+          "selection.menus",
+          "lookup.results",
+          "lookup.pencil-target",
+          "ui.reader-variants"
+        ],
+        "status": "planned"
+      },
+      {
+        "id": "W08",
+        "requires": [
+          "W00",
+          "W01",
+          "W02",
+          "W05"
+        ],
+        "contracts": [
+          "assistant.flows",
+          "assistant.integration-modes"
+        ],
+        "status": "planned"
+      },
+      {
+        "id": "W09",
+        "requires": [
+          "W00",
+          "W01"
+        ],
+        "contracts": [
+          "platform.reader",
+          "platform.locale-and-library",
+          "runtime.data-overrides",
+          "release.input-overrides"
+        ],
+        "status": "planned"
+      },
+      {
+        "id": "W10",
+        "requires": [
+          "W02",
+          "W03",
+          "W05",
+          "W06",
+          "W07",
+          "W08",
+          "W09"
+        ],
+        "contracts": [
+          "ui.surface-coverage",
+          "ui.row-layout",
+          "ui.rendered-geometry",
+          "ui.reader-variants"
+        ],
+        "status": "planned"
+      },
+      {
+        "id": "W11",
+        "requires": [
+          "W01",
+          "W02",
+          "W03",
+          "W04",
+          "W05",
+          "W06",
+          "W07",
+          "W08",
+          "W09",
+          "W10"
+        ],
+        "contracts": [
+          "release.package",
+          "runtime.resource-budget",
+          "platform.reader"
+        ],
+        "status": "planned"
+      }
+    ],
+    "inputs": [
+      {
+        "path": "addons/patches/1-english-interface.lua",
+        "workstream": "W09",
+        "owner": "platform",
+        "disposition": "keep",
+        "contracts": [
+          "platform.locale-and-library"
+        ]
+      },
+      {
+        "path": "addons/patches/2-action-layout.lua",
+        "workstream": "W02",
+        "owner": "shared_ui",
+        "disposition": "extract",
+        "contracts": [
+          "ui.row-layout",
+          "ui.rendered-geometry",
+          "ui.surface-coverage"
+        ]
+      },
+      {
+        "path": "addons/patches/2-dialog-ownership.lua",
+        "workstream": "W05",
+        "owner": "shared_ui",
+        "disposition": "extract",
+        "contracts": [
+          "windows.stack",
+          "windows.close-error"
+        ]
+      },
+      {
+        "path": "addons/patches/2-highlight-compact.lua",
+        "workstream": "W07",
+        "owner": "reader_ui",
+        "disposition": "split",
+        "contracts": [
+          "selection.menus",
+          "ui.reader-variants"
+        ]
+      },
+      {
+        "path": "addons/patches/2-quote-style.lua",
+        "workstream": "W02",
+        "owner": "shared_ui",
+        "disposition": "extract",
+        "contracts": [
+          "lookup.results",
+          "ui.rendered-geometry"
+        ]
+      },
+      {
+        "path": "addons/patches/2-vocab-passage.lua",
+        "workstream": "W05",
+        "owner": "reader_ui",
+        "disposition": "extract",
+        "contracts": [
+          "vocab.passage",
+          "windows.page-preview"
+        ]
+      },
+      {
+        "path": "addons/patches/20-vocab-selection.lua",
+        "workstream": "W03",
+        "owner": "vocabulary",
+        "disposition": "adapter",
+        "contracts": [
+          "vocab.storage-and-review",
+          "vocab.passage",
+          "selection.menus"
+        ]
+      },
+      {
+        "path": "addons/patches/21-tidy-dict.lua",
+        "workstream": "W07",
+        "owner": "reader_ui",
+        "disposition": "split",
+        "contracts": [
+          "lookup.results",
+          "lookup.pencil-target",
+          "ui.row-layout"
+        ]
+      },
+      {
+        "path": "addons/patches/22-translator-highlight.lua",
+        "workstream": "W07",
+        "owner": "reader_ui",
+        "disposition": "split",
+        "contracts": [
+          "lookup.results",
+          "selection.menus"
+        ]
+      },
+      {
+        "path": "addons/patches/23-koa-popup.lua",
+        "workstream": "W07",
+        "owner": "reader_ui",
+        "disposition": "adapter",
+        "contracts": [
+          "assistant.flows",
+          "windows.stack"
+        ]
+      },
+      {
+        "path": "addons/patches/24-highlight-nav.lua",
+        "workstream": "W06",
+        "owner": "notes",
+        "disposition": "split",
+        "contracts": [
+          "notes.editor",
+          "notes.pdf-annotation",
+          "notes.pdf-partial-write",
+          "windows.page-preview"
+        ]
+      },
+      {
+        "path": "addons/patches/25-editnote-margins.lua",
+        "workstream": "W06",
+        "owner": "notes",
+        "disposition": "split",
+        "contracts": [
+          "notes.editor",
+          "notes.pdf-partial-write",
+          "windows.close-error"
+        ]
+      },
+      {
+        "path": "addons/patches/26-vocab-notes.lua",
+        "workstream": "W03",
+        "owner": "vocabulary",
+        "disposition": "split",
+        "contracts": [
+          "vocab.storage-and-review"
+        ]
+      },
+      {
+        "path": "addons/patches/27-vocab-anki.lua",
+        "workstream": "W03",
+        "owner": "vocabulary",
+        "disposition": "split",
+        "contracts": [
+          "vocab.storage-and-review",
+          "vocab.passage",
+          "ui.row-layout"
+        ]
+      },
+      {
+        "path": "addons/patches/28-reset-scroll-on-input-reset.lua",
+        "workstream": "W09",
+        "owner": "platform",
+        "disposition": "keep",
+        "contracts": [
+          "platform.reader",
+          "platform.scroll-reset"
+        ]
+      },
+      {
+        "path": "addons/patches/29-refresh-after-kindle-screensaver.lua",
+        "workstream": "W09",
+        "owner": "platform",
+        "disposition": "keep",
+        "contracts": [
+          "platform.reader"
+        ]
+      },
+      {
+        "path": "addons/patches/291-locked-pdf-lifecycle.lua",
+        "workstream": "W09",
+        "owner": "platform",
+        "disposition": "split",
+        "contracts": [
+          "platform.reader",
+          "platform.locale-and-library"
+        ]
+      },
+      {
+        "path": "addons/patches/292-library-compatibility.lua",
+        "workstream": "W09",
+        "owner": "platform",
+        "disposition": "split",
+        "contracts": [
+          "platform.reader",
+          "platform.locale-and-library"
+        ]
+      },
+      {
+        "path": "addons/overrides/cover-screenshot.patch",
+        "workstream": "W09",
+        "owner": "platform",
+        "disposition": "keep-override",
+        "contracts": [
+          "runtime.data-repairs"
+        ]
+      },
+      {
+        "path": "addons/overrides/ffi-subprocess.patch",
+        "workstream": "W09",
+        "owner": "platform",
+        "disposition": "keep-override",
+        "contracts": [
+          "runtime.data-overrides",
+          "release.input-overrides"
+        ]
+      },
+      {
+        "path": "addons/overrides/sidecar-copy.patch",
+        "workstream": "W09",
+        "owner": "platform",
+        "disposition": "keep-override",
+        "contracts": [
+          "runtime.data-repairs",
+          "release.input-overrides"
+        ]
+      },
+      {
+        "path": "addons/overrides/simpleui-clock.patch",
+        "workstream": "W09",
+        "owner": "platform",
+        "disposition": "keep-override",
+        "contracts": [
+          "runtime.data-overrides"
+        ]
+      },
+      {
+        "path": "addons/overrides/vocabbuilder.patch",
+        "workstream": "W04",
+        "owner": "storage",
+        "disposition": "narrow-override",
+        "contracts": [
+          "vocab.storage-and-review",
+          "vocab.sync-compatibility",
+          "vocab.sync-reset",
+          "vocab.sync-shared-service"
+        ]
+      },
+      {
+        "path": "addons/kual/project-launch.patch",
+        "workstream": "W09",
+        "owner": "build/KUAL",
+        "disposition": "keep-override",
+        "contracts": [
+          "release.package",
+          "release.input-overrides"
+        ]
+      },
+      {
+        "path": "runtime/overrides/reader.patch",
+        "workstream": "W01",
+        "owner": "build/KUAL",
+        "disposition": "keep-override",
+        "contracts": [
+          "release.input-overrides"
+        ]
+      }
+    ],
+    "knownDefects": [
+      {
+        "contract": "lookup.pencil-target",
+        "owner": "reader_ui",
+        "workstream": "W07",
+        "currentEvidence": "measured"
+      },
+      {
+        "contract": "vocab.sync-reset",
+        "owner": "storage",
+        "workstream": "W04",
+        "currentEvidence": "reproduced-probe"
+      },
+      {
+        "contract": "notes.pdf-partial-write",
+        "owner": "notes",
+        "workstream": "W06",
+        "currentEvidence": "reproduced-probe"
+      },
+      {
+        "contract": "windows.close-error",
+        "owner": "shared_ui",
+        "workstream": "W05",
+        "currentEvidence": "mixed"
+      }
+    ],
+    "testPolicy": {
+      "acceptance": "pre-install",
+      "profiles": [
+        "host",
+        "compact",
+        "paperwhite12",
+        "paperwhite12-landscape"
+      ],
+      "releaseChecks": [
+        "release.package/distribution",
+        "release.package/first-book-open",
+        "release.input-overrides/launcher-and-ota",
+        "platform.reader/input-and-wake",
+        "platform.reader/waveform-contract",
+        "platform.scroll-reset/interrupted-pan"
+      ],
+      "publication": "same-tested-zip-sha256",
+      "maxReleaseKnownDefects": 0
+    }
+  }
+}

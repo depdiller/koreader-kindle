@@ -2,6 +2,7 @@
 """Exercise the project's highlight menu with KOReader's Linux renderer."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -101,7 +102,89 @@ def write_selection_epub(path):
                              f"<head><title>{name}</title></head><body>{content}</body></html>")
 
 
-def exercise(args, output, core, source, digest):
+def stage_from_distribution(archive, reference, destination):
+    """Use the archive's project overlay after checking it against the source."""
+    entries = archive.namelist()
+    if len(set(entries)) != len(entries):
+        raise ValueError("Distribution contains duplicate ZIP entries")
+    for path in reference.rglob("*"):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(reference)
+        entry = (Path("koreader") / relative).as_posix()
+        packaged = archive.read(entry)
+        if packaged != path.read_bytes():
+            raise ValueError(f"{entry} differs between the distribution and the source overlay")
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(packaged)
+
+    for directory in ("patches", "plugins/koassistant.koplugin"):
+        prefix = f"koreader/{directory}/"
+        expected = {path.relative_to(reference.parent).as_posix()
+                    for path in (reference / directory).rglob("*") if path.is_file()}
+        actual = {name for name in entries if name.startswith(prefix) and not name.endswith("/")}
+        if actual != expected:
+            raise ValueError(f"Distribution file list differs for {prefix}")
+
+
+def stage_optional_plugin(archive, name, plugins):
+    prefix = f"optional-plugins/{name}/"
+    members = [member for member in archive.infolist()
+               if member.filename.startswith(prefix) and not member.is_dir()]
+    if not members:
+        raise ValueError(f"Distribution is missing optional plugin {name}")
+    root = plugins / name
+    for member in members:
+        relative = Path(member.filename[len(prefix):])
+        target = root / relative
+        if not target.resolve().is_relative_to(root.resolve()):
+            raise ValueError(f"Unexpected optional plugin path: {member.filename}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(archive.read(member))
+
+
+PROJECT_TREES = ("patches", "icons", "plugins/koassistant.koplugin")
+
+
+def checked_distribution(path):
+    digest = dependencies.sha256(path)
+    checksum = path.with_name("SHA256SUMS")
+    if f"{digest}  {path.name}" not in checksum.read_text(encoding="ascii").splitlines():
+        raise ValueError(f"Distribution failed the SHA-256 check in {checksum}")
+    return digest
+
+
+def stage_project(directory, selection, distribution, log):
+    staged = directory / "overlay"
+    subprocess.run(
+        [sys.executable, str(build.ROOT / "tools/build.py"), *selection, "--addons-only",
+         "--with-koassistant", "--output", str(staged)],
+        stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180,
+    )
+    staged = staged / "koreader"
+    if not distribution:
+        return staged
+    candidate = directory / "from-distribution"
+    with zipfile.ZipFile(distribution) as archive:
+        stage_from_distribution(archive, staged, candidate)
+    return candidate
+
+
+def install_profile_overlay(home, staged, previous=None):
+    if previous:
+        for directory in PROJECT_TREES:
+            for path in (previous / directory).rglob("*"):
+                if not path.is_file():
+                    continue
+                relative = path.relative_to(previous)
+                if not (staged / relative).is_file() and (home / relative).is_file():
+                    (home / relative).unlink()
+    for directory in PROJECT_TREES:
+        shutil.copytree(staged / directory, home / directory, dirs_exist_ok=True)
+
+
+def exercise(args, output, core, source, digest, distribution_digest):
     width, height, dpi = PROFILES[args.profile]
     legacy_russian_ui = args.legacy_russian_ui or args.assistant_chat == "ru"
     metadata = {
@@ -128,23 +211,38 @@ def exercise(args, output, core, source, digest):
         "pdf_selection": args.pdf_selection,
         "epub_selection": args.epub_selection,
         "xray": args.xray,
+        "first_book_open": args.first_book_open,
         "legacy_russian_ui": legacy_russian_ui,
     }
+    if args.lifecycle_budget:
+        metadata["lifecycle_budget"] = True
+    if args.pdf_write_failure:
+        metadata["pdf_write_failure"] = args.pdf_write_failure
+    if distribution_digest:
+        metadata["distribution_sha256"] = distribution_digest
+    if args.upgrade_from:
+        metadata["upgrade_from"] = args.upgrade_from
+        metadata["upgrade_from_distribution_sha256"] = args.upgrade_digest
+    if args.assistant_standalone:
+        metadata["assistant_standalone"] = True
     if args.menu_design:
         metadata["menu_design"] = args.menu_design
     (output / "profile.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
     with tempfile.TemporaryDirectory(prefix="koreader-ui-") as directory, (output / "run.log").open("wb") as log:
         workspace = Path(directory)
-        staged = workspace / "overlay"
         selection = ["--worktree"] if args.worktree else ["--ref", source]
+        staged = None
         if args.menu_design != "stock":
-            subprocess.run(
-                [sys.executable, str(build.ROOT / "tools/build.py"), *selection, "--addons-only",
-                 "--with-koassistant", "--output", str(staged)],
-                stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180,
-            )
-        staged = staged / "koreader"
+            staged = stage_project(workspace, selection, args.distribution_zip, log)
+        standalone_plugin = None
+        if args.assistant_standalone:
+            standalone_plugin = staged / "plugins/koassistant.koplugin"
+            staged = None
+        previous = None
+        if args.upgrade_from:
+            previous = stage_project(workspace / "previous", ["--ref", args.upgrade_from],
+                                     args.upgrade_zip, log)
 
         image = workspace / "koreader.AppImage"
         shutil.copyfile(args.appimage, image)
@@ -159,36 +257,80 @@ def exercise(args, output, core, source, digest):
         if (application / "git-rev").read_text().strip() != core["version"]:
             raise ValueError("Desktop and KindleHF core versions differ")
 
+        runtime_files = {}
         for path in build.PATCHED_RUNTIME_FILES:
             relative = path.relative_to("koreader")
-            if not (staged / relative).is_file():
+            if not staged or not any((overlay / relative).is_file() for overlay in (previous, staged) if overlay):
                 continue
             original = Path(core["path"]) / path
             expected = ((build.ROOT / original).read_bytes() if args.worktree
                         else git("show", f"{source}:{original.as_posix()}"))
+            if previous:
+                earlier = git("show", f"{args.upgrade_from}:{original.as_posix()}")
+                if earlier != expected:
+                    raise ValueError(f"Baseline and candidate runtime bases differ for {relative}")
             desktop = application / relative
             if desktop.read_bytes() != expected:
                 raise ValueError(f"Desktop {relative} differs from the patch's KindleHF base")
-            shutil.copyfile(staged / relative, desktop)
+            runtime_files[relative] = expected
+
+        library = application / build.MUPDF_WRAPPER
+        native_wrappers = {}
+        for overlay, ref in ((previous, args.upgrade_from), (staged, source)):
+            if not overlay or not (overlay / build.MUPDF_WRAPPER).is_file():
+                continue
+            def source_bytes(relative):
+                if args.worktree and overlay == staged:
+                    return (build.ROOT / relative).read_bytes()
+                return git("show", f"{ref}:{relative.as_posix()}")
+
+            folder = build.PDF_NOTE_RUNTIME
+            native_lock = json.loads(source_bytes(folder / "lock.json"))
+            pin = native_lock["targets"].get(platform.machine())
+            if not pin or native_lock["koreader_commit"] != core["commit"]:
+                raise ValueError("No matching desktop build of the PDF note wrapper")
+            if dependencies.sha256(library) != pin["stock_sha256"]:
+                raise ValueError("AppImage MuPDF differs from the PDF note native build lock")
+            data = source_bytes(folder / platform.machine() / library.name)
+            if hashlib.sha256(data).hexdigest() != pin["binary_sha256"]:
+                raise ValueError("Desktop MuPDF differs from the PDF note native build lock")
+            native_wrappers[overlay] = data
+            if overlay == staged:
+                metadata["pdf_note_wrapper_sha256"] = pin["binary_sha256"]
+                (output / "profile.json").write_text(json.dumps(metadata, indent=2) + "\n")
+
+        original_library = library.read_bytes() if native_wrappers else None
+
+        def install_runtime(overlay):
+            if original_library is not None:
+                library.write_bytes(native_wrappers.get(overlay, original_library))
+            for relative, expected in runtime_files.items():
+                target = overlay / relative
+                (application / relative).write_bytes(target.read_bytes() if target.is_file() else expected)
 
         home = workspace / "profile"
         home.mkdir()
-        if args.menu_design == "stock":
-            (home / "patches").mkdir()
+        if staged:
+            initial = previous or staged
+            install_runtime(initial)
+            install_profile_overlay(home, initial)
         else:
-            for name in ("patches", "icons"):
-                shutil.copytree(staged / name, home / name)
+            (home / "patches").mkdir()
+        if previous:
+            (home / "patches/local-configuration.txt").write_text("local user file\n")
         plugins = home / "plugins"
-        assistant = "koassistant.koplugin"
-        if args.menu_design != "stock":
-            shutil.copytree(staged / "plugins" / assistant, plugins / assistant)
+        if standalone_plugin:
+            shutil.copytree(standalone_plugin, plugins / standalone_plugin.name)
         if args.library:
             pins = (dependencies.read_lock(build.ROOT) if args.worktree
                     else json.loads(git("show", f"{source}:{dependencies.LOCK.as_posix()}")))
             optional_plugins = ("simpleui", "projecttitle") if "projecttitle" in pins else ("simpleui",)
             for name in optional_plugins:
                 relative = Path(pins[name]["path"])
-                if args.worktree:
+                if args.distribution_zip:
+                    with zipfile.ZipFile(args.distribution_zip) as archive:
+                        stage_optional_plugin(archive, relative.name, plugins)
+                elif args.worktree:
                     shutil.copytree(build.ROOT / relative, plugins / relative.name)
                 else:
                     archive = subprocess.check_output(["git", "archive", source, relative.as_posix()], cwd=build.ROOT)
@@ -203,15 +345,21 @@ def exercise(args, output, core, source, digest):
                 subprocess.run(["tar", "-xf", "-", "-C", str(plugins),
                                 "--strip-components", str(len(relative.parts) - 1)],
                                input=archive, check=True)
-            relative = Path("addons/overrides/simpleui-clock.patch")
-            patch = ((build.ROOT / relative).read_bytes() if args.worktree
-                     else git("show", f"{source}:{relative.as_posix()}"))
-            subprocess.run(["patch", "-p1", "--batch"], input=patch, cwd=plugins,
-                           stdout=log, stderr=subprocess.STDOUT, check=True)
+            if not args.distribution_zip:
+                relative = Path("addons/overrides/simpleui-clock.patch")
+                patch = ((build.ROOT / relative).read_bytes() if args.worktree
+                         else git("show", f"{source}:{relative.as_posix()}"))
+                subprocess.run(["patch", "-p1", "--batch"], input=patch, cwd=plugins,
+                               stdout=log, stderr=subprocess.STDOUT, check=True)
         test_patch = home / "patches/299-ui-test.lua"
         if test_patch.exists():
             raise ValueError(f"Test patch would overwrite {test_patch.name}")
-        shutil.copyfile(ASSETS / ("menu-design.lua" if args.menu_design else "highlight.lua"), test_patch)
+        script = "menu-design.lua" if args.menu_design else "highlight.lua"
+        if args.first_book_open:
+            script = "first-book.lua"
+        if args.assistant_standalone:
+            script = "assistant-standalone.lua"
+        shutil.copyfile(ASSETS / script, test_patch)
         (home / "settings").mkdir()
         assistant_settings = home / "settings/koassistant_settings.lua"
         if args.menu == "four-actions":
@@ -294,7 +442,7 @@ def exercise(args, output, core, source, digest):
                 )
                 (dictionary / f"{stem}.idx").write_bytes(index)
                 (dictionary / f"{stem}.dict").write_bytes(data)
-            if args.vocabulary == "manual-legacy":
+            if args.vocabulary in ("manual-legacy", "words-boundary"):
                 settings = home / "settings.reader.lua"
                 config = settings.read_text()
                 settings.write_text(config.replace("return {", "return { vocabulary_builder = {enabled = true},", 1))
@@ -305,6 +453,16 @@ def exercise(args, output, core, source, digest):
             env["KINDLE_VOCABULARY_SCENARIO"] = str(ASSETS / "vocabulary.lua")
         if args.menu_design:
             env["KINDLE_MENU_DESIGN"] = args.menu_design
+            env["KINDLE_MENU_DESIGN_SCENARIO"] = str(ASSETS / "menu-design.lua")
+            if args.menu_design == "stock" and env.get("KINDLE_DESIGN_BASELINE") != "1":
+                modules = workspace / "standalone-assistant"
+                modules.mkdir()
+                for name in ("action_grid.lua", "action_menu.lua"):
+                    relative = Path("addons/plugins/koassistant.koplugin/koassistant_ui") / name
+                    content = ((build.ROOT / relative).read_bytes() if args.worktree
+                               else git("show", f"{source}:{relative.as_posix()}"))
+                    (modules / name).write_bytes(content)
+                env["KINDLE_STANDALONE_ASSISTANT_MODULES"] = str(modules)
         if args.assistant_stream:
             env["KINDLE_ASSISTANT_STREAM_SCENARIO"] = str(ASSETS / "assistant-stream.lua")
         if args.assistant_chat:
@@ -313,6 +471,8 @@ def exercise(args, output, core, source, digest):
         if args.lifecycle:
             env["KINDLE_LIFECYCLE_SCENARIO"] = str(ASSETS / "lifecycle.lua")
             env["KINDLE_LIFECYCLE_CYCLES"] = str(args.lifecycle)
+            if args.lifecycle_budget:
+                env["KINDLE_LIFECYCLE_BUDGET"] = "1"
         if args.notes:
             env["KINDLE_NOTES_SCENARIO"] = str(ASSETS / "notes.lua")
         if args.translation:
@@ -324,6 +484,10 @@ def exercise(args, output, core, source, digest):
             write_selection_epub(epub)
             env["KINDLE_SELECTION_EPUB"] = str(epub)
             env["KINDLE_EPUB_SELECTION_SCENARIO"] = str(ASSETS / "epub-selection.lua")
+        if args.pdf_write_failure:
+            phase, action = args.pdf_write_failure.split("-", 1)
+            env["KINDLE_PDF_WRITE_INJECTION"] = phase
+            env["KINDLE_PDF_WRITE_FAILURE_CASE"] = action
         if args.pdf_selection:
             pdf = workspace / "selection.pdf"
             write_selection_pdf(pdf)
@@ -356,11 +520,41 @@ def exercise(args, output, core, source, digest):
             KINDLE_QUOTE_SCROLL_SCENARIO=str(ASSETS / "quote-scroll.lua"),
         )
         command = ["./reader.lua", str(fixture)]
+        if args.first_book_open:
+            books = workspace / "books"
+            books.mkdir()
+            book = books / ("First book." + args.first_book_open)
+            writer = write_selection_epub if args.first_book_open == "epub" else write_selection_pdf
+            writer(book)
+            env["KINDLE_FIRST_BOOK"] = str(book)
+            command = ["./reader.lua", str(books)]
         def launch():
             return subprocess.run(command, cwd=application, env=env, stdout=log,
                                   stderr=subprocess.STDOUT, timeout=args.timeout)
 
-        if args.library and args.library_layout == "switch":
+        if args.first_book_open:
+            env["KINDLE_FIRST_BOOK_UPGRADE"] = "1" if previous else "0"
+            env["KINDLE_FIRST_BOOK_PHASE"] = "open"
+            launch().check_returncode()
+            if previous:
+                install_runtime(staged)
+                install_profile_overlay(home, staged, previous)
+            env["KINDLE_FIRST_BOOK_PHASE"] = "resume"
+            result = launch()
+            if previous:
+                result.check_returncode()
+                install_runtime(previous)
+                install_profile_overlay(home, previous, staged)
+                if (home / "patches/local-configuration.txt").read_text() != "local user file\n":
+                    raise ValueError("Profile update or rollback changed an unmanaged file")
+                for directory in PROJECT_TREES:
+                    for path in (staged / directory).rglob("*"):
+                        relative = path.relative_to(staged)
+                        if path.is_file() and not (previous / relative).is_file() and (home / relative).is_file():
+                            raise ValueError(f"Rollback left candidate-only path {relative}")
+                env["KINDLE_FIRST_BOOK_PHASE"] = "rollback"
+                result = launch()
+        elif args.library and args.library_layout == "switch":
             initial_target = "choose-projecttitle" if "projecttitle" in pins else "choose-standard"
             for stage in (initial_target, "choose-simpleui", "verify-simpleui"):
                 env["KINDLE_LIBRARY_SWITCH_STAGE"] = stage
@@ -379,24 +573,37 @@ def exercise(args, output, core, source, digest):
                 result = launch()
         result.check_returncode()
 
-    if "KINDLE_UI_TEST_OK" not in (output / "run.log").read_text(errors="replace").splitlines():
+    lines = (output / "run.log").read_text(errors="replace").splitlines()
+    required_runs = 3 if args.upgrade_from else (2 if args.first_book_open else 1)
+    if lines.count("KINDLE_UI_TEST_OK") != required_runs:
         raise ValueError("KOReader exited before finishing the UI scenario")
-    frame = "assistant-settings" if args.menu_design == "project" else "highlight"
-    png = (output / (frame + ".png")).read_bytes()
-    if png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", png[16:24]) != (width, height):
-        raise ValueError("Screenshot dimensions differ from the selected profile")
-    if args.menu_design:
+    frames = ("assistant-settings",) if args.menu_design == "project" else ("highlight",)
+    if args.first_book_open:
+        frames = ("first-book", "first-book-turn", "first-book-resume")
+        if args.upgrade_from:
+            frames += ("first-book-update-turn", "first-book-rollback")
+    if args.assistant_standalone:
+        frames = ("standalone-settings-first", "standalone-settings-last",
+                  "standalone-actions-first", "standalone-actions-last")
+    for frame in frames:
+        png = (output / (frame + ".png")).read_bytes()
+        if png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", png[16:24]) != (width, height):
+            raise ValueError(f"{frame} screenshot dimensions differ from the selected profile")
+    if args.menu_design or args.first_book_open or args.assistant_standalone:
         return
     if len((output / "memory.tsv").read_text().splitlines()) != args.cycles + 1:
         raise ValueError("Some cycles did not record memory measurements")
 
 
-def main():
+def argument_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--ref", default="HEAD", help="Git ref to test (default HEAD)")
     source.add_argument("--worktree", action="store_true", help="test local source edits")
     parser.add_argument("--appimage", type=Path, required=True, help="matching official Linux AppImage")
+    parser.add_argument("--distribution-zip", type=Path, help="exercise project files from a checked KindleHF ZIP")
+    parser.add_argument("--upgrade-from", help="baseline source ref for an upgrade and rollback replay")
+    parser.add_argument("--upgrade-zip", type=Path, help="checked baseline ZIP to seed a first-book upgrade")
     parser.add_argument("--profile", choices=PROFILES, required=True)
     parser.add_argument("--menu", choices=("four-actions", "defaults"), default="four-actions")
     parser.add_argument("--cycles", type=int, default=3)
@@ -406,6 +613,8 @@ def main():
                           help="capture the stock reader or the project's KOAssistant settings")
     scenario.add_argument("--assistant-chat", choices=("en", "ru"),
                           help="exercise the full KOAssistant chat and reply in this language")
+    scenario.add_argument("--assistant-standalone", action="store_true",
+                          help="exercise the packaged KOAssistant alone in a stock profile")
     scenario.add_argument("--assistant-stream", action="store_true", help="exercise the KOAssistant stream with local responses")
     scenario.add_argument("--lifecycle", type=int, metavar="ROUNDS",
                           help="repeat window ownership and memory checks after the highlight test")
@@ -417,18 +626,40 @@ def main():
     scenario.add_argument("--epub-selection", action="store_true", help="exercise EPUB saved selections and links")
     scenario.add_argument("--pdf-selection", action="store_true", help="exercise multipage PDF selection")
     scenario.add_argument("--xray", action="store_true", help="exercise the X-Ray Details selection menu")
-    scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")
+    scenario.add_argument("--first-book-open", choices=("epub", "pdf"),
+                          help="open a book from the library and resume it after restarting")
+    scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition", "bootstrap", "words-boundary"), help="follow the highlight test with a Vocabulary Builder scenario")
+    parser.add_argument("--lifecycle-budget", action="store_true",
+                        help="measure 10 warmup and 100 shared window cycles on an archived distribution")
+    parser.add_argument("--pdf-write-failure", choices=("before-cancel", "after-cancel", "before-retry", "after-retry"),
+                        help="simulate an error around the second PDF annotation update")
     parser.add_argument("--library-layout", choices=("simpleui", "projecttitle", "standard", "fallback", "switch", "legacy-manual"),
                         default="simpleui", help="choose the initial layout or startup conflict for --library")
     parser.add_argument("--legacy-russian-ui", action="store_true",
                         help="seed a Russian interface in both legacy settings files")
     parser.add_argument("--timeout", type=int, default=180, help="scenario timeout in seconds")
     parser.add_argument("--output", type=Path, required=True, help="new directory for test results")
+    return parser
+
+
+def main():
+    parser = argument_parser()
     args = parser.parse_args()
     if args.cycles < 1 or args.timeout < 1:
         parser.error("--cycles and --timeout must be positive")
     if args.lifecycle is not None and args.lifecycle < 1:
         parser.error("--lifecycle must be positive")
+    if args.lifecycle_budget and (args.lifecycle != 110 or not args.distribution_zip):
+        parser.error("--lifecycle-budget requires --lifecycle 110 and --distribution-zip")
+    if any((args.upgrade_from, args.upgrade_zip)) and not all(
+            (args.upgrade_from, args.upgrade_zip, args.distribution_zip, args.first_book_open)):
+        parser.error("upgrade requires --upgrade-from, --upgrade-zip, --distribution-zip and --first-book-open")
+    if args.assistant_standalone and not args.distribution_zip:
+        parser.error("--assistant-standalone requires --distribution-zip")
+    if args.pdf_write_failure and not args.pdf_selection:
+        parser.error("--pdf-write-failure requires --pdf-selection")
+    if args.distribution_zip and args.menu_design == "stock":
+        parser.error("--distribution-zip requires the project overlay")
     if platform.system() != "Linux":
         parser.error("Use Linux or the Linux container described in docs/testing.md")
 
@@ -445,8 +676,16 @@ def main():
         digest = APPIMAGE_SHA256.get(core["version"], {}).get(platform.machine())
         if digest is None:
             raise ValueError(f"No AppImage checksum for {core['version']} on {platform.machine()}")
+        distribution_digest = checked_distribution(args.distribution_zip) if args.distribution_zip else None
+        if args.upgrade_from:
+            args.upgrade_from = git("rev-parse", "--verify", "--end-of-options",
+                                    args.upgrade_from + "^{commit}").decode().strip()
+            earlier = json.loads(git("show", f"{args.upgrade_from}:{dependencies.LOCK.as_posix()}"))["kindlehf"]
+            if earlier != core:
+                raise ValueError("Upgrade test requires the same KindleHF runtime package for both ZIPs")
+            args.upgrade_digest = checked_distribution(args.upgrade_zip)
         output.mkdir(parents=True, exist_ok=False)
-        exercise(args, output, core, source, digest)
+        exercise(args, output, core, source, digest, distribution_digest)
         if args.assistant_chat:
             # Settings and artifact lists use a separate English profile, with no saved chat state.
             settings = argparse.Namespace(**vars(args))
@@ -456,14 +695,14 @@ def main():
             settings_output = output / "menu-design"
             settings_output.mkdir()
             log = settings_output / "run.log"
-            exercise(settings, settings_output, core, source, digest)
+            exercise(settings, settings_output, core, source, digest, distribution_digest)
         if args.library and args.library_layout == "simpleui":
             switching = argparse.Namespace(**vars(args))
             switching.library_layout = "switch"
             switch_output = output / "restart"
             switch_output.mkdir()
             log = switch_output / "run.log"
-            exercise(switching, switch_output, core, source, digest)
+            exercise(switching, switch_output, core, source, digest, distribution_digest)
             pins = (dependencies.read_lock(build.ROOT) if args.worktree
                     else json.loads(git("show", f"{source}:{dependencies.LOCK.as_posix()}")))
             if "projecttitle" not in pins:
@@ -471,14 +710,14 @@ def main():
                 legacy_output = output / "legacy-standard"
                 legacy_output.mkdir()
                 log = legacy_output / "run.log"
-                exercise(switching, legacy_output, core, source, digest)
+                exercise(switching, legacy_output, core, source, digest, distribution_digest)
         log = output / "run.log"
         if args.selection_results or args.translation:
             initial_page = (output / "result-before.png").read_bytes()
             for screenshot in sorted(output.glob("result-*.png")):
                 if screenshot.read_bytes() != initial_page:
                     raise ValueError(f"{screenshot.name} differs from the page before selection")
-    except (OSError, ValueError, KeyError, struct.error, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, KeyError, struct.error, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         if log.is_file():
             print(f"Log: {log}", file=sys.stderr)
             print("\n".join(log.read_text(errors="replace").splitlines()[-25:]), file=sys.stderr)

@@ -4780,8 +4780,10 @@ function ChatGPTViewer:saveToNote(anchor, parent)
     end
 
     -- Close translate view before opening note editor (so note editor appears on top of book)
+    local owner = self
     if self.translate_view then
       UIManager:close(self)
+      owner = reader_ui
     end
 
     local highlight = reader_ui.highlight
@@ -4795,7 +4797,7 @@ function ChatGPTViewer:saveToNote(anchor, parent)
       highlight.selected_text = previous
     end
     if ok and index then
-      highlight:editNote(index, true, note_text)
+      highlight:editNote(index, true, note_text, owner)
     else
       if not ok then logger.warn("KOAssistant: failed to create book note", index) end
       UIManager:show(Notification:new{ text = _("Could not create the book note"), timeout = 2 })
@@ -5506,6 +5508,14 @@ function ChatGPTViewer:captureState()
     settings_callback = self.settings_callback,
     update_debug_callback = self.update_debug_callback,
   }
+end
+
+function ChatGPTViewer:restoreReply(state)
+  self._restore_reply_keyboard = state.reply_keyboard
+  self:askAnotherQuestion()
+  if state.reply_overlay and self._reply_dialog then
+    state.reply_overlay._assistant_reopen(self._reply_dialog)
+  end
 end
 
 -- Restore scroll position after recreation

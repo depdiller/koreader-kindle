@@ -16,7 +16,7 @@ temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 
 python3 tools/dependencies.py status
-python3 tools/build.py --ref HEAD --distribution --package kindle.zip --output "$temp/first"
+TZ=UTC python3 tools/build.py --ref HEAD --distribution --package kindle.zip --output "$temp/first"
 TZ=Pacific/Honolulu python3 tools/build.py --ref HEAD --distribution --package kindle.zip --output "$temp/second"
 cmp "$temp/first/kindle.zip" "$temp/second/kindle.zip"
 (cd "$temp/first" && shasum -a 256 -c SHA256SUMS && unzip -tq kindle.zip)
@@ -39,14 +39,25 @@ sh -n "$temp/install/koreader/koreader.sh"
 sh -n "$temp/install/extensions/koreader/bin/koreader-ext.sh"
 luajit tools/test-scroll-reset.lua
 luajit tools/test-locked-pdf-release.lua
+luajit tools/test-dialog-ownership.lua
+luajit tools/test-action-rows.lua
+luajit tools/test-action-anchors.lua
+luajit tools/test-action-layout-compat.lua "$temp/install/koreader" > /dev/null
+mkdir -p "$temp/module-bootstrap/patches/kindlehf/vocabulary"
+luajit tools/test-module-bootstrap.lua "$temp/install/koreader" "$temp/module-bootstrap"
 luajit tools/test-ffi-subprocess.lua "$temp/install/koreader/ffi/util.lua" "$temp/install/koreader/frontend/util.lua"
 mkdir "$temp/assistant-storage"
 luajit tools/test-koassistant-storage.lua "$temp/install/koreader/frontend" \
     "$temp/install/koreader/plugins/koassistant.koplugin" "$temp/assistant-storage"
+mkdir "$temp/assistant-action-ids"
+luajit tools/test-koassistant-action-ids.lua "$temp/install/koreader/frontend" \
+    "$temp/install/koreader/plugins/koassistant.koplugin" "$temp/assistant-action-ids"
+luajit tools/test-vocab-queries.lua "$temp/install/koreader" "$temp/vocab-queries.sqlite3"
 mkdir "$temp/vocab-sync"
 luajit tools/test-vocab-sync.lua "$temp/install/koreader" "$temp/vocab-sync"
 if [[ -n "$output" ]]; then
     mkdir -- "$output"
     cp "$temp/first/kindle.zip" "$temp/first/SHA256SUMS" "$output/"
+    cp "$temp/second/kindle.zip" "$output/repeat-kindle.zip"
 fi
 echo "Lua syntax and repeatable packaging verified"

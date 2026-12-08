@@ -577,33 +577,58 @@ local function run(remaining)
         UIManager:scheduleIn(0.1, function() run(remaining - 1) end)
         return
     end
-    local ok, result = xpcall(function()
-        assert(reader and UIManager:getTopmostVisibleWidget() == reader, "Fixture book did not open")
-        if mode == "stock" then stock(reader) else return project(reader) end
-    end, debug.traceback)
-    if not ok then
-        print(result)
-        UIManager:quit(1)
+    local function continue(err)
+        if err then
+            print(err)
+            UIManager:quit(1)
+            return
+        end
+        local ok, result = xpcall(function()
+            assert(reader and UIManager:getTopmostVisibleWidget() == reader, "Fixture book did not open")
+            if mode == "stock" then stock(reader) else return project(reader) end
+        end, debug.traceback)
+        if not ok then
+            print(result)
+            UIManager:quit(1)
+            return
+        end
+        UIManager:tickAfterNext(function()
+            if result then
+                -- A scheduled callback can run before the queued refreshes release closed widgets.
+                UIManager:forceRePaint()
+                -- Compiled LuaJIT traces can keep otherwise unreachable fixtures alive.
+                jit.flush()
+            end
+            collectgarbage("collect")
+            collectgarbage("collect")
+            local retained = result and next(result)
+            if retained then
+                print("A closed artifact picker retained its " .. retained)
+                UIManager:quit(1)
+            else
+                print("KINDLE_UI_TEST_OK")
+                UIManager:quit(0)
+            end
+        end)
+    end
+    if baseline then
+        continue()
         return
     end
-    UIManager:tickAfterNext(function()
-        if result then
-            -- A scheduled callback can run before the queued refreshes release closed widgets.
-            UIManager:forceRePaint()
-            -- Compiled LuaJIT traces can keep otherwise unreachable fixtures alive.
-            jit.flush()
+    local ok, err = xpcall(function()
+        assert(reader and UIManager:getTopmostVisibleWidget() == reader, "Fixture book did not open")
+        local directory = assert(os.getenv("KINDLE_MENU_DESIGN_SCENARIO"):match("^(.+)/[^/]+$"))
+        local control = dofile(directory .. "/stock-controls.lua")
+        control.native(output)
+        control.captions(output)
+        control.dividers(output)
+        if mode == "stock" then
+            control.native(output, true)
+            control.standalone(output, assert(os.getenv("KINDLE_STANDALONE_ASSISTANT_MODULES")))
         end
-        collectgarbage("collect")
-        collectgarbage("collect")
-        local retained = result and next(result)
-        if retained then
-            print("A closed artifact picker retained its " .. retained)
-            UIManager:quit(1)
-        else
-            print("KINDLE_UI_TEST_OK")
-            UIManager:quit(0)
-        end
-    end)
+        control.wikipedia(reader, output, mode, continue)
+    end, debug.traceback)
+    if not ok then continue(err) end
 end
 
 UIManager:nextTick(function() run(100) end)

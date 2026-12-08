@@ -789,6 +789,12 @@ function XrayDetailViewer:init(reinit)
     end
 end
 
+function XrayDetailViewer:paintTo(bb, x, y)
+    -- The fullscreen viewer owns the corners outside the rounded TextViewer frame.
+    bb:paintRect(x, y, self.region.w, self.region.h, Blitbuffer.COLOR_WHITE)
+    TextViewer.paintTo(self, bb, x, y)
+end
+
 function XrayDetailViewer:dismissContextMenus()
     ActionMenu.close(self)
     local Viewer = require("koassistant_chatgptviewer")

@@ -453,6 +453,29 @@ local function checkEmptyRotation(later, finish)
     end)
 end
 
+local function captureRotation(viewer, screen, output, stage)
+    local filename = output .. "/xray-rotation-" .. stage .. ".png"
+    screen:shot(filename)
+    if os.getenv("KINDLE_VARIANT_CASE") ~= "xray-details" then return end
+
+    local size = require("ui/size")
+    local radius = size.radius.window + size.border.window
+    local trace = assert(io.open(output .. "/xray-repaint.tsv", stage == "before" and "w" or "a"))
+    trace:write("xray-corner\t", stage, "\t", radius, "\n")
+    trace:close()
+    local Blitbuffer = require("ffi/blitbuffer")
+    local canvas = Blitbuffer.new(screen:getWidth(), screen:getHeight(), Blitbuffer.TYPE_BB8)
+    local function draw(color, path)
+        canvas:fill(color)
+        viewer:paintTo(canvas, 0, 0)
+        canvas:writePNG(path)
+    end
+    screen:shot(output .. "/xray-framebuffer-" .. stage .. ".png")
+    draw(Blitbuffer.COLOR_WHITE, filename)
+    draw(Blitbuffer.COLOR_GRAY, output .. "/xray-gray-" .. stage .. ".png")
+    canvas:free()
+end
+
 local function checkRotation(reader, output, later, finish)
     local screen = Device.screen
     local mode, width, height = screen:getRotationMode(), screen:getWidth(), screen:getHeight()
@@ -510,7 +533,7 @@ local function checkRotation(reader, output, later, finish)
             "Rotation lost the last visible reading position")
     end
 
-    screen:shot(output .. "/xray-rotation-before.png")
+    captureRotation(viewer, screen, output, "before")
     local offset = topCharacter()
     -- This broadcast models menu-driven rotation and checks geometry even against older sources
     -- where an isolated sensor event never reached the reader in the first place.
@@ -518,7 +541,7 @@ local function checkRotation(reader, output, later, finish)
     later(function()
         assert(screen:getWidth() == height and screen:getHeight() == width)
         checkViewport(offset)
-        screen:shot(output .. "/xray-rotation-after.png")
+        captureRotation(viewer, screen, output, "after")
         local old_scroll = viewer.scroll_text_w
         local inner = old_scroll.text_widget
         local first, last = wordAt(inner, inner.virtual_line_num + 1)

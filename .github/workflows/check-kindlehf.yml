@@ -8,12 +8,14 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
-      save_package:
+      require_full_evidence:
         type: boolean
         default: false
     outputs:
       package_artifact_id:
         value: ${{ jobs.package.outputs.artifact_id }}
+      installable_sha256:
+        value: ${{ jobs.measured-repair-evidence.outputs.installable_sha256 }}
 
 permissions:
   contents: read
@@ -22,30 +24,115 @@ jobs:
   package:
     outputs:
       artifact_id: ${{ steps.package-artifact.outputs.artifact-id }}
+      baseline_id: ${{ steps.baseline-artifact.outputs.artifact-id }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Check out the installation sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           submodules: false
           persist-credentials: false
-      - name: Install LuaJIT and LPeg
+      - name: Install Lua and evidence validator dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends luajit lua-lpeg
-      - name: Verify the full installation archive
-        env:
-          SAVE_PACKAGE: ${{ inputs.save_package }}
+          sudo apt-get install -y --no-install-recommends luajit lua-lpeg python3-jsonschema python3-pypdf qemu-user libc6-armhf-cross
+      - name: Validate UI surface registration
         run: |
-          if [[ "$SAVE_PACKAGE" == true ]]; then
-            bash tools/check.sh --output "$RUNNER_TEMP/checked-package"
-          else
-            bash tools/check.sh
-          fi
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          python3 tools/validate_ui_registry.py --base "$baseline"
+      - name: Test the evidence verifier
+        run: /usr/bin/python3 tools/test-regression-evidence.py
+      - name: Verify the full installation archive
+        run: bash tools/check.sh --output "$RUNNER_TEMP/checked-package"
+      - name: Verify native PDF rollback and retry from the checked ARM archive
+        run: |
+          /usr/bin/python3 tools/test-pdf-note-native.py "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --sysroot /usr/arm-linux-gnueabihf --output "$RUNNER_TEMP/checked-package/arm-pdf"
+      - name: Check both Kindle launch modes and OTA offline
+        run: |
+          docker build -t kindlehf-verify tools/ui
+          docker run --rm --network none \
+            -v "$PWD/tools/test-kindle-launch.py:/test-kindle-launch.py:ro" \
+            -v "$RUNNER_TEMP/checked-package:/package:ro" \
+            kindlehf-verify python3 /test-kindle-launch.py \
+            /package/kindle.zip --sha256-file /package/SHA256SUMS \
+            > "$RUNNER_TEMP/checked-package/launcher.json"
+      - name: Build the reviewed baseline for upgrade replay
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          TZ=UTC python3 tools/build.py --ref "$baseline" --distribution --package kindle.zip \
+            --output "$RUNNER_TEMP/checked-baseline"
+          TZ=Pacific/Honolulu python3 tools/build.py --ref "$baseline" --distribution --package kindle.zip \
+            --output "$RUNNER_TEMP/repeated-baseline"
+          cmp "$RUNNER_TEMP/checked-baseline/kindle.zip" "$RUNNER_TEMP/repeated-baseline/kindle.zip"
+          mv "$RUNNER_TEMP/repeated-baseline/kindle.zip" "$RUNNER_TEMP/checked-baseline/repeat-kindle.zip"
+      - name: Compare all staged file contents and permissions with the reviewed baseline
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          reports="$RUNNER_TEMP/checked-package"
+          rules=tools/regression/install-delta.json
+          python3 tools/regression_evidence.py compare-inventory \
+            "$RUNNER_TEMP/checked-baseline/kindle.zip" "$reports/kindle.zip" \
+            --rules "$rules" --variant distribution \
+            --evidence-root "$RUNNER_TEMP" --evidence-dir "$reports/inventory" > "$reports/inventory-distribution.json"
+          for variant in full addons-only
+          do
+            args=()
+            if [[ "$variant" == addons-only ]]; then
+              args=(--addons-only --with-koassistant)
+            fi
+            python3 tools/build.py --ref "$baseline" "${args[@]}" --output "$RUNNER_TEMP/base-$variant"
+            python3 tools/build.py --ref HEAD "${args[@]}" --output "$RUNNER_TEMP/candidate-$variant"
+            python3 tools/regression_evidence.py compare-inventory \
+              "$RUNNER_TEMP/base-$variant" "$RUNNER_TEMP/candidate-$variant" \
+              --rules "$rules" --variant "$variant" \
+              --evidence-root "$RUNNER_TEMP" --evidence-dir "$reports/inventory" > "$reports/inventory-$variant.json"
+          done
+      - name: Replay manual installation and rollback on a temporary volume
+        run: |
+          python3 tools/test-manual-install.py \
+            --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --base-addons "$RUNNER_TEMP/base-addons-only" \
+            --candidate-addons "$RUNNER_TEMP/candidate-addons-only" \
+            > "$RUNNER_TEMP/checked-package/manual-install.json"
+      - name: Record archive reproducibility, updater recovery and manual-copy evidence
+        run: |
+          reports="$RUNNER_TEMP/checked-package/package-evidence"
+          mkdir "$reports"
+          python3 tools/test-kual-update.py "$RUNNER_TEMP/checked-baseline/kindle.zip" > "$reports/base-upgrade.log"
+          python3 tools/test-kual-update.py "$RUNNER_TEMP/checked-package/kindle.zip" > "$reports/candidate-upgrade.log"
+          python3 tools/check_package_evidence.py "$RUNNER_TEMP"
+      - name: Record applied override order and offline launcher behavior on both ZIPs
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root="$RUNNER_TEMP/checked-package/release-inputs"
+          mkdir "$root"
+          cp "$RUNNER_TEMP/checked-package/launcher.json" "$root/candidate-launcher.json"
+          cp "$RUNNER_TEMP/checked-package/package-evidence/"*-upgrade.log "$root/"
+          docker run --rm --network none \
+            -v "$PWD/tools/test-kindle-launch.py:/test-kindle-launch.py:ro" \
+            -v "$RUNNER_TEMP/checked-baseline:/package:ro" \
+            kindlehf-verify python3 /test-kindle-launch.py /package/kindle.zip \
+            --sha256-file /package/SHA256SUMS > "$root/base-launcher.json"
+          python3 tools/check_build_composition.py --base "$baseline" --candidate "$GITHUB_SHA" --output "$root"
+          python3 tools/check_release_inputs.py "$root" --evidence-root "$RUNNER_TEMP" \
+            --base "$baseline" --candidate "$GITHUB_SHA" \
+            --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip"
+      - name: Save the reviewed baseline for upgrade replay
+        id: baseline-artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checked-kindlehf-baseline-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/checked-baseline/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
       - name: Save the exact archive verified by the package check
-        if: inputs.save_package
         id: package-artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -57,8 +144,9 @@ jobs:
 
   ui:
     name: Interface (${{ matrix.profile }})
+    needs: package
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -68,8 +156,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           submodules: false
           persist-credentials: false
+      - name: Download the checked distribution
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/checked-package
+      - name: Download the tested upgrade baseline
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.baseline_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/checked-baseline
       - name: Download the matching upstream AppImage
         run: |
           version=$(python3 -c 'import json; print(json.load(open("runtime/dependencies.json"))["kindlehf"]["version"])')
@@ -83,43 +184,190 @@ jobs:
           for attempt in 1 2
           do
             python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
               --profile "$PROFILE" --output "builds/ui-ci/attempt-$attempt"
           done
-          cmp builds/ui-ci/attempt-{1,2}/highlight.png
-          cmp builds/ui-ci/attempt-{1,2}/geometry.tsv
-      - name: Verify the setting that suppresses flashing UI refreshes
-        if: matrix.profile == 'paperwhite12'
-        run: |
+          python3 tools/ui/compare_renders.py builds/ui-ci/attempt-{1,2} \
+            > builds/ui-ci/highlight-repeatability.json
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-            --profile paperwhite12 --avoid-flashing-ui --output builds/ui-ci/avoid-flashing-ui
-      - name: Exercise the longer default menu on a small screen
-        if: matrix.profile == 'compact'
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --profile "$PROFILE" --output builds/ui-ci/highlight-baseline
+          python3 tools/ui/compare_renders.py builds/ui-ci/highlight-baseline builds/ui-ci/attempt-1 \
+            > builds/ui-ci/highlight-comparison.json
+      - name: Measure default selection commands and quiet refreshes against both ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
         run: |
-          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-            --profile compact --menu defaults --output builds/ui-ci/default-menu
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/selection-parity
+          pair="$root/$PROFILE"
+          for scenario in defaults quiet
+          do
+            if [[ "$scenario" == defaults ]]; then
+              args=(--menu defaults)
+            else
+              args=(--avoid-flashing-ui)
+            fi
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+              --profile "$PROFILE" "${args[@]}" --output "$pair/$scenario/base"
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --profile "$PROFILE" "${args[@]}" --output "$pair/$scenario/candidate"
+          done
+          for case in actions-and-order refresh-and-clear
+          do
+            python3 tools/ui/check_selection_parity.py "$pair" "$case" --evidence-root "$root" > "$pair/$case-row.json"
+          done
+      - name: Save selection menu and refresh evidence for this profile
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: selection-parity-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/selection-parity/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Record actual patch order and plugin ownership across reopened books
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/patch-hooks-evidence
+          base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          for mode in clean legacy
+          do
+            audit_flags=()
+            if [[ "$mode" == legacy ]]; then
+              audit_flags=(--legacy-russian-ui)
+            fi
+            python3 tools/test-patch-hooks.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --ref "$baseline" --distribution-zip "$base_zip" \
+              --profile "$PROFILE" "${audit_flags[@]}" --output "$root/$PROFILE/base/$mode"
+            python3 tools/test-patch-hooks.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$candidate_zip" \
+              --profile "$PROFILE" "${audit_flags[@]}" --output "$root/$PROFILE/candidate/$mode"
+          done
+      - name: Save patch execution and window ownership measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: patch-hooks-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/patch-hooks-evidence/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Verify the manual dictionary action and nested lookup
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --vocabulary manual --output builds/ui-ci/vocabulary-manual
+      - name: Record the Dictionary pencil repair against both ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          if python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+              --profile "$PROFILE" --vocabulary manual --output builds/ui-ci/vocabulary-pencil-baseline
+          then
+            echo "Baseline should fail the measured pencil-target assertion." >&2
+            exit 1
+          fi
+          root=builds/pencil-evidence
+          mkdir -p "$root/$PROFILE"/{base,candidate}
+          files=(run.log profile.json dictionary-pencil.tsv dictionary-pencil-glyph.png)
+          for file in "${files[@]}"
+          do
+            cp "builds/ui-ci/vocabulary-pencil-baseline/$file" "$root/$PROFILE/base/"
+            cp "builds/ui-ci/vocabulary-manual/$file" "$root/$PROFILE/candidate/"
+          done
+          cp builds/ui-ci/vocabulary-manual/dictionary-pencil-input.tsv "$root/$PROFILE/candidate/"
+          python3 tools/ui/check_pencil_repair.py "$root/$PROFILE/base" "$root/$PROFILE/candidate" \
+            --evidence-root "$root" --comparison "$root/$PROFILE/comparison.json" > "$root/$PROFILE/row.json"
+      - name: Save Dictionary repair evidence in this profile
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pencil-repair-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/pencil-evidence/
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify a legacy automatic setting
         if: matrix.profile == 'paperwhite12'
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile paperwhite12 --vocabulary manual-legacy --legacy-russian-ui \
             --output builds/ui-ci/vocabulary-manual-legacy
-      - name: Verify the first manual definition and its source
+      - name: Measure Vocabulary window repair and row input for both ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/vocabulary-repair-evidence
+          for scenario in bootstrap words-boundary
+          do
+            pair="$root/$PROFILE/$scenario"
+            results="builds/ui-ci/vocabulary-repair-$scenario"
+            mkdir -p "$pair"/{base,candidate}
+            if KINDLE_DESIGN_BASELINE=1 python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+                --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+                --profile "$PROFILE" --vocabulary "$scenario" --output "$results/base"
+            then
+              echo "Baseline should reproduce the Vocabulary failure for $scenario." >&2
+              exit 1
+            fi
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --profile "$PROFILE" --vocabulary "$scenario" --output "$results/candidate"
+            files=(vocabulary-bootstrap.tsv)
+            images=(vocabulary-bootstrap-native.png vocabulary-bootstrap-retry.png)
+            if [[ "$scenario" == words-boundary ]]; then
+              files=(vocabulary-list-input.tsv)
+              images=(vocabulary-list-first.png vocabulary-list-last.png vocabulary-list-selected.png)
+            fi
+            for side in base candidate
+            do
+              for file in run.log profile.json "${files[@]}"
+              do
+                cp "$results/$side/$file" "$pair/$side/"
+              done
+            done
+            for file in "${images[@]}"
+            do
+              cp "$results/candidate/$file" "$pair/candidate/"
+            done
+            python3 tools/ui/check_vocabulary_repairs.py "$scenario" "$pair/base" "$pair/candidate" \
+              --evidence-root "$root" --comparison "$pair/comparison.json" > "$pair/row.json"
+          done
+      - name: Save Vocabulary repair evidence in this profile
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vocabulary-repair-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/vocabulary-repair-evidence/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Verify the first definition and compare Review with the checked baseline
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --vocabulary definition --output builds/ui-ci/vocabulary-definition
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --profile "$PROFILE" --vocabulary definition --output builds/ui-ci/vocabulary-definition-baseline
+          python3 tools/ui/compare_renders.py --scene review \
+            builds/ui-ci/vocabulary-definition-baseline builds/ui-ci/vocabulary-definition \
+            > builds/ui-ci/vocabulary-review-comparison.json
       - name: Verify the KOAssistant stream with offline responses
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --assistant-stream --legacy-russian-ui --output builds/ui-ci/assistant-stream
       - name: Verify the full KOAssistant chat with the virtual keyboard
         env:
@@ -130,29 +378,897 @@ jobs:
             language=ru
           fi
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --assistant-chat "$language" --output builds/ui-ci/assistant-chat
+      - name: Measure button center, divider pixels and gestures against both ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pil
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/rendered-geometry-evidence
+          pair="$root/$PROFILE"
+          mkdir -p "$pair/candidate-controls"
+          cp -R builds/ui-ci/vocabulary-definition-baseline "$pair/base"
+          cp -R builds/ui-ci/vocabulary-definition "$pair/candidate"
+          cp -R builds/ui-ci/assistant-chat/menu-design "$pair/candidate-controls/"
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --profile "$PROFILE" --menu-design stock --output "$pair/stock"
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --profile "$PROFILE" --menu-design project --output "$pair/base-controls/menu-design"
+          for case in divider-and-content input-edges stock-control oracle-sensitivity
+          do
+            /usr/bin/python3 tools/ui/check_rendered_geometry.py "$pair" "$case" \
+              --profile "$PROFILE" --evidence-root "$root" > "$pair/$case-row.json"
+          done
+      - name: Save rendered geometry evidence in this profile
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rendered-geometry-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/rendered-geometry-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Open Quick Settings and Quick Actions in the packaged standalone plugin
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --profile "$PROFILE" --assistant-standalone --output builds/ui-ci/assistant-standalone
       - name: Verify the note editor, navigation and bookmark actions
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --notes --output builds/ui-ci/notes
+      - name: Verify window ownership across rotation and reader reload
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --profile "$PROFILE" --lifecycle 100 --output builds/ui-ci/lifecycle
+      - name: Replay AI Book note ownership on both archives
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/window-ownership-evidence
+          pair="$root/$PROFILE"
+          if python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --profile "$PROFILE" --lifecycle 3 --output "$pair/base"
+          then
+            exit 1
+          fi
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --profile "$PROFILE" --lifecycle 3 --output "$pair/candidate"
+          python3 tools/ui/check_ownership_repair.py "$pair" ai-note-owner \
+            --profile "$PROFILE" --evidence-root "$root" > "$pair/row.json"
+      - name: Save window ownership measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: window-ownership-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/window-ownership-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Compare resource use over 100 cycles after warmup
+        if: matrix.profile != 'compact'
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/window-budget-evidence
+          pair="$root/$PROFILE"
+          for repeat in 1 2
+          do
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+              --profile "$PROFILE" --lifecycle 110 --lifecycle-budget --timeout 360 --output "$pair/base-$repeat"
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --profile "$PROFILE" --lifecycle 110 --lifecycle-budget --timeout 360 --output "$pair/candidate-$repeat"
+          done
+          python3 tools/ui/check_window_budget.py "$pair" --profile "$PROFILE" --evidence-root "$root" > "$pair/row.json"
+      - name: Save window resource measurements
+        if: always() && matrix.profile != 'compact'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: window-budget-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/window-budget-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Compare Book note, Vocabulary and stock page previews
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/page-preview-evidence
+          pair="$root/$PROFILE"
+          mkdir -p "$pair"/{base,candidate}
+          cp -R builds/ui-ci/notes "$pair/candidate/notes"
+          cp -R builds/ui-ci/vocabulary-definition "$pair/candidate/vocabulary"
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --profile "$PROFILE" --notes --output "$pair/base/notes"
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --profile "$PROFILE" --vocabulary definition --output "$pair/base/vocabulary"
+          if [[ "$PROFILE" == compact ]]; then
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+              --profile "$PROFILE" --lifecycle 110 --lifecycle-budget --timeout 360 --output "$pair/base/lifecycle"
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --profile "$PROFILE" --lifecycle 110 --lifecycle-budget --timeout 360 --output "$pair/candidate/lifecycle"
+          else
+            cp -R "builds/window-budget-evidence/$PROFILE/base-1" "$pair/base/lifecycle"
+            cp -R "builds/window-budget-evidence/$PROFILE/candidate-1" "$pair/candidate/lifecycle"
+          fi
+          /usr/bin/python3 tools/ui/check_page_preview.py "$pair" \
+            --profile "$PROFILE" --evidence-root "$root" > "$pair/row.json"
+      - name: Verify the note editor and stacked lookup results from both ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          image="$RUNNER_TEMP/KOReader.AppImage"
+          lookup="builds/lookup-results-evidence"
+          notes="builds/note-editor-evidence"
+          mkdir -p "$lookup/$PROFILE" "$notes/$PROFILE"
+          /usr/bin/python3 tools/ui/check_lookup_results.py "$lookup/$PROFILE" --profile "$PROFILE" \
+            --evidence-root "$lookup" --run --base-ref "$baseline" --base-zip "$base_zip" \
+            --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" --appimage "$image" \
+            > "$lookup/$PROFILE/row.json"
+          /usr/bin/python3 tools/ui/check_note_editor.py run --ref "$baseline" --distribution-zip "$base_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$notes/$PROFILE/base"
+          /usr/bin/python3 tools/ui/check_note_editor.py run --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$notes/$PROFILE/candidate"
+          /usr/bin/python3 tools/ui/check_note_editor.py compare "$notes/$PROFILE" --profile "$PROFILE" \
+            --evidence-root "$notes" --base-ref "$baseline" --base-zip "$base_zip" \
+            --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" > "$notes/$PROFILE/row.json"
+      - name: Save note editor measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: note-editor-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/note-editor-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Save stacked lookup measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lookup-results-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/lookup-results-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Save page preview measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page-preview-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/page-preview-evidence/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Verify Simple UI and protected PDF entry
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --library --output builds/ui-ci/library
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --profile "$PROFILE" --library --library-layout legacy-manual --output builds/ui-ci/library-legacy
       - name: Verify translation, original passage and selection actions
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --translation --output builds/ui-ci/translation
+      - name: Verify EPUB, PDF and X-Ray selection
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          for scenario in epub-selection pdf-selection xray
+          do
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --profile "$PROFILE" "--$scenario" --output "builds/ui-ci/$scenario"
+          done
+      - name: Prove PDF note rollback and retry with both checked ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          sudo apt-get install -y --no-install-recommends python3-pypdf
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/pdf-repair-evidence
+          for action in cancel retry
+          do
+            for phase in before after
+            do
+              case="$phase-$action"
+              if python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+                --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+                --profile "$PROFILE" --pdf-selection --pdf-write-failure "$case" --output "$root/$PROFILE/base-$case"
+              then
+                echo "Baseline should fail the PDF note rollback assertion for $case." >&2
+                exit 1
+              fi
+              python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+                --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+                --profile "$PROFILE" --pdf-selection --pdf-write-failure "$case" --output "$root/$PROFILE/candidate-$case"
+            done
+            /usr/bin/python3 tools/ui/check_pdf_repair.py "$root/$PROFILE" "$action" \
+              --evidence-root "$root" --comparison "$root/$PROFILE/pdf-$action.json" > "$root/$PROFILE/row-$action.json"
+          done
+      - name: Save PDF rollback evidence in this profile
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pdf-repair-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/pdf-repair-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Compare PDF note persistence across both checked ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/pdf-persistence-evidence
+          pair="$root/$PROFILE"
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --profile "$PROFILE" --pdf-selection --output "$pair/base"
+          cp -r builds/ui-ci/pdf-selection "$pair/candidate"
+          /usr/bin/python3 tools/ui/check_pdf_persistence.py "$pair" \
+            --profile "$PROFILE" --evidence-root "$root" > "$pair/row.json"
+      - name: Save PDF note persistence evidence in this profile
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pdf-persistence-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/pdf-persistence-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Check fresh reading, update and rollback on both archived revisions
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/first-book-evidence
+          for format in epub pdf
+          do
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+              --profile "$PROFILE" --first-book-open "$format" --output "$root/$PROFILE/base-first-book-$format"
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --profile "$PROFILE" --first-book-open "$format" --output "$root/$PROFILE/first-book-$format"
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --upgrade-from "$baseline" --upgrade-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+              --profile "$PROFILE" --first-book-open "$format" --output "$root/$PROFILE/upgrade-$format"
+          done
+          python3 tools/ui/check_first_book.py "$root/$PROFILE" --profile "$PROFILE" --evidence-root "$root" \
+            --base "$baseline" --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --candidate "$GITHUB_SHA" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            > "$root/$PROFILE/row.json"
+      - name: Save reading evidence in this profile
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: first-book-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/first-book-evidence/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Save screenshots, logs and measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-${{ matrix.profile }}-${{ github.run_attempt }}
           path: builds/ui-ci/
+          retention-days: 30
+
+  ui-state:
+    name: Saved state and dialog transitions (${{ matrix.profile }})
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [compact, paperwhite12, paperwhite12-landscape]
+    steps:
+      - name: Check out the installation sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: false
+          persist-credentials: false
+      - name: Download the checked distribution
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/checked-package
+      - name: Download the tested upgrade baseline
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.baseline_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/checked-baseline
+      - name: Download the matching upstream AppImage
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open("runtime/dependencies.json"))["kindlehf"]["version"])')
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/koreader/koreader/releases/download/$version/koreader-appimage-x86_64-$version.AppImage" \
+            --output "$RUNNER_TEMP/KOReader.AppImage"
+      - name: Check parsed images
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends luajit python3-pil
+      - name: Verify backup restore, exclusions and rollback from both ZIPs
+        if: matrix.profile == 'compact'
+        run: |
+          scratch=$(mktemp -d /tmp/kindlehf-backup.XXXXXXXX)
+          trap 'rm -rf "$scratch"' EXIT
+          fixture="$PWD/tools/test-koassistant-backup-restore.lua"
+          result="$PWD/builds/ui-state-evidence/assistant-backup"
+          mkdir -p "$result"
+          PYTHONPATH=tools /usr/bin/python3 - "$RUNNER_TEMP/KOReader.AppImage" <<'PY_PIN'
+          import sys
+          from pathlib import Path
+          import ui_test
+          from dependencies import sha256
+          image = Path(sys.argv[1])
+          assert sha256(image) in {images["x86_64"] for images in ui_test.APPIMAGE_SHA256.values()}
+          PY_PIN
+          cp "$RUNNER_TEMP/KOReader.AppImage" "$scratch/image"
+          chmod 700 "$scratch/image"
+          cd "$scratch"
+          ./image --appimage-extract >/dev/null
+          for distribution in checked-baseline checked-package; do
+            archive="$RUNNER_TEMP/$distribution/kindle.zip"
+            (cd "$(dirname "$archive")" && sha256sum --check SHA256SUMS)
+            sha256sum "$archive" >> "$result/distributions.txt"
+            unzip -q "$archive" 'koreader/plugins/koassistant.koplugin/*' -d "$scratch/$distribution"
+            plugin="$scratch/$distribution/koreader/plugins/koassistant.koplugin"
+            for scenario in mixed missing partial; do
+              profile=$(mktemp -d /tmp/kindlehf-restore.XXXXXXXX)
+              mkdir "$profile/$scenario"
+              log="$result/$distribution-$scenario.log"
+              status=0
+              (cd squashfs-root && LD_LIBRARY_PATH="$PWD/libs" KO_HOME="$profile/$scenario/profile" \
+                ./luajit "$fixture" "$plugin" "$scenario" require-safe) > "$log" 2>&1 || status=$?
+              rm -rf "$profile"
+              if [[ "$distribution" == checked-package ]]; then
+                if [[ "$status" != 0 ]]; then cat "$log"; exit 1; fi
+              else
+                case "$scenario" in
+                  mixed) signature=BACKUP_REPLACE_LOST_OPTED_OUT_KEY ;;
+                  missing) signature=BACKUP_MISSING_CHAT_SILENT ;;
+                  partial) signature=BACKUP_PARTIAL_REPORTED_AS_SUCCESS ;;
+                esac
+                if [[ "$status" != 1 ]] || ! grep -q ": $signature$" "$log"; then cat "$log"; exit 1; fi
+              fi
+            done
+          done
+      - name: Verify locale migration, library recovery and window stacks
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          image="$RUNNER_TEMP/KOReader.AppImage"
+          root=builds/ui-state-evidence
+          stack="$root/window-stack/$PROFILE"
+          locale="$root/locale-library/$PROFILE"
+          mkdir -p "$stack" "$locale"
+          /usr/bin/python3 tools/ui/check_window_stack.py run --ref "$base" --distribution-zip "$base_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$stack/base"
+          /usr/bin/python3 tools/ui/check_window_stack.py run --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$stack/candidate"
+          /usr/bin/python3 tools/ui/check_window_stack.py compare "$stack" --profile "$PROFILE" \
+            --evidence-root "$root" --base-ref "$base" --base-zip "$base_zip" \
+            --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" > "$stack/row.json"
+          /usr/bin/python3 tools/ui/check_locale_library.py "$locale" --profile "$PROFILE" \
+            --base "$base" --candidate "$GITHUB_SHA" --base-zip "$base_zip" --candidate-zip "$candidate_zip" \
+            --appimage "$image" --evidence-root "$root"
+      - name: Verify standalone assistant settings, export and rotation from the ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          for case in standalone-actions history-export-and-reload keep-reply-draft restore-picker-child
+          do
+            pair="$root/assistant/$PROFILE/$case"
+            mkdir -p "$pair"
+            /usr/bin/python3 tools/ui/check_assistant_integration.py "$pair" --case "$case" --profile "$PROFILE" \
+              --evidence-root "$root" --run --base-ref "$base" --candidate-ref "$GITHUB_SHA" \
+              --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --appimage "$RUNNER_TEMP/KOReader.AppImage" > "$pair/row.json"
+          done
+      - name: Verify Dictionary navigation, Review and both Quick Actions layouts
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          layout="$root/rows/$PROFILE"
+          base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          image="$RUNNER_TEMP/KOReader.AppImage"
+          mkdir -p "$layout"/{dictionary,review,quick}
+          row_args=(--profile "$PROFILE" --evidence-root "$root" --base "$base" --candidate "$GITHUB_SHA"
+            --base-zip "$base_zip" --candidate-zip "$candidate_zip")
+          /usr/bin/python3 tools/ui/check_row_layout.py "$layout/dictionary" --case dictionary-navigation \
+            "${row_args[@]}" --appimage "$image" > "$layout/dictionary/row.json"
+          for side in base candidate
+          do
+            ref="$base"
+            archive="$base_zip"
+            if [[ "$side" == candidate ]]; then
+              ref="$GITHUB_SHA"
+              archive="$candidate_zip"
+            fi
+            /usr/bin/python3 tools/ui_test.py --appimage "$image" --ref "$ref" --distribution-zip "$archive" \
+              --profile "$PROFILE" --vocabulary definition --output "$layout/review/$side"
+            /usr/bin/python3 tools/ui_test.py --appimage "$image" --ref "$ref" --distribution-zip "$archive" \
+              --profile "$PROFILE" --assistant-chat en --output "$layout/quick/$side"
+            cp -R "$root/assistant/$PROFILE/standalone-actions/$side" "$layout/quick/$side/fallback"
+          done
+          /usr/bin/python3 tools/ui/check_row_layout.py "$layout/review" --case review-rating-inset \
+            "${row_args[@]}" > "$layout/review/row.json"
+          for case in vocabulary-backdrop vocabulary-review-prompt vocabulary-search-and-filter
+          do
+            /usr/bin/python3 tools/ui/check_rendered_geometry.py "$layout/review" "$case" \
+              --profile "$PROFILE" --evidence-root "$root" > "$layout/review/row-$case.json"
+          done
+          /usr/bin/python3 tools/ui/check_row_layout.py "$layout/quick" --case assistant-quick-grid \
+            "${row_args[@]}" > "$layout/quick/row.json"
+      - name: Verify native reader variants and integrated assistant flows
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          image="$RUNNER_TEMP/KOReader.AppImage"
+          for case in epub-selection pdf-range xray-details
+          do
+            pair="$root/reader-variants/$PROFILE/$case"
+            mkdir -p "$pair"
+            /usr/bin/python3 tools/ui/check_reader_variants.py run --case "$case" --profile "$PROFILE" --ref "$base" \
+              --distribution-zip "$base_zip" --appimage "$image" --output "$pair/base"
+            /usr/bin/python3 tools/ui/check_reader_variants.py run --case "$case" --profile "$PROFILE" --ref "$GITHUB_SHA" \
+              --distribution-zip "$candidate_zip" --appimage "$image" --output "$pair/candidate"
+            /usr/bin/python3 tools/ui/check_reader_variants.py compare "$pair" --case "$case" --profile "$PROFILE" \
+              --base-ref "$base" --base-zip "$base_zip" --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" \
+              --evidence-root "$root" > "$pair/row.json"
+          done
+          for case in chat-and-stream document-lifetime
+          do
+            pair="$root/assistant-flows/$PROFILE/$case"
+            mkdir -p "$pair"
+            /usr/bin/python3 tools/ui/check_assistant_flows.py "$pair" --case "$case" --profile "$PROFILE" \
+              --base-ref "$base" --base-zip "$base_zip" --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" \
+              --evidence-root "$root" --appimage "$image" --run > "$pair/row.json"
+          done
+      - name: Verify reader wake, locking, locale and refresh
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          profiles=("$PROFILE")
+          if [[ "$PROFILE" == compact ]]; then
+            profiles+=(host)
+          fi
+          for profile in "${profiles[@]}"
+          do
+            /usr/bin/python3 tools/ui/check_platform_reader.py "$root/platform-reader/$profile" \
+              --profile "$profile" --base "$base" --candidate "$GITHUB_SHA" \
+              --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --appimage "$RUNNER_TEMP/KOReader.AppImage" --evidence-root "$root"
+            /usr/bin/python3 tools/ui/check_data_overrides.py "$root/data-overrides/$profile" \
+              --profile "$profile" --base "$base" --candidate "$GITHUB_SHA" \
+              --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --appimage "$RUNNER_TEMP/KOReader.AppImage" --evidence-root "$root"
+          done
+      - name: Verify the first Reader gesture after an input reset
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          /usr/bin/python3 tools/ui/check_scroll_reset.py "$root/scroll-reset/$PROFILE" \
+            --profile "$PROFILE" --base "$base" --candidate "$GITHUB_SHA" --evidence-root "$root" \
+            --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --appimage "$RUNNER_TEMP/KOReader.AppImage"
+      - name: Compare stock dialogs, titles and text widgets against the ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          /usr/bin/python3 tools/ui/check_native_primitives.py "$root/native-primitives/$PROFILE" \
+            --profile "$PROFILE" --base "$base" --candidate "$GITHUB_SHA" --evidence-root "$root" \
+            --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --appimage "$RUNNER_TEMP/KOReader.AppImage"
+      - name: Verify Vocabulary grades and source identity against the ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          for case in write-and-grade source-identity
+          do
+            pair="$root/vocabulary-review/$PROFILE/$case"
+            /usr/bin/python3 tools/ui/check_vocab_review_passage.py "$pair" \
+              --case "$case" --profile "$PROFILE" --base "$base" --candidate "$GITHUB_SHA" --evidence-root "$root" \
+              --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --appimage "$RUNNER_TEMP/KOReader.AppImage"
+          done
+      - name: Verify that an early Reader close releases the assistant and its actions
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          pair="$root/assistant-startup/$PROFILE"
+          base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          image="$RUNNER_TEMP/KOReader.AppImage"
+          mkdir -p "$pair"
+          /usr/bin/python3 tools/ui/check_assistant_startup.py run --ref "$base" --distribution-zip "$base_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$pair/base"
+          /usr/bin/python3 tools/ui/check_assistant_startup.py run --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$pair/candidate"
+          /usr/bin/python3 tools/ui/check_assistant_startup.py compare "$pair" --profile "$PROFILE" \
+            --evidence-root "$root" --base-ref "$base" --base-zip "$base_zip" \
+            --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" > "$pair/row.json"
+      - name: Verify provider and assistant configuration editors and Vocabulary Sync dialogs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          image="$RUNNER_TEMP/KOReader.AppImage"
+          /usr/bin/python3 tools/ui/check_assistant_configuration.py "$root/assistant-configuration/$PROFILE" \
+            --profile "$PROFILE" --evidence-root "$root" --base "$base" --base-zip "$base_zip" \
+            --candidate "$GITHUB_SHA" --candidate-zip "$candidate_zip" --appimage "$image"
+          pair="$root/assistant-book-picker/$PROFILE"
+          picker_args=(--profile "$PROFILE" --evidence-root "$root" --base "$base" --base-zip "$base_zip"
+            --candidate "$GITHUB_SHA" --candidate-zip "$candidate_zip")
+          /usr/bin/python3 tools/ui/check_assistant_book_picker.py "$pair" "${picker_args[@]}" --appimage "$image"
+          /usr/bin/python3 tools/ui/check_assistant_book_picker.py "$pair" "${picker_args[@]}" --record
+          pair="$root/file-manager-actions/$PROFILE"
+          /usr/bin/python3 tools/ui/check_file_manager_actions.py run --profile "$PROFILE" --output "$pair/base" \
+            --ref "$base" --distribution-zip "$base_zip" --appimage "$image"
+          /usr/bin/python3 tools/ui/check_file_manager_actions.py run --profile "$PROFILE" --output "$pair/candidate" \
+            --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" --appimage "$image"
+          /usr/bin/python3 tools/ui/check_file_manager_actions.py compare "$pair" --profile "$PROFILE" \
+            --evidence-root "$root" --base-ref "$base" --base-zip "$base_zip" \
+            --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip"
+          if [[ "$PROFILE" == compact ]]; then
+            /usr/bin/python3 tools/ui/check_local_provider.py "$root/local-provider/$PROFILE" \
+              --profile "$PROFILE" --evidence-root "$root" --base "$base" --base-zip "$base_zip" \
+              --candidate "$GITHUB_SHA" --candidate-zip "$candidate_zip" --appimage "$image"
+          fi
+          pair="$root/vocab-sync-settings/$PROFILE"
+          /usr/bin/python3 tools/ui/check_vocab_sync_settings.py run --profile "$PROFILE" \
+            --ref "$base" --archive "$base_zip" --appimage "$image" --output "$pair/base"
+          /usr/bin/python3 tools/ui/check_vocab_sync_settings.py run --profile "$PROFILE" \
+            --ref "$GITHUB_SHA" --archive "$candidate_zip" --appimage "$image" --output "$pair/candidate"
+          /usr/bin/python3 tools/ui/check_vocab_sync_settings.py compare "$pair" --profile "$PROFILE" \
+            --evidence-root "$root" --base-zip "$base_zip" --candidate-zip "$candidate_zip" > "$pair/row.json"
+      - name: Verify that renaming an action preserves its request settings across restart
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          pair="$root/assistant-action-repair/$PROFILE"
+          base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          image="$RUNNER_TEMP/KOReader.AppImage"
+          /usr/bin/python3 tools/ui/check_assistant_action_edit.py run --ref "$base" --distribution-zip "$base_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$pair/base" --expect-regression
+          if [[ "$PROFILE" == compact ]]; then
+            /usr/bin/python3 tools/ui/check_assistant_action_edit.py run --pinned --ref "$base" --distribution-zip "$base_zip" \
+              --profile "$PROFILE" --appimage "$image" --output "$pair/pinned-base" --expect-regression
+            /usr/bin/python3 tools/ui/check_assistant_action_edit.py run --pinned --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" \
+              --profile "$PROFILE" --appimage "$image" --output "$pair/pinned-candidate"
+          fi
+          /usr/bin/python3 tools/ui/check_assistant_action_edit.py run --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$pair/candidate"
+          /usr/bin/python3 tools/ui/check_assistant_action_edit.py compare "$pair" --profile "$PROFILE" \
+            --evidence-root "$root" --base-ref "$base" --base-zip "$base_zip" \
+            --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip"
+      - name: Save window, library and standalone assistant observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-state-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/ui-state-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+
+  measured-repair-evidence:
+    name: Verify archive regression evidence
+    needs: [package, ui, ui-state]
+    outputs:
+      installable_sha256: ${{ steps.verify-archive.outputs.installable_sha256 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pencil-repair-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pdf-repair-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-pdf
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pdf-persistence-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-pdf-persistence
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: vocabulary-repair-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-vocabulary
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: selection-parity-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-selection
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: first-book-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-first-book
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rendered-geometry-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-rendered-geometry
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: window-budget-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-window-budget
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: window-ownership-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-window-ownership
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: page-preview-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-page-preview
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: note-editor-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-note-editor
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: lookup-results-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-lookup-results
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: patch-hooks-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-patch-hooks
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ui-state-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-ui-state
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          merge-multiple: true
+          path: checked-package
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.baseline_id }}
+          merge-multiple: true
+          path: checked-baseline
+      - name: Verify report schema, artifact hashes and rendered measurements
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends luajit libutf8proc-dev python3-jsonschema python3-pypdf python3-pil
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence/*/row.json \
+            --base "$base" --phase local > evidence/pencil-repair.json
+          /usr/bin/python3 tools/regression_evidence.py verify evidence/pencil-repair.json \
+            --root evidence --phase local --base "$base" \
+            --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-pdf/*/row-*.json \
+            --base "$base" --phase local > evidence-pdf/pdf-repair.json
+          /usr/bin/python3 tools/regression_evidence.py verify evidence-pdf/pdf-repair.json \
+            --root evidence-pdf --phase local --base "$base" \
+            --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-vocabulary/*/*/row.json \
+            --base "$base" --phase local > evidence-vocabulary/vocabulary-repairs.json
+          /usr/bin/python3 tools/regression_evidence.py verify evidence-vocabulary/vocabulary-repairs.json \
+            --root evidence-vocabulary --phase local --base "$base" \
+            --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-selection/*/*-row.json \
+            --base "$base" --phase local > evidence-selection/selection-parity.json
+          /usr/bin/python3 tools/regression_evidence.py verify evidence-selection/selection-parity.json \
+            --root evidence-selection --phase local --base "$base" \
+            --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
+      - name: Verify the combined archive evidence and packaging inventories
+        id: verify-archive
+        env:
+          REQUIRE_FULL_EVIDENCE: ${{ inputs.require_full_evidence }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-first-book/*/row.json \
+            --base "$base" --phase local > evidence-first-book/first-book.json
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-rendered-geometry/*/*-row.json \
+            --base "$base" --phase local > evidence-rendered-geometry/geometry.json
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-window-budget/*/row.json \
+            --base "$base" --phase local > evidence-window-budget/window-budget.json
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-window-ownership/*/row.json \
+            --base "$base" --phase local > evidence-window-ownership/ai-note.json
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-pdf-persistence/*/row.json \
+            --base "$base" --phase local > evidence-pdf-persistence/pdf-persistence.json
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-page-preview/*/row.json \
+            --base "$base" --phase local > evidence-page-preview/page-preview.json
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-note-editor/*/row.json \
+            --base "$base" --phase local > evidence-note-editor/note-editor.json
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-lookup-results/*/row.json \
+            --base "$base" --phase local > evidence-lookup-results/lookup-results.json
+          for profile in compact paperwhite12 paperwhite12-landscape
+          do
+            pair="evidence-patch-hooks/$profile"
+            /usr/bin/python3 tools/ui/check_patch_hooks.py "$pair" --profile "$profile" \
+              --evidence-root . --base-zip checked-baseline/kindle.zip \
+              --candidate-zip checked-package/kindle.zip > "$pair/row.json"
+          done
+          mkdir -p evidence-window-ownership/host
+          /usr/bin/python3 tools/ui/check_ownership_repair.py evidence-window-ownership/host child-close-throws \
+            --profile host --evidence-root . --base-zip checked-baseline/kindle.zip \
+            --candidate-zip checked-package/kindle.zip > evidence-window-ownership/host/row.json
+          mkdir -p evidence-vocabulary-reset
+          /usr/bin/python3 tools/check_vocab_reset_evidence.py evidence-vocabulary-reset \
+            --evidence-root . --base-zip checked-baseline/kindle.zip \
+            --candidate-zip checked-package/kindle.zip > evidence-vocabulary-reset/row.json
+          mkdir -p evidence-statistics-sync
+          /usr/bin/python3 tools/check_vocab_stats_evidence.py evidence-statistics-sync \
+            --evidence-root . --base-zip checked-baseline/kindle.zip \
+            --candidate-zip checked-package/kindle.zip > evidence-statistics-sync/row.json
+          for case in transport-faults mixed-versions
+          do
+            pair="evidence-vocabulary-compatibility/$case"
+            mkdir -p "$pair"
+            /usr/bin/python3 tools/check_vocab_compatibility.py "$pair" "$case" \
+              --evidence-root . --base-zip checked-baseline/kindle.zip \
+              --candidate-zip checked-package/kindle.zip > "$pair/row.json"
+          done
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-ui-state/window-stack/*/row.json \
+            evidence-ui-state/locale-library/*/row-*.json evidence-ui-state/assistant/*/*/row.json \
+            evidence-ui-state/reader-variants/*/*/row.json evidence-ui-state/assistant-flows/*/*/row.json \
+            evidence-ui-state/platform-reader/*/row-*.json evidence-ui-state/scroll-reset/*/row-*.json \
+            evidence-ui-state/data-overrides/*/row-*.json evidence-ui-state/native-primitives/*/row-*.json \
+            evidence-ui-state/assistant-startup/*/row.json evidence-ui-state/vocabulary-review/*/source-identity/row.json \
+            evidence-ui-state/assistant-configuration/*/row-*.json evidence-ui-state/vocab-sync-settings/*/row.json \
+            evidence-ui-state/assistant-book-picker/*/row.json evidence-ui-state/file-manager-actions/*/row-*.json \
+            evidence-ui-state/local-provider/*/row-*.json \
+            evidence-ui-state/rows/*/review/row-vocabulary-*.json \
+            evidence-ui-state/assistant-action-repair/*/row-*.json \
+            --base "$base" --phase local > evidence-ui-state/ui-state.json
+          mkdir -p evidence-ui-inventory
+          /usr/bin/python3 tools/check_ui_inventory.py evidence-ui-inventory --evidence-root . \
+            --base "$base" --candidate "$GITHUB_SHA" --base-zip checked-baseline/kindle.zip \
+            --candidate-zip checked-package/kindle.zip > evidence-ui-inventory/row.json
+          mkdir -p evidence-vocabulary-reads
+          /usr/bin/python3 tools/check_vocab_reads.py evidence-vocabulary-reads --evidence-root . \
+            --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip > evidence-vocabulary-reads/row.json
+          mkdir -p evidence-ui-row-allocations
+          /usr/bin/python3 tools/ui/check_row_layout.py evidence-ui-row-allocations \
+            --case allocations-and-thresholds --profile host --evidence-root . \
+            --base "$base" --candidate "$GITHUB_SHA" --base-zip checked-baseline/kindle.zip \
+            --candidate-zip checked-package/kindle.zip > evidence-ui-row-allocations/row.json
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-ui-state/rows/*/*/row.json \
+            --base "$base" --phase local > evidence-ui-state/rows.json
+          combined=(--root .
+            checked-package/package-evidence/*-row.json evidence-window-ownership/host/row.json
+            checked-package/release-inputs/*-row.json
+            evidence-vocabulary-reset/row.json evidence-statistics-sync/row.json evidence-patch-hooks/*/row.json
+            evidence-vocabulary-compatibility/*/row.json evidence-ui-row-allocations/row.json
+            evidence-vocabulary-reads/row.json evidence-ui-inventory/row.json
+            evidence-ui-state/vocabulary-review/*/write-and-grade/row.json
+            --group evidence-first-book/first-book.json
+            --group evidence-window-ownership/ai-note.json
+            --group evidence-window-budget/window-budget.json
+            --group evidence-page-preview/page-preview.json
+            --group evidence-note-editor/note-editor.json
+            --group evidence-lookup-results/lookup-results.json
+            --group evidence-ui-state/ui-state.json
+            --group evidence-ui-state/rows.json
+            --group evidence-rendered-geometry/geometry.json
+            --group evidence/pencil-repair.json
+            --group evidence-pdf/pdf-repair.json
+            --group evidence-pdf-persistence/pdf-persistence.json
+            --group evidence-vocabulary/vocabulary-repairs.json
+            --group evidence-selection/selection-parity.json
+            --inventory checked-package/inventory/distribution-item.json
+            --inventory checked-package/inventory/full-item.json
+            --inventory checked-package/inventory/addons-only-item.json
+            --base "$base")
+          /usr/bin/python3 tools/regression_evidence.py assemble "${combined[@]}" --phase local > combined-regression-evidence.json
+          replay="$RUNNER_TEMP/verified-evidence"
+          /usr/bin/python3 -B tools/stage_regression_replay.py combined-regression-evidence.json --root . --output "$replay"
+          /usr/bin/python3 tools/regression_evidence.py verify "$replay/combined-regression-evidence.json" \
+            --root "$replay" --phase local --base "$base" \
+            --base-zip "$replay/checked-baseline/kindle.zip" --candidate-zip "$replay/checked-package/kindle.zip"
+          /usr/bin/python3 tools/check_ui_surface_scope.py "$replay/combined-regression-evidence.json" \
+            --root "$replay" --base-zip "$replay/checked-baseline/kindle.zip" \
+            --candidate-zip "$replay/checked-package/kindle.zip" > "$replay/ui-coverage.json"
+          printf 'verified=true\n' >> "$GITHUB_OUTPUT"
+          if [[ "$REQUIRE_FULL_EVIDENCE" == true ]]; then
+            /usr/bin/python3 tools/check_ui_surface_scope.py combined-regression-evidence.json --root . \
+              --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip \
+              --rows-out evidence-ui-coverage > /dev/null
+            /usr/bin/python3 tools/regression_evidence.py assemble "${combined[@]}" evidence-ui-coverage/*-row.json \
+              --phase release > release-regression-evidence.json
+            release="$RUNNER_TEMP/verified-release-evidence"
+            /usr/bin/python3 -B tools/stage_regression_replay.py release-regression-evidence.json --root . --output "$release"
+            /usr/bin/python3 tools/regression_evidence.py verify "$release/combined-regression-evidence.json" \
+              --root "$release" --phase release --base "$base" \
+              --base-zip "$release/checked-baseline/kindle.zip" --candidate-zip "$release/checked-package/kindle.zip"
+            sha=$(sha256sum "$release/checked-package/kindle.zip" | cut -d ' ' -f 1)
+            printf 'installable_sha256=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save the verified regression replay bundle
+        if: always() && steps.verify-archive.outputs.verified == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: measured-repair-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verified-evidence/
+          if-no-files-found: error
+          include-hidden-files: true
+          compression-level: 1
+          retention-days: 30
+      - name: Save the verified installation evidence
+        if: steps.verify-archive.outputs.installable_sha256 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-installation-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verified-release-evidence/
+          if-no-files-found: error
+          include-hidden-files: true
+          compression-level: 1
           retention-days: 30

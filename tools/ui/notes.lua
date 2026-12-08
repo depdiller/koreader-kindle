@@ -7,6 +7,10 @@ local UIManager = require("ui/uimanager")
 local dbg = require("dbg")
 local time = require("ui/time")
 
+local function pendingPageRequest(view)
+    return view.requests and view.requests.pending or view.page_request
+end
+
 return function(reader, point, output, finish)
     local screen = Device.screen
     local threshold = math.ceil(9.6 * (Device.display_dpi or screen:getDPI()) / 25.4)
@@ -203,6 +207,64 @@ return function(reader, point, output, finish)
         assert(not UIManager:isWidgetShown(confirmation) and not UIManager:isWidgetShown(details)
             and #items == 1 and items[1] == second, "Confirming removal did not remove the selected annotation")
         if UIManager:isWidgetShown(note) then note:onClose() end
+    end
+
+    local function check_preview_book_switch()
+        assert(UIManager:getTopmostVisibleWidget() == reader)
+        assert(reader.annotation.annotations[1].note)
+        highlight:showHighlightNoteOrDialog(1)
+        local old_note = UIManager:getTopmostVisibleWidget()
+        local thumbnail = reader.thumbnail
+        local get_thumbnail = rawget(thumbnail, "getPageThumbnail")
+        local batch, callback
+        thumbnail.getPageThumbnail = function(_, _, _, _, request, complete)
+            assert(not batch, "The preview sent multiple requests before switching books")
+            batch, callback = request, complete
+        end
+        local clicked, click_error = xpcall(function()
+            tap(assert(old_note.button_table:getButtonById("view_note_page")))
+        end, debug.traceback)
+        thumbnail.getPageThumbnail = get_thumbnail
+        if not clicked then error(click_error, 0) end
+        local preview = assert(old_note._book_passage)
+        assert(batch and pendingPageRequest(preview) == batch and not preview.image, "No pending preview to cancel")
+        local timer = assert(batch.timeout or preview.page_timeout)
+        local function timer_count()
+            local count = 0
+            for _, task in ipairs(UIManager._task_queue) do
+                if task.action == timer then count = count + 1 end
+            end
+            return count
+        end
+        assert(timer_count() == 1, "The pending preview is missing its deadline")
+        local old_path = reader.document.file
+        local sibling_path = old_path .. ".preview-sibling.txt"
+        local file = assert(io.open(sibling_path, "w"))
+        assert(file:write(string.rep("A second book used to check preview cancellation.\n\n", 50)))
+        assert(file:close())
+        stage("page-preview-switch-pending")
+
+        reader:switchDocument(sibling_path, true, function(opened)
+            UIManager:tickAfterNext(function()
+                done(xpcall(function()
+                    assert(opened ~= reader and opened.document.file == sibling_path
+                        and UIManager:getTopmostVisibleWidget() == opened, "The second book did not take ownership")
+                    assert(not UIManager:isWidgetShown(old_note) and not UIManager:isWidgetShown(preview)
+                        and not old_note._book_passage and not pendingPageRequest(preview) and timer_count() == 0,
+                        "Switching books left the old preview or its deadline active")
+                    stage("page-preview-switch-before")
+                    local late_tile = setmetatable({}, {
+                        __index = function() error("A callback read an obsolete tile after switching books") end,
+                    })
+                    local second_page = opened:getCurrentPage()
+                    callback(late_tile, batch, true)
+                    assert(UIManager:getTopmostVisibleWidget() == opened and opened:getCurrentPage() == second_page
+                        and not preview.image and not pendingPageRequest(preview), "Late tile affected the new reader")
+                    stage("page-preview-switch-after")
+                    print("Book note preview released on switching documents, including a late tile")
+                end, debug.traceback))
+            end)
+        end)
     end
 
     local function edit_new()
@@ -613,7 +675,7 @@ return function(reader, point, output, finish)
     local preview = preview_or_error
     local deadline = time.now() + time.s(12)
     local function await_page()
-        if preview.image and not preview.page_request then
+        if preview.image and not pendingPageRequest(preview) then
             local edited = "Updated through the native Highlight menu."
             local ready, reason = xpcall(function()
                 stage("note-viewer-page")
@@ -630,7 +692,7 @@ return function(reader, point, output, finish)
             end, debug.traceback)
             if not ready then return done(false, reason) end
             UIManager:nextTick(function()
-                done(xpcall(function()
+                local finished, finish_error = xpcall(function()
                     assert(UIManager:getTopmostVisibleWidget() == note and note.text == edited,
                         "Saving from Highlight menu did not update the same Book note")
                     tap(note.titlebar.left_button)
@@ -641,11 +703,13 @@ return function(reader, point, output, finish)
                         and UIManager:getTopmostVisibleWidget() == reader)
                     phase = nil
                     check_details_lifecycle()
-                end, debug.traceback))
+                    check_preview_book_switch()
+                end, debug.traceback)
+                if not finished then done(false, finish_error) end
             end)
             return
         end
-        if not preview.page_request or time.now() >= deadline then return done(false, "Book note page failed to render") end
+        if not pendingPageRequest(preview) or time.now() >= deadline then return done(false, "Book note page failed to render") end
         UIManager:scheduleIn(0.05, await_page)
     end
     await_page()

@@ -6,6 +6,14 @@ local Size = require("ui/size")
 local UIManager = require("ui/uimanager")
 local time = require("ui/time")
 
+local function observe(output, event, fields)
+    if os.getenv("KINDLE_ASSISTANT_FLOW_EVIDENCE") ~= "1" then return end
+    fields.event = event
+    local file = assert(io.open(output .. "/assistant-chat-events.jsonl", "a"))
+    assert(file:write(require("json").encode(fields), "\n"))
+    file:close()
+end
+
 local function tap(x, y)
     UIManager:sendEvent(Event:new("Gesture", {
         ges = "tap", pos = Geom:new{ x = x, y = y }, time = time.now(),
@@ -316,6 +324,10 @@ local function checkLiveReplyRotation(reader, output, finish)
                     "Apply updated the old Reply owner")
                 local reopened = assert(rotated._reply_dialog)
                 assert(reopened:getInputText() == "Single reply during rotation" and reopened:isKeyboardVisible())
+                observe(output, "rotation-draft", {
+                    draft = reopened:getInputText(), keyboard = reopened:isKeyboardVisible(),
+                    nearby = rotated.include_reply_nearby,
+                })
                 reopened.button_table:getButtonById("send").callback()
                 assert(pending, "Reply did not reach the local request fixture")
 
@@ -334,6 +346,11 @@ local function checkLiveReplyRotation(reader, output, finish)
                         assert(not restored.reply_draft, "Sent draft reappeared after rotation")
                         assert(restored.include_reply_nearby, "Rotation lost the applied Reply setting")
                         assert(calls == 2, "A rotation submitted a duplicate request")
+                        observe(output, "rotation-reply", {
+                            answer = restored.text, requests = calls,
+                            turns = restored._message_history:getAssistantTurnCount(),
+                            draft = restored.reply_draft or "",
+                        })
                         screen:shot(output .. "/chat-reply-rotated.png")
                         restored:showReplyFailure("Test failure before rotation", "Part of a reply.")
                         local previous_failure = UIManager:getTopmostVisibleWidget()
@@ -612,6 +629,7 @@ local function checkReplacementRequests(reader, point, output)
         respond(false, nil, "Simulated connection error", nil, nil, "Incomplete analysis", false)
         local failed = UIManager:getTopmostVisibleWidget()
         assert(failed.text == "Simulated connection error\n\nIncomplete analysis" and current("Previous definition") == original)
+        observe(output, "connection-failure", { message = failed.text, previous = original.text })
         Device.screen:shot(output .. "/ai-switch-action-failed.png")
         tapButton(failed.button_table:getButtonById("retry"))
         assertPending(original, switch)
@@ -622,6 +640,7 @@ local function checkReplacementRequests(reader, point, output)
         local updated = current("Completed linguistic analysis")
         assert(updated.dictionary_view and not updated.compact_view and not UIManager:isWidgetShown(original))
         selectDefinition(updated, "linguistic analysis")
+        observe(output, "retried-answer", { answer = updated.text, old_visible = UIManager:isWidgetShown(original) == true })
         assert(updated._text_selection_popup:onClose())
         UIManager:forceRePaint()
         Device.screen:shot(output .. "/ai-switch-action-success.png")
@@ -636,6 +655,9 @@ local function checkReplacementRequests(reader, point, output)
         respond(true, "Result after the answer was closed")
         assert(not _G.ActiveChatViewer and UIManager:getTopmostVisibleWidget() == reader,
             "A late result reopened the answer after closing")
+        observe(output, "closed-chat", {
+            viewer_active = _G.ActiveChatViewer ~= nil, returned_to_book = UIManager:getTopmostVisibleWidget() == reader,
+        })
 
         Dialogs.executeDirectAction(reader, translate, quote, { features = {
             translation_language = "English", translation_use_primary = false, auto_save_all_chats = false,
@@ -711,6 +733,9 @@ local function checkReplacementRequests(reader, point, output)
         tapLabel(compare, "Replace definition")
         assert(notes.getDefinition(quote:upper()) == "Completed" and not translated._text_selection_popup,
             "AI Translate did not replace the definition with the selected fragment")
+        observe(output, "selected-action", {
+            quote = saved.word, fragment = notes.getDefinition(quote:upper()),
+        })
         notice = UIManager:getTopmostVisibleWidget()
         if notice ~= translated then UIManager:close(notice) end
         local view_card = assert(toolbar:getButtonById("vocab_add"))
@@ -1846,6 +1871,14 @@ local function checkMultiBookSave(reader, output, finish)
                     and contents:find('2. "The Second Harbour" by Second Author', 1, true)
                     and contents:find(answer, 1, true), "Full History export removed the comparison metadata or answer")
                 assert(general_same, "Manual Save changed the General chat history")
+                observe(output, "saved-history", {
+                    entry = entry.text, book_count = #saved.metadata.books_info, general_same = general_same,
+                })
+                if os.getenv("KINDLE_ASSISTANT_FLOW_EVIDENCE") == "1" then
+                    local evidence = assert(io.open(output .. "/assistant-chat-history.md", "wb"))
+                    assert(evidence:write(contents))
+                    evidence:close()
+                end
 
                 local PathChooser = require("ui/widget/pathchooser")
                 local lfs = require("libs/libkoreader-lfs")
@@ -1933,6 +1966,10 @@ local function checkMultiBookSave(reader, output, finish)
 end
 
 return function(reader, point, output, finish)
+    local document_scenario = os.getenv("KINDLE_ASSISTANT_DOCUMENT_SCENARIO")
+    if document_scenario then
+        return dofile(document_scenario)(reader, output, finish)
+    end
     local ok, err = xpcall(function()
         checkDelayedSelection(reader)
         checkDefinitionVocabulary(reader, point, output)
@@ -2370,6 +2407,9 @@ return function(reader, point, output, finish)
         assert(dialog:getInputText() == draft)
         tapButton(dialog.button_table:getButtonById("send"))
         assert(submitted == draft and viewer.reply_draft == draft and not viewer._reply_dialog)
+        observe(output, "keyboard-draft", {
+            layout = keyboard:getKeyboardLayout(), draft = viewer.reply_draft, sent = submitted,
+        })
 
         viewer:markChatSaved(false)
         assert(toolbar:getButtonById("save_destinations").text == "Save…")
