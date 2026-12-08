@@ -1,6 +1,6 @@
 --- a/koreader/frontend/ui/widget/dictquicklookup.lua
 +++ b/koreader/frontend/ui/widget/dictquicklookup.lua
-@@ -302,9 +302,8 @@ function DictQuickLookup:init()
+@@ -302,9 +302,8 @@
          word_font_size = math.max(18, self.dict_font_size)
      end
      local icon_size = Screen:scaleBySize(32)
@@ -11,36 +11,69 @@
          icon = "edit",
          width = icon_size,
          height = icon_size,
-@@ -321,7 +320,13 @@ function DictQuickLookup:init()
+@@ -321,7 +320,21 @@
          overlap_align = "right",
          show_parent = self,
      }
 -    local lookup_edit_button_w = lookup_edit_button:getSize().w
++    local lookup_counter_gap = Size.padding.default
++    local lookup_end_padding = content_padding_h
 +    if self.adjustLookupEditButtonSpec then
-+        local minimum_gap = self:adjustLookupEditButtonSpec(lookup_edit_spec)
++        local minimum_gap, end_padding = self:adjustLookupEditButtonSpec(lookup_edit_spec)
 +        top_to_word_span.width = math.max(top_to_word_span.width, minimum_gap or 0)
++        if end_padding then
++            lookup_end_padding = end_padding
++            -- GestureRange includes the far edge of the pencil target.
++            lookup_counter_gap = 1
++        end
 +    end
++    local lookup_width = inner_width - content_padding_h - lookup_end_padding
 +    local lookup_edit_button = IconButton:new(lookup_edit_spec)
 +    local lookup_edit_size = lookup_edit_button:getSize()
 +    local lookup_height = math.max(self.word_line_height, lookup_edit_size.h)
      -- Nb of results (if set)
      local lookup_word_nb
      local lookup_word_nb_w = 0
-@@ -337,7 +342,7 @@ function DictQuickLookup:init()
+@@ -337,7 +350,7 @@
              bordersize = 0,
              padding = 0,
              padding_left = Size.padding.small,
 -            padding_right = lookup_edit_button_w + Size.padding.default,
-+            padding_right = lookup_edit_size.w + Size.padding.default,
++            padding_right = lookup_edit_size.w + lookup_counter_gap,
              overlap_align = "right",
              self.displaynb_text,
          }
-@@ -348,7 +353,7 @@ function DictQuickLookup:init()
+@@ -348,14 +361,14 @@
          text = self.displayword,
          face = Font:getFace(word_font_face, word_font_size),
          bold = true,
 -        max_width = self.content_width - math.max(lookup_edit_button_w, lookup_word_nb_w),
-+        max_width = self.content_width - math.max(lookup_edit_size.w, lookup_word_nb_w),
++        max_width = lookup_width - math.max(lookup_edit_size.w, lookup_word_nb_w),
          padding = 0, -- to be aligned with lookup_word_nb
          lang = self.lang_in
      }
+     -- Group these 3 widgets
+     local lookup_word = OverlapGroup:new{
+         dimen = {
+-            w = self.content_width,
++            w = lookup_width,
+             h = lookup_height,
+         },
+         self.lookup_word_text,
+@@ -714,11 +727,11 @@
+             self.dict_title,
+             top_to_word_span,
+             -- word
+-            CenterContainer:new{
+-                dimen = Geom:new{
+-                    w = inner_width,
+-                    h = lookup_word:getSize().h,
+-                },
++            FrameContainer:new{
++                bordersize = 0,
++                padding = 0,
++                padding_left = content_padding_h,
++                padding_right = lookup_end_padding,
+                 lookup_word,
+             },
+             word_to_definition_span,

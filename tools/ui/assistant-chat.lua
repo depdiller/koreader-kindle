@@ -394,7 +394,8 @@ local function checkDefinitionVocabulary(reader, point, output)
         return viewer, button
     end
     local function tapLabel(viewer, text)
-        for _, row in ipairs(viewer.button_table.layout) do
+        local buttons = viewer.button_table or viewer.buttontable
+        for _, row in ipairs(buttons.buttons_layout) do
             for _, button in ipairs(row) do
                 if button.text == text then
                     tapButton(button)
@@ -423,6 +424,7 @@ local function checkDefinitionVocabulary(reader, point, output)
         screen:shot(output .. "/ai-vocab-add.png")
         tapButton(add)
         local card = assert(notes.getCard(word), "Quick Define Add did not persist the word")
+        assert(card.note == response, "Quick Define did not store the displayed answer")
         assert(add.enabled and add.text == "View card" and not add.label_widget:isTruncated()
             and add.dimen.w == width and add.dimen.h == height,
             "The saved state should keep the same geometry and offer View card")
@@ -436,6 +438,9 @@ local function checkDefinitionVocabulary(reader, point, output)
         local save_selection = selectDefinition(first, selected)
         screen:shot(output .. "/quick-define-selection.png")
         tapButton(save_selection)
+        local compare = UIManager:getTopmostVisibleWidget()
+        assert(compare.title == "Compare definitions")
+        tapLabel(compare, "Replace definition")
         card = assert(notes.getCard(word))
         assert(card.note == selected and card.source == first._vocabulary_entry.source,
             "Quick Define did not store only the selected definition with its source")

@@ -219,12 +219,49 @@ return function(reader, point, output, finish)
         end
         local box = baseline and assert(findButton(preview[4], "Read full original…")).dimen
             or viewer.original_preview.dimen
-        UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{
-            x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h / 2),
-        } }))
+        UIManager:forceRePaint()
+        local TextBoxWidget = require("ui/widget/textboxwidget")
+        local dbg = require("dbg")
+        local render, log = TextBoxWidget._renderText, dbg.v
+        local renders, updates = 0, {}
+        TextBoxWidget._renderText = function(widget, ...)
+            if widget.dialog and widget.dialog.title == "Original text" then renders = renders + 1 end
+            return render(widget, ...)
+        end
+        local function recordRefresh(self, message, update, ...)
+            if message == "triggering refresh" then updates[#updates + 1] = update end
+            return log(self, message, update, ...)
+        end
+        dbg.v = recordRefresh
+        local refresh_count = UIManager.refresh_count
+        -- A regional partial refresh would be promoted at this point in the page-refresh cycle.
+        UIManager.refresh_count = math.max(0, UIManager.FULL_REFRESH_COUNT - 2)
+        local started = time.now()
+        local opened, failure = pcall(function()
+            UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{
+                x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h / 2),
+            } }))
+            UIManager:forceRePaint()
+        end)
+        local elapsed = time.to_ms(time.now() - started)
+        TextBoxWidget._renderText, dbg.v, UIManager.refresh_count = render, log, refresh_count
+        assert(opened, failure)
         local child = UIManager:getTopmostVisibleWidget()
         assert(child ~= viewer and child.title == "Original text" and child.text == original)
         stage("translation-original-start")
+        local metrics = assert(io.open(output .. "/translation-original-open.tsv", "w"))
+        metrics:write("renders\telapsed_ms\tmode\tx\ty\tw\th\n")
+        for _, update in ipairs(updates) do
+            local region = update.region
+            metrics:write(string.format("%d\t%.3f\t%s\t%d\t%d\t%d\t%d\n",
+                renders, elapsed, update.mode, region.x, region.y, region.w, region.h))
+        end
+        metrics:close()
+        if not baseline then
+            assert(renders == 1 and #updates == 1 and updates[1].mode == "ui"
+                and updates[1].region == child.frame.dimen,
+                "Original Text should render its first page once and refresh only the viewer without flashing")
+        end
         if baseline then
             child:onShowMenu()
             stage("translation-original-menu")
@@ -273,7 +310,17 @@ return function(reader, point, output, finish)
         if baseline then
             child:onClose()
         else
-            assert(findButton(child.button_table, "Close")).callback()
+            updates = {}
+            dbg.v = recordRefresh
+            local closed, failure = pcall(function()
+                assert(findButton(child.button_table, "Close")).callback()
+                UIManager:forceRePaint()
+            end)
+            dbg.v = log
+            assert(closed, failure)
+            assert(#updates == 1 and updates[1].mode == "ui" and updates[1].region == child.frame.dimen,
+                "Closing Original Text should refresh only the exposed region without flashing")
+            stage("translation-original-return")
         end
         assert(UIManager:getTopmostVisibleWidget() == viewer)
 

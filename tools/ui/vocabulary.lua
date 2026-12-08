@@ -1,4 +1,5 @@
 local dbg = require("dbg")
+local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
 local DataStorage = require("datastorage")
 local _ = require("gettext")
@@ -112,9 +113,13 @@ end
 
 local function checkAiDictionary(reader, output, finish, original_selection, on_ready)
     local Viewer = require("koassistant_chatgptviewer")
+    local response = "A short definition for the offline fixture."
+    local history = require("koassistant_message_history"):new()
+    history:addAssistantMessage(response)
     local viewer = Viewer:new{
         title = "Quick Define",
-        text = "A short definition for the offline fixture.",
+        text = response,
+        original_history = history,
         original_highlighted_text = "AI fixture",
         configuration = { features = {
             dictionary_view = true,
@@ -199,9 +204,11 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     viewer.selection_data = nil
     viewer.configuration.document_path = nil
 
+    viewer.original_history = nil
     tapBox(copy.dimen)
     shot("-error")
     dismissNotification("No response to copy")
+    viewer.original_history = history
     local live_selection = reader.highlight.selected_text
     reader.highlight.selected_text = original_selection
     viewer.configuration.document_path = "/offline/original-book.epub"
@@ -209,7 +216,7 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     tapBox(button.dimen)
     reader.highlight.selected_text = live_selection
     local saved = assert(vocabularyRow("AI fixture"), "AI dictionary manual action did not save")
-    assert(not saved[7] and saved[2] == "AI lookup",
+    assert(saved[3] == response and not saved[7] and saved[2] == "AI lookup",
         "An old AI response borrowed the live book's title or passage")
     assert(reader:handleEvent(Event:new("WordLookedUp", "AI verified source", "Fixture", true, {
         document_path = reader.document.file, selection = original_selection,
@@ -410,6 +417,8 @@ local function tapCenter(box)
 end
 
 local function checkDictionaryPencil(popup, output)
+    local mirrored = BD.mirroredUILayout()
+    local artifact = output .. "/dictionary-pencil" .. (mirrored and "-rtl" or "")
     local pencil = popup.dict_frame[1][3][1][2]
     local counter = assert(popup.displaynb_text, "Expected a result count")
     local count
@@ -428,7 +437,7 @@ local function checkDictionaryPencil(popup, output)
     assert(count, "The result count was not painted")
     local rect = pencil.ges_events.TapIconButton[1].range
     local glyph = pencil.image.dimen
-    local metrics = assert(io.open(output .. "/dictionary-pencil.tsv", "w"))
+    local metrics = assert(io.open(artifact .. ".tsv", "w"))
     metrics:write("part\tx\ty\tw\th\n")
     for _, part in ipairs({ { "pencil", rect }, { "glyph", glyph }, { "count", count } }) do
         local box = part[2]
@@ -438,11 +447,11 @@ local function checkDictionaryPencil(popup, output)
     metrics:close()
     local glyph_size = Device.screen:scaleBySize(32)
     assert(glyph.w == glyph_size and glyph.h == glyph_size, "Dictionary pencil icon size changed")
-    local screenshot = output .. "/dictionary-pencil.png"
+    local screenshot = artifact .. ".png"
     Device.screen:shot(screenshot)
     local image = require("ffi/pic").openPNGDocument(screenshot)
     local crop = image.image_bb:viewport(glyph.x, glyph.y, glyph.w, glyph.h)
-    crop:writePNG(output .. "/dictionary-pencil-glyph.png")
+    crop:writePNG(artifact .. "-glyph.png")
     local ink = 0
     for y = 0, glyph.h - 1 do
         for x = 0, glyph.w - 1 do
@@ -454,6 +463,15 @@ local function checkDictionaryPencil(popup, output)
     assert(ink > 0 and ink < glyph.w * glyph.h, "Dictionary pencil icon is absent from the screenshot")
     assert(rect.w >= target() and rect.h >= target(), "PENCIL_HITBOX_BELOW_PROFILE_TARGET")
     assert(rect:contains(glyph) and not rect:intersectWith(count), "Pencil overlaps its neighboring result count")
+    local target_gap = mirrored and count.x - (rect.x + rect.w) or rect.x - (count.x + count.w)
+    assert(target_gap == 1, "The result count must leave one pixel outside the inclusive pencil target")
+    local glyph_gap = mirrored and count.x - (glyph.x + glyph.w) or glyph.x - (count.x + count.w)
+    local frame = popup.dict_frame
+    local outer_gap = mirrored and glyph.x - frame.dimen.x - frame.bordersize
+        or frame.dimen.x + frame.dimen.w - frame.bordersize - (glyph.x + glyph.w)
+    assert(math.abs(outer_gap - glyph_gap - (Size.padding.default - 1)) <= 1,
+        "The pencil glyph is not balanced between the result count and the frame edge")
+    assert(frame.dimen:contains(rect), "The pencil target extends past the dictionary frame")
     local close = popup.dict_title.right_button.ges_events.TapIconButton[1].range
     assert(rect.y > close.y + close.h, "TitleBar Close overlaps the pencil's top edge")
     local inputs = {}
@@ -471,12 +489,13 @@ local function checkDictionaryPencil(popup, output)
         inputs[#inputs + 1] = ("%s\t%d\t%d\tedit"):format(unpack(edge))
     end
     local editor, index = popup.input_dialog, popup.dict_index
-    tapCenter(count)
+    local edge_x = mirrored and count.x or count.x + count.w - 1
+    local center_y = count.y + math.floor(count.h / 2)
+    tap(edge_x, center_y)
     assert(popup.input_dialog == editor and popup.dict_index == index and UIManager:getTopmostVisibleWidget() == popup,
         "Tapping the result count invoked the adjacent pencil")
-    inputs[#inputs + 1] = ("count\t%d\t%d\tunchanged"):format(count.x + math.floor(count.w / 2),
-        count.y + math.floor(count.h / 2))
-    local input_log = assert(io.open(output .. "/dictionary-pencil-input.tsv", "w"))
+    inputs[#inputs + 1] = ("count-near-pencil\t%d\t%d\tunchanged"):format(edge_x, center_y)
+    local input_log = assert(io.open(artifact .. "-input.tsv", "w"))
     input_log:write("sample\tx\ty\tresult\n", table.concat(inputs, "\n"), "\n")
     input_log:close()
 end
@@ -1732,16 +1751,18 @@ local function checkLocalizedToolbar(reader, output, finish)
         Device.screen:shot(output .. "/dictionary-saved-ru.png")
         local heading = popup.lookup_word_text
         local paint_heading = heading.paintTo
-        local heading_left
+        local heading_left, word_right
         heading.paintTo = function(self, bb, x, y)
             heading_left = x
+            word_right = x + self:getSize().w
             return paint_heading(self, bb, x, y)
         end
         local long_word = ("Сверхдлинноеслово"):rep(15)
         local status = popup._vocabulary_status
         local paint_status = status.paintTo
-        local status_right
+        local status_left, status_right
         status.paintTo = function(self, bb, x, y)
+            status_left = x
             status_right = x + self:getSize().w
             return paint_status(self, bb, x, y)
         end
@@ -1752,13 +1773,15 @@ local function checkLocalizedToolbar(reader, output, finish)
         local heading_right = assert(heading_left) + popup._vocabulary_word_width
         Device.screen:shot(output .. "/dictionary-long-saved-ru.png")
         local metrics = assert(io.open(output .. "/dictionary-long-saved-ru.tsv", "w"))
-        metrics:write("text_intact\tvisible_bytes\tellipsis\tbadge_right\theading_right\n")
-        metrics:write(string.format("%s\t%d\t%s\t%s\t%d\n", tostring(heading.text == long_word), #fitted,
-            tostring(ellipsis), tostring(status_right), heading_right))
+        local gap = assert(status_left) - word_right
+        metrics:write("text_intact\tvisible_bytes\tellipsis\tbadge_right\theading_right\tgap\n")
+        metrics:write(string.format("%s\t%d\t%s\t%d\t%d\t%d\n", tostring(heading.text == long_word), #fitted,
+            tostring(ellipsis), status_right, heading_right, gap))
         metrics:close()
         assert(heading.text == long_word and ellipsis and status_right
             and status_right <= heading_right,
             "Long Russian heading hides the saved badge or overruns the dictionary controls")
+        assert(gap == Device.screen:scaleByDPI(11), "Saved badge has the wrong gap before the label")
         popup:onClose()
         restore(true)
     end, restore)
@@ -2049,7 +2072,15 @@ return function(reader, point, output, finish)
             assert(#popup.results == 2, "Expected two definitions from the fixture dictionaries")
             checkDictionaryPencil(popup, output)
             popup:onClose()
-            finish(true)
+
+            BD.invert()
+            reader.dictionary:onLookupWord("Choice", true)
+            waitForLookup(reader, nil, function(mirrored)
+                checkDictionaryPencil(mirrored, output)
+                mirrored:onClose()
+                BD.resetInvert()
+                finish(true)
+            end, finish)
         end, finish)
         return
     end
