@@ -6,13 +6,13 @@ from contextlib import closing
 import io
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import re
 import sqlite3
 import subprocess
 import sys
-from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, NamedTuple, NotRequired, TypedDict, cast
 from unittest.mock import patch
 import zipfile
 
@@ -45,10 +45,15 @@ def fixture_digest() -> str:
     return value.hexdigest()
 
 
+def record_input(path: Path) -> dict[str, str]:
+    return {"path": path.as_posix(), "sha256": ui_test.dependencies.sha256(path)}
+
+
 def exercise(directory: Path, case: str, profile: str, source: str, archive: Path, appimage: Path) -> None:
     directory = directory.resolve()
     directory.mkdir(parents=True)
     inputs = directory / "books"
+    recorded: dict[str, dict[str, str]] = {}
     if case == "source-identity":
         inputs.mkdir()
         epub = inputs / "selection.epub"
@@ -58,6 +63,9 @@ def exercise(directory: Path, case: str, profile: str, source: str, archive: Pat
             for name in before.namelist():
                 stable.writestr(zipfile.ZipInfo(name, (2025, 1, 1, 0, 0, 0)), before.read(name))
         ui_test.write_selection_pdf(inputs / "selection.pdf")
+        for format in SELECTIONS:
+            relative = f"books/selection.{format}"
+            recorded[relative] = record_input(directory / relative)
     args = ui_test.argument_parser().parse_args([
         "--ref", source, "--distribution-zip", str(archive), "--appimage", str(appimage),
         "--profile", profile, "--cycles", "1", "--output", str(directory), "--vocabulary", "manual-legacy",
@@ -68,6 +76,9 @@ def exercise(directory: Path, case: str, profile: str, source: str, archive: Pat
     def audit(command: list[str], *args: Any, **kwargs: Any) -> subprocess.CompletedProcess:
         if not isinstance(command, list) or command[0] != "./reader.lua":
             return launch(command, *args, **kwargs)
+        if case == "write-and-grade":
+            book = Path(command[1])
+            recorded["test-book.txt"] = record_input(book)
         kwargs["env"] = dict(
             kwargs["env"], KINDLE_VOCABULARY_SCENARIO=str(ui_test.ASSETS / "vocab-review-passage.lua"),
             KINDLE_VOCAB_FORMAL_CASE=case, KINDLE_VOCAB_EPUB=str(inputs / "selection.epub"),
@@ -84,6 +95,7 @@ def exercise(directory: Path, case: str, profile: str, source: str, archive: Pat
     (directory / "runner.json").write_text(json.dumps({
         "source": source, "profile": profile, "case": case,
         "distribution_sha256": distribution, "fixture_sha256": fixture,
+        "recorded_directory": directory.as_posix(), "recorded_inputs": recorded,
     }) + "\n")
 
 
@@ -126,10 +138,9 @@ def load_json(path: Path) -> Any:
     return json.loads(path.read_bytes())
 
 
-def fixture_fingerprint(path: Path) -> str:
+def fixture_fingerprint(data: bytes) -> str:
     # KOReader samples the first KiB, then every next power of four KiB.
     digest = hashlib.md5(usedforsecurity=False)
-    data = path.read_bytes()
     for offset in (0, *(1024 << (2 * i) for i in range(11))):
         sample = data[offset:offset + 1024]
         if not sample:
@@ -138,7 +149,42 @@ def fixture_fingerprint(path: Path) -> str:
     return digest.hexdigest()
 
 
-def sqlite_snapshot(path: Path, folder: Path) -> dict[str, Card]:
+class SourceInput(NamedTuple):
+    original: PurePosixPath
+    sha256: str
+    fingerprint: str
+
+
+def original_path(value: str) -> PurePosixPath:
+    path = PurePosixPath(value)
+    require(path.is_absolute() and path.anchor == "/" and path != path.parent
+            and path.as_posix() == value and ".." not in path.parts,
+            f"Invalid recorded absolute path: {value!r}")
+    return path
+
+
+def source_inputs(folder: Path, case: str, directory: str, recorded: dict[str, Any]) -> dict[str, SourceInput]:
+    original = original_path(directory)
+    expected = {"test-book.txt"} if case == "write-and-grade" else {f"books/selection.{fmt}" for fmt in SELECTIONS}
+    require(set(recorded) == expected, f"{folder}: missing or unexpected source input")
+    sources: dict[str, SourceInput] = {}
+    for relative in sorted(expected):
+        record = recorded[relative]
+        path = original_path(record["path"])
+        if case == "write-and-grade":
+            # The runner starts this case on a book in its disposable workspace.
+            require(path.name == relative and path.parent.name.startswith("koreader-ui-"),
+                    f"{folder}: wrong startup book path")
+        else:
+            require(path == original / relative, f"{folder}: source path is outside the recorded fixture location")
+        data = (folder / relative).read_bytes()
+        sha256 = hashlib.sha256(data).hexdigest()
+        require(sha256 == record["sha256"], f"{folder / relative}: source contents changed")
+        sources[path.name] = SourceInput(path, sha256, fixture_fingerprint(data))
+    return sources
+
+
+def sqlite_snapshot(path: Path, sources: dict[str, SourceInput]) -> dict[str, Card]:
     with closing(sqlite3.connect(path.resolve(strict=True).as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
         db.row_factory = sqlite3.Row
         require(db.execute("PRAGMA quick_check").fetchall()[0][0] == "ok", f"Corrupt snapshot: {path}")
@@ -153,14 +199,15 @@ def sqlite_snapshot(path: Path, folder: Path) -> dict[str, Card]:
             word = row.pop("word")
             if row["source"] is not None:
                 source = json.loads(row["source"])
-                book = Path(source[0])
-                fixture = folder / ("test-book.txt" if book.name == "test-book.txt" else "books/" + book.name)
-                require(book.is_absolute() and (book == fixture or book.name == "test-book.txt")
-                        and source[1] == fixture_fingerprint(fixture),
+                require(isinstance(source, list) and len(source) in (6, 7),
+                        f"{path}: invalid serialized source for {word}")
+                book = original_path(source[0])
+                fixture = sources.get(book.name)
+                require(fixture is not None and book == fixture.original and source[1] == fixture.fingerprint,
                         f"{path}: invalid source identity for {word}")
                 source[0] = book.name
                 row["source"] = source
-            cards[word] = row
+            cards[word] = cast(Card, row)
         return cards
 
 
@@ -169,11 +216,11 @@ def review_state(index: int, word: str, note: str, revealed: bool, total: int, c
             "revealed": revealed, "total": total, "correct": correct}
 
 
-def grading(folder: Path, log: str) -> dict[str, Any]:
+def grading(folder: Path, log: str, sources: dict[str, SourceInput]) -> dict[str, Any]:
     trace = load_json(folder / SCENARIO)
     require(log.count("fixture blocked add") == log.count("fixture blocked grade") == 1,
             f"{folder}: SQLite did not reject both writes")
-    dbs = {label: sqlite_snapshot(folder / (label + ".sqlite3"), folder) for label in WRITES}
+    dbs = {label: sqlite_snapshot(folder / (label + ".sqlite3"), sources) for label in WRITES}
     require(dbs["before-add"] == dbs["failed-add"] == {}, "Failed Add created a durable card")
     first = dbs["added"]["Reader"]
     source = first["source"]
@@ -218,7 +265,7 @@ def grading(folder: Path, log: str) -> dict[str, Any]:
         "remembered": review_state(2, "AI fixture", "Offline selected AI definition", False, 1, 1),
         "again": complete,
     }, f"{folder}: UI advanced ahead of durable SQLite or failed to restore the stale card")
-    return {"view": trace, "sqlite": dbs, "book": hashlib.sha256((folder / "test-book.txt").read_bytes()).hexdigest()}
+    return {"view": trace, "sqlite": dbs, "book": sources["test-book.txt"].sha256}
 
 
 def schedule(row: Card) -> tuple[int, int, int, int, int]:
@@ -244,7 +291,8 @@ def image_observations(folder: Path, format: str) -> dict[str, Any]:
             f"{folder}: card and Review rendered different passages or next page repeated")
     diff = ImageChops.difference(first, plain)
     bbox = diff.getbbox()
-    require(bbox is not None, f"{folder}: {format.upper()} source highlight is missing from the rendered page")
+    if bbox is None:
+        raise ValueError(f"{folder}: {format.upper()} source highlight is missing from the rendered page")
     x0, y0, x1, y1 = bbox
     require(0 < x1 - x0 < first.width // 2 and 0 < y1 - y0 < first.height // 8,
             f"{folder}: {format.upper()} highlight is not confined to the selected line")
@@ -254,23 +302,25 @@ def image_observations(folder: Path, format: str) -> dict[str, Any]:
     return {"width": first.width, "height": first.height, "highlight": list(bbox)}
 
 
-def passages(folder: Path) -> dict[str, Any]:
+def passages(folder: Path, sources: dict[str, SourceInput]) -> dict[str, Any]:
     trace = load_json(folder / SCENARIO)
     records: dict[str, Any] = {}
     require(set(trace) == set(SELECTIONS), f"{folder}: EPUB and PDF observations required")
     for format, (word, page) in SELECTIONS.items():
         seen = trace[format]
-        db = sqlite_snapshot(folder / f"{format}-saved.sqlite3", folder)
+        db = sqlite_snapshot(folder / f"{format}-saved.sqlite3", sources)
         card = db[word]
         source = card["source"]
+        if source is None:
+            raise ValueError(f"{folder}: {format.upper()} card has no source")
         excerpt = "Midway continues" if format == "pdf" else word
         quote = f"【{excerpt}】"
-        expected = [excerpt, *source[6]] if source else []
+        expected = [excerpt, *source[6]]
         original = seen["origin"]
         review = {"queue": [word], "index": 1, "word": word, "note": f"Saved definition for {word}",
                   "revealed": True, "total": 0, "correct": 0}
         returned = {"position": original, "selection": expected, "review": review}
-        require(source and source[0] == f"selection.{format}" and source[3] == excerpt
+        require(source[0] == f"selection.{format}" and source[3] == excerpt
                 and card["note"] == review["note"] and card["due_time"] == 0
                 and seen == {
                     "origin": original, "initial": review, "selection": expected,
@@ -290,7 +340,7 @@ def passages(folder: Path) -> dict[str, Any]:
                     and expected[1][1] < expected[2][1], f"{folder}: invalid PDF range")
         records[format] = {
             "view": seen, "sqlite": db, "images": image_observations(folder, format),
-            "book": hashlib.sha256((folder / "books" / f"selection.{format}").read_bytes()).hexdigest(),
+            "book": sources[f"selection.{format}"].sha256,
         }
     return records
 
@@ -303,6 +353,8 @@ def measure(directory: Path, profile: str, archives: dict[str, Path], case: str)
     for side in SIDES:
         folder = directory / side
         stamp = load_json(folder / "runner.json")
+        recorded_directory = stamp.pop("recorded_directory")
+        recorded_inputs = stamp.pop("recorded_inputs")
         metadata = load_json(folder / "profile.json")
         distribution = ui_test.checked_distribution(archives[side])
         identity = {key: metadata[key] for key in ("core", "arch", "appimage_sha256")}
@@ -319,7 +371,8 @@ def measure(directory: Path, profile: str, archives: dict[str, Path], case: str)
         log = (folder / "run.log").read_text(errors="replace")
         require(all(log.splitlines().count(marker) == 1 for marker in ("VOCAB_REVIEW_PASSAGE_OK", "KINDLE_UI_TEST_OK"))
                 and "Patching failed:" not in log, f"{folder}: incomplete Vocabulary scenario")
-        results = grading(folder, log) if case == "write-and-grade" else passages(folder)
+        sources = source_inputs(folder, case, recorded_directory, recorded_inputs)
+        results = grading(folder, log, sources) if case == "write-and-grade" else passages(folder, sources)
         runs[side] = {"source": metadata["source"], "distribution_sha256": distribution, "results": results}
     require(runs["base"]["results"] == runs["candidate"]["results"],
             f"{case}/{profile}: underlying Vocabulary observations differ between the ZIPs")
