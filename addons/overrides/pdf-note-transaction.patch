@@ -1,0 +1,69 @@
+--- a/koreader/frontend/document/pdfdocument.lua
++++ b/koreader/frontend/document/pdfdocument.lua
+@@ -1,6 +1,7 @@
+ local BlitBuffer = require("ffi/blitbuffer")
+ local CacheItem = require("cacheitem")
+ local CanvasContext = require("document/canvascontext")
++local DataStorage = require("datastorage")
+ local DocCache = require("document/doccache")
+ local DocSettings = require("docsettings")
+ local Document = require("document/document")
+@@ -293,7 +294,46 @@
+     page:close()
+ end
+
++local NoteContents
++
++function PdfDocument:_writeNotePlacement(update, index, contents)
++    update(index, contents)
++end
++
++function PdfDocument:updateHighlightContentsBatch(placements, drawer, contents)
++    if self._kindlehf_pdf_write_blocked then
++        error("PDF note rollback failed earlier. Reopen this book before writing it again.", 0)
++    end
++    local writable = self:_checkIfWritable()
++    if writable ~= true then return writable end
++
++    local annot_type = drawer == "underscore" and C.PDF_ANNOT_UNDERLINE
++        or drawer == "strikeout" and C.PDF_ANNOT_STRIKE_OUT or C.PDF_ANNOT_HIGHLIGHT
++    local targets = {}
++    for _, placement in ipairs(placements) do
++        local quads, count = _quadpointsFromPboxes(placement.pboxes)
++        targets[#targets + 1] = { page = placement.page, type = annot_type, count = count, quads = quads }
++    end
++    if not NoteContents then
++        NoteContents = dofile(DataStorage:getDataDir() .. "/patches/kindlehf/pdf/note-contents.lua")
++    end
++    local ok, problem, restored = NoteContents.write(self._document, targets, contents,
++        function(update, index, value) self:_writeNotePlacement(update, index, value) end)
++    if not ok then
++        if restored == false then
++            self._kindlehf_pdf_write_blocked = true
++            logger.err("PDF note rollback failed. Writes are blocked for this document.", self.file, problem)
++            error("PDF note rollback failed. Reopen this book before writing it again.", 0)
++        end
++        error(problem, 0)
++    end
++    self.is_edited = true
++    self:resetTileCacheValidity()
++    return true
++end
++
+ function PdfDocument:writeDocument()
++    if self._kindlehf_pdf_write_blocked then return end
+     logger.info("writing document to", self.file)
+     self._document:writeDocument(self.file)
+ end
+--- a/koreader/frontend/apps/reader/modules/readerbookmark.lua
++++ b/koreader/frontend/apps/reader/modules/readerbookmark.lua
+@@ -1344,8 +1344,8 @@
+                         if value == "" then -- blank input deletes note
+                             value = nil
+                         end
++                        self.ui.highlight:writePdfAnnotation("content", annotation, value)
+                         annotation.note = value
+-                        self.ui.highlight:writePdfAnnotation("content", annotation, value)
+                         local type_after = self.getBookmarkType(annotation)
+                         if type_before ~= type_after then
+                             if type_before == "highlight" then

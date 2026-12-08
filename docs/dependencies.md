@@ -44,6 +44,34 @@ git apply --3way builds/koassistant-local.patch
 
 При конфликте проверь обе версии и перенеси смысл правки вручную. `git apply --3way` использует старые файлы по их идентификаторам Git, поэтому обычный полный клон подходит для переноса лучше shallow-клона. [Git apply](https://git-scm.com/docs/git-apply#Documentation/git-apply.txt---3way)
 
+## MuPDF для записи заметок
+
+Поставка использует MuPDF 1.26.10 из закреплённого KOReader с пятью дополнительными функциями для изменения аннотаций. [Фиксация исходников и бинарников](../addons/native/pdf-note/lock.json) хранит KOReader, KOReader-base, SHA-256 штатной библиотеки, исходников и пересобранных файлов. ZIP получает ARM-библиотеку. AppImage получает соответствующую библиотеку Linux aarch64 или x86_64 только на время теста.
+
+Для пересборки из корня проекта используй Docker и Python 3. Возьми объект KOReader-base из закреплённого upstream-подмодуля либо из отдельного клона `https://github.com/koreader/koreader-base.git`.
+
+```sh
+git submodule update --init upstream/koreader
+git -C upstream/koreader submodule update --init base
+python3 tools/native/pdf-note/build.py \
+  --base upstream/koreader/base \
+  --cache builds/pdf-note-deps \
+  --runtime runtime/kindlehf-v2025.10/koreader \
+  --native addons/native/pdf-note \
+  --output builds/pdf-note-rebuild
+```
+
+На Linux каталог для результата должен быть доступен контейнерному пользователю ko (UID 1001). Сценарий получает восемь закреплённых зависимостей и затем компилирует без сети. Сначала он сравнивает контрольную библиотеку со штатной посекционно, исключая отладочную ссылку. Затем проверяет все экспортируемые функции и SHA-256 новой ARM-библиотеки. Результат находится в `builds/pdf-note-rebuild/prod/libwrap-mupdf.so`. При сборке на ARM-хосте можно указать закреплённый статический `qemu-x86_64` через `--qemu`.
+
+Для проверочных библиотек вызови `bash tools/native/pdf-note/desktop.sh ARCH builds/pdf-note-rebuild/inputs EXTRACTED_APPIMAGE addons/native/pdf-note NEW_OUTPUT`. Для `aarch64` дополнительно нужны собранный образ `koreader-ui-test:latest` из [tools/ui/Dockerfile](../tools/ui/Dockerfile) и шестой аргумент с каталогом пакетов из [контрольного списка](../tools/native/pdf-note/aarch64.sha256). Для `x86_64` шестой аргумент на ARM-хосте принимает путь к статическому QEMU. Сверь `NEW_OUTPUT/production/libwrap-mupdf.so` с SHA-256 для соответствующей архитектуры.
+
+При смене базы повтори контрольную сборку, проверь ABI и три SHA-256, а затем прогони UI- и ARM-сценарии PDF из проверяемого ZIP. Для ARM-проверки нужны `qemu-arm`, sysroot `armhf`, Python с `pypdf` и `SHA256SUMS` рядом с архивом. Каталог для результата должен быть новым.
+
+```sh
+python3 tools/test-pdf-note-native.py builds/release/kindle.zip \
+  --sysroot /usr/arm-linux-gnueabihf --output builds/pdf-note-check
+```
+
 ## 🧩 Почему эта схема подходит проекту
 
 - **Снимки плюс манифест.** Go сохраняет зависимости рядом с проектом и сверяет `vendor/modules.txt` при сборке. Buildroot сочетает хеши исходных архивов и патчи. У нас тот же принцип позволяет собрать старое состояние даже при исчезновении исходного ZIP, пока доступны его файлы в Git. Цена автономности — рост истории при импорте новых двоичных сборок. Готовые ZIP поэтому лежат в GitHub Releases. [Go modules](https://go.dev/ref/mod#vendoring) · [Buildroot](https://buildroot.org/downloads/manual/manual.html#adding-packages-hash)

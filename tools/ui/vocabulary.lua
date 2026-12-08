@@ -409,6 +409,148 @@ local function tapCenter(box)
     tap(box.x + math.floor(box.w / 2), box.y + math.floor(box.h / 2))
 end
 
+local function checkDictionaryPencil(popup, output)
+    local pencil = popup.dict_frame[1][3][1][2]
+    local counter = assert(popup.displaynb_text, "Expected a result count")
+    local count
+    local paint, own_paint = counter.paintTo, rawget(counter, "paintTo")
+    counter.paintTo = function(self, bb, x, y)
+        local size = self:getSize()
+        count = Geom:new{ x = x, y = y, w = size.w, h = size.h }
+        return paint(self, bb, x, y)
+    end
+    local ok, err = pcall(function()
+        UIManager:setDirty("all", "ui")
+        UIManager:forceRePaint()
+    end)
+    counter.paintTo = own_paint
+    assert(ok, err)
+    assert(count, "The result count was not painted")
+    local rect = pencil.ges_events.TapIconButton[1].range
+    local glyph = pencil.image.dimen
+    local metrics = assert(io.open(output .. "/dictionary-pencil.tsv", "w"))
+    metrics:write("part\tx\ty\tw\th\n")
+    for _, part in ipairs({ { "pencil", rect }, { "glyph", glyph }, { "count", count } }) do
+        local box = part[2]
+        assertOnScreen(box)
+        metrics:write(("%s\t%d\t%d\t%d\t%d\n"):format(part[1], box.x, box.y, box.w, box.h))
+    end
+    metrics:close()
+    local glyph_size = Device.screen:scaleBySize(32)
+    assert(glyph.w == glyph_size and glyph.h == glyph_size, "Dictionary pencil icon size changed")
+    local screenshot = output .. "/dictionary-pencil.png"
+    Device.screen:shot(screenshot)
+    local image = require("ffi/pic").openPNGDocument(screenshot)
+    local crop = image.image_bb:viewport(glyph.x, glyph.y, glyph.w, glyph.h)
+    crop:writePNG(output .. "/dictionary-pencil-glyph.png")
+    local ink = 0
+    for y = 0, glyph.h - 1 do
+        for x = 0, glyph.w - 1 do
+            if crop:getPixel(x, y):getColor8().a < 255 then ink = ink + 1 end
+        end
+    end
+    crop:free()
+    image:close()
+    assert(ink > 0 and ink < glyph.w * glyph.h, "Dictionary pencil icon is absent from the screenshot")
+    assert(rect.w >= target() and rect.h >= target(), "PENCIL_HITBOX_BELOW_PROFILE_TARGET")
+    assert(rect:contains(glyph) and not rect:intersectWith(count), "Pencil overlaps its neighboring result count")
+    local close = popup.dict_title.right_button.ges_events.TapIconButton[1].range
+    assert(rect.y > close.y + close.h, "TitleBar Close overlaps the pencil's top edge")
+    local inputs = {}
+    local x, y = rect.x + math.floor(rect.w / 2), rect.y + math.floor(rect.h / 2)
+    for _, edge in ipairs({
+        { "left", rect.x, y }, { "right", rect.x + rect.w - 1, y },
+        { "top", x, rect.y }, { "bottom", x, rect.y + rect.h - 1 },
+    }) do
+        tap(edge[2], edge[3])
+        local editor = assert(popup.input_dialog)
+        assert(UIManager:isWidgetShown(editor) and editor:getInputText() == popup.word, "Pencil missed " .. edge[1])
+        editor:onCloseDialog()
+        UIManager:forceRePaint()
+        assert(UIManager:getTopmostVisibleWidget() == popup, "Closing the pencil editor did not return to Dictionary")
+        inputs[#inputs + 1] = ("%s\t%d\t%d\tedit"):format(unpack(edge))
+    end
+    local editor, index = popup.input_dialog, popup.dict_index
+    tapCenter(count)
+    assert(popup.input_dialog == editor and popup.dict_index == index and UIManager:getTopmostVisibleWidget() == popup,
+        "Tapping the result count invoked the adjacent pencil")
+    inputs[#inputs + 1] = ("count\t%d\t%d\tunchanged"):format(count.x + math.floor(count.w / 2),
+        count.y + math.floor(count.h / 2))
+    local input_log = assert(io.open(output .. "/dictionary-pencil-input.tsv", "w"))
+    input_log:write("sample\tx\ty\tresult\n", table.concat(inputs, "\n"), "\n")
+    input_log:close()
+end
+
+local function checkVocabularyBootstrap(reader, output)
+    reader:handleEvent(Event:new("ShowVocabBuilder"))
+    local plugin = reader.vocabbuilder
+    local widget = assert(plugin.widget)
+    widget:onClose()
+    local probe = getmetatable(widget):new{ title = widget.title, vocabbuilder = plugin, ui = widget.ui }
+    plugin.widget = probe
+    local original = {}
+    for key, value in pairs(probe) do original[key] = value end
+    local key_events = probe.key_events
+    local close, back = key_events.Close, key_events.Back
+    local footer = probe.refreshFooter
+    local calls = 0
+    probe.refreshFooter = function(self)
+        calls = calls + 1
+        footer(self)
+        if calls == 1 then error("WORD_FOOTER_INJECTED_FAILURE") end
+    end
+    UIManager:show(probe)
+    local restored = not probe._anki_patched and probe.key_events == key_events
+        and key_events.Close == close and key_events.Back == back
+    for _, key in ipairs({1, "dimen", "title_bar", "page_info", "main_content", "footer_left",
+        "width_widget", "item_width", "covers_fullscreen"}) do
+        restored = restored and probe[key] == original[key]
+    end
+    assert(calls == 1 and restored and UIManager:getTopmostVisibleWidget() == probe,
+        "WORD_WINDOW_LEFT_PARTIALLY_PATCHED")
+    UIManager:forceRePaint()
+    Device.screen:shot(output .. "/vocabulary-bootstrap-native.png")
+    UIManager:close(probe)
+    UIManager:show(probe)
+    assert(calls == 2 and probe._anki_patched and probe._view_mode == "list"
+        and UIManager:getTopmostVisibleWidget() == probe, "Vocabulary did not patch the same window on retry")
+    probe.refreshFooter = original.refreshFooter
+    UIManager:forceRePaint()
+    Device.screen:shot(output .. "/vocabulary-bootstrap-retry.png")
+    probe:onClose()
+    assert(UIManager:getTopmostVisibleWidget() == reader, "Closing Vocabulary lost its reader")
+end
+
+local function checkWordsBoundary(reader, output)
+    reader:handleEvent(Event:new("ShowVocabBuilder"))
+    local widget = UIManager:getTopmostVisibleWidget()
+    assert(widget._view_mode == "list" and widget._list_items[1].word == "Reader")
+    local function rowInput(kind, checkbox)
+        UIManager:forceRePaint()
+        local row = widget.main_content[2][1][1]
+        local check, text = row[1].dimen, row[2].dimen
+        assert(check.x + check.w == text.x and check.y == text.y and check.h == text.h,
+            "The Words row has a gap between its zones")
+        UIManager:sendEvent(Event:new("Gesture", {
+            ges = kind, pos = Geom:new{ x = text.x - (checkbox and 1 or 0), y = text.y + math.floor(text.h / 2) },
+            time = time.now(),
+        }))
+        return UIManager:getTopmostVisibleWidget()
+    end
+    local card = rowInput("tap", false)
+    assert(card ~= widget and card.title == "Reader" and not next(widget._list_selected),
+        "WORDS_BOUNDARY_TAP_SELECTED_CHECKBOX")
+    UIManager:forceRePaint()
+    Device.screen:shot(output .. "/vocabulary-words-boundary-card.png")
+    UIManager:close(card)
+    assert(rowInput("hold", true) == widget and widget._list_selected.Reader)
+    assert(rowInput("hold", false) == widget and not next(widget._list_selected))
+    assert(rowInput("tap", true) == widget and widget._list_selected.Reader)
+    UIManager:forceRePaint()
+    Device.screen:shot(output .. "/vocabulary-words-boundary-selected.png")
+    widget:onClose()
+end
+
 local function failWordsRead(callback)
     local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
     db:exec("ALTER TABLE vocabulary RENAME TO unavailable_vocabulary")
@@ -1901,6 +2043,21 @@ end
 
 return function(reader, point, output, finish)
     local mode = assert(os.getenv("KINDLE_VOCABULARY_MODE"))
+    if mode == "pencil" then
+        reader.dictionary:onLookupWord("Choice", true)
+        waitForLookup(reader, nil, function(popup)
+            assert(#popup.results == 2, "Expected two definitions from the fixture dictionaries")
+            checkDictionaryPencil(popup, output)
+            popup:onClose()
+            finish(true)
+        end, finish)
+        return
+    end
+    if mode == "bootstrap" then
+        local ok, err = xpcall(checkVocabularyBootstrap, debug.traceback, reader, output)
+        finish(ok, err)
+        return
+    end
     local function verify(popup)
         assert(popup.lookupword == "Reader" and popup.results[1].dict == "Test dictionary",
             "Unexpected dictionary result for " .. popup.lookupword .. ": " .. tostring(popup.results[1].dict))
@@ -1909,6 +2066,14 @@ return function(reader, point, output, finish)
         UIManager:forceRePaint()
         Device.screen:shot(output .. "/dictionary.png")
         assert(not vocabularyRow("Reader"), "Dictionary lookup added a word without a manual action")
+        if mode == "words-boundary" then
+            assert(popup.button_table:getButtonById("vocabulary")).callback()
+            assert(vocabularyRow("Reader"), "Manual dictionary action did not save")
+            popup:onClose()
+            checkWordsBoundary(reader, output)
+            finish(true)
+            return
+        end
         local original_selection = reader.highlight.selected_text
         local button, ai = checkDictionaryToolbar(popup, output, "single")
         local vocab_width, ai_x = button.dimen.w, ai.dimen.x

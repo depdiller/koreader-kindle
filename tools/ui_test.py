@@ -2,6 +2,7 @@
 """Exercise the project's highlight menu with KOReader's Linux renderer."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -170,6 +171,25 @@ def exercise(args, output, core, source, digest):
             if desktop.read_bytes() != expected:
                 raise ValueError(f"Desktop {relative} differs from the patch's KindleHF base")
             shutil.copyfile(staged / relative, desktop)
+
+        if (staged / build.MUPDF_WRAPPER).is_file():
+            def source_bytes(relative):
+                if args.worktree:
+                    return (build.ROOT / relative).read_bytes()
+                return git("show", f"{source}:{relative.as_posix()}")
+
+            folder = build.PDF_NOTE_RUNTIME
+            native_lock = json.loads(source_bytes(folder / "lock.json"))
+            pin = native_lock["targets"].get(platform.machine())
+            if not pin or native_lock["koreader_commit"] != core["commit"]:
+                raise ValueError("No matching desktop build of the PDF note wrapper")
+            library = application / build.MUPDF_WRAPPER
+            if dependencies.sha256(library) != pin["stock_sha256"]:
+                raise ValueError("AppImage MuPDF differs from the PDF note native build lock")
+            data = source_bytes(folder / platform.machine() / library.name)
+            if hashlib.sha256(data).hexdigest() != pin["binary_sha256"]:
+                raise ValueError("Desktop MuPDF differs from the PDF note native build lock")
+            library.write_bytes(data)
 
         home = workspace / "profile"
         home.mkdir()
@@ -417,7 +437,9 @@ def main():
     scenario.add_argument("--epub-selection", action="store_true", help="exercise EPUB saved selections and links")
     scenario.add_argument("--pdf-selection", action="store_true", help="exercise multipage PDF selection")
     scenario.add_argument("--xray", action="store_true", help="exercise the X-Ray Details selection menu")
-    scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")
+    scenario.add_argument("--vocabulary",
+                          choices=("manual", "manual-legacy", "definition", "pencil", "bootstrap", "words-boundary"),
+                          help="follow the highlight test with a Dictionary or Vocabulary Builder scenario")
     parser.add_argument("--library-layout", choices=("simpleui", "projecttitle", "standard", "fallback", "switch", "legacy-manual"),
                         default="simpleui", help="choose the initial layout or startup conflict for --library")
     parser.add_argument("--legacy-russian-ui", action="store_true",
