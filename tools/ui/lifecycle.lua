@@ -444,10 +444,20 @@ return function(reader, point, output, finish)
         local note = openBookNote()
         local thumbnail = reader.thumbnail
         local original = rawget(thumbnail, "getPageThumbnail")
-        local callbacks = {}
+        local callbacks, deadlines = {}, {}
+        local function assertDeadline(action, active)
+            local matched = 0
+            for _, task in ipairs(UIManager._task_queue) do
+                if task.action == action then matched = matched + 1 end
+            end
+            assert(matched == (active and 1 or 0), "Page preview deadline did not follow its batch")
+        end
         thumbnail.getPageThumbnail = function(_, page, _width, _height, batch, callback)
+            local preview = note._book_passage
             callbacks[#callbacks + 1] = callback
-            assert(pendingPageRequest(note._book_passage) == batch and note._book_passage.page == page)
+            deadlines[#callbacks] = assert(batch.timeout or preview.page_timeout)
+            assert(pendingPageRequest(preview) == batch and preview.page == page)
+            assertDeadline(deadlines[#callbacks], true)
         end
         local late_tile = setmetatable({}, { __index = function() error("Obsolete preview tile was read") end })
         local ok, result = xpcall(function()
@@ -463,9 +473,11 @@ return function(reader, point, output, finish)
             end
             local second = assert(pendingPageRequest(preview))
             assert(#callbacks == 2 and second ~= first and preview.page == next_page)
+            assertDeadline(deadlines[1], false)
             callbacks[1](late_tile, first, true)
             assert(pendingPageRequest(preview) == second and not preview.image, "Late tile replaced the current request")
             callbacks[2](nil, second, true)
+            assertDeadline(deadlines[2], false)
             assert(not preview.image and not pendingPageRequest(preview) and not preview.page_timeout
                 and preview.status.text == "Unable to display page. Tap to retry.")
             preview:onTap()
@@ -482,6 +494,7 @@ return function(reader, point, output, finish)
             local rotated, err = xpcall(function()
                 checkClosed(preview, "Rotated page preview")
                 callbacks[3](late_tile, batch, true)
+                assertDeadline(deadlines[3], false)
                 assert(not preview.image and not pendingPageRequest(preview) and not preview.page_timeout)
                 assert(not note._book_passage, "Rotated preview retained its owner's slot")
                 if UIManager:isWidgetShown(note) then note:onClose() end
@@ -490,7 +503,7 @@ return function(reader, point, output, finish)
                 print("Page preview retry, obsolete result and rotation passed")
                 -- The simulated worker stores callbacks that would already have
                 -- returned in the reader. Release the fixture's own references.
-                note, preview, callbacks = nil, nil, nil
+                note, preview, callbacks, deadlines = nil, nil, nil, nil
                 return nextStep()
             end, debug.traceback)
             if not rotated then complete(rotated, err) end
