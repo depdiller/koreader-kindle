@@ -37,9 +37,9 @@ def unpack_runtime(archive, target):
             mode = entry.external_attr >> 16
             if not path.resolve().is_relative_to(target) or not stat.S_ISREG(mode):
                 raise ValueError(f"Unexpected runtime entry: {entry.filename}")
+            if entry.filename == "koreader/update_once.marker":
+                continue  # The KUAL trigger is intentionally outside the installed-file manifest.
             contents = bundle.read(entry)
-            if entry.filename == "koreader/update_once.marker" and not contents:
-                continue  # KUAL manages this trigger independently of installed files.
             if manifest.get(entry.filename) != hashlib.sha256(contents).hexdigest():
                 raise ValueError(f"Update checksum mismatch for {entry.filename}")
             path.parent.mkdir(parents=True, exist_ok=True)
