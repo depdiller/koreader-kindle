@@ -1152,7 +1152,7 @@ local function checkVocabularyBootstrap(widget, output)
     return probe
 end
 
-local function checkVocabularyMenu(reader, output)
+local function checkVocabularyMenu(reader, output, exact_boundary)
     local db_path = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
     local db = SQ3.open(db_path)
     -- The review still needs to support cards saved before Dictionary stored definitions.
@@ -1572,7 +1572,7 @@ local function checkVocabularyMenu(reader, output)
         local check, text = content[1].dimen, content[2].dimen
         assert(check.x + check.w == text.x and check.y == text.y and check.h == text.h,
             "The Words row has a gap or overlapping touch zones")
-        local x = zone == "checkbox" and text.x - 1 or text.x
+        local x = zone == "checkbox" and text.x - 1 or text.x + (exact_boundary and 0 or 1)
         local y = text.y + math.floor(text.h / 2)
         UIManager:sendEvent(Event:new("Gesture", {
             ges = kind, pos = Geom:new{ x = x, y = y }, time = time.now(),
@@ -1580,8 +1580,13 @@ local function checkVocabularyMenu(reader, output)
         local active = UIManager:getTopmostVisibleWidget()
         local result = active == widget and (widget._list_selected[word] and "selected" or "unselected")
             or active.title == word and "card" or "unexpected window"
-        assert(result == expected, "Wrong action at the Words row boundary")
         samples:write(("%s\t%s\t%d\t%d\t%s\n"):format(kind, zone, x, y, result))
+        samples:flush()
+        if exact_boundary and kind == "tap" and zone == "text" and result == "selected" then
+            error("WORDS_BOUNDARY_TAP_SELECTED_CHECKBOX")
+        end
+        assert(result == expected, ("Wrong action at the Words row boundary: %s %s produced %s")
+            :format(kind, zone, result))
         if result == "card" then
             UIManager:close(active)
             assert(UIManager:getTopmostVisibleWidget() == widget and not next(widget._list_selected))
@@ -2086,6 +2091,8 @@ end
 
 return function(reader, point, output, finish)
     local mode = assert(os.getenv("KINDLE_VOCABULARY_MODE"))
+    local exact_boundary = mode == "words-boundary"
+    if exact_boundary then mode = "manual-legacy" end
     if mode == "bootstrap" then
         local ok, err = xpcall(function()
             reader:handleEvent(Event:new("ShowVocabBuilder"))
@@ -2707,7 +2714,7 @@ return function(reader, point, output, finish)
             assert(#DictQuickLookup.window_list == 0, "Closed dictionaries retained in window_list")
             checkDictionaryXrayRelease(reader)
             if mode == "manual-legacy" then
-                checkVocabularyMenu(reader, output)
+                checkVocabularyMenu(reader, output, exact_boundary)
                 checkAiDictionary(reader, output, finish, original_selection, function()
                     checkConfiguredActions(reader, output, finish)
                 end)

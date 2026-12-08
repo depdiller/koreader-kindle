@@ -21,7 +21,11 @@ local info_face = Font:getFace("cfont", 14)
 
 local function inputZone(width, height, child, tap, hold)
     local zone = InputContainer:new{ dimen = Geom:new{ w = width, h = height }, child }
-    local function area() return zone.dimen end
+    local function area()
+        local box = zone.dimen
+        -- Geom:contains includes its right edge. Each seam pixel belongs to one zone.
+        return Geom:new{ x = box.x, y = box.y, w = box.w - 1, h = box.h }
+    end
     zone.ges_events = {
         Tap = { GestureRange:new{ ges = "tap", range = area } },
         Hold = { GestureRange:new{ ges = "hold", range = area } },
