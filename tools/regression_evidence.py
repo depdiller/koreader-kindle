@@ -20,6 +20,8 @@ REGISTRY = CATALOG.with_name("ui-surfaces.json")
 INSTALL_DELTA = CATALOG.with_name("install-delta.json")
 DISTRIBUTION_CASES = {
     ("release.package", "first-book-open"),
+    ("selection.menus", "actions-and-order"),
+    ("selection.menus", "refresh-and-clear"),
     ("notes.pdf-partial-write", "fail-then-cancel"),
     ("notes.pdf-partial-write", "fail-then-retry"),
     ("release.input-overrides", "launcher-and-ota"),
@@ -385,6 +387,29 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                 if (measured[side]["source"] != evidence[side]["commit"] or
                         measured[side]["distribution_sha256"] != row[side]["distribution_sha256"]):
                     raise ValueError(f"Wrong {side} revision or ZIP for {'/'.join(key)}")
+        elif key[0] == "selection.menus":
+            from ui import check_selection_parity
+
+            if (row["oracle_version"] != check_selection_parity.ORACLE
+                    or row["normalization"] != ["refresh.tsv:elapsed_ms"] or row["allowed_deltas"]):
+                raise ValueError(f"Unexpected selection oracle for {'/'.join(key)}")
+            expected_fixture = hashlib.sha256()
+            for path in check_selection_parity.FIXTURES:
+                expected_fixture.update(hashlib.sha256(git("show", f"{evidence['harness_commit']}:{path}")).digest())
+            if row["input"]["fixture_sha256"] != expected_fixture.hexdigest():
+                raise ValueError("Wrong hash for the selection replay fixture")
+            for side in ("base", "candidate"):
+                log, files = check_selection_parity.evidence_files(comparison.parent, key[1], side)
+                recorded = {artifacts.check(item) for item in row[side]["observables"]}
+                if log != artifacts.check(row[side]["log"]) or recorded != set(files):
+                    raise ValueError(f"Missing measured selection artifacts for {side}")
+            measured = check_selection_parity.measure(comparison.parent, key[1])
+            if measured != read_json(comparison) or measured["profile"] != key[2]:
+                raise ValueError(f"Selection comparison differs from its measured results for {'/'.join(key)}")
+            for side in ("base", "candidate"):
+                if measured["revisions"][side] != {"source": evidence[side]["commit"],
+                                                   "distribution_sha256": row[side]["distribution_sha256"]}:
+                    raise ValueError(f"Wrong {side} revision or ZIP for selection")
         else:
             raise ValueError(f"No verified oracle for {'/'.join(key)}")
 

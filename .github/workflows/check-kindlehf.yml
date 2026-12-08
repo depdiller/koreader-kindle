@@ -161,18 +161,38 @@ jobs:
             --profile "$PROFILE" --output builds/ui-ci/highlight-baseline
           python3 tools/ui/compare_renders.py builds/ui-ci/highlight-baseline builds/ui-ci/attempt-1 \
             > builds/ui-ci/highlight-comparison.json
-      - name: Verify the setting that suppresses flashing UI refreshes
-        if: matrix.profile == 'paperwhite12'
+      - name: Measure default selection commands and quiet refreshes against both ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
         run: |
-          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/selection-parity
+          pair="$root/$PROFILE"
+          for scenario in defaults quiet
+          do
+            if [[ "$scenario" == defaults ]]; then
+              args=(--menu defaults)
+            else
+              args=(--avoid-flashing-ui)
+            fi
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+              --profile "$PROFILE" "${args[@]}" --output "$pair/$scenario/base"
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
-            --profile paperwhite12 --avoid-flashing-ui --output builds/ui-ci/avoid-flashing-ui
-      - name: Exercise the longer default menu on a small screen
-        if: matrix.profile == 'compact'
-        run: |
-          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
-            --profile compact --menu defaults --output builds/ui-ci/default-menu
+              --profile "$PROFILE" "${args[@]}" --output "$pair/$scenario/candidate"
+          done
+          for case in actions-and-order refresh-and-clear
+          do
+            python3 tools/ui/check_selection_parity.py "$pair" "$case" --evidence-root "$root" > "$pair/$case-row.json"
+          done
+      - name: Save selection menu and refresh evidence for this profile
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: selection-parity-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/selection-parity/
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify the manual dictionary action and nested lookup
         env:
           PROFILE: ${{ matrix.profile }}
@@ -421,7 +441,7 @@ jobs:
           retention-days: 30
 
   measured-repair-evidence:
-    name: Verify measured Dictionary, PDF and Vocabulary repairs
+    name: Verify measured repairs and selection parity
     needs: [package, ui]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -445,6 +465,11 @@ jobs:
           pattern: vocabulary-repair-*-${{ github.run_attempt }}
           merge-multiple: true
           path: evidence-vocabulary
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: selection-parity-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-selection
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.package.outputs.artifact_id }}
@@ -475,6 +500,11 @@ jobs:
           /usr/bin/python3 tools/regression_evidence.py verify evidence-vocabulary/vocabulary-repairs.json \
             --root evidence-vocabulary --phase local --base "$base" \
             --base-zip evidence-input/base/kindle.zip --candidate-zip evidence-input/candidate/kindle.zip
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-selection/*/*-row.json \
+            --base "$base" --phase local > evidence-selection/selection-parity.json
+          /usr/bin/python3 tools/regression_evidence.py verify evidence-selection/selection-parity.json \
+            --root evidence-selection --phase local --base "$base" \
+            --base-zip evidence-input/base/kindle.zip --candidate-zip evidence-input/candidate/kindle.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: measured-repair-evidence-${{ github.run_attempt }}
@@ -482,5 +512,6 @@ jobs:
             evidence/
             evidence-pdf/
             evidence-vocabulary/
+            evidence-selection/
           if-no-files-found: error
           retention-days: 30

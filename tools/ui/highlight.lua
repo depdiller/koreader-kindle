@@ -686,6 +686,10 @@ end
 
 local function run_cycle()
     local highlight = reader.highlight
+    if cycle == 1 then
+        UIManager:forceRePaint()
+        screen:shot(output .. "/highlight-reader-before.png")
+    end
     local started = time.now()
     local dialog = select_word()
     assert(UIManager:getTopmostVisibleWidget() == dialog, "Another widget covers the highlight menu")
@@ -710,6 +714,9 @@ local function run_cycle()
     repaint("close")
     assert(not UIManager:isWidgetShown(dialog) and not highlight._popup_visible)
     checkClear()
+    if cycle == 1 then
+        screen:shot(output .. "/highlight-reader-after.png")
+    end
 
     if menu == "defaults" then
         local root = select_word()
@@ -877,6 +884,68 @@ local function checkOutsideCascade()
     screen:shot(output .. "/cascade-outside.png")
 end
 
+local function checkToolbarDispatch()
+    local highlight = reader.highlight
+    local expected = {
+        { "hl.dict", "lookupDict" },
+        { "hl.translate", "translate" },
+        { "hl.lighten", "saveHighlightFormatted", true },
+        { "hl.note", "addNote" },
+        { "hl.search", "onHighlightSearch" },
+        { "hl.copy", "clipboard" },
+    }
+    local calls, restore = {}, {}
+    local function replace(object, key, callback)
+        local original = rawget(object, key)
+        object[key] = callback
+        restore[#restore + 1] = function() object[key] = original end
+    end
+    for _, action in ipairs(expected) do
+        local command = action[2]
+        if command ~= "clipboard" then
+            replace(highlight, command, function(self, parameter)
+                assert(self == highlight)
+                calls[#calls + 1] = {command, self.selected_text.text, parameter}
+            end)
+        end
+    end
+    replace(Device, "hasClipboard", function() return true end)
+    replace(Device.input, "setClipboardText", function(text)
+        calls[#calls + 1] = {"clipboard", text}
+    end)
+    local log = assert(io.open(output .. "/highlight-dispatch.tsv", "w"))
+    log:write("action\tcommand\tpayload\tparameter\n")
+    local ok, err = xpcall(function()
+        for i, action in ipairs(expected) do
+            local dialog = select_word()
+            UIManager:forceRePaint()
+            local button = assert(dialog.buttontable.buttons_layout[1][i])
+            assert(button.icon == action[1])
+            tapButton(button.dimen)
+            local received = assert(calls[i], "Toolbar did not invoke " .. action[2])
+            assert(#calls == i and received[1] == action[2] and received[2] == "Reader" and received[3] == action[3],
+                "Toolbar dispatched the wrong selection or parameters for " .. action[1])
+            log:write(table.concat({action[1], received[1], received[2], tostring(received[3])}, "\t") .. "\n")
+            if UIManager:isWidgetShown(dialog) then UIManager:close(dialog) end
+            highlight:clear()
+            checkClear()
+        end
+        local dialog = select_word()
+        UIManager:forceRePaint()
+        local trigger = dialog:getButtonById("highlight_ai").dimen
+        local selection = highlight.selected_text
+        tapButton(trigger)
+        local child = checkSubmenu(dialog, selection, "Toolbar AI dispatch")
+        assert(child.buttons[1][1].text == expected_labels[1])
+        log:write("hl.ai\tmenu\t" .. selection.text .. "\tnil\n")
+        UIManager:close(dialog)
+        checkClear()
+    end, debug.traceback)
+    log:close()
+    for _, reset in ipairs(restore) do reset() end
+    assert(ok, err)
+end
+
 local function checkRotatedCascade()
     local original_rotation, original_width = screen:getRotationMode(), screen:getWidth()
     local root = select_word()
@@ -961,6 +1030,7 @@ local function step()
     elseif ok and menu == "defaults" then
         ok, err = xpcall(function()
             checkOutsideCascade()
+            checkToolbarDispatch()
             checkRotatedCascade()
         end, debug.traceback)
         if not ok then finish(ok, err) end
