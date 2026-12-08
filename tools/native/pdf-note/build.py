@@ -34,8 +34,11 @@ def run(*arguments, **options):
 
 
 def verify(path, expected):
+    digest = hashlib.sha256()
     with path.open("rb") as stream:
-        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    actual = digest.hexdigest()
     if actual != expected:
         raise ValueError(f"{path}: expected SHA-256 {expected}, found {actual}")
 
