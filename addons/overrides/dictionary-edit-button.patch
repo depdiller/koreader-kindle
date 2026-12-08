@@ -11,7 +11,7 @@
          icon = "edit",
          width = icon_size,
          height = icon_size,
-@@ -321,7 +320,20 @@
+@@ -321,7 +320,21 @@
          overlap_align = "right",
          show_parent = self,
      }
@@ -23,7 +23,8 @@
 +        top_to_word_span.width = math.max(top_to_word_span.width, minimum_gap or 0)
 +        if end_padding then
 +            lookup_end_padding = end_padding
-+            lookup_counter_gap = 0
++            -- GestureRange includes the far edge of the pencil target.
++            lookup_counter_gap = 1
 +        end
 +    end
 +    local lookup_width = inner_width - content_padding_h - lookup_end_padding
@@ -33,7 +34,7 @@
      -- Nb of results (if set)
      local lookup_word_nb
      local lookup_word_nb_w = 0
-@@ -337,7 +349,7 @@
+@@ -337,7 +350,7 @@
              bordersize = 0,
              padding = 0,
              padding_left = Size.padding.small,
@@ -42,7 +43,7 @@
              overlap_align = "right",
              self.displaynb_text,
          }
-@@ -348,14 +360,14 @@
+@@ -348,14 +361,14 @@
          text = self.displayword,
          face = Font:getFace(word_font_face, word_font_size),
          bold = true,
@@ -59,7 +60,7 @@
              h = lookup_height,
          },
          self.lookup_word_text,
-@@ -714,11 +726,11 @@
+@@ -714,11 +727,11 @@
              self.dict_title,
              top_to_word_span,
              -- word

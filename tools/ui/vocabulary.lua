@@ -1,4 +1,5 @@
 local dbg = require("dbg")
+local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
 local DataStorage = require("datastorage")
 local _ = require("gettext")
@@ -416,6 +417,8 @@ local function tapCenter(box)
 end
 
 local function checkDictionaryPencil(popup, output)
+    local mirrored = BD.mirroredUILayout()
+    local artifact = output .. "/dictionary-pencil" .. (mirrored and "-rtl" or "")
     local pencil = popup.dict_frame[1][3][1][2]
     local counter = assert(popup.displaynb_text, "Expected a result count")
     local count
@@ -434,7 +437,7 @@ local function checkDictionaryPencil(popup, output)
     assert(count, "The result count was not painted")
     local rect = pencil.ges_events.TapIconButton[1].range
     local glyph = pencil.image.dimen
-    local metrics = assert(io.open(output .. "/dictionary-pencil.tsv", "w"))
+    local metrics = assert(io.open(artifact .. ".tsv", "w"))
     metrics:write("part\tx\ty\tw\th\n")
     for _, part in ipairs({ { "pencil", rect }, { "glyph", glyph }, { "count", count } }) do
         local box = part[2]
@@ -444,11 +447,11 @@ local function checkDictionaryPencil(popup, output)
     metrics:close()
     local glyph_size = Device.screen:scaleBySize(32)
     assert(glyph.w == glyph_size and glyph.h == glyph_size, "Dictionary pencil icon size changed")
-    local screenshot = output .. "/dictionary-pencil.png"
+    local screenshot = artifact .. ".png"
     Device.screen:shot(screenshot)
     local image = require("ffi/pic").openPNGDocument(screenshot)
     local crop = image.image_bb:viewport(glyph.x, glyph.y, glyph.w, glyph.h)
-    crop:writePNG(output .. "/dictionary-pencil-glyph.png")
+    crop:writePNG(artifact .. "-glyph.png")
     local ink = 0
     for y = 0, glyph.h - 1 do
         for x = 0, glyph.w - 1 do
@@ -460,9 +463,10 @@ local function checkDictionaryPencil(popup, output)
     assert(ink > 0 and ink < glyph.w * glyph.h, "Dictionary pencil icon is absent from the screenshot")
     assert(rect.w >= target() and rect.h >= target(), "PENCIL_HITBOX_BELOW_PROFILE_TARGET")
     assert(rect:contains(glyph) and not rect:intersectWith(count), "Pencil overlaps its neighboring result count")
-    assert(count.x + count.w == rect.x, "Extra space between the result count and the pencil target")
-    assert(glyph.x - (count.x + count.w) == Size.padding.default,
-        "The pencil glyph is too far from the result count")
+    local target_gap = mirrored and count.x - (rect.x + rect.w) or rect.x - (count.x + count.w)
+    assert(target_gap == 1, "The result count must leave one pixel outside the inclusive pencil target")
+    local glyph_gap = mirrored and count.x - (glyph.x + glyph.w) or glyph.x - (count.x + count.w)
+    assert(glyph_gap == Size.padding.default, "The pencil glyph is too far from the result count")
     assert(popup.dict_frame.dimen:contains(rect), "The pencil target extends past the dictionary frame")
     local close = popup.dict_title.right_button.ges_events.TapIconButton[1].range
     assert(rect.y > close.y + close.h, "TitleBar Close overlaps the pencil's top edge")
@@ -481,12 +485,13 @@ local function checkDictionaryPencil(popup, output)
         inputs[#inputs + 1] = ("%s\t%d\t%d\tedit"):format(unpack(edge))
     end
     local editor, index = popup.input_dialog, popup.dict_index
-    local edge_x, center_y = count.x + count.w - 1, count.y + math.floor(count.h / 2)
+    local edge_x = mirrored and count.x or count.x + count.w - 1
+    local center_y = count.y + math.floor(count.h / 2)
     tap(edge_x, center_y)
     assert(popup.input_dialog == editor and popup.dict_index == index and UIManager:getTopmostVisibleWidget() == popup,
         "Tapping the result count invoked the adjacent pencil")
-    inputs[#inputs + 1] = ("count-right\t%d\t%d\tunchanged"):format(edge_x, center_y)
-    local input_log = assert(io.open(output .. "/dictionary-pencil-input.tsv", "w"))
+    inputs[#inputs + 1] = ("count-near-pencil\t%d\t%d\tunchanged"):format(edge_x, center_y)
+    local input_log = assert(io.open(artifact .. "-input.tsv", "w"))
     input_log:write("sample\tx\ty\tresult\n", table.concat(inputs, "\n"), "\n")
     input_log:close()
 end
@@ -2063,7 +2068,15 @@ return function(reader, point, output, finish)
             assert(#popup.results == 2, "Expected two definitions from the fixture dictionaries")
             checkDictionaryPencil(popup, output)
             popup:onClose()
-            finish(true)
+
+            BD.invert()
+            reader.dictionary:onLookupWord("Choice", true)
+            waitForLookup(reader, nil, function(mirrored)
+                checkDictionaryPencil(mirrored, output)
+                mirrored:onClose()
+                BD.resetInvert()
+                finish(true)
+            end, finish)
         end, finish)
         return
     end
