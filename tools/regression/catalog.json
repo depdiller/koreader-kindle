@@ -445,6 +445,24 @@
           "oracle": "Восстанавливаются все пиксели. Граница изменённых пикселей совпадает с единственной запрошенной областью ui.",
           "currentEvidence": "ci-typed",
           "entry": "tools/ui/check_rendered_geometry.py"
+        },
+        {
+          "id": "vocabulary-review-prompt",
+          "profiles": ["compact", "paperwhite12", "paperwhite12-landscape"],
+          "fixture": "Карточка Review с длинным отрывком и пустая очередь",
+          "exercise": "Прочитать отрывок до конца, открыть ответ, прокрутить и повторить после ошибки SQLite.",
+          "oracle": "Для каждого состояния кадр совпадает. После чтения отрывка меняются только пиксели внутри зарегистрированной области обновления.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_rendered_geometry.py"
+        },
+        {
+          "id": "vocabulary-search-and-filter",
+          "profiles": ["compact", "paperwhite12", "paperwhite12-landscape"],
+          "fixture": "Длинное слово, пустой поиск, редактор запроса и фильтр книги",
+          "exercise": "Выполнить поиск и отбор по книге, в том числе со сбоями чтения и записи SQLite.",
+          "oracle": "Кадры поиска и фильтра совпадают. Пустой результат занимает меньше половины высоты и не перекрывает ширину экрана.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_rendered_geometry.py"
         }
       ]
     },

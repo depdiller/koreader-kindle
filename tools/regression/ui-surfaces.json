@@ -542,7 +542,7 @@
           "evidence": [
             {
               "route": "vocabulary-definition",
-              "checks": ["input", "semantic"],
+              "checks": ["input", "semantic", "png", "geometry"],
               "assertion": "Длинное слово, пустой поиск, редактор запроса, перезапуск после ошибки SQLite и пустой активный фильтр.",
               "artifacts": ["vocabulary-search-editor.png", "vocabulary-no-matches.png", "vocabulary-book-filter.png"]
             },
@@ -553,7 +553,7 @@
               "artifacts": ["vocabulary-book-menu-anchor.tsv", "vocabulary-book-menu.png"]
             }
           ],
-          "gaps": ["Нет отдельных скриншотных и краевых проверок сортировки и каждой формы ошибки."]
+          "gaps": ["Снимки и краевые касания меню сортировки и отдельных сообщений об ошибках не проверены."]
         },
         {
           "id": "menu-backdrop",
@@ -586,12 +586,12 @@
             },
             {
               "route": "vocabulary-definition",
-              "checks": ["input", "refresh", "geometry", "semantic"],
-              "assertion": "Длинный отрывок, конец прокрутки, отсутствие случайной оценки от жестов и пустая очередь.",
-              "artifacts": ["vocabulary-review-excerpt-refresh.tsv", "vocabulary-no-due.png"]
+              "checks": ["input", "refresh", "geometry", "semantic", "png"],
+              "assertion": "Длинный отрывок, конец прокрутки, отсутствие случайной оценки от жестов и пустая очередь. Кадры и область обновления считываются независимо.",
+              "artifacts": ["vocabulary-review-long-excerpt.png", "vocabulary-review-excerpt-end.png", "vocabulary-review-back.png", "vocabulary-review-excerpt-refresh.tsv", "vocabulary-no-due.png"]
             }
           ],
-          "gaps": ["Пиксельные утверждения охватывают кнопки оценки, но не всю переднюю сторону и сохранённый исходный отрывок."]
+          "gaps": []
         },
         {
           "id": "ratings-and-retry",

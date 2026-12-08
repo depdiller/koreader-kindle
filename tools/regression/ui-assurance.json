@@ -98,6 +98,7 @@
     "vocabulary.words/search-and-book-filter": [
       "geometry",
       "input",
+      "png",
       "semantic"
     ],
     "vocabulary.words/menu-backdrop": [
@@ -109,6 +110,7 @@
     "vocabulary.review/prompt-empty-due-and-answer": [
       "geometry",
       "input",
+      "png",
       "refresh",
       "semantic"
     ],
@@ -582,6 +584,12 @@
         ]
       }
     ],
+    "vocabulary.words/search-and-book-filter": [
+      {
+        "case": "ui.rendered-geometry/vocabulary-search-and-filter",
+        "checks": ["geometry", "input", "png", "semantic"]
+      }
+    ],
     "vocabulary.words/menu-backdrop": [
       {
         "case": "ui.rendered-geometry/vocabulary-backdrop",
@@ -611,6 +619,10 @@
       }
     ],
     "vocabulary.review/prompt-empty-due-and-answer": [
+      {
+        "case": "ui.rendered-geometry/vocabulary-review-prompt",
+        "checks": ["geometry", "input", "png", "refresh", "semantic"]
+      },
       {
         "case": "vocab.storage-and-review/write-and-grade",
         "checks": [

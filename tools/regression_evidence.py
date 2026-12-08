@@ -77,6 +77,8 @@ DISTRIBUTION_CASES = {
     ("ui.rendered-geometry", "stock-control"),
     ("ui.rendered-geometry", "oracle-sensitivity"),
     ("ui.rendered-geometry", "vocabulary-backdrop"),
+    ("ui.rendered-geometry", "vocabulary-review-prompt"),
+    ("ui.rendered-geometry", "vocabulary-search-and-filter"),
     ("assistant.file-manager-actions", "file-browser-action-menus"),
     ("selection.menus", "actions-and-order"),
     ("selection.menus", "refresh-and-clear"),

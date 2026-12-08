@@ -833,8 +833,11 @@ jobs:
           done
           /usr/bin/python3 tools/ui/check_row_layout.py "$layout/review" --case review-rating-inset \
             "${row_args[@]}" > "$layout/review/row.json"
-          /usr/bin/python3 tools/ui/check_rendered_geometry.py "$layout/review" --case vocabulary-backdrop \
-            --profile "$PROFILE" --evidence-root "$root" > "$layout/review/row-vocabulary-backdrop.json"
+          for case in vocabulary-backdrop vocabulary-review-prompt vocabulary-search-and-filter
+          do
+            /usr/bin/python3 tools/ui/check_rendered_geometry.py "$layout/review" --case "$case" \
+              --profile "$PROFILE" --evidence-root "$root" > "$layout/review/row-$case.json"
+          done
           /usr/bin/python3 tools/ui/check_row_layout.py "$layout/quick" --case assistant-quick-grid \
             "${row_args[@]}" > "$layout/quick/row.json"
       - name: Verify native reader variants and integrated assistant flows
@@ -1173,7 +1176,7 @@ jobs:
             evidence-ui-state/assistant-configuration/*/row-*.json evidence-ui-state/vocab-sync-settings/*/row.json \
             evidence-ui-state/assistant-book-picker/*/row.json evidence-ui-state/file-manager-actions/*/row-*.json \
             evidence-ui-state/local-provider/*/row-*.json \
-            evidence-ui-state/rows/*/review/row-vocabulary-backdrop.json \
+            evidence-ui-state/rows/*/review/row-vocabulary-*.json \
             evidence-ui-state/assistant-action-repair/*/row-*.json \
             --base "$base" --phase local > evidence-ui-state/ui-state.json
           mkdir -p evidence-ui-inventory
