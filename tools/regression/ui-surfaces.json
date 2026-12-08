@@ -136,6 +136,41 @@
     "first-book-pdf": {
       "args": ["--first-book-open", "pdf"],
       "source": "tools/ui/first-book.lua"
+    },
+    "assistant-configuration": {
+      "args": ["--menu-design", "project"],
+      "source": "tools/ui/assistant-configuration.lua",
+      "entry": "tools/ui/check_assistant_configuration.py"
+    },
+    "assistant-book-picker": {
+      "args": ["--assistant-chat", "en"],
+      "source": "tools/ui/assistant-book-picker.lua",
+      "entry": "tools/ui/check_assistant_book_picker.py"
+    },
+    "assistant-action-editor": {
+      "args": ["--menu-design", "project"],
+      "source": "tools/ui/assistant-action-edit.lua",
+      "entry": "tools/ui/check_assistant_action_edit.py"
+    },
+    "assistant-local-provider": {
+      "args": ["--menu-design", "project"],
+      "source": "tools/ui/local-provider.lua",
+      "entry": "tools/ui/check_local_provider.py"
+    },
+    "vocabulary-sync-settings": {
+      "args": [],
+      "source": "tools/ui/vocab-sync-settings.lua",
+      "entry": "tools/ui/check_vocab_sync_settings.py"
+    },
+    "library-data-views": {
+      "args": ["--library"],
+      "source": "tools/ui/data-library.lua",
+      "entry": "tools/ui/check_data_overrides.py"
+    },
+    "native-widget-primitives": {
+      "args": ["--menu-design", "project"],
+      "source": "tools/ui/native-primitives.lua",
+      "entry": "tools/ui/check_native_primitives.py"
     }
   },
   "surfaces": [
@@ -624,19 +659,31 @@
       "id": "vocabulary.sync-settings",
       "owner": "vocabulary",
       "sources": ["addons/overrides/vocabbuilder.patch"],
-      "contracts": ["vocab.sync-compatibility", "vocab.sync-reset"],
+      "contracts": ["vocab.sync-compatibility", "vocab.sync-reset", "ui.vocab-sync-settings"],
       "states": [
         {
           "id": "target-chooser-settings-and-confirmations",
-          "evidence": [],
-          "gaps": [
-            "Нет UI-маршрута для выбора WebDAV/Dropbox, переключения цели, reset и подтверждений. Host-проверки протокола и файлов не измеряют рисунок, доступность или владение соответствующих окон."
-          ]
+          "evidence": [
+            {
+              "route": "vocabulary-sync-settings",
+              "checks": ["semantic", "input", "png", "geometry", "lifecycle"],
+              "assertion": "Words → реальный CloudStorage. Cancel, выбор WebDAV, изменение адреса, удаление цели при сохранении SQLite.",
+              "artifacts": ["sync-ui.json", "choose-and-retry.json"]
+            }
+          ],
+          "gaps": ["Выбор Dropbox, подтверждение произвольного переключения между провайдерами и reset из UI ещё не проверены."]
         },
         {
           "id": "failure-and-progress-notifications",
-          "evidence": [],
-          "gaps": ["Нет сценария, который открывает проектные уведомления ошибок транспорта и подтверждает закрытие/повтор из рабочего UI."]
+          "evidence": [
+            {
+              "route": "vocabulary-sync-settings",
+              "checks": ["semantic", "input", "png", "geometry", "lifecycle"],
+              "assertion": "Отображение и закрытие 503, повтор синхронизации, подтверждение успеха, сохранение строки SQLite и возвращение к Reader.",
+              "artifacts": ["sync-ui.json", "choose-and-retry.json"]
+            }
+          ],
+          "gaps": ["Офлайн-ответ приходит синхронно. Отдельный кадр ожидания при долгом запросе до ответа не снят."]
         }
       ]
     },
@@ -742,7 +789,7 @@
         "addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
         "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua"
       ],
-      "contracts": ["assistant.flows", "lookup.results", "windows.stack"],
+      "contracts": ["assistant.flows", "lookup.results", "windows.stack", "assistant.configuration"],
       "states": [
         {
           "id": "quick-define-explain-and-ai-dictionary",
@@ -758,6 +805,12 @@
               "checks": ["input", "geometry", "refresh", "lifecycle"],
               "assertion": "Локальные данные AI Dictionary, раскрытие и закрытие, владелец, перенос в чат и журнал обновлений.",
               "artifacts": ["ai-dictionary-buttons.tsv", "ai-dictionary-refresh.tsv"]
+            },
+            {
+              "route": "assistant-configuration",
+              "checks": ["semantic", "input", "png", "geometry"],
+              "assertion": "Пользовательская настройка AI Dictionary Popup изменяется штатной кнопкой и подтверждается после сохранения настроек.",
+              "artifacts": ["configuration.tsv"]
             }
           ],
           "gaps": ["PNG текста и границы всех контролов не сопоставлены для Ask AI, Explain и AI Dictionary во всех состояниях."]
@@ -863,7 +916,7 @@
         "addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
         "addons/plugins/koassistant.koplugin/main.lua"
       ],
-      "contracts": ["assistant.flows", "windows.stack"],
+      "contracts": ["assistant.flows", "windows.stack", "assistant.book-picker"],
       "states": [
         {
           "id": "ask-reply-compose-rotate-and-restore",
@@ -879,8 +932,15 @@
         },
         {
           "id": "dialog-utilities-pickers-and-presets",
-          "evidence": [],
-          "gaps": ["Самостоятельные утилиты редактора, список шаблонов и все их настройки не имеют самостоятельного входного и пиксельного прогона."]
+          "evidence": [
+            {
+              "route": "assistant-book-picker",
+              "checks": ["semantic", "input", "png", "geometry", "lifecycle"],
+              "assertion": "В редакторе нескольких книг открыть утилиты, раскрыть Show More Actions, проверить черновик и возврат в Reader.",
+              "artifacts": ["book-picker-composer-options.png", "book-picker-composer-expanded.png"]
+            }
+          ],
+          "gaps": ["Выбор и настройка других пресетов и утилит редактора остаются открыты."]
         }
       ]
     },
@@ -1104,12 +1164,19 @@
         "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua",
         "addons/plugins/koassistant.koplugin/main.lua"
       ],
-      "contracts": ["assistant.integration-modes"],
+      "contracts": ["assistant.integration-modes", "assistant.book-picker"],
       "states": [
         {
           "id": "multi-book-selection-and-filters",
-          "evidence": [],
-          "gaps": ["Нет маршрута открытия Book Picker с сортировкой, фильтрами, многостраничным списком, выбором нескольких книг и недоступными книгами."]
+          "evidence": [
+            {
+              "route": "assistant-book-picker",
+              "checks": ["semantic", "input", "png", "geometry"],
+              "assertion": "Из Reader вызвать штатное действие, искать по названию и автору, фильтровать статус, сохранить скрытый выбор и передать два настоящих пути.",
+              "artifacts": ["book-picker.json", "book-picker-search.png", "book-picker-chosen.png"]
+            }
+          ],
+          "gaps": ["Остаются пустой и многостраничный списки, сортировки и другие фильтры."]
         }
       ]
     },
@@ -1125,7 +1192,7 @@
         "addons/plugins/koassistant.koplugin/koassistant_backup_manager.lua",
         "addons/plugins/koassistant.koplugin/koassistant_model_lists.lua"
       ],
-      "contracts": ["assistant.integration-modes", "platform.locale-and-library"],
+      "contracts": ["assistant.integration-modes", "platform.locale-and-library", "assistant.provider-editor", "assistant.local-provider"],
       "states": [
         {
           "id": "root-provider-model-and-setup",
@@ -1135,9 +1202,21 @@
               "checks": ["geometry", "semantic", "input"],
               "assertion": "Проверяет секции KOAssistant, меню custom providers, размеры целей local preset, тап в preset и prefilled URL открывшейся формы.",
               "artifacts": ["sections.tsv", "dialogs.tsv", "local-provider-picker.png", "local-provider-form.png"]
+            },
+            {
+              "route": "assistant-configuration",
+              "checks": ["semantic", "input", "png", "geometry"],
+              "assertion": "Тап по краю Add и Save при клавиатуре. Портретные кадры совпадают, в альбомном профиле тот же сценарий ловит прежнее перекрытие.",
+              "artifacts": ["configuration.tsv", "provider-add.png", "provider-edit.png"]
+            },
+            {
+              "route": "assistant-local-provider",
+              "checks": ["semantic", "input", "png", "geometry"],
+              "assertion": "Компактный профиль. Пресет LM Studio и ручной провайдер с одним URL сохраняют разные требования к ключу. Транспорт автономный.",
+              "artifacts": ["auth.tsv"]
             }
           ],
-          "gaps": ["Нет полных UI-маршрутов первого запуска, API key и редактирования/валидации custom provider и модели."]
+          "gaps": ["Полные настройки API key, выбор модели, диагностика и первый запуск остаются открыты."]
         },
         {
           "id": "gestures-context-backup-update-and-about",
@@ -1165,12 +1244,19 @@
         "addons/plugins/koassistant.koplugin/prompts/actions.lua",
         "addons/plugins/koassistant.koplugin/prompts/templates.lua"
       ],
-      "contracts": ["assistant.integration-modes"],
+      "contracts": ["assistant.integration-modes", "assistant.action-repair"],
       "states": [
         {
           "id": "action-list-detail-and-editor-steps",
-          "evidence": [],
-          "gaps": ["Шаги Create/Edit, шаблоны, placeholder, модель и provider-specific поля, перенос названий и Delete/Reset требуют проверки в редакторе."]
+          "evidence": [
+            {
+              "route": "assistant-action-editor",
+              "checks": ["semantic", "input", "lifecycle"],
+              "assertion": "Создаёт действие, переименовывает его и после холодного запуска проверяет параметры Dictionary и Never и тело запроса.",
+              "artifacts": ["write.tsv", "read.tsv", "created.lua", "renamed.lua", "cold.lua", "request.json"]
+            }
+          ],
+          "gaps": ["Стабильные ID после удаления соседнего действия, остальные поля, шаблоны, перенос названий, Reset и геометрия редактора остаются открыты."]
         },
         {
           "id": "context-menu-order-and-toggle-config",
@@ -1203,17 +1289,31 @@
         "addons/plugins/koassistant.koplugin/behavior_loader.lua",
         "addons/plugins/koassistant.koplugin/domain_loader.lua"
       ],
-      "contracts": ["assistant.integration-modes"],
+      "contracts": ["assistant.integration-modes", "assistant.configuration"],
       "states": [
         {
           "id": "behavior-list-detail-edit-and-template",
-          "evidence": [],
-          "gaps": ["Нет маршрута создания, выбора встроенного шаблона, длинного текста поведения, редактирования и удаления."]
+          "evidence": [
+            {
+              "route": "assistant-configuration",
+              "checks": ["semantic", "input", "png", "geometry"],
+              "assertion": "Создание Behavior через встроенный шаблон Full, ввод длинного текста и независимое чтение сохранённых настроек.",
+              "artifacts": ["configuration.tsv", "loaded-template.txt"]
+            }
+          ],
+          "gaps": ["Открытие, повторное редактирование и удаление произвольной ранее созданной записи остаются отдельным случаем."]
         },
         {
           "id": "domain-list-details-context-editor-and-template",
-          "evidence": [],
-          "gaps": ["Нет измерения списка доменов, формы редактора, шаблонов и переключения контекста."]
+          "evidence": [
+            {
+              "route": "assistant-configuration",
+              "checks": ["semantic", "input", "png", "geometry"],
+              "assertion": "Список Domains и диалог создания. Имя и контекст переживают сохранение настроек.",
+              "artifacts": ["configuration.tsv"]
+            }
+          ],
+          "gaps": ["Переключение между несколькими доменами, шаблоны домена и удаление не пройдены."]
         }
       ]
     },
@@ -1350,10 +1450,15 @@
       "states": [
         {
           "id": "topbar-versus-home-refresh",
-          "evidence": [],
-          "gaps": [
-            "docs/ui-design.md описывает замеры при прежнем исправлении. Повторяемой пробы clock tick, остановки таймера и точных областей обновлений в Top bar и Home пока нет."
-          ]
+          "evidence": [
+            {
+              "route": "library-data-views",
+              "checks": ["semantic", "png", "geometry", "refresh", "lifecycle"],
+              "assertion": "Принудительный tick формирует частичный refresh только нужного прямоугольника. После закрытия таймер не перерисовывает старого владельца.",
+              "artifacts": ["clock.tsv", "before.png", "after.png", "closed.png", "stale.png"]
+            }
+          ],
+          "gaps": []
         }
       ]
     },
@@ -1431,14 +1536,19 @@
       "id": "reader.cover-and-screenshot",
       "owner": "platform",
       "sources": ["addons/overrides/cover-screenshot.patch"],
-      "contracts": ["runtime.data-overrides"],
+      "contracts": ["runtime.data-overrides", "runtime.data-repairs"],
       "states": [
         {
           "id": "custom-cover-confirmation-and-error",
-          "evidence": [],
-          "gaps": [
-            "Нет прикладной пробы UI BookInfo и ScreenShoter с повторным входом. Host-проверка сохранности файла не подтверждает, какой текст показан при отказе и какая обложка видна после повторного открытия."
-          ]
+          "evidence": [
+            {
+              "route": "library-data-views",
+              "checks": ["semantic", "input", "png", "geometry"],
+              "assertion": "Нажатие из ScreenShoter, отказ и повтор, те же байты файла при отказе, новая обложка и размер при замене.",
+              "artifacts": ["cover.tsv", "dialog.png"]
+            }
+          ],
+          "gaps": ["Отдельная проверка отрисовки обновлённой обложки в повторно открытом видимом BookInfo остаётся открытой."]
         }
       ]
     },
@@ -1489,7 +1599,7 @@
         "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/textwidget.lua",
         "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/textboxwidget.lua"
       ],
-      "contracts": ["ui.rendered-geometry"],
+      "contracts": ["ui.rendered-geometry", "ui.native-primitives"],
       "states": [
         {
           "id": "button-and-button-table-with-overlay",
@@ -1511,10 +1621,15 @@
         },
         {
           "id": "other-protected-primitives",
-          "evidence": [],
-          "gaps": [
-            "Нет эквивалента парной пробы для native TitleBar, ButtonDialog, InputDialog, TextBoxWidget и TextWidget. Данные от отдельных потребителей остаются в их состояниях."
-          ]
+          "evidence": [
+            {
+              "route": "native-widget-primitives",
+              "checks": ["semantic", "input", "png", "geometry"],
+              "assertion": "Парная проба штатных TitleBar, ButtonDialog, InputDialog, TextBoxWidget и TextWidget при включённых дополнениях.",
+              "artifacts": ["native.tsv"]
+            }
+          ],
+          "gaps": []
         }
       ]
     }

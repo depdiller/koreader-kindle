@@ -46,6 +46,26 @@ if original then
     local registry = require("document/documentregistry")
     local pdf = assert(os.getenv("KINDLE_LOCKED_PDF"))
     local exercise = assert(dofile(original))
+    local quit = UIManager.quit
+    UIManager.quit = function(self, ...)
+        local manager = package.loaded.bookinfomanager
+        if manager and manager:isExtractingInBackground() then
+            local util = require("ffi/util")
+            local time = require("ui/time")
+            local deadline = time.now() + time.s(5)
+            -- CoverBrowser can still read fixture books after the launcher removes its temporary profile.
+            manager:terminateBackgroundJobs()
+            for _, pid in ipairs(manager.subprocesses_pids) do
+                while not util.isSubProcessDone(pid) do
+                    assert(time.now() < deadline, "CoverBrowser child survived fixture shutdown")
+                    util.usleep(10000)
+                end
+            end
+            manager:collectSubprocesses()
+            assert(not manager:isExtractingInBackground())
+        end
+        return quit(self, ...)
+    end
     return function(...)
         local shot, own = screen.shot, rawget(screen, "shot")
         screen.shot = function(self, path, ...)

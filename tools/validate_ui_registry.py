@@ -51,8 +51,8 @@ def validate(data, catalog):
                 "--distribution-zip", "--upgrade-from", "--upgrade-zip"}
     ids(list(routes), "Routes")
     for route_id, route in routes.items():
-        fields(route, "args source", route_id)
-        paths([route["source"]], route_id)
+        fields(route, "args source entry" if "entry" in route else "args source", route_id)
+        paths([route["source"]] + ([route["entry"]] if "entry" in route else []), route_id)
         words(route["args"], route_id, empty=True)
         if any(value.split("=")[0] in reserved or value == "-h" for value in route["args"]):
             raise ValueError(f"{route_id}: route args must only select the UI scenario")
@@ -119,6 +119,9 @@ def main():
         data = read_json(REGISTRY)
         catalog = read_json(CATALOG)
         validate(data, catalog)
+        from check_ui_surface_scope import ASSURANCE, validate_assurance
+
+        validate_assurance(catalog, data, read_json(ASSURANCE))
         states = [state for surface in data["surfaces"] for state in surface["states"]]
         output = {"surfaces": len(data["surfaces"]), "states": len(states), "routes": len(data["routes"]),
                   "states_with_gaps": sum(bool(state["gaps"]) for state in states)}

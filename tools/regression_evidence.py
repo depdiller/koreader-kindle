@@ -22,6 +22,13 @@ DISTRIBUTION_CASES = {
     ("ui.surface-inventory", "inventory-and-impact"),
     ("ui.native-primitives", "title-dialog-text"),
     ("assistant.startup-retention", "close-before-registration"),
+    ("assistant.action-repair", "custom-action-rename"),
+    ("assistant.book-picker", "multi-book-selection-and-filters"),
+    ("assistant.local-provider", "preset-and-manual-auth"),
+    ("assistant.configuration", "editors-and-dictionary"),
+    ("assistant.provider-editor", "provider-form"),
+    ("assistant.provider-repair", "provider-form"),
+    ("ui.vocab-sync-settings", "choose-and-retry"),
     ("vocab.storage-and-review", "write-and-grade"),
     ("vocab.passage", "source-identity"),
     ("runtime.data-overrides", "ffi-process-lifetime"),
@@ -793,10 +800,28 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
             rebuilt = check_vocab_reads.build_row(comparison.parent, artifacts.root, archive_paths)
             if row != rebuilt:
                 raise ValueError("Vocabulary read evidence differs from independent SQLite replay")
-        elif key[0] in ("ui.native-primitives", "vocab.passage") or key[:2] == (
+        elif key[0] == "assistant.book-picker":
+            from ui import check_assistant_book_picker
+
+            if not archive_paths:
+                raise ValueError("Book picker verification requires both measured ZIPs")
+            verify_fixture(row, evidence, check_assistant_book_picker.FIXTURES)
+            refs = {side: evidence[side]["commit"] for side in ("base", "candidate")}
+            rebuilt = check_assistant_book_picker.build_row(comparison.parent, key[2], artifacts.root, archive_paths, refs)
+            if row != rebuilt:
+                raise ValueError("Book picker evidence differs from independently measured results")
+        elif key[0] in ("ui.native-primitives", "vocab.passage", "assistant.configuration",
+                        "assistant.provider-editor", "assistant.provider-repair", "assistant.local-provider",
+                        "ui.vocab-sync-settings") or key[:2] == (
                 "vocab.storage-and-review", "write-and-grade"):
             if key[0] == "ui.native-primitives":
                 from ui import check_native_primitives as checker
+            elif key[0] in ("assistant.configuration", "assistant.provider-editor", "assistant.provider-repair"):
+                from ui import check_assistant_configuration as checker
+            elif key[0] == "assistant.local-provider":
+                from ui import check_local_provider as checker
+            elif key[0] == "ui.vocab-sync-settings":
+                from ui import check_vocab_sync_settings as checker
             else:
                 from ui import check_vocab_review_passage as checker
             if not archive_paths:
@@ -807,6 +832,29 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
             if row != rebuilt or any(measured["runs"][side]["source"] != evidence[side]["commit"]
                                      for side in ("base", "candidate")):
                 raise ValueError(f"{key[0]} evidence differs from independently measured results")
+        elif key[0] == "ui.surface-coverage":
+            import check_ui_surface_scope
+
+            if not archive_paths:
+                raise ValueError("UI state coverage requires both measured ZIPs")
+            verify_fixture(row, evidence, check_ui_surface_scope.FIXTURES)
+            refs = {side: evidence[side]["commit"] for side in ("base", "candidate")}
+            rebuilt = check_ui_surface_scope.build_row(
+                comparison.parent, artifacts.root, archive_paths, refs, evidence["rows"], key[2])
+            if row != rebuilt:
+                raise ValueError("UI state coverage differs from archived scenario receipts")
+        elif key[0] == "assistant.action-repair":
+            from ui import check_assistant_action_edit as checker
+
+            if not archive_paths:
+                raise ValueError("Assistant action verification requires both measured ZIPs")
+            verify_fixture(row, evidence, tuple(path.relative_to(dependencies.ROOT).as_posix()
+                                               for path in checker.FILES))
+            rebuilt = checker.build_row(
+                comparison.parent, key[2], artifacts.root, archive_paths["base"], evidence["base"]["commit"],
+                archive_paths["candidate"], evidence["candidate"]["commit"])
+            if row != rebuilt:
+                raise ValueError("Assistant action evidence differs from replayed settings and request")
         elif key[0] == "assistant.startup-retention":
             from ui import check_assistant_startup
 

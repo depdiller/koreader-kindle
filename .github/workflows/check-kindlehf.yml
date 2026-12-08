@@ -881,6 +881,52 @@ jobs:
           /usr/bin/python3 tools/ui/check_assistant_startup.py compare "$pair" --profile "$PROFILE" \
             --evidence-root "$root" --base-ref "$base" --base-zip "$base_zip" \
             --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" > "$pair/row.json"
+      - name: Verify provider and assistant configuration editors and Vocabulary Sync dialogs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          image="$RUNNER_TEMP/KOReader.AppImage"
+          /usr/bin/python3 tools/ui/check_assistant_configuration.py "$root/assistant-configuration/$PROFILE" \
+            --profile "$PROFILE" --evidence-root "$root" --base "$base" --base-zip "$base_zip" \
+            --candidate "$GITHUB_SHA" --candidate-zip "$candidate_zip" --appimage "$image"
+          pair="$root/assistant-book-picker/$PROFILE"
+          picker_args=(--profile "$PROFILE" --evidence-root "$root" --base "$base" --base-zip "$base_zip"
+            --candidate "$GITHUB_SHA" --candidate-zip "$candidate_zip")
+          /usr/bin/python3 tools/ui/check_assistant_book_picker.py "$pair" "${picker_args[@]}" --appimage "$image"
+          /usr/bin/python3 tools/ui/check_assistant_book_picker.py "$pair" "${picker_args[@]}" --record
+          if [[ "$PROFILE" == compact ]]; then
+            /usr/bin/python3 tools/ui/check_local_provider.py "$root/local-provider/$PROFILE" \
+              --profile "$PROFILE" --evidence-root "$root" --base "$base" --base-zip "$base_zip" \
+              --candidate "$GITHUB_SHA" --candidate-zip "$candidate_zip" --appimage "$image"
+          fi
+          pair="$root/vocab-sync-settings/$PROFILE"
+          /usr/bin/python3 tools/ui/check_vocab_sync_settings.py run --profile "$PROFILE" \
+            --ref "$base" --archive "$base_zip" --appimage "$image" --output "$pair/base"
+          /usr/bin/python3 tools/ui/check_vocab_sync_settings.py run --profile "$PROFILE" \
+            --ref "$GITHUB_SHA" --archive "$candidate_zip" --appimage "$image" --output "$pair/candidate"
+          /usr/bin/python3 tools/ui/check_vocab_sync_settings.py compare "$pair" --profile "$PROFILE" \
+            --evidence-root "$root" --base-zip "$base_zip" --candidate-zip "$candidate_zip" > "$pair/row.json"
+      - name: Verify that renaming an action preserves its request settings across restart
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          pair="$root/assistant-action-repair/$PROFILE"
+          base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          image="$RUNNER_TEMP/KOReader.AppImage"
+          /usr/bin/python3 tools/ui/check_assistant_action_edit.py run --ref "$base" --distribution-zip "$base_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$pair/base" --expect-regression
+          /usr/bin/python3 tools/ui/check_assistant_action_edit.py run --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$pair/candidate"
+          /usr/bin/python3 tools/ui/check_assistant_action_edit.py compare "$pair" --profile "$PROFILE" \
+            --evidence-root "$root" --base-ref "$base" --base-zip "$base_zip" \
+            --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip"
       - name: Save window, library and standalone assistant observations
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1013,10 +1059,6 @@ jobs:
           REQUIRE_FULL_EVIDENCE: ${{ inputs.require_full_evidence }}
         run: |
           base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
-          phase=local
-          if [[ "$REQUIRE_FULL_EVIDENCE" == true ]]; then
-            phase=release
-          fi
           /usr/bin/python3 tools/regression_evidence.py assemble evidence-first-book/*/row.json \
             --base "$base" --phase local > evidence-first-book/first-book.json
           /usr/bin/python3 tools/regression_evidence.py assemble evidence-rendered-geometry/*/*-row.json \
@@ -1066,6 +1108,9 @@ jobs:
             evidence-ui-state/platform-reader/*/row-*.json \
             evidence-ui-state/data-overrides/*/row-*.json evidence-ui-state/native-primitives/*/row-*.json \
             evidence-ui-state/assistant-startup/*/row.json evidence-ui-state/vocabulary-review/*/source-identity/row.json \
+            evidence-ui-state/assistant-configuration/*/row-*.json evidence-ui-state/vocab-sync-settings/*/row.json \
+            evidence-ui-state/assistant-book-picker/*/row.json evidence-ui-state/local-provider/*/row-*.json \
+            evidence-ui-state/assistant-action-repair/*/row-*.json \
             --base "$base" --phase local > evidence-ui-state/ui-state.json
           mkdir -p evidence-ui-inventory
           /usr/bin/python3 tools/check_ui_inventory.py evidence-ui-inventory --evidence-root . \
@@ -1081,64 +1126,72 @@ jobs:
             --candidate-zip checked-package/kindle.zip > evidence-ui-row-allocations/row.json
           /usr/bin/python3 tools/regression_evidence.py assemble evidence-ui-state/rows/*/*/row.json \
             --base "$base" --phase local > evidence-ui-state/rows.json
-          /usr/bin/python3 tools/regression_evidence.py assemble --root . \
-            checked-package/package-evidence/*-row.json evidence-window-ownership/host/row.json \
-            checked-package/release-inputs/*-row.json \
-            evidence-vocabulary-reset/row.json evidence-statistics-sync/row.json evidence-patch-hooks/*/row.json \
-            evidence-vocabulary-compatibility/*/row.json evidence-ui-row-allocations/row.json \
-            evidence-vocabulary-reads/row.json evidence-ui-inventory/row.json \
-            evidence-ui-state/vocabulary-review/*/write-and-grade/row.json \
-            --group evidence-first-book/first-book.json \
-            --group evidence-window-ownership/ai-note.json \
-            --group evidence-window-budget/window-budget.json \
-            --group evidence-page-preview/page-preview.json \
-            --group evidence-note-editor/note-editor.json \
-            --group evidence-lookup-results/lookup-results.json \
-            --group evidence-ui-state/ui-state.json \
-            --group evidence-ui-state/rows.json \
-            --group evidence-rendered-geometry/geometry.json \
-            --group evidence/pencil-repair.json \
-            --group evidence-pdf/pdf-repair.json \
-            --group evidence-pdf-persistence/pdf-persistence.json \
-            --group evidence-vocabulary/vocabulary-repairs.json \
-            --group evidence-selection/selection-parity.json \
-            --inventory checked-package/inventory/distribution-item.json \
-            --inventory checked-package/inventory/full-item.json \
-            --inventory checked-package/inventory/addons-only-item.json \
-            --base "$base" --phase "$phase" > combined-regression-evidence.json
-          /usr/bin/python3 tools/regression_evidence.py verify combined-regression-evidence.json \
-            --root . --phase "$phase" --base "$base" \
-            --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
-          if [[ "$phase" == release ]]; then
-            sha=$(sha256sum checked-package/kindle.zip | cut -d ' ' -f 1)
+          combined=(--root .
+            checked-package/package-evidence/*-row.json evidence-window-ownership/host/row.json
+            checked-package/release-inputs/*-row.json
+            evidence-vocabulary-reset/row.json evidence-statistics-sync/row.json evidence-patch-hooks/*/row.json
+            evidence-vocabulary-compatibility/*/row.json evidence-ui-row-allocations/row.json
+            evidence-vocabulary-reads/row.json evidence-ui-inventory/row.json
+            evidence-ui-state/vocabulary-review/*/write-and-grade/row.json
+            --group evidence-first-book/first-book.json
+            --group evidence-window-ownership/ai-note.json
+            --group evidence-window-budget/window-budget.json
+            --group evidence-page-preview/page-preview.json
+            --group evidence-note-editor/note-editor.json
+            --group evidence-lookup-results/lookup-results.json
+            --group evidence-ui-state/ui-state.json
+            --group evidence-ui-state/rows.json
+            --group evidence-rendered-geometry/geometry.json
+            --group evidence/pencil-repair.json
+            --group evidence-pdf/pdf-repair.json
+            --group evidence-pdf-persistence/pdf-persistence.json
+            --group evidence-vocabulary/vocabulary-repairs.json
+            --group evidence-selection/selection-parity.json
+            --inventory checked-package/inventory/distribution-item.json
+            --inventory checked-package/inventory/full-item.json
+            --inventory checked-package/inventory/addons-only-item.json
+            --base "$base")
+          /usr/bin/python3 tools/regression_evidence.py assemble "${combined[@]}" --phase local > combined-regression-evidence.json
+          replay="$RUNNER_TEMP/verified-evidence"
+          /usr/bin/python3 -B tools/stage_regression_replay.py combined-regression-evidence.json --root . --output "$replay"
+          /usr/bin/python3 tools/regression_evidence.py verify "$replay/combined-regression-evidence.json" \
+            --root "$replay" --phase local --base "$base" \
+            --base-zip "$replay/checked-baseline/kindle.zip" --candidate-zip "$replay/checked-package/kindle.zip"
+          /usr/bin/python3 tools/check_ui_surface_scope.py "$replay/combined-regression-evidence.json" \
+            --root "$replay" --base-zip "$replay/checked-baseline/kindle.zip" \
+            --candidate-zip "$replay/checked-package/kindle.zip" > "$replay/ui-coverage.json"
+          printf 'verified=true\n' >> "$GITHUB_OUTPUT"
+          if [[ "$REQUIRE_FULL_EVIDENCE" == true ]]; then
+            /usr/bin/python3 tools/check_ui_surface_scope.py combined-regression-evidence.json --root . \
+              --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip \
+              --rows-out evidence-ui-coverage > /dev/null
+            /usr/bin/python3 tools/regression_evidence.py assemble "${combined[@]}" evidence-ui-coverage/*-row.json \
+              --phase release > release-regression-evidence.json
+            release="$RUNNER_TEMP/verified-release-evidence"
+            /usr/bin/python3 -B tools/stage_regression_replay.py release-regression-evidence.json --root . --output "$release"
+            /usr/bin/python3 tools/regression_evidence.py verify "$release/combined-regression-evidence.json" \
+              --root "$release" --phase release --base "$base" \
+              --base-zip "$release/checked-baseline/kindle.zip" --candidate-zip "$release/checked-package/kindle.zip"
+            sha=$(sha256sum "$release/checked-package/kindle.zip" | cut -d ' ' -f 1)
             printf 'installable_sha256=%s\n' "$sha" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+      - name: Save the verified regression replay bundle
+        if: always() && steps.verify-archive.outputs.verified == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: measured-repair-evidence-${{ github.run_attempt }}
-          path: |
-            combined-regression-evidence.json
-            checked-package/inventory/
-            checked-package/package-evidence/
-            checked-package/release-inputs/
-            evidence-first-book/
-            evidence-rendered-geometry/
-            evidence/
-            evidence-pdf/
-            evidence-pdf-persistence/
-            evidence-window-budget/
-            evidence-page-preview/
-            evidence-ui-state/
-            evidence-ui-row-allocations/
-            evidence-ui-inventory/
-            evidence-vocabulary-reads/
-            evidence-patch-hooks/
-            evidence-window-ownership/
-            evidence-vocabulary/
-            evidence-vocabulary-reset/
-            evidence-vocabulary-compatibility/
-            evidence-statistics-sync/
-            evidence-selection/
+          path: ${{ runner.temp }}/verified-evidence/
           if-no-files-found: error
+          include-hidden-files: true
+          compression-level: 1
+          retention-days: 30
+      - name: Save the verified installation evidence
+        if: steps.verify-archive.outputs.installable_sha256 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-installation-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verified-release-evidence/
+          if-no-files-found: error
+          include-hidden-files: true
+          compression-level: 1
           retention-days: 30

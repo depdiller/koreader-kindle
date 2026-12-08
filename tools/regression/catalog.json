@@ -495,7 +495,9 @@
         "docs/ui-design.md",
         "tools/ui_test.py",
         "addons/patches",
-        "addons/plugins/koassistant.koplugin"
+        "addons/plugins/koassistant.koplugin",
+        "tools/check_ui_surface_scope.py",
+        "tools/regression/ui-assurance.json"
       ],
       "cases": [
         {
@@ -507,9 +509,9 @@
           ],
           "fixture": "Тестовые состояния выделения, Dictionary, Translate, Vocabulary и источника, заметок, KOAssistant, X-Ray, библиотеки и Unlock PDF",
           "exercise": "Открыть каждый затронутый экран штатным маршрутом. По риску включить локализацию, RTL, отключение, перенос, клавиатуру, края, поворот и прокрутку.",
-          "oracle": "Все ожидаемые ключи присутствуют в трассе. Для каждого проверены нужная геометрия, область PNG, события и обновление. Ручные исключения сопровождает отдельное свидетельство.",
+          "oracle": "Для каждого затронутого состояния всех трёх профилей присутствуют нужные наблюдения точного ZIP. Открытый автоматический пробел блокирует готовность.",
           "currentEvidence": "ci-partial",
-          "entry": "Взять маршруты из docs/testing.md и расширять реестр покрытия по семействам"
+          "entry": "tools/check_ui_surface_scope.py"
         }
       ]
     },
@@ -1445,6 +1447,208 @@
           "oracle": "Совпадают области, поля, положение глифов, ввод и полный RGB-кадр в каждом зафиксированном состоянии.",
           "currentEvidence": "ci-typed",
           "entry": "tools/ui/check_native_primitives.py"
+        }
+      ]
+    },
+    {
+      "id": "assistant.configuration",
+      "owner": "KOAssistant integration",
+      "mode": "parity",
+      "surfaces": [
+        "assistant",
+        "geometry"
+      ],
+      "sources": [
+        "tools/ui/check_assistant_configuration.py",
+        "tools/ui/assistant-configuration.lua",
+        "addons/plugins/koassistant.koplugin"
+      ],
+      "cases": [
+        {
+          "id": "editors-and-dictionary",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Локальные настройки, встроенный шаблон Full, пустые списки Behaviors и Domains",
+          "exercise": "Через UI включить AI Dictionary, создать Behavior с шаблоном и длинным текстом, создать Domain.",
+          "oracle": "Совпадают содержимое и реальные изменения настроек, геометрия, события и PNG выбранных состояний.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_configuration.py"
+        }
+      ]
+    },
+    {
+      "id": "assistant.provider-editor",
+      "owner": "KOAssistant integration",
+      "mode": "parity",
+      "surfaces": [
+        "assistant",
+        "geometry"
+      ],
+      "sources": [
+        "tools/ui/check_assistant_configuration.py",
+        "tools/ui/assistant-configuration.lua",
+        "addons/plugins/koassistant.koplugin/main.lua"
+      ],
+      "cases": [
+        {
+          "id": "provider-form",
+          "profiles": [
+            "compact",
+            "paperwhite12"
+          ],
+          "fixture": "Формы добавления и редактирования custom provider с открытой клавиатурой",
+          "exercise": "Нажать нижний край кнопок Add и Save, перечитать настройки из изолированного профиля.",
+          "oracle": "Кнопки принимают нажатия и сохраняют поля. Исходные кадры и координаты совпадают.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_configuration.py"
+        }
+      ]
+    },
+    {
+      "id": "assistant.provider-repair",
+      "owner": "KOAssistant integration",
+      "mode": "repair",
+      "surfaces": [
+        "assistant",
+        "geometry"
+      ],
+      "sources": [
+        "tools/ui/check_assistant_configuration.py",
+        "tools/ui/assistant-configuration.lua",
+        "addons/plugins/koassistant.koplugin/main.lua"
+      ],
+      "cases": [
+        {
+          "id": "provider-form",
+          "profiles": [
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Альбомный профиль, Add/Edit custom provider и открытая экранная клавиатура",
+          "exercise": "Нажать нижний край реальных кнопок и сохранить обе формы.",
+          "oracle": "В базе клавиатура получает касание Add. Кандидат сохраняет поля, сохраняя геометрию клавиатуры и высоту кнопок.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_configuration.py",
+          "expectedBaseFailure": "PROVIDER_BUTTON_OCCLUDED_BY_KEYBOARD"
+        }
+      ]
+    },
+    {
+      "id": "assistant.book-picker",
+      "owner": "KOAssistant integration",
+      "mode": "parity",
+      "surfaces": [
+        "assistant",
+        "geometry",
+        "library"
+      ],
+      "sources": [
+        "tools/ui/check_assistant_book_picker.py",
+        "tools/ui/assistant-book-picker.lua",
+        "addons/plugins/koassistant.koplugin"
+      ],
+      "cases": [
+        {
+          "id": "multi-book-selection-and-filters",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Локальная история из доступных и одной отсутствующей книги",
+          "exercise": "Открыть выбор штатным действием KOAssistantMultiBookActions из Reader, искать по названию и автору, фильтровать статус, выбрать книги, раскрыть действия редактора.",
+          "oracle": "Скрытый выбор удерживается, в редактор передаются точные файлы, черновик сохраняется, касания, PNG и выход проверены.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_book_picker.py"
+        }
+      ]
+    },
+    {
+      "id": "ui.vocab-sync-settings",
+      "owner": "vocabulary",
+      "mode": "parity",
+      "surfaces": [
+        "vocab",
+        "sync",
+        "geometry"
+      ],
+      "sources": [
+        "tools/ui/check_vocab_sync_settings.py",
+        "tools/ui/vocab-sync-settings.lua",
+        "addons/overrides/vocabbuilder.patch"
+      ],
+      "cases": [
+        {
+          "id": "choose-and-retry",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Рабочая SQLite с карточкой, штатный CloudStorage и локальные ответы WebDAV",
+          "exercise": "Войти из Words, выбрать и изменить цель, повторить ошибочный запрос, закрыть уведомления и удалить настройку.",
+          "oracle": "Правильные команды и адрес, неизменная SQLite, одинаковые PNG и геометрия, Reader восстановлен.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_vocab_sync_settings.py"
+        }
+      ]
+    },
+    {
+      "id": "assistant.local-provider",
+      "owner": "KOAssistant integration",
+      "mode": "repair",
+      "surfaces": [
+        "assistant",
+        "geometry"
+      ],
+      "sources": [
+        "tools/ui/check_local_provider.py",
+        "tools/ui/local-provider.lua",
+        "addons/plugins/koassistant.koplugin/main.lua"
+      ],
+      "cases": [
+        {
+          "id": "preset-and-manual-auth",
+          "profiles": [
+            "compact"
+          ],
+          "fixture": "LM Studio и вручную добавленный провайдер с одним URL и пустым ключом",
+          "exercise": "Добавить обе формы, перечитать настройки и отправить запросы через автономную границу транспорта.",
+          "oracle": "База требует ключ и от пресета. Кандидат отправляет запрос от пресета один раз, ручному провайдеру по-прежнему нужен ключ.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_local_provider.py",
+          "expectedBaseFailure": "LOCAL_PRESET_REQUIRES_API_KEY"
+        }
+      ]
+    },
+    {
+      "id": "assistant.action-repair",
+      "owner": "assistant",
+      "mode": "repair",
+      "surfaces": [
+        "assistant"
+      ],
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant_ui/prompts_manager.lua",
+        "tools/ui/assistant-action-edit.lua",
+        "tools/ui/check_assistant_action_edit.py"
+      ],
+      "cases": [
+        {
+          "id": "custom-action-rename",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Пользовательское действие с Never и Dictionary при включённом глобальном Web Search",
+          "exercise": "Создать действие, изменить только название и сформировать запрос после холодного запуска без сети.",
+          "oracle": "База теряет обе настройки и включает поиск в запросе. Кандидат сохраняет обе настройки и не посылает инструмент поиска.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_action_edit.py",
+          "expectedBaseFailure": "ACTION_RENAME_LOSES_NEVER_AND_DICTIONARY_VIEW"
         }
       ]
     }

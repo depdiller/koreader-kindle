@@ -10,6 +10,7 @@ from zipfile import ZipFile
 from jsonschema import Draft202012Validator
 
 import build
+import check_ui_surface_scope as ui_scope
 import dependencies
 import regression_evidence as evidence
 from ui_test import checked_distribution, stage_from_distribution
@@ -144,6 +145,40 @@ class EvidenceTest(unittest.TestCase):
             method, contracts = evidence.impact_for(self.catalog, [path])
             self.assertEqual(method, "full")
             self.assertEqual(set(contracts), {row["id"] for row in self.catalog["contracts"]})
+
+    def test_ui_assurance_rejects_removing_a_state_or_required_observation(self):
+        registry = evidence.read_json(evidence.REGISTRY)
+        assurance = evidence.read_json(ui_scope.ASSURANCE)
+        ui_scope.validate_assurance(self.catalog, registry, assurance)
+        surface = next(item for item in registry["surfaces"] if item["id"] == "reader.selection")
+        state = next(item for item in surface["states"] if item["id"] == "dropdown-placement-and-close")
+        surface["states"].remove(state)
+        with self.assertRaisesRegex(ValueError, "reader.selection/dropdown-placement-and-close"):
+            ui_scope.validate_assurance(self.catalog, registry, assurance)
+        surface["states"].append(state)
+        for proof in state["evidence"]:
+            proof["checks"] = [check for check in proof["checks"] if check != "geometry"]
+        with self.assertRaisesRegex(ValueError, "required checks changed"):
+            ui_scope.validate_assurance(self.catalog, registry, assurance)
+
+    def test_ui_assurance_needs_a_matching_zip_and_rendered_profile(self):
+        base, candidate = "a" * 64, "b" * 64
+        digests = {"base": base, "candidate": candidate}
+        refs = {side: self.catalog["reviewedBase"] for side in digests}
+        surface = "native.button-controls"
+        state = surface + "/other-protected-primitives"
+        catalog = self.catalog
+        registry = evidence.read_json(evidence.REGISTRY)
+        assurance = evidence.read_json(ui_scope.ASSURANCE)
+        row = {"contract": "ui.native-primitives", "case": "title-dialog-text", "profile": "compact",
+               "base": {"distribution_sha256": base}, "candidate": {"distribution_sha256": candidate},
+               "comparison": {"sha256": "c" * 64}}
+        covered = ui_scope.measure(catalog, registry, assurance, refs, digests, [row])
+        self.assertNotIn(state, ui_scope.blockers(covered)["compact"])
+        self.assertIn(state, ui_scope.blockers(covered)["paperwhite12-landscape"])
+        row["candidate"]["distribution_sha256"] = "0" * 64
+        stale = ui_scope.measure(catalog, registry, assurance, refs, digests, [row])
+        self.assertIn(state, ui_scope.blockers(stale)["compact"])
 
     def test_ui_consumers_expand_the_same_contract_scope(self):
         registry = evidence.read_json(evidence.REGISTRY)

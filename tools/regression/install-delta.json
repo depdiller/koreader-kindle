@@ -35,6 +35,7 @@
     "koreader/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
     "koreader/plugins/koassistant.koplugin/koassistant_dialogs.lua",
     "koreader/plugins/koassistant.koplugin/koassistant_ui/action_menu.lua",
+    "koreader/plugins/koassistant.koplugin/koassistant_ui/prompts_manager.lua",
     "koreader/plugins/koassistant.koplugin/main.lua",
     "koreader/plugins/vocabbuilder.koplugin/db.lua",
     "koreader/plugins/vocabbuilder.koplugin/main.lua"
@@ -77,6 +78,7 @@
     "koreader/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
     "koreader/plugins/koassistant.koplugin/koassistant_dialogs.lua",
     "koreader/plugins/koassistant.koplugin/koassistant_ui/action_menu.lua",
+    "koreader/plugins/koassistant.koplugin/koassistant_ui/prompts_manager.lua",
     "koreader/plugins/koassistant.koplugin/main.lua",
     "koreader/plugins/vocabbuilder.koplugin/db.lua",
     "koreader/plugins/vocabbuilder.koplugin/main.lua"
