@@ -1561,11 +1561,11 @@
             {
               "route": "library-data-views",
               "checks": ["semantic", "input", "png", "geometry"],
-              "assertion": "Нажатие из ScreenShoter, отказ и повтор, те же байты файла при отказе, новая обложка и размер при замене.",
-              "artifacts": ["cover.tsv", "dialog.png"]
+              "assertion": "Нажатие из ScreenShoter, сохранение байтов при отказе, новая обложка при повторе и смене размера. После каждого обновления проверяются геометрия и пиксели обложки в повторно открытом BookInfo, а контрольный старый ZIP показывает устаревшие пиксели.",
+              "artifacts": ["cover.tsv", "dialog.png", "cover-view.tsv", "retry-bookinfo.png", "retry-visible.png", "resize-bookinfo.png", "resize-visible.png"]
             }
           ],
-          "gaps": ["Отдельная проверка отрисовки обновлённой обложки в повторно открытом видимом BookInfo остаётся открытой."]
+          "gaps": []
         }
       ]
     },
