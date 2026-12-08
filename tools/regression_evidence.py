@@ -298,6 +298,14 @@ def verify_inventory(evidence, artifacts, zip_digests, rules=None):
         raise ValueError(f"Release requires inventory for all variants: {', '.join(sorted(INVENTORY_VARIANTS - seen))}")
 
 
+def verify_fixture(row, evidence, files):
+    expected = hashlib.sha256()
+    for path in files:
+        expected.update(hashlib.sha256(git("show", f"{evidence['harness_commit']}:{path}")).digest())
+    if row["input"]["fixture_sha256"] != expected.hexdigest():
+        raise ValueError(f"Wrong fixture hash for {row['contract']}/{row['case']}")
+
+
 def verify_rows(evidence, catalog, artifacts, zip_digests):
     impact = evidence["impact"]
     full = impact["method"] == "full"
@@ -377,11 +385,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                     or row["oracle_version"] != case["oracle"] or row["allowed_deltas"] != case["delta"]
                     or row["normalization"]):
                 raise ValueError(f"Unexpected Vocabulary repair oracle for {'/'.join(key)}")
-            expected_fixture = hashlib.sha256()
-            for path in check_vocabulary_repairs.FIXTURES:
-                expected_fixture.update(hashlib.sha256(git("show", f"{evidence['harness_commit']}:{path}")).digest())
-            if row["input"]["fixture_sha256"] != expected_fixture.hexdigest():
-                raise ValueError("Wrong hash for the Vocabulary replay fixture")
+            verify_fixture(row, evidence, check_vocabulary_repairs.FIXTURES)
             directories = [artifacts.check(row[side]["log"]).parent for side in ("base", "candidate")]
             measured = check_vocabulary_repairs.compare(*directories, scenario)
             if measured != read_json(comparison) or measured["profile"] != key[2]:
@@ -390,17 +394,31 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                 if (measured[side]["source"] != evidence[side]["commit"] or
                         measured[side]["distribution_sha256"] != row[side]["distribution_sha256"]):
                     raise ValueError(f"Wrong {side} revision or ZIP for {'/'.join(key)}")
+        elif key[:2] == ("release.package", "first-book-open"):
+            from ui import check_first_book
+
+            if (row["oracle_version"] != check_first_book.ORACLE
+                    or row["normalization"] or row["allowed_deltas"]):
+                raise ValueError("Unexpected first-book playback oracle or allowed delta")
+            verify_fixture(row, evidence, check_first_book.FIXTURES)
+            revisions = {}
+            for side in ("base", "candidate"):
+                log, files = check_first_book.evidence_files(comparison.parent, side)
+                recorded = {artifacts.check(item) for item in row[side]["observables"]}
+                if log != artifacts.check(row[side]["log"]) or recorded != set(files):
+                    raise ValueError(f"Missing measured reading artifacts for {side}")
+                revisions[side] = {"source": evidence[side]["commit"],
+                                   "distribution_sha256": row[side]["distribution_sha256"]}
+            measured = check_first_book.measure(comparison.parent, key[2], revisions["base"], revisions["candidate"])
+            if measured != read_json(comparison):
+                raise ValueError("First-book comparison differs from its measured results")
         elif key[0] == "selection.menus":
             from ui import check_selection_parity
 
             if (row["oracle_version"] != check_selection_parity.ORACLE
                     or row["normalization"] != ["refresh.tsv:elapsed_ms"] or row["allowed_deltas"]):
                 raise ValueError(f"Unexpected selection oracle for {'/'.join(key)}")
-            expected_fixture = hashlib.sha256()
-            for path in check_selection_parity.FIXTURES:
-                expected_fixture.update(hashlib.sha256(git("show", f"{evidence['harness_commit']}:{path}")).digest())
-            if row["input"]["fixture_sha256"] != expected_fixture.hexdigest():
-                raise ValueError("Wrong hash for the selection replay fixture")
+            verify_fixture(row, evidence, check_selection_parity.FIXTURES)
             for side in ("base", "candidate"):
                 log, files = check_selection_parity.evidence_files(comparison.parent, key[1], side)
                 recorded = {artifacts.check(item) for item in row[side]["observables"]}
