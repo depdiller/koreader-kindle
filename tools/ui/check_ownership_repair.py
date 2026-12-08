@@ -137,6 +137,8 @@ def build_row(directory, case, profile, root, harness, archives):
         if case == "child-close-throws":
             result["command_or_steps"] = "LuaJIT with UIManager.close and the ownership patch extracted from kindle.zip"
             result["environment"] = "LuaJIT"
+            with zipfile.ZipFile(archives[side]) as distribution:
+                result["koreader_version"] = distribution.read("koreader/git-rev").decode("ascii").strip()
             result["observables"].append(describe(archives[side], root))
         else:
             env = measured["environment"]
