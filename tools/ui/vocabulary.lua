@@ -461,6 +461,9 @@ local function checkDictionaryPencil(popup, output)
     assert(rect.w >= target() and rect.h >= target(), "PENCIL_HITBOX_BELOW_PROFILE_TARGET")
     assert(rect:contains(glyph) and not rect:intersectWith(count), "Pencil overlaps its neighboring result count")
     assert(count.x + count.w == rect.x, "Extra space between the result count and the pencil target")
+    assert(glyph.x - (count.x + count.w) == Size.padding.default,
+        "The pencil glyph is too far from the result count")
+    assert(popup.dict_frame.dimen:contains(rect), "The pencil target extends past the dictionary frame")
     local close = popup.dict_title.right_button.ges_events.TapIconButton[1].range
     assert(rect.y > close.y + close.h, "TitleBar Close overlaps the pencil's top edge")
     local inputs = {}

@@ -29,14 +29,15 @@ local REMOVE_BUTTON_IDS = {
 function DictQuickLookup:adjustLookupEditButtonSpec(spec)
     if self.is_wiki or self.is_wiki_fullpage or not Device:isTouchDevice() then return end
     local target = Layout.target()
-    -- Keep the glyph aligned with the lookup word and let the header reserve the touch area.
-    spec.padding_left = math.max(spec.padding_left, target - spec.width)
+    -- Put the extra touch width on the outside so the glyph sits close to the count.
+    spec.padding_left = Size.padding.default
+    spec.padding_right = math.max(spec.padding, target - spec.width - spec.padding_left)
     spec.padding_bottom = math.max(spec.padding, target - spec.height)
     local close = self.dict_title.right_button
     -- TitleBar allows Close to extend below its painted row. Gesture ranges include the far edge.
     local clearance = close and close:getSize().h - self.dict_title:getHeight() + 1
-    -- The enlarged edit target already has padding between the count and the glyph.
-    return clearance, 0
+    -- Use the outer margin for the touch target while keeping the word aligned with the definition.
+    return clearance, Size.padding.small
 end
 
 local function menuViewport(frame)
