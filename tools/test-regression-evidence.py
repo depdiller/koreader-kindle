@@ -117,7 +117,7 @@ class EvidenceTest(unittest.TestCase):
         report.write_text(json.dumps(self.report(self.row)))
         row, = evidence.grouped_rows([report], self.root)
         for descriptor in (row["comparison"], row["candidate"]["log"], *row["candidate"]["observables"]):
-            self.assertEqual(self.artifacts.check(descriptor), grouped_log)
+            self.assertEqual(self.artifacts.check(descriptor), grouped_log.resolve())
         self.row["comparison"]["path"] = "../host.log"
         report.write_text(json.dumps(self.report(self.row)))
         with self.assertRaisesRegex(ValueError, "Invalid evidence path"):
