@@ -117,7 +117,7 @@ def stage_pdf_note_runtime(sources, runtime, stage, core_commit):
     notices = native / "MUPDF-NOTICES.txt"
     if not any(path.exists() for path in (patch, module, native)):
         return  # Historical refs ship the upstream wrapper.
-    if not all(path.is_file() for path in (patch, module, lock_path, notices)):
+    if not all(path.is_file() for path in (patch, module, lock_path)):
         raise ValueError("Incomplete PDF note runtime overlay")
     lock = json.loads(lock_path.read_text())
     if lock["koreader_commit"] != core_commit:
@@ -135,7 +135,10 @@ def stage_pdf_note_runtime(sources, runtime, stage, core_commit):
     target = stage / "koreader" / MUPDF_WRAPPER
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(replacement, target)
-    shutil.copy2(notices, stage / "koreader")
+    if "notices_sha256" in lock:
+        if not notices.is_file() or dependencies.sha256(notices) != lock["notices_sha256"]:
+            raise ValueError("MuPDF attribution differs from the native build lock")
+        shutil.copy2(notices, stage / "koreader")
 
 
 def write_update_manifest(stage):
