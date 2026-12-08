@@ -147,6 +147,11 @@
       "source": "tools/test-scroll-reset.lua",
       "entry": "tools/ui/check_platform_reader.py"
     },
+    "reader-scroll-reset": {
+      "args": [],
+      "source": "tools/ui/scroll-reset.lua",
+      "entry": "tools/ui/check_scroll_reset.py"
+    },
     "assistant-book-picker": {
       "args": ["--assistant-chat", "en"],
       "source": "tools/ui/assistant-book-picker.lua",
@@ -1573,12 +1578,19 @@
       "id": "reader.input-and-wake",
       "owner": "platform",
       "sources": ["addons/patches/28-reset-scroll-on-input-reset.lua", "addons/patches/29-refresh-after-kindle-screensaver.lua"],
-      "contracts": ["platform.reader", "runtime.resource-budget"],
+      "contracts": ["platform.reader", "platform.scroll-reset", "runtime.resource-budget"],
       "states": [
         {
           "id": "reset-after-scroll-and-reader-close",
-          "evidence": [],
-          "gaps": ["Нет самостоятельного UI-маршрута для прерванного прокручивания с проверкой первого жеста после reset."]
+          "evidence": [
+            {
+              "route": "reader-scroll-reset",
+              "checks": ["semantic", "input", "lifecycle", "refresh", "png"],
+              "assertion": "Прерванный жест сохраняет текущую позицию и кадр, сброс завершает быструю перерисовку, следующий жест прокручивает Reader, закрытие сохраняет позицию.",
+              "artifacts": ["scroll.tsv", "interrupted.png", "reset.png", "next.png", "released.png", "closing.png"]
+            }
+          ],
+          "gaps": []
         },
         {
           "id": "first-frame-after-sleep",

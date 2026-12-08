@@ -376,6 +376,10 @@
       "semantic"
     ],
     "reader.input-and-wake/reset-after-scroll-and-reader-close": [
+      "input",
+      "lifecycle",
+      "png",
+      "refresh",
       "semantic"
     ],
     "reader.input-and-wake/first-frame-after-sleep": [
@@ -1012,11 +1016,16 @@
     "reader.input-and-wake/reset-after-scroll-and-reader-close": [
       {
         "case": "platform.reader/input-and-wake",
+        "checks": ["semantic", "input", "lifecycle", "refresh"]
+      },
+      {
+        "case": "platform.scroll-reset/interrupted-pan",
         "checks": [
           "semantic",
           "input",
           "lifecycle",
-          "refresh"
+          "refresh",
+          "png"
         ]
       }
     ],

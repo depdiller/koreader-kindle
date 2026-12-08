@@ -47,6 +47,7 @@ DISTRIBUTION_CASES = {
     ("platform.reader", "input-and-wake"),
     ("platform.reader", "locked-and-library"),
     ("platform.reader", "waveform-contract"),
+    ("platform.scroll-reset", "interrupted-pan"),
     ("ui.reader-variants", "epub-selection"),
     ("ui.reader-variants", "pdf-range"),
     ("ui.reader-variants", "xray-details"),
@@ -829,7 +830,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
                 raise ValueError("FileManager evidence differs from independently measured results")
         elif key[0] in ("ui.native-primitives", "vocab.passage", "assistant.configuration",
                         "assistant.provider-editor", "assistant.provider-repair", "assistant.local-provider",
-                        "ui.vocab-sync-settings") or key[:2] == (
+                        "ui.vocab-sync-settings", "platform.scroll-reset") or key[:2] == (
                 "vocab.storage-and-review", "write-and-grade"):
             if key[0] == "ui.native-primitives":
                 from ui import check_native_primitives as checker
@@ -839,6 +840,8 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
                 from ui import check_local_provider as checker
             elif key[0] == "ui.vocab-sync-settings":
                 from ui import check_vocab_sync_settings as checker
+            elif key[0] == "platform.scroll-reset":
+                from ui import check_scroll_reset as checker
             else:
                 from ui import check_vocab_review_passage as checker
             if not archive_paths:

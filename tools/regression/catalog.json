@@ -990,6 +990,28 @@
       ]
     },
     {
+      "id": "platform.scroll-reset",
+      "owner": "device integration",
+      "mode": "parity",
+      "surfaces": ["scroll", "refresh", "reader"],
+      "sources": [
+        "addons/patches/28-reset-scroll-on-input-reset.lua",
+        "tools/ui/scroll-reset.lua",
+        "tools/ui/check_scroll_reset.py"
+      ],
+      "cases": [
+        {
+          "id": "interrupted-pan",
+          "profiles": ["compact", "paperwhite12", "paperwhite12-landscape"],
+          "fixture": "Длинная книга EPUB и прерванный жест прокрутки в штатном Reader.",
+          "exercise": "Прервать прокрутку сбросом ввода, провести новый жест и закрыть книгу во время другого жеста.",
+          "oracle": "Видимый кадр и позиция сохраняются при сбросе. Следующий жест прокручивает книгу. Закрытие сохраняет позицию.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_scroll_reset.py"
+        }
+      ]
+    },
+    {
       "id": "runtime.resource-budget",
       "owner": "runtime integration",
       "mode": "parity",
@@ -2712,7 +2734,8 @@
         "owner": "platform",
         "disposition": "keep",
         "contracts": [
-          "platform.reader"
+          "platform.reader",
+          "platform.scroll-reset"
         ]
       },
       {
@@ -2853,7 +2876,8 @@
         "release.package/first-book-open",
         "release.input-overrides/launcher-and-ota",
         "platform.reader/input-and-wake",
-        "platform.reader/waveform-contract"
+        "platform.reader/waveform-contract",
+        "platform.scroll-reset/interrupted-pan"
       ],
       "publication": "same-tested-zip-sha256",
       "maxReleaseKnownDefects": 0

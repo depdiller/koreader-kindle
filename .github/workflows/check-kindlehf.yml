@@ -890,6 +890,16 @@ jobs:
               --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
               --appimage "$RUNNER_TEMP/KOReader.AppImage" --evidence-root "$root"
           done
+      - name: Verify the first Reader gesture after an input reset
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          /usr/bin/python3 tools/ui/check_scroll_reset.py "$root/scroll-reset/$PROFILE" \
+            --profile "$PROFILE" --base "$base" --candidate "$GITHUB_SHA" --evidence-root "$root" \
+            --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --appimage "$RUNNER_TEMP/KOReader.AppImage"
       - name: Compare stock dialogs, titles and text widgets against the ZIPs
         env:
           PROFILE: ${{ matrix.profile }}
@@ -1170,7 +1180,7 @@ jobs:
           /usr/bin/python3 tools/regression_evidence.py assemble evidence-ui-state/window-stack/*/row.json \
             evidence-ui-state/locale-library/*/row-*.json evidence-ui-state/assistant/*/*/row.json \
             evidence-ui-state/reader-variants/*/*/row.json evidence-ui-state/assistant-flows/*/*/row.json \
-            evidence-ui-state/platform-reader/*/row-*.json \
+            evidence-ui-state/platform-reader/*/row-*.json evidence-ui-state/scroll-reset/*/row-*.json \
             evidence-ui-state/data-overrides/*/row-*.json evidence-ui-state/native-primitives/*/row-*.json \
             evidence-ui-state/assistant-startup/*/row.json evidence-ui-state/vocabulary-review/*/source-identity/row.json \
             evidence-ui-state/assistant-configuration/*/row-*.json evidence-ui-state/vocab-sync-settings/*/row.json \
