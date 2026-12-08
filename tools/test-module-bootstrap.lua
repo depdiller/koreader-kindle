@@ -9,6 +9,7 @@ local function load(name, value)
 end
 local function noop() end
 local warnings, notices, checked = {}, {}, false
+local expect_ready = false
 load("libs/libkoreader-lfs", {
     currentdir = function() return install end,
     attributes = function(path)
@@ -31,9 +32,14 @@ load("datastorage", {
     getDataDir = function() return data end,
     getSettingsDir = function() return data end,
 })
+load("device", {screen = {scaleBySize = function(_, value) return value end}})
+load("ui/size", {line = {medium = 1}})
+load("ui/widget/button", {extend = function(_, class) return class end})
 load("ui/font", {getFace = function() return {} end})
-load("ui/widget/textviewer", {extend = function(_, class) return class end})
-load("ui/uimanager", {show = function(_, msg) table.insert(notices, msg.text) end})
+load("ui/widget/textviewer", {extend = function(parent, class) return setmetatable(class, {__index = parent}) end})
+local ui = {show = function(_, msg) table.insert(notices, msg.text) end}
+local native_show = ui.show
+load("ui/uimanager", ui)
 load("ui/widget/infomessage", {new = function(_, msg) return msg end})
 local loader = {createPluginInstance = function(_, plugin) return true, plugin end}
 local original = loader.createPluginInstance
@@ -49,7 +55,12 @@ function dofile(path)
     if path == root .. "/27-vocab-anki.lua" then
         return native_dofile(install .. "/patches/27-vocab-anki.lua")
     elseif path == root .. "/299-neighbor.lua" then
-        assert(loader.createPluginInstance == original and package.loaded.vocab_card == nil)
+        if expect_ready then
+            assert(loader.createPluginInstance ~= original and type(package.loaded.vocab_card) == "function")
+            assert(ui.show == native_show, "Vocabulary installed a window hook before plugin creation")
+        else
+            assert(loader.createPluginInstance == original and package.loaded.vocab_card == nil and ui.show == native_show)
+        end
         checked = true
         return
     end
@@ -106,3 +117,18 @@ applyAndVerify("words-row.lua")
 stage("words-row.lua", 'error("injected nested Words row load error")\n')
 applyAndVerify("injected nested Words row load error")
 print("Packaged Vocabulary rejects a missing or failing module before activating hooks")
+stage("words-row.lua")
+native_dofile(install .. "/patches/2-quote-style.lua")
+warnings, notices, checked, expect_ready = {}, {}, false, true
+userpatch.applyPatches(userpatch.late)
+assert(checked and #warnings == 0 and #notices == 0, table.concat(warnings, "\n"))
+assert(userpatch.execution_status["27-vocab-anki.lua"] and userpatch.execution_status["299-neighbor.lua"])
+local _, other = loader:createPluginInstance{ name = "other" }
+assert(other.name == "other" and ui.show == native_show)
+package.loaded.db = {}
+local _, vocabulary = loader:createPluginInstance{ name = "vocabbuilder" }
+local patched_show = ui.show
+assert(vocabulary.name == "vocabbuilder" and patched_show ~= native_show)
+loader:createPluginInstance{ name = "vocabbuilder" }
+assert(ui.show == patched_show, "Recreating Vocabulary installed the window hook twice")
+print("Packaged Vocabulary installs its hook once after the complete package loads")
