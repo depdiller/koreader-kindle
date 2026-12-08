@@ -1644,7 +1644,10 @@
     },
     {
       "id": "book-note-editing",
-      "sources": ["addons/patches/25-editnote-margins.lua"],
+      "sources": [
+        "addons/patches/25-editnote-margins.lua",
+        "addons/modules/kindlehf/ui/book-note.lua"
+      ],
       "consumers": [
         "reader.selection",
         "reader.saved-highlight",

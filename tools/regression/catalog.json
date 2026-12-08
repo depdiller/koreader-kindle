@@ -635,6 +635,7 @@
         "selection"
       ],
       "sources": [
+        "addons/modules/kindlehf/ui/book-note.lua",
         "addons/patches/24-highlight-nav.lua",
         "addons/patches/25-editnote-margins.lua",
         "tools/ui/notes.lua",
@@ -666,6 +667,7 @@
         "sidecar"
       ],
       "sources": [
+        "addons/modules/kindlehf/ui/book-note.lua",
         "addons/patches/24-highlight-nav.lua",
         "addons/patches/25-editnote-margins.lua",
         "tools/ui/pdf-selection.lua"
@@ -696,6 +698,7 @@
         "sidecar"
       ],
       "sources": [
+        "addons/modules/kindlehf/ui/book-note.lua",
         "addons/patches/24-highlight-nav.lua",
         "addons/patches/25-editnote-margins.lua",
         "runtime/kindlehf-v2025.10/koreader/ffi/mupdf.lua",
