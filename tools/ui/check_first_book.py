@@ -57,10 +57,10 @@ def inspect(directory, profile, format_name, candidate, baseline=None):
         raise ValueError(f"{directory}: reading position, annotation or option did not survive")
 
     names = ["first-book", "first-book-turn", "first-book-resume"]
-    pairs = [("first-book-turn", "first-book-resume")]
+    pairs = [["first-book-turn", "first-book-resume"]]
     if baseline:
         names += ["first-book-update-turn", "first-book-rollback"]
-        pairs += [("first-book-update-turn", "first-book-rollback")]
+        pairs.append(["first-book-update-turn", "first-book-rollback"])
     hashes = {}
     for name in names:
         png = (directory / (name + ".png")).read_bytes()
