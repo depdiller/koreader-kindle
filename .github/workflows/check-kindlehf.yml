@@ -719,6 +719,52 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends luajit python3-pil
+      - name: Verify backup restore, exclusions and rollback from both ZIPs
+        if: matrix.profile == 'compact'
+        run: |
+          scratch=$(mktemp -d /tmp/kindlehf-backup.XXXXXXXX)
+          trap 'rm -rf "$scratch"' EXIT
+          fixture="$PWD/tools/test-koassistant-backup-restore.lua"
+          result="$PWD/builds/ui-state-evidence/assistant-backup"
+          mkdir -p "$result"
+          PYTHONPATH=tools /usr/bin/python3 - "$RUNNER_TEMP/KOReader.AppImage" <<'PY_PIN'
+          import sys
+          from pathlib import Path
+          import ui_test
+          from dependencies import sha256
+          image = Path(sys.argv[1])
+          assert sha256(image) in {images["x86_64"] for images in ui_test.APPIMAGE_SHA256.values()}
+          PY_PIN
+          cp "$RUNNER_TEMP/KOReader.AppImage" "$scratch/image"
+          chmod 700 "$scratch/image"
+          cd "$scratch"
+          ./image --appimage-extract >/dev/null
+          for distribution in checked-baseline checked-package; do
+            archive="$RUNNER_TEMP/$distribution/kindle.zip"
+            (cd "$(dirname "$archive")" && sha256sum --check SHA256SUMS)
+            sha256sum "$archive" >> "$result/distributions.txt"
+            unzip -q "$archive" 'koreader/plugins/koassistant.koplugin/*' -d "$scratch/$distribution"
+            plugin="$scratch/$distribution/koreader/plugins/koassistant.koplugin"
+            for scenario in mixed missing partial; do
+              profile=$(mktemp -d /tmp/kindlehf-restore.XXXXXXXX)
+              mkdir "$profile/$scenario"
+              log="$result/$distribution-$scenario.log"
+              status=0
+              (cd squashfs-root && LD_LIBRARY_PATH="$PWD/libs" KO_HOME="$profile/$scenario/profile" \
+                ./luajit "$fixture" "$plugin" "$scenario" require-safe) > "$log" 2>&1 || status=$?
+              rm -rf "$profile"
+              if [[ "$distribution" == checked-package ]]; then
+                if [[ "$status" != 0 ]]; then cat "$log"; exit 1; fi
+              else
+                case "$scenario" in
+                  mixed) signature=BACKUP_REPLACE_LOST_OPTED_OUT_KEY ;;
+                  missing) signature=BACKUP_MISSING_CHAT_SILENT ;;
+                  partial) signature=BACKUP_PARTIAL_REPORTED_AS_SUCCESS ;;
+                esac
+                if [[ "$status" != 1 ]] || ! grep -q ": $signature$" "$log"; then cat "$log"; exit 1; fi
+              fi
+            done
+          done
       - name: Verify locale migration, library recovery and window stacks
         env:
           PROFILE: ${{ matrix.profile }}
