@@ -502,7 +502,10 @@
         "addons/patches/20-vocab-selection.lua",
         "addons/patches/26-vocab-notes.lua",
         "addons/patches/27-vocab-anki.lua",
-        "addons/overrides/vocabbuilder.patch"
+        "addons/overrides/vocabbuilder.patch",
+        "addons/modules/kindlehf/vocabulary/queries.lua",
+        "tools/test-vocab-read-parity.lua",
+        "tools/check_vocab_reads.py"
       ],
       "cases": [
         {
@@ -513,8 +516,8 @@
           "fixture": "Пустая БД, предыдущая схема, Unicode, NULL, крупная синтетическая БД, записи с равным сроком",
           "exercise": "Сравнить SQLite вызовы и результат запросов списка/очереди. Ввести ошибку чтения.",
           "oracle": "Одинаковые записи, порядок, лимиты, поиск, фильтры, дедупликация, коды ошибок и отсутствие побочных записей.",
-          "currentEvidence": "proposed",
-          "entry": "LuaJIT с SQLite из tools/test-vocab-sync.lua как инфраструктурой"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/check_vocab_reads.py"
         },
         {
           "id": "write-and-grade",
@@ -1014,7 +1017,10 @@
         "addons/overrides/sidecar-copy.patch",
         "addons/overrides/cover-screenshot.patch",
         "addons/overrides/simpleui-clock.patch",
-        "tools/test-ffi-subprocess.lua"
+        "tools/test-ffi-subprocess.lua",
+        "tools/ui/check_data_overrides.py",
+        "tools/ui/data-host.lua",
+        "tools/ui/data-library.lua"
       ],
       "cases": [
         {
@@ -1025,32 +1031,8 @@
           "fixture": "Успешная, аварийная и отменённая дочерняя работа",
           "exercise": "Пройти API subprocess, completion и повтор, затем проверить процессы и дескрипторы.",
           "oracle": "Статус и данные корректны. Никаких живых дочерних процессов, незакрытых fd и отложенного вызова удалённого владельца.",
-          "currentEvidence": "ci-partial",
-          "entry": "tools/test-ffi-subprocess.lua и сравнение дерева"
-        },
-        {
-          "id": "sidecar-copy-move",
-          "profiles": [
-            "host"
-          ],
-          "fixture": "Книга с .sdr, существующая цель, отказ записи и переименования",
-          "exercise": "Вызвать реальные операции копирования и переноса. Снимки файлов и метаданных по обе стороны.",
-          "oracle": "Книга, оригинальный sidecar и пользовательские данные восстанавливаемы. Настройки и аннотации следуют совместимому сценарию назначения, частичный отказ различим.",
-          "currentEvidence": "source-only",
-          "entry": "Новый сценарий штатного API DocSettings"
-        },
-        {
-          "id": "cover-after-flush",
-          "profiles": [
-            "compact",
-            "paperwhite12",
-            "paperwhite12-landscape"
-          ],
-          "fixture": "Сохранённый скрин, совпадающий путь и отказ flushCustomCover",
-          "exercise": "Назначить скрин обложкой через штатный UI, повторить на ошибке и при совпадении путей.",
-          "oracle": "Исходный снимок сохраняется при отказе и совпадении путей; после успеха проверяются изображение обложки и обновление библиотеки.",
-          "currentEvidence": "source-only",
-          "entry": "Новый маршрут FileManagerBookInfo/Screenshoter"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_data_overrides.py"
         },
         {
           "id": "clock-local-refresh",
@@ -1062,8 +1044,55 @@
           "fixture": "SimpleUI верхняя панель и модуль часов, смена минуты, следующий кадр",
           "exercise": "Дать часам обновиться, повторить после закрытия библиотеки или отсутствия внутреннего индекса.",
           "oracle": "Цифры правильные, область обновления локальна или явно используется штатный fallback. Кадр и dirty rect согласованы.",
-          "currentEvidence": "source-only",
-          "entry": "tools/ui/library.lua + детерминированные часы и трасса"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_data_overrides.py"
+        }
+      ]
+    },
+    {
+      "id": "runtime.data-repairs",
+      "owner": "platform",
+      "mode": "repair",
+      "surfaces": [
+        "ffi",
+        "sidecar",
+        "cover",
+        "library"
+      ],
+      "sources": [
+        "addons/overrides/sidecar-copy.patch",
+        "addons/overrides/cover-screenshot.patch",
+        "addons/plugins/koassistant.koplugin/main.lua",
+        "tools/build.py",
+        "tools/ui/check_data_overrides.py",
+        "tools/ui/data-overrides.lua"
+      ],
+      "cases": [
+        {
+          "id": "sidecar-copy-move",
+          "profiles": [
+            "host"
+          ],
+          "fixture": "Книга с .sdr, существующая цель, отказ записи и переименования",
+          "exercise": "Вызвать реальные операции копирования и переноса. Снимки файлов и метаданных по обе стороны.",
+          "oracle": "Книга, оригинальный sidecar и пользовательские данные восстанавливаемы. Настройки и аннотации следуют совместимому сценарию назначения, частичный отказ различим.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_data_overrides.py",
+          "expectedBaseFailure": "SIDECAR_COPY_PURGED_SOURCE_AND_DELETE_RAISED"
+        },
+        {
+          "id": "cover-after-flush",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "fixture": "Сохранённый скрин, совпадающий путь и отказ flushCustomCover",
+          "exercise": "Назначить скрин обложкой через штатный UI, повторить на ошибке и при совпадении путей.",
+          "oracle": "Исходный снимок сохраняется при отказе и совпадении путей; после успеха проверяются изображение обложки и обновление библиотеки.",
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_data_overrides.py",
+          "expectedBaseFailure": "COVER_RELOAD_STALE_AFTER_FLUSH"
         }
       ]
     },

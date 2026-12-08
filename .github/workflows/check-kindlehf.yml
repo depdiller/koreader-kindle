@@ -834,6 +834,10 @@ jobs:
               --profile "$profile" --base "$base" --candidate "$GITHUB_SHA" \
               --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
               --appimage "$RUNNER_TEMP/KOReader.AppImage" --evidence-root "$root"
+            /usr/bin/python3 tools/ui/check_data_overrides.py "$root/data-overrides/$profile" \
+              --profile "$profile" --base "$base" --candidate "$GITHUB_SHA" \
+              --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --appimage "$RUNNER_TEMP/KOReader.AppImage" --evidence-root "$root"
           done
       - name: Save window, library and standalone assistant observations
         if: always()
@@ -939,7 +943,7 @@ jobs:
       - name: Verify report schema, artifact hashes and rendered measurements
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends luajit python3-jsonschema python3-pypdf python3-pil
+          sudo apt-get install -y --no-install-recommends luajit libutf8proc-dev python3-jsonschema python3-pypdf python3-pil
           base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
           /usr/bin/python3 tools/regression_evidence.py assemble evidence/*/row.json \
             --base "$base" --phase local > evidence/pencil-repair.json
@@ -1018,7 +1022,11 @@ jobs:
             evidence-ui-state/locale-library/*/row-*.json evidence-ui-state/assistant/*/*/row.json \
             evidence-ui-state/reader-variants/*/*/row.json evidence-ui-state/assistant-flows/*/*/row.json \
             evidence-ui-state/platform-reader/*/row-*.json \
+            evidence-ui-state/data-overrides/*/row-*.json \
             --base "$base" --phase local > evidence-ui-state/ui-state.json
+          mkdir -p evidence-vocabulary-reads
+          /usr/bin/python3 tools/check_vocab_reads.py evidence-vocabulary-reads --evidence-root . \
+            --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip > evidence-vocabulary-reads/row.json
           mkdir -p evidence-ui-row-allocations
           /usr/bin/python3 tools/ui/check_row_layout.py evidence-ui-row-allocations \
             --case allocations-and-thresholds --profile host --evidence-root . \
@@ -1031,6 +1039,7 @@ jobs:
             checked-package/release-inputs/*-row.json \
             evidence-vocabulary-reset/row.json evidence-statistics-sync/row.json evidence-patch-hooks/*/row.json \
             evidence-vocabulary-compatibility/*/row.json evidence-ui-row-allocations/row.json \
+            evidence-vocabulary-reads/row.json \
             --group evidence-first-book/first-book.json \
             --group evidence-window-ownership/ai-note.json \
             --group evidence-window-budget/window-budget.json \

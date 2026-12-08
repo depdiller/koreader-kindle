@@ -19,6 +19,11 @@ SCHEMA = CATALOG.with_name("evidence.schema.json")
 REGISTRY = CATALOG.with_name("ui-surfaces.json")
 INSTALL_DELTA = CATALOG.with_name("install-delta.json")
 DISTRIBUTION_CASES = {
+    ("runtime.data-overrides", "ffi-process-lifetime"),
+    ("runtime.data-overrides", "clock-local-refresh"),
+    ("runtime.data-repairs", "sidecar-copy-move"),
+    ("runtime.data-repairs", "cover-after-flush"),
+    ("vocab.storage-and-review", "read-query"),
     ("assistant.flows", "chat-and-stream"),
     ("assistant.flows", "document-lifetime"),
     ("assistant.history-rotation", "keep-reply-draft"),
@@ -763,6 +768,26 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
             if row != rebuilt or any(measured["runs"][side]["source"] != evidence[side]["commit"]
                                      for side in ("base", "candidate")):
                 raise ValueError("Platform reader comparison differs from independently measured results")
+        elif key[0] in ("runtime.data-overrides", "runtime.data-repairs"):
+            from ui import check_data_overrides
+
+            if not archive_paths:
+                raise ValueError("Data override verification requires both measured ZIPs")
+            verify_fixture(row, evidence, check_data_overrides.FIXTURES)
+            rebuilt = check_data_overrides.build_row(comparison.parent, key[2], artifacts.root, archive_paths, key[1])
+            measured = read_json(comparison)
+            if row != rebuilt or any(measured["runs"][side]["source"] != evidence[side]["commit"]
+                                     for side in ("base", "candidate")):
+                raise ValueError("Data override evidence differs from independently measured results")
+        elif key[:2] == ("vocab.storage-and-review", "read-query"):
+            import check_vocab_reads
+
+            if not archive_paths:
+                raise ValueError("Vocabulary read verification requires both measured ZIPs")
+            verify_fixture(row, evidence, check_vocab_reads.FIXTURES)
+            rebuilt = check_vocab_reads.build_row(comparison.parent, artifacts.root, archive_paths)
+            if row != rebuilt:
+                raise ValueError("Vocabulary read evidence differs from independent SQLite replay")
         elif key[0] == "platform.locale-and-library":
             from ui import check_locale_library
 
