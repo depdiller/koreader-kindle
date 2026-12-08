@@ -70,8 +70,35 @@ local function covers(reader, output, record)
         record("cover", stage, tostring(file == cover), tostring(exists ~= nil), visible == dialog,
             table.concat(events, ","), box.x, box.y, box.w, box.h, lfs.attributes(cover, "modification"))
     end
+    local function view(stage)
+        reader.bookinfo:show(book)
+        UIManager:forceRePaint()
+        local page = UIManager:getTopmostVisibleWidget()
+        local item
+        for _, row in ipairs(page.layout) do
+            if row[1].value == "Tap to display" and row[1].key:find("Cover image:", 1, true) then
+                item = row[1]
+                break
+            end
+        end
+        local d = assert(item, "Custom cover row not visible").dimen
+        screen:shot(output .. "/" .. stage .. "-bookinfo.png")
+        local center = Geom:new{x=math.floor(d.x + d.w/2), y=math.floor(d.y + d.h/2)}
+        UIManager:sendEvent(Event:new("Gesture", {ges="tap", pos=center, time=time.now()}))
+        UIManager:forceRePaint()
+        local viewer = UIManager:getTopmostVisibleWidget()
+        assert(viewer.fullscreen and viewer._image_wg and not viewer.buttons_visible)
+        screen:shot(output .. "/" .. stage .. "-visible.png")
+        record("cover-view", stage, d.x, d.y, d.w, d.h, center.x, center.y)
+        viewer:onClose()
+        assert(UIManager:getTopmostVisibleWidget() == page)
+        page:onClose()
+        UIManager:forceRePaint()
+        assert(UIManager:getTopmostVisibleWidget() == reader)
+    end
     tap("failure", source, true)
     tap("retry", source, false)
+    view("retry")
     dialog, box = open(cover)
     assert(lfs.touch(cover, fixed, fixed))
     tap("same", cover, false)
@@ -86,6 +113,7 @@ local function covers(reader, output, record)
     assert(resized and path == cover)
     resized:writePNG(output .. "/resize-loaded.png")
     resized:free()
+    view("resize")
 end
 
 local function clock(reader, output, record)

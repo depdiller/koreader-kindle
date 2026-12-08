@@ -216,7 +216,24 @@ def covers(folder, size, baseline):
     resized = pixels(folder, "resize-loaded", size if baseline else cropped)
     require(resized.tobytes() == (old if baseline else replacement), "Stale dimensions or tile after resizing")
     loaded["resize"] = digest(resized.tobytes())
-    return {"events": rows, "old": digest(old), "input": digest(original), "loaded": loaded}
+    views = trace(folder, "cover-view")
+    require(len(views) == 2, "Missing BookInfo reopen")
+    visible, cover_rows = {}, {}
+    # Fullscreen ImageViewer centers the half-height replacement on white.
+    margin = b"\xff" * (size[0] * (size[1] // 4))
+    expected_frames = {"retry": original, "resize": margin + replacement + margin}
+    for row, stage in zip(views, ("retry", "resize")):
+        require(len(row) == 7 and row[0] == stage, "Wrong cover viewer sequence")
+        x, y, right, bottom = box(row[1:5], size)
+        require(tuple(map(int, row[5:])) == ((x + right) // 2, (y + bottom) // 2), "Tap missed cover row")
+        entry = pixels(folder, stage + "-bookinfo", size).crop((x, y, right, bottom))
+        require(entry.getextrema() == (0, 255), "Blank cover row")
+        cover_rows[stage] = digest(entry.tobytes())
+        frame = pixels(folder, stage + "-visible", size).tobytes()
+        require(frame == (old if baseline else expected_frames[stage]), f"{stage}: wrong visible cover after opening BookInfo")
+        visible[stage] = digest(frame)
+    return {"events": rows, "old": digest(old), "input": digest(original), "loaded": loaded,
+            "views": views, "cover_rows": cover_rows, "visible": visible}
 
 
 def clock(folder, size):
@@ -275,7 +292,7 @@ def measure(directory, profile, archives, case):
             result = clock(folder, (width, height))
         runs[side] = {"source": stamp["source"], "distribution_sha256": distribution, "results": result}
     old, new = (runs[s]["results"] for s in SIDES)
-    unchanged = {COVER: ("events", "old", "input"), SIDECAR: ("cover_seeds",)}.get(case, old)
+    unchanged = {COVER: ("events", "old", "input", "views", "cover_rows"), SIDECAR: ("cover_seeds",)}.get(case, old)
     require(all(old[key] == new[key] for key in unchanged), f"{case}: differing control observations")
     return {"oracle": ORACLE, "case": case, "profile": profile, "fixture_sha256": fixture,
             "environment": environment, "runs": runs}
@@ -289,7 +306,7 @@ def evidence_files(folder, case):
         files += [folder / "sidecar.tsv", folder / "other.png"]
         files.extend(p for mode in OPERATIONS for p in (folder / mode).rglob("*") if p.is_file())
     elif case == COVER:
-        files += [folder / "cover.tsv", folder / "dialog.png"]
+        files += [folder / "cover.tsv", folder / "cover-view.tsv", folder / "dialog.png"]
         files.extend(p for name in ("failure", "retry", "same", "resize") for p in folder.glob(name + "-*.png"))
     else:
         files += [folder / "clock.tsv"]
