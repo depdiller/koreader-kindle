@@ -221,6 +221,8 @@ def exercise(args, output, core, source, digest, distribution_digest):
     if args.upgrade_from:
         metadata["upgrade_from"] = args.upgrade_from
         metadata["upgrade_from_distribution_sha256"] = args.upgrade_digest
+    if args.assistant_standalone:
+        metadata["assistant_standalone"] = True
     if args.menu_design:
         metadata["menu_design"] = args.menu_design
     (output / "profile.json").write_text(json.dumps(metadata, indent=2) + "\n")
@@ -231,6 +233,10 @@ def exercise(args, output, core, source, digest, distribution_digest):
         staged = None
         if args.menu_design != "stock":
             staged = stage_project(workspace, selection, args.distribution_zip, log)
+        standalone_plugin = None
+        if args.assistant_standalone:
+            standalone_plugin = staged / "plugins/koassistant.koplugin"
+            staged = None
         previous = None
         if args.upgrade_from:
             previous = stage_project(workspace / "previous", ["--ref", args.upgrade_from],
@@ -311,6 +317,8 @@ def exercise(args, output, core, source, digest, distribution_digest):
         if previous:
             (home / "patches/local-configuration.txt").write_text("local user file\n")
         plugins = home / "plugins"
+        if standalone_plugin:
+            shutil.copytree(standalone_plugin, plugins / standalone_plugin.name)
         if args.library:
             pins = (dependencies.read_lock(build.ROOT) if args.worktree
                     else json.loads(git("show", f"{source}:{dependencies.LOCK.as_posix()}")))
@@ -347,6 +355,8 @@ def exercise(args, output, core, source, digest, distribution_digest):
         script = "menu-design.lua" if args.menu_design else "highlight.lua"
         if args.first_book_open:
             script = "first-book.lua"
+        if args.assistant_standalone:
+            script = "assistant-standalone.lua"
         shutil.copyfile(ASSETS / script, test_patch)
         (home / "settings").mkdir()
         assistant_settings = home / "settings/koassistant_settings.lua"
@@ -568,11 +578,14 @@ def exercise(args, output, core, source, digest, distribution_digest):
         frames = ("first-book", "first-book-turn", "first-book-resume")
         if args.upgrade_from:
             frames += ("first-book-update-turn", "first-book-rollback")
+    if args.assistant_standalone:
+        frames = ("standalone-settings-first", "standalone-settings-last",
+                  "standalone-actions-first", "standalone-actions-last")
     for frame in frames:
         png = (output / (frame + ".png")).read_bytes()
         if png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", png[16:24]) != (width, height):
             raise ValueError(f"{frame} screenshot dimensions differ from the selected profile")
-    if args.menu_design or args.first_book_open:
+    if args.menu_design or args.first_book_open or args.assistant_standalone:
         return
     if len((output / "memory.tsv").read_text().splitlines()) != args.cycles + 1:
         raise ValueError("Some cycles did not record memory measurements")
@@ -596,6 +609,8 @@ def argument_parser():
                           help="capture the stock reader or the project's KOAssistant settings")
     scenario.add_argument("--assistant-chat", choices=("en", "ru"),
                           help="exercise the full KOAssistant chat and reply in this language")
+    scenario.add_argument("--assistant-standalone", action="store_true",
+                          help="exercise the packaged KOAssistant alone in a stock profile")
     scenario.add_argument("--assistant-stream", action="store_true", help="exercise the KOAssistant stream with local responses")
     scenario.add_argument("--lifecycle", type=int, metavar="ROUNDS",
                           help="repeat window ownership and memory checks after the highlight test")
@@ -631,6 +646,8 @@ def main():
     if any((args.upgrade_from, args.upgrade_zip)) and not all(
             (args.upgrade_from, args.upgrade_zip, args.distribution_zip, args.first_book_open)):
         parser.error("upgrade requires --upgrade-from, --upgrade-zip, --distribution-zip and --first-book-open")
+    if args.assistant_standalone and not args.distribution_zip:
+        parser.error("--assistant-standalone requires --distribution-zip")
     if args.pdf_write_failure and not args.pdf_selection:
         parser.error("--pdf-write-failure requires --pdf-selection")
     if args.distribution_zip and args.menu_design == "stock":

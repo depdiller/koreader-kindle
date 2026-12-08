@@ -1139,8 +1139,8 @@
           "fixture": "Закреплённый KOAssistant без project patches",
           "exercise": "Открыть Quick Settings и Quick Actions через настоящий плагин. Проверить отсутствие kindle_action_layout, порог, верхнюю и последнюю строки.",
           "oracle": "Сработал fallback, ряды и подписи удовлетворяют вариантам, порядок callback и границы сохранены.",
-          "currentEvidence": "proposed",
-          "entry": "Новый профиль standalone поверх чистого AppImage"
+          "currentEvidence": "ci-partial",
+          "entry": "tools/ui_test.py --assistant-standalone из ZIP; порог в --menu-design stock"
         },
         {
           "id": "history-export-and-reload",

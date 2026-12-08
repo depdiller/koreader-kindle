@@ -246,6 +246,13 @@ jobs:
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
             --profile "$PROFILE" --menu-design stock --output builds/ui-ci/native-controls
           python3 tools/ui/check_stock_controls.py builds/ui-ci/native-controls builds/ui-ci/assistant-chat/menu-design
+      - name: Open Quick Settings and Quick Actions in the packaged standalone plugin
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --profile "$PROFILE" --assistant-standalone --output builds/ui-ci/assistant-standalone
       - name: Verify the note editor, navigation and bookmark actions
         env:
           PROFILE: ${{ matrix.profile }}

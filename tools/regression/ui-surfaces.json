@@ -81,6 +81,10 @@
       "args": ["--assistant-chat", "ru"],
       "source": "tools/ui/assistant-chat.lua"
     },
+    "assistant-standalone": {
+      "args": ["--assistant-standalone"],
+      "source": "tools/ui/assistant-standalone.lua"
+    },
     "assistant-stream": {
       "args": ["--assistant-stream"],
       "source": "tools/ui/assistant-stream.lua"
@@ -906,6 +910,18 @@
           "gaps": ["Нет точной проверки PNG лейблов и разделителей в каждом варианте сетки."]
         },
         {
+          "id": "standalone-quick-panels",
+          "evidence": [
+            {
+              "route": "assistant-standalone",
+              "checks": ["geometry", "input", "semantic", "lifecycle"],
+              "assertion": "Загружает из проверяемого ZIP только KOAssistant. Открывает обе панели реальным плагином, проверяет 24 команды, цель 8.5 мм, прокрутку, верхний и последний тапы и якорь меню Provider.",
+              "artifacts": ["standalone-panels.tsv", "standalone-settings-first.png", "standalone-settings-last.png", "standalone-actions-first.png", "standalone-actions-last.png"]
+            }
+          ],
+          "gaps": ["Прогоны записи истории и экспорта покрывают интегрированный чат. Самостоятельный режим здесь ограничен панелями."]
+        },
+        {
           "id": "standalone-grid-and-menu-stub",
           "evidence": [
             {
@@ -915,7 +931,7 @@
               "artifacts": ["standalone-assistant.tsv", "standalone-quick-actions-last.png"]
             }
           ],
-          "gaps": ["Полная самостоятельная установка KOAssistant и вызов панелей штатным входом плагина пока не входят в пробу."]
+          "gaps": ["Синтетическая панель нужна для воспроизведения порога переноса. Маршрут assistant-standalone отдельно проверяет настоящие окна плагина."]
         }
       ]
     },
