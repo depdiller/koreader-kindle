@@ -101,7 +101,7 @@
           "exercise": "Запустить, открыть книгу A, библиотеку, книгу B. Записать порядок известных хуков, число вызовов и владельцев.",
           "oracle": "Фазы и захват ссылок совпадают с инвентарём. Метод и аргументы доходят до оригинала один раз. После повторного создания класса/экземпляра действует один слой обёрток.",
           "currentEvidence": "ci-partial",
-          "entry": "tools/ui_test.py и assertions userpatch.execution_status в tools/ui/highlight.lua"
+          "entry": "tools/test-patch-hooks.py и tools/ui/check_patch_hooks.py на обоих точных ZIP и двух вариантах профиля"
         }
       ]
     },

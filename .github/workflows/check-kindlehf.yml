@@ -227,6 +227,35 @@ jobs:
           path: builds/selection-parity/
           if-no-files-found: error
           retention-days: 7
+      - name: Record actual patch order and plugin ownership across reopened books
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/patch-hooks-evidence
+          base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          for mode in clean legacy
+          do
+            audit_flags=()
+            if [[ "$mode" == legacy ]]; then
+              audit_flags=(--legacy-russian-ui)
+            fi
+            python3 tools/test-patch-hooks.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --ref "$baseline" --distribution-zip "$base_zip" \
+              --profile "$PROFILE" "${audit_flags[@]}" --output "$root/$PROFILE/base/$mode"
+            python3 tools/test-patch-hooks.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$candidate_zip" \
+              --profile "$PROFILE" "${audit_flags[@]}" --output "$root/$PROFILE/candidate/$mode"
+          done
+      - name: Save patch execution and window ownership measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: patch-hooks-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/patch-hooks-evidence/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Verify the manual dictionary action and nested lookup
         env:
           PROFILE: ${{ matrix.profile }}
@@ -677,6 +706,11 @@ jobs:
           path: evidence-page-preview
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: patch-hooks-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-patch-hooks
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           artifact-ids: ${{ needs.package.outputs.artifact_id }}
           merge-multiple: true
           path: checked-package
@@ -732,6 +766,13 @@ jobs:
             --base "$base" --phase local > evidence-pdf-persistence/pdf-persistence.json
           /usr/bin/python3 tools/regression_evidence.py assemble evidence-page-preview/*/row.json \
             --base "$base" --phase local > evidence-page-preview/page-preview.json
+          for profile in compact paperwhite12 paperwhite12-landscape
+          do
+            pair="evidence-patch-hooks/$profile"
+            /usr/bin/python3 tools/ui/check_patch_hooks.py "$pair" --profile "$profile" \
+              --evidence-root . --base-zip checked-baseline/kindle.zip \
+              --candidate-zip checked-package/kindle.zip > "$pair/row.json"
+          done
           mkdir -p evidence-window-ownership/host
           /usr/bin/python3 tools/ui/check_ownership_repair.py evidence-window-ownership/host child-close-throws \
             --profile host --evidence-root . --base-zip checked-baseline/kindle.zip \
@@ -743,7 +784,7 @@ jobs:
           /usr/bin/python3 tools/regression_evidence.py assemble --root . \
             checked-package/package-evidence/*-row.json evidence-window-ownership/host/row.json \
             checked-package/release-inputs/*-row.json \
-            evidence-vocabulary-reset/row.json \
+            evidence-vocabulary-reset/row.json evidence-patch-hooks/*/row.json \
             --group evidence-first-book/first-book.json \
             --group evidence-window-ownership/ai-note.json \
             --group evidence-window-budget/window-budget.json \
@@ -781,6 +822,7 @@ jobs:
             evidence-pdf-persistence/
             evidence-window-budget/
             evidence-page-preview/
+            evidence-patch-hooks/
             evidence-window-ownership/
             evidence-vocabulary/
             evidence-vocabulary-reset/
