@@ -33,6 +33,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends luajit lua-lpeg python3-jsonschema
+      - name: Validate UI surface registration
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          python3 tools/validate_ui_registry.py --base "$baseline"
       - name: Test the evidence verifier
         run: /usr/bin/python3 tools/test-regression-evidence.py
       - name: Verify the full installation archive

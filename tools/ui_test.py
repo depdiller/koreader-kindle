@@ -524,7 +524,7 @@ def exercise(args, output, core, source, digest, distribution_digest):
         raise ValueError("Some cycles did not record memory measurements")
 
 
-def main():
+def argument_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--ref", default="HEAD", help="Git ref to test (default HEAD)")
@@ -562,6 +562,11 @@ def main():
                         help="seed a Russian interface in both legacy settings files")
     parser.add_argument("--timeout", type=int, default=180, help="scenario timeout in seconds")
     parser.add_argument("--output", type=Path, required=True, help="new directory for test results")
+    return parser
+
+
+def main():
+    parser = argument_parser()
     args = parser.parse_args()
     if args.cycles < 1 or args.timeout < 1:
         parser.error("--cycles and --timeout must be positive")

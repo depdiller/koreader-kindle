@@ -1,0 +1,1741 @@
+{
+  "schemaVersion": 1,
+  "catalogVersion": 3,
+  "notes": [
+    "Профили AppImage задают размеры, DPI и ориентацию. Физические свойства панели находятся за границей модели.",
+    "Строка evidence обозначает конкретный assert или парный сравниватель в названном сценарии. Сохранённый PNG сам по себе не означает проверку пикселей. Строка не утверждает, что сценарий обязателен в CI или прошёл на каждом профиле.",
+    "Сопоставление влияния идёт по точному пути: surface.sources добавляет свою поверхность, sharedImpact.sources добавляет всех перечисленных consumers. Неизвестный новый UI-источник или изменение границы распространения требует явного инвентаря и выбора полной матрицы.",
+    "Состояния группируют экраны и элементы с одинаковым владельцем и точкой входа. Пробелы перечислены в соответствующем состоянии и не закрываются доказательствами соседних состояний.",
+    "Потребители sharedImpact задают консервативную область повторной проверки с транзитивными вызовами. Для action-layout native Button/ButtonTable охраняют паритет штатных виджетов и не заявлены как прямой consumer."
+  ],
+  "routes": {
+    "highlight": {
+      "args": [],
+      "source": "tools/ui/highlight.lua"
+    },
+    "highlight-defaults": {
+      "args": ["--menu", "defaults"],
+      "source": "tools/ui/highlight.lua"
+    },
+    "flash-suppressed": {
+      "args": ["--avoid-flashing-ui"],
+      "source": "tools/ui/highlight.lua"
+    },
+    "selection-results": {
+      "args": ["--selection-results"],
+      "source": "tools/ui/selection-results.lua"
+    },
+    "epub-selection": {
+      "args": ["--epub-selection"],
+      "source": "tools/ui/epub-selection.lua"
+    },
+    "pdf-selection": {
+      "args": ["--pdf-selection"],
+      "source": "tools/ui/pdf-selection.lua"
+    },
+    "vocabulary-manual": {
+      "args": ["--vocabulary", "manual"],
+      "source": "tools/ui/vocabulary.lua"
+    },
+    "vocabulary-legacy": {
+      "args": ["--vocabulary", "manual-legacy", "--legacy-russian-ui"],
+      "source": "tools/ui/vocabulary.lua"
+    },
+    "vocabulary-definition": {
+      "args": ["--vocabulary", "definition"],
+      "source": "tools/ui/vocabulary.lua"
+    },
+    "translation": {
+      "args": ["--translation"],
+      "source": "tools/ui/translation.lua"
+    },
+    "notes": {
+      "args": ["--notes"],
+      "source": "tools/ui/notes.lua"
+    },
+    "lifecycle": {
+      "args": ["--lifecycle", "12"],
+      "source": "tools/ui/lifecycle.lua"
+    },
+    "assistant-chat-en": {
+      "args": ["--assistant-chat", "en"],
+      "source": "tools/ui/assistant-chat.lua"
+    },
+    "assistant-chat-ru": {
+      "args": ["--assistant-chat", "ru"],
+      "source": "tools/ui/assistant-chat.lua"
+    },
+    "assistant-stream": {
+      "args": ["--assistant-stream"],
+      "source": "tools/ui/assistant-stream.lua"
+    },
+    "menu-stock": {
+      "args": ["--menu-design", "stock"],
+      "source": "tools/ui/menu-design.lua"
+    },
+    "menu-project": {
+      "args": ["--menu-design", "project"],
+      "source": "tools/ui/menu-design.lua"
+    },
+    "xray": {
+      "args": ["--xray"],
+      "source": "tools/ui/xray.lua"
+    },
+    "library-simpleui": {
+      "args": ["--library"],
+      "source": "tools/ui/library.lua"
+    },
+    "library-standard": {
+      "args": ["--library", "--library-layout", "standard"],
+      "source": "tools/ui/library.lua"
+    },
+    "library-fallback": {
+      "args": ["--library", "--library-layout", "fallback"],
+      "source": "tools/ui/library.lua"
+    },
+    "library-switch": {
+      "args": ["--library", "--library-layout", "switch"],
+      "source": "tools/ui/library.lua"
+    },
+    "library-legacy": {
+      "args": ["--library", "--library-layout", "legacy-manual"],
+      "source": "tools/ui/library.lua"
+    },
+    "first-book-epub": {
+      "args": ["--first-book-open", "epub"],
+      "source": "tools/ui/first-book.lua"
+    },
+    "first-book-pdf": {
+      "args": ["--first-book-open", "pdf"],
+      "source": "tools/ui/first-book.lua"
+    }
+  },
+  "surfaces": [
+    {
+      "id": "reader.selection",
+      "owner": "reader_ui",
+      "sources": [
+        "addons/patches/2-highlight-compact.lua",
+        "addons/icons/hl.dict.svg",
+        "addons/icons/hl.translate.svg",
+        "addons/icons/hl.add-note.svg",
+        "addons/icons/hl.search.svg",
+        "addons/icons/hl.copy.svg",
+        "addons/icons/hl.lighten.svg",
+        "addons/icons/hl.note.svg",
+        "addons/icons/hl.ai.svg"
+      ],
+      "contracts": ["selection.menus", "ui.reader-variants"],
+      "states": [
+        {
+          "id": "book-action-row",
+          "evidence": [
+            {
+              "route": "highlight",
+              "checks": ["geometry", "input", "semantic"],
+              "assertion": "Положение относительно выделения, целевой размер и попадание в соседние зоны проверяются по живым виджетам в checkTargets/checkActionHit.",
+              "artifacts": ["highlight-buttons.tsv", "highlight.png"]
+            },
+            {
+              "route": "highlight-defaults",
+              "checks": ["input", "semantic"],
+              "assertion": "Проверяются дополнительные штатные команды в длинном наборе.",
+              "artifacts": []
+            },
+            {
+              "route": "epub-selection",
+              "checks": ["input", "semantic"],
+              "assertion": "Прогоняет ссылку, аннотацию и арабский фрагмент на настоящем EPUB.",
+              "artifacts": ["epub-linked-selection.png", "epub-rtl-scroll-selection.png"]
+            },
+            {
+              "route": "pdf-selection",
+              "checks": ["input", "semantic"],
+              "assertion": "Проходит отмену и диапазон с пустой промежуточной страницей в настоящем PDF.",
+              "artifacts": ["pdf-selection-end.png"]
+            }
+          ],
+          "gaps": ["Глифы всех действий и перенос каждой подписи в каждом режиме языка и размера шрифта пока не сверяются по PNG."]
+        },
+        {
+          "id": "dropdown-placement-and-close",
+          "evidence": [
+            {
+              "route": "highlight",
+              "checks": ["geometry", "input", "lifecycle"],
+              "assertion": "Проверяет углы, края, длинное слово, переход между панелями, очистку выделения и поворот с открытым каскадом.",
+              "artifacts": ["highlight-edge-top-left-anchor.tsv", "cascade-outside.png", "highlight-after-live-rotation.png"]
+            },
+            {
+              "route": "selection-results",
+              "checks": ["semantic", "lifecycle"],
+              "assertion": "Dictionary, Translator и KOAssistant получают выбранный текст и возвращают читалку в ожидаемое состояние.",
+              "artifacts": []
+            }
+          ],
+          "gaps": ["Для всех составов меню требуется трасса глифов, разделителей и обновлений отдельного состояния."]
+        },
+        {
+          "id": "overflow-full-action-name",
+          "evidence": [
+            {
+              "route": "highlight",
+              "checks": ["geometry", "input", "semantic"],
+              "assertion": "Прогоняет длинные немецкие, китайские и арабские подписи и открывает полный текст локальной команды с Close и Run.",
+              "artifacts": ["long-actions.tsv", "long-actions-full.png"]
+            }
+          ],
+          "gaps": ["Нет попиксельной проверки всех локализованных строк."]
+        },
+        {
+          "id": "no-flash-variants",
+          "evidence": [
+            {
+              "route": "flash-suppressed",
+              "checks": ["refresh"],
+              "assertion": "Журнал проверяет запросы обновления при включённом подавлении мигания.",
+              "artifacts": ["refresh.tsv"]
+            }
+          ],
+          "gaps": ["Нет отдельного сравнения по этому режиму в каждом профиле."]
+        }
+      ]
+    },
+    {
+      "id": "reader.saved-highlight",
+      "owner": "notes",
+      "sources": ["addons/patches/2-highlight-compact.lua", "addons/patches/24-highlight-nav.lua"],
+      "contracts": ["selection.menus", "notes.editor", "ui.reader-variants"],
+      "states": [
+        {
+          "id": "saved-highlight-menu-and-style",
+          "evidence": [
+            {
+              "route": "highlight",
+              "checks": ["geometry", "input", "semantic"],
+              "assertion": "Открывает штатное меню от существующего выделения и проверяет набор и геометрию действий в checkSavedHighlight.",
+              "artifacts": ["saved-highlight-buttons.tsv", "saved-highlight.png"]
+            },
+            {
+              "route": "epub-selection",
+              "checks": ["input", "semantic"],
+              "assertion": "Переоткрывает сохранённый диапазон через обычную аннотацию.",
+              "artifacts": ["epub-saved-selection.png"]
+            }
+          ],
+          "gaps": ["Все варианты стиля и цвета, режима чтения и доступности действий по формату не сверяются по PNG."]
+        },
+        {
+          "id": "overlap-chooser",
+          "evidence": [
+            {
+              "route": "notes",
+              "checks": ["input", "semantic"],
+              "assertion": "Проверяет выбор и Previous/Next для перекрывающихся заметок и обычного выделения.",
+              "artifacts": ["notes-highlight-frames.tsv"]
+            }
+          ],
+          "gaps": ["Для длинного смешанного списка нет проверки отображения каждого элемента и краевых тапов."]
+        }
+      ]
+    },
+    {
+      "id": "reader.pdf-range",
+      "owner": "reader_ui",
+      "sources": ["addons/patches/2-highlight-compact.lua", "addons/patches/24-highlight-nav.lua", "addons/patches/25-editnote-margins.lua"],
+      "contracts": ["ui.reader-variants", "notes.pdf-annotation", "notes.pdf-partial-write"],
+      "states": [
+        {
+          "id": "reflow-and-cross-page-range",
+          "evidence": [
+            {
+              "route": "pdf-selection",
+              "checks": ["geometry", "input", "semantic"],
+              "assertion": "Проверяет диапазон через пустую страницу, последующее открытие и якоря в Reflow.",
+              "artifacts": ["pdf-reflow-selection.png", "pdf-saved-selection-end.png"]
+            }
+          ],
+          "gaps": ["Для длинного документа отсутствует трасса видимых сегментов и сверка пикселей в альтернативных ориентациях на каждом шаге."]
+        },
+        {
+          "id": "write-delete-and-partial-failure",
+          "evidence": [
+            {
+              "route": "pdf-selection",
+              "checks": ["semantic", "lifecycle"],
+              "assertion": "Повторно открывает физический PDF и проверяет запись/удаление, согласование с sidecar при исключении на второй странице и повтор или отмену.",
+              "artifacts": ["pdf-write.tsv"]
+            }
+          ],
+          "gaps": ["PNG и клавиатура диалога при каждом типе отказа не сопоставляются с эталоном."]
+        }
+      ]
+    },
+    {
+      "id": "lookup.dictionary",
+      "owner": "reader_ui",
+      "sources": ["addons/patches/21-tidy-dict.lua", "addons/overrides/dictionary-edit-button.patch"],
+      "contracts": ["lookup.results", "lookup.pencil-target", "ui.row-layout", "ui.rendered-geometry"],
+      "states": [
+        {
+          "id": "single-saved-and-multiple-actions",
+          "evidence": [
+            {
+              "route": "vocabulary-manual",
+              "checks": ["geometry", "png", "input"],
+              "assertion": "Проверяет фактические границы подписи и разделителя, точные пиксели и тапы. Пробы +2 px текста и −2 px линии должны менять только целевой результат.",
+              "artifacts": ["action-geometry-dictionary-single.tsv", "action-geometry-dictionary-saved.tsv"]
+            },
+            {
+              "route": "vocabulary-legacy",
+              "checks": ["geometry", "png", "input", "semantic"],
+              "assertion": "Отдельно проверяет стрелки, единственную и множественные AI-команды и сохранение при длинной русской подписи.",
+              "artifacts": ["dictionary-toolbar-multiple.tsv", "dictionary-navigation-ru.png"]
+            }
+          ],
+          "gaps": ["Матрица переноса всех языков, отключений и размера шрифта явно не замкнута."]
+        },
+        {
+          "id": "pencil-and-count",
+          "evidence": [
+            {
+              "route": "vocabulary-manual",
+              "checks": ["geometry", "png", "input"],
+              "assertion": "Проверяет обе оси действительного GestureRange, видимый глиф, четыре краевых тапа, отсутствие конфликта с Close и тап по счётчику. PNG crop пригоден для сравнения с базой.",
+              "artifacts": ["dictionary-pencil.tsv", "dictionary-pencil-input.tsv", "dictionary-pencil-glyph.png"]
+            }
+          ],
+          "gaps": ["Холд с отличающейся от запроса формой слова и RTL ещё не покрыты отдельными краевыми пробами."]
+        },
+        {
+          "id": "result-picker-and-ai-menu",
+          "evidence": [
+            {
+              "route": "vocabulary-legacy",
+              "checks": ["geometry", "refresh", "input", "lifecycle"],
+              "assertion": "Двухколоночный выбор результата меняет статью. Для AI проверены якорь сверху и снизу, закрытие снаружи, смена статьи и запросы обновления.",
+              "artifacts": ["dictionary-results.png", "dictionary-ai-layout.tsv", "dictionary-ai-refresh.tsv"]
+            }
+          ],
+          "gaps": ["Имена длинных статей и словарей на границе ширины и оба варианта структуры списка требуют пиксельной и входной проверки."]
+        },
+        {
+          "id": "html-and-nested-selection",
+          "evidence": [
+            {
+              "route": "vocabulary-manual",
+              "checks": ["input", "semantic", "lifecycle"],
+              "assertion": "Запускает вложенный поиск, сохраняет HTML-выражение, не создаёт карточку для пустого результата и проверяет очистку владельца.",
+              "artifacts": ["dictionary-expression-card.png"]
+            },
+            {
+              "route": "vocabulary-definition",
+              "checks": ["input", "semantic"],
+              "assertion": "Проходит заметку и сохранение определения из выделения статьи.",
+              "artifacts": ["dictionary-selection.png", "vocabulary-compare.png"]
+            }
+          ],
+          "gaps": ["Для вложенного выделения не проверены все переходы между короткими и длинными HTML-статьями и краевые тапы в RTL."]
+        },
+        {
+          "id": "wikipedia",
+          "evidence": [],
+          "gaps": ["Нужен парный прогон штатной Wikipedia и её полноэкранного варианта при проектном слое."]
+        }
+      ]
+    },
+    {
+      "id": "lookup.translation",
+      "owner": "reader_ui",
+      "sources": ["addons/patches/22-translator-highlight.lua"],
+      "contracts": ["lookup.results", "selection.menus", "windows.stack"],
+      "states": [
+        {
+          "id": "result-dock-short-and-long",
+          "evidence": [
+            {
+              "route": "translation",
+              "checks": ["geometry", "semantic", "input"],
+              "assertion": "Проверяет ширины и позиции dock, полный оригинал, язык, прокрутку и источник текста.",
+              "artifacts": []
+            }
+          ],
+          "gaps": ["Нет обязательного анализа ink и разделителей в каждой раскладке. RTL и особо длинные локализации проверены не для всех независимых элементов."]
+        },
+        {
+          "id": "copy-more-selection-and-handoff",
+          "evidence": [
+            {
+              "route": "translation",
+              "checks": ["input", "semantic", "lifecycle", "geometry"],
+              "assertion": "Проверяет содержимое Clipboard для вариантов Copy, якорь More, закрытие при reinit и источник для заметки и Vocabulary.",
+              "artifacts": ["translation-more-anchor.tsv"]
+            },
+            {
+              "route": "selection-results",
+              "checks": ["semantic", "lifecycle"],
+              "assertion": "Отмена возвращает к книге и очищает временное выделение.",
+              "artifacts": []
+            }
+          ],
+          "gaps": ["Нет отдельной проверки физического окна ошибки и позднего результата после смены книги при всех маршрутах."]
+        }
+      ]
+    },
+    {
+      "id": "vocabulary.capture",
+      "owner": "vocabulary",
+      "sources": ["addons/patches/20-vocab-selection.lua", "addons/patches/26-vocab-notes.lua", "addons/overrides/vocabbuilder.patch", "addons/icons/hl.vocab.svg"],
+      "contracts": ["vocab.storage-and-review", "vocab.passage"],
+      "states": [
+        {
+          "id": "compare-save-and-conflict",
+          "evidence": [
+            {
+              "route": "vocabulary-definition",
+              "checks": ["input", "semantic", "lifecycle"],
+              "assertion": "Открывает сравнение двух определений, отмену и замену, сохраняя исход и расписание.",
+              "artifacts": ["vocabulary-compare.png"]
+            },
+            {
+              "route": "translation",
+              "checks": ["semantic"],
+              "assertion": "Проверяет сохранение из Translate с корректным исходником.",
+              "artifacts": []
+            },
+            {
+              "route": "assistant-chat-en",
+              "checks": ["input", "semantic"],
+              "assertion": "Проверяет Add/View card и сохранение ровно выделенного фрагмента с исходной книгой.",
+              "artifacts": ["ai-vocab-add.png", "ai-vocab-card.png"]
+            }
+          ],
+          "gaps": ["Геометрия кнопок сравнения и отрисовка всех уведомлений при ошибке в каждом входе не проверяются."]
+        }
+      ]
+    },
+    {
+      "id": "vocabulary.words",
+      "owner": "vocabulary",
+      "sources": ["addons/patches/27-vocab-anki.lua", "addons/overrides/vocabbuilder.patch", "addons/modules/kindlehf/vocabulary/queries.lua"],
+      "contracts": ["vocab.storage-and-review", "ui.rendered-geometry"],
+      "states": [
+        {
+          "id": "empty-one-page-and-multipage",
+          "evidence": [
+            {
+              "route": "vocabulary-legacy",
+              "checks": ["geometry", "input", "semantic"],
+              "assertion": "Проверяет пустой вид, список, страницы и крайние действия, выбор и удаление слова.",
+              "artifacts": ["vocabulary-empty.png", "vocabulary-pagination.tsv", "vocabulary-word-actions.tsv"]
+            }
+          ],
+          "gaps": ["Нет пиксельной проверки всех комбинаций состояния стрелок и всех длинных ярлыков."]
+        },
+        {
+          "id": "search-and-book-filter",
+          "evidence": [
+            {
+              "route": "vocabulary-definition",
+              "checks": ["input", "semantic"],
+              "assertion": "Длинное слово, пустой поиск, редактор запроса, перезапуск после ошибки SQLite и пустой активный фильтр.",
+              "artifacts": ["vocabulary-search-editor.png", "vocabulary-no-matches.png", "vocabulary-book-filter.png"]
+            },
+            {
+              "route": "vocabulary-legacy",
+              "checks": ["input", "semantic", "geometry"],
+              "assertion": "Проверяет фильтры, переименование и связанное меню книги.",
+              "artifacts": ["vocabulary-book-menu-anchor.tsv", "vocabulary-book-menu.png"]
+            }
+          ],
+          "gaps": ["Нет отдельных скриншотных и краевых проверок сортировки и каждой формы ошибки."]
+        },
+        {
+          "id": "menu-backdrop",
+          "evidence": [
+            {
+              "route": "vocabulary-definition",
+              "checks": ["png", "geometry", "refresh"],
+              "assertion": "Проверяет программные пиксели тёмной подложки и восстановление буфера после закрытия панели, записывает области обновлений.",
+              "artifacts": ["vocabulary-backdrop-refresh.tsv", "vocabulary-backdrop-after.png"]
+            }
+          ],
+          "gaps": []
+        }
+      ]
+    },
+    {
+      "id": "vocabulary.review",
+      "owner": "vocabulary",
+      "sources": ["addons/patches/27-vocab-anki.lua", "addons/overrides/vocabbuilder.patch", "addons/modules/kindlehf/vocabulary/queries.lua"],
+      "contracts": ["vocab.storage-and-review", "ui.row-layout", "ui.rendered-geometry"],
+      "states": [
+        {
+          "id": "prompt-empty-due-and-answer",
+          "evidence": [
+            {
+              "route": "vocabulary-legacy",
+              "checks": ["input", "semantic"],
+              "assertion": "Проверяет переднюю сторону Review, карточку без прежнего определения и старый формат источника.",
+              "artifacts": ["vocabulary-review-front.png", "vocabulary-review-no-definition.png"]
+            },
+            {
+              "route": "vocabulary-definition",
+              "checks": ["input", "refresh", "geometry", "semantic"],
+              "assertion": "Длинный отрывок, конец прокрутки, отсутствие случайной оценки от жестов и пустая очередь.",
+              "artifacts": ["vocabulary-review-excerpt-refresh.tsv", "vocabulary-no-due.png"]
+            }
+          ],
+          "gaps": ["Пиксельные утверждения охватывают кнопки оценки, но не всю переднюю сторону и сохранённый исходный отрывок."]
+        },
+        {
+          "id": "ratings-and-retry",
+          "evidence": [
+            {
+              "route": "vocabulary-definition",
+              "checks": ["geometry", "png", "input", "semantic"],
+              "assertion": "Проверяет короткие и длинные оценки, края и разделители, фактическое изменение SQLite и восстановление после ошибки записи.",
+              "artifacts": ["action-geometry-review-ratings.tsv", "action-geometry-review-ratings-long.tsv", "vocabulary-review-controls.tsv"]
+            }
+          ],
+          "gaps": ["Требуется трасса тех же элементов при включённом RTL и иных размерах шрифта."]
+        }
+      ]
+    },
+    {
+      "id": "vocabulary.card",
+      "owner": "vocabulary",
+      "sources": ["addons/patches/27-vocab-anki.lua", "addons/patches/26-vocab-notes.lua"],
+      "contracts": ["vocab.storage-and-review", "vocab.passage", "windows.stack"],
+      "states": [
+        {
+          "id": "card-menu-format-editor-and-remove",
+          "evidence": [
+            {
+              "route": "vocabulary-legacy",
+              "checks": ["input", "semantic"],
+              "assertion": "Проходит формат, очистку и удаление карточки с подтверждением.",
+              "artifacts": ["vocabulary-card-format-menu.png", "vocabulary-card-details.png"]
+            },
+            {
+              "route": "vocabulary-definition",
+              "checks": ["input", "semantic", "lifecycle"],
+              "assertion": "Редактирует длинное определение и сверяет карточку при повторном входе.",
+              "artifacts": ["vocabulary-long-headword-card.png", "vocabulary-definition-editor.png"]
+            },
+            {
+              "route": "vocabulary-manual",
+              "checks": ["input", "semantic"],
+              "assertion": "Вложенная карточка из Dictionary возвращает к исходному окну по Close и Back.",
+              "artifacts": ["dictionary-card-menu.png"]
+            }
+          ],
+          "gaps": ["Нет отдельной проверки геометрии, PNG и ввода для каждого режима редактора и каждого входа из родительских окон."]
+        }
+      ]
+    },
+    {
+      "id": "vocabulary.source-and-passage",
+      "owner": "vocabulary",
+      "sources": ["addons/patches/2-vocab-passage.lua", "addons/patches/27-vocab-anki.lua", "addons/patches/26-vocab-notes.lua"],
+      "contracts": ["vocab.passage", "windows.page-preview", "windows.stack"],
+      "states": [
+        {
+          "id": "source-details-and-book-page",
+          "evidence": [
+            {
+              "route": "vocabulary-definition",
+              "checks": ["geometry", "input", "semantic", "lifecycle"],
+              "assertion": "Проверяет Source details, навигацию страницы, восстановление Review и состояние для исчезнувшего или заменённого источника.",
+              "artifacts": ["vocabulary-passage-geometry.tsv", "vocabulary-book-passage.png", "vocabulary-review-after-passage.png"]
+            },
+            {
+              "route": "pdf-selection",
+              "checks": ["geometry", "input", "semantic"],
+              "assertion": "Проверяет настоящий PDF-источник и листание предпросмотра.",
+              "artifacts": ["pdf-vocabulary-source-1.png"]
+            }
+          ],
+          "gaps": ["Парная проверка штатного PageBrowser и отдельное доказательство видимых ошибок от позднего результата на всех профилях отсутствуют."]
+        }
+      ]
+    },
+    {
+      "id": "vocabulary.sync-settings",
+      "owner": "vocabulary",
+      "sources": ["addons/overrides/vocabbuilder.patch"],
+      "contracts": ["vocab.sync-compatibility", "vocab.sync-reset"],
+      "states": [
+        {
+          "id": "target-chooser-settings-and-confirmations",
+          "evidence": [],
+          "gaps": [
+            "Нет UI-маршрута для выбора WebDAV/Dropbox, переключения цели, reset и подтверждений. Host-проверки протокола и файлов не измеряют рисунок, доступность или владение соответствующих окон."
+          ]
+        },
+        {
+          "id": "failure-and-progress-notifications",
+          "evidence": [],
+          "gaps": ["Нет сценария, который открывает проектные уведомления ошибок транспорта и подтверждает закрытие/повтор из рабочего UI."]
+        }
+      ]
+    },
+    {
+      "id": "notes.editor",
+      "owner": "notes",
+      "sources": ["addons/patches/25-editnote-margins.lua", "addons/patches/2-highlight-compact.lua"],
+      "contracts": ["notes.editor", "notes.pdf-partial-write", "windows.close-error"],
+      "states": [
+        {
+          "id": "new-edit-and-keyboard",
+          "evidence": [
+            {
+              "route": "notes",
+              "checks": ["geometry", "refresh", "input", "semantic", "lifecycle"],
+              "assertion": "Проверяет Paste, высоту над клавиатурой, длинный текст, Save/Cancel, пустую заметку и возврат к чтению.",
+              "artifacts": ["notes-geometry.tsv", "notes-refresh.tsv"]
+            },
+            {
+              "route": "lifecycle",
+              "checks": ["lifecycle"],
+              "assertion": "Циклы открытия и закрытия редактора из AI проверяют отсутствие висящей клавиатуры и закрытие дочерних окон.",
+              "artifacts": ["dialog-memory.tsv"]
+            }
+          ],
+          "gaps": ["Нет пиксельного сравнения каждой клавиатурной раскладки, полноэкранного редактора и сбоев записи."]
+        },
+        {
+          "id": "preview-and-save-failure",
+          "evidence": [
+            {
+              "route": "notes",
+              "checks": ["input", "semantic", "lifecycle"],
+              "assertion": "Открывает Book passage, возвращает исходный черновик с клавиатурой.",
+              "artifacts": []
+            },
+            {
+              "route": "pdf-selection",
+              "checks": ["semantic", "lifecycle"],
+              "assertion": "Проверяет сохранение черновика после отказа записи и корректность повторной попытки.",
+              "artifacts": ["pdf-write.tsv"]
+            }
+          ],
+          "gaps": ["Размер и визуальное состояние уведомления об ошибке не сверяются."]
+        }
+      ]
+    },
+    {
+      "id": "notes.view-and-bookmarks",
+      "owner": "notes",
+      "sources": ["addons/patches/24-highlight-nav.lua", "addons/patches/25-editnote-margins.lua"],
+      "contracts": ["notes.editor", "windows.page-preview", "ui.rendered-geometry"],
+      "states": [
+        {
+          "id": "reader-note-bookmarks-details-and-navigation",
+          "evidence": [
+            {
+              "route": "notes",
+              "checks": ["input", "geometry", "semantic", "lifecycle"],
+              "assertion": "Проверяет Details → Edit, переключение связанных заметок, удаление текста с сохранением подсветки и повторный вход.",
+              "artifacts": ["notes-highlight-frames.tsv", "notes-geometry.tsv"]
+            }
+          ],
+          "gaps": ["Нужны PNG и tap traces для каждой команды и границы пустой/длинной заметки."]
+        },
+        {
+          "id": "note-full-passage-and-source-menu",
+          "evidence": [
+            {
+              "route": "notes",
+              "checks": ["input", "semantic", "lifecycle"],
+              "assertion": "Открывает полный отрывок поверх текста заметки и подтверждает возврат в того же владельца.",
+              "artifacts": []
+            }
+          ],
+          "gaps": ["Нет отдельного сценария, доказывающего визуальный контракт ReaderThumbnail при смене ориентации с активным рендером."]
+        }
+      ]
+    },
+    {
+      "id": "assistant.popup",
+      "owner": "assistant",
+      "sources": [
+        "addons/patches/23-koa-popup.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua"
+      ],
+      "contracts": ["assistant.flows", "lookup.results", "windows.stack"],
+      "states": [
+        {
+          "id": "quick-define-explain-and-ai-dictionary",
+          "evidence": [
+            {
+              "route": "assistant-chat-en",
+              "checks": ["input", "semantic", "geometry"],
+              "assertion": "Локальный ответ Quick Define/Explain, смена действия после ошибки, переход к полному чату, сохранение карточки и привязка настроек.",
+              "artifacts": ["ai-switch-action-failed.png", "quick-define-selection.png"]
+            },
+            {
+              "route": "vocabulary-legacy",
+              "checks": ["input", "geometry", "refresh", "lifecycle"],
+              "assertion": "Локальные данные AI Dictionary, раскрытие и закрытие, владелец, перенос в чат и журнал обновлений.",
+              "artifacts": ["ai-dictionary-buttons.tsv", "ai-dictionary-refresh.tsv"]
+            }
+          ],
+          "gaps": ["PNG текста и границы всех контролов не сопоставлены для Ask AI, Explain и AI Dictionary во всех состояниях."]
+        },
+        {
+          "id": "ai-translate-popup-and-settings",
+          "evidence": [
+            {
+              "route": "assistant-chat-en",
+              "checks": ["input", "semantic", "geometry", "lifecycle"],
+              "assertion": "Проверяет локальный ответ, компактную панель, меню настроек, остановку и сохранение в Vocabulary с источником.",
+              "artifacts": ["ai-translate-toolbar.png", "ai-translate-settings-above.png"]
+            }
+          ],
+          "gaps": ["Нужен собственный pixel oracle для лейблов, disabled и ошибок AI Translate."]
+        },
+        {
+          "id": "answer-selection-and-note-handoff",
+          "evidence": [
+            {
+              "route": "assistant-stream",
+              "checks": ["input", "semantic", "lifecycle"],
+              "assertion": "Выделяет часть ответа, проходит меню выбора, Copy и очистку.",
+              "artifacts": ["answer-selection-menu.png"]
+            },
+            {
+              "route": "lifecycle",
+              "checks": ["lifecycle"],
+              "assertion": "Проверяет активного владельца AI Book note при закрытии ответа и редактора.",
+              "artifacts": ["dialog-memory.tsv"]
+            }
+          ],
+          "gaps": ["Нет полного матричного прогона вложенных действий из каждой разновидности ответа."]
+        }
+      ]
+    },
+    {
+      "id": "assistant.viewer",
+      "owner": "assistant",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/chat_actions.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/request_scroll.lua",
+        "addons/plugins/koassistant.koplugin/resources/globe.svg",
+        "addons/plugins/koassistant.koplugin/koassistant_languages.lua"
+      ],
+      "contracts": ["assistant.flows", "windows.stack"],
+      "states": [
+        {
+          "id": "full-chat-long-short-markdown-and-rtl",
+          "evidence": [
+            {
+              "route": "assistant-chat-en",
+              "checks": ["geometry", "input", "semantic"],
+              "assertion": "Проверяет достижения конца ответа и работоспособность команд на длинных, Markdown и смешанных RTL ответах.",
+              "artifacts": ["chat-geometry.tsv", "chat-long-formatted.png", "chat-mixed-rtl.png"]
+            },
+            {
+              "route": "assistant-chat-ru",
+              "checks": ["semantic"],
+              "assertion": "Проверяет диалог при миграции русских настроек и выбор языка запроса.",
+              "artifacts": []
+            }
+          ],
+          "gaps": ["Пиксели Markdown, обычного ответа и ссылок не сверяются по всем профилям и размерам."]
+        },
+        {
+          "id": "more-copy-view-settings-and-language",
+          "evidence": [
+            {
+              "route": "assistant-chat-en",
+              "checks": ["geometry", "input", "refresh", "semantic"],
+              "assertion": "Сверяет якорь и ширину More, прокручивает Language, проверяет Copy и записывает области показа и закрытия.",
+              "artifacts": ["chat-more.png", "more-refresh.tsv", "chat-language-selected.png"]
+            }
+          ],
+          "gaps": ["Нужны пиксельные измерения каждой сетки и проверка переполнения меню на длинных языках."]
+        },
+        {
+          "id": "request-options-quote-and-source",
+          "evidence": [
+            {
+              "route": "assistant-chat-en",
+              "checks": ["geometry", "input", "semantic", "lifecycle"],
+              "assertion": "Проверяет поля запроса, фрагмент исходного текста, границы панели, удержание, копирование и поворот.",
+              "artifacts": ["ai-definition-request-menu.png", "ai-definition-request-options-rotated.png", "source-lifecycle.tsv"]
+            }
+          ],
+          "gaps": ["Отдельная парная проверка форматирования цитаты, кнопок перехода и полосы прокрутки ещё отсутствует."]
+        },
+        {
+          "id": "links-and-choice-dialogs",
+          "evidence": [],
+          "gaps": ["Конкретные диалоги URL и действия над ссылкой из текста ответа не покрыты отдельным сценарием."]
+        }
+      ]
+    },
+    {
+      "id": "assistant.composer",
+      "owner": "assistant",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
+        "addons/plugins/koassistant.koplugin/main.lua"
+      ],
+      "contracts": ["assistant.flows", "windows.stack"],
+      "states": [
+        {
+          "id": "ask-reply-compose-rotate-and-restore",
+          "evidence": [
+            {
+              "route": "assistant-chat-en",
+              "checks": ["input", "geometry", "lifecycle", "semantic"],
+              "assertion": "Пустая отправка, ненулевой черновик, клавиатура и восстановление при реальном повороте. Отдельно проверяется ошибка Reply и частичный ответ.",
+              "artifacts": ["reply-empty.png", "chat-composer-rotated.png", "chat-reply-rotated.png"]
+            }
+          ],
+          "gaps": ["Размеры всего редактора при остальных клавиатурах, D-pad и глобальной настройке текста не сверены."]
+        },
+        {
+          "id": "dialog-utilities-pickers-and-presets",
+          "evidence": [],
+          "gaps": ["Самостоятельные утилиты редактора, список шаблонов и все их настройки не имеют самостоятельного входного и пиксельного прогона."]
+        }
+      ]
+    },
+    {
+      "id": "assistant.stream",
+      "owner": "assistant",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/stream_handler.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/request_scroll.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua"
+      ],
+      "contracts": ["assistant.flows", "runtime.resource-budget"],
+      "states": [
+        {
+          "id": "waiting-streaming-stop-error",
+          "evidence": [
+            {
+              "route": "assistant-stream",
+              "checks": ["geometry", "input", "semantic", "lifecycle"],
+              "assertion": "Локальные SSE/NDJSON, ранний Stop, Stop после текста, разрыв, поворот и завершение фоновой работы.",
+              "artifacts": ["stream-actions.png", "stream-actions-rotated.png"]
+            }
+          ],
+          "gaps": ["Полный перечень вариантов ошибок из разных провайдеров и PNG каждого статуса не покрыты."]
+        },
+        {
+          "id": "scroll-and-autoscroll",
+          "evidence": [
+            {
+              "route": "assistant-stream",
+              "checks": ["input", "refresh", "semantic"],
+              "assertion": "Сверяет ручное листание, отключение автопрокрутки и локальные refresh requests.",
+              "artifacts": ["stream-manual-refresh.tsv", "stream-manual-scrolled.png"]
+            }
+          ],
+          "gaps": ["Нет анализа видимой обрезки и точных пикселей панели команд во всех профилях."]
+        }
+      ]
+    },
+    {
+      "id": "assistant.quick-panels",
+      "owner": "assistant",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/main.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/action_grid.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/action_menu.lua"
+      ],
+      "contracts": ["ui.row-layout", "ui.rendered-geometry", "assistant.integration-modes"],
+      "states": [
+        {
+          "id": "integrated-quick-settings-and-actions",
+          "evidence": [
+            {
+              "route": "assistant-chat-en",
+              "checks": ["geometry", "input", "semantic", "lifecycle"],
+              "assertion": "Проверяет компактные сетки, реальный свайп до дальних команд, меню провайдера и закрытие вместе с владельцем.",
+              "artifacts": ["quick-settings-provider.png"]
+            },
+            {
+              "route": "menu-project",
+              "checks": ["geometry", "semantic"],
+              "assertion": "Снимает размеры секций и команд на дополнительных конфигурациях.",
+              "artifacts": ["quick-actions.tsv"]
+            }
+          ],
+          "gaps": ["Нет точной проверки PNG лейблов и разделителей в каждом варианте сетки."]
+        },
+        {
+          "id": "standalone-grid-and-menu-stub",
+          "evidence": [
+            {
+              "route": "menu-stock",
+              "checks": ["geometry", "input", "semantic", "lifecycle"],
+              "assertion": "Проверяет настоящие ActionGrid/ActionMenu без KindleHF globals с заглушкой команд. Обе панели переносятся при уменьшении на 1 px, сохраняют порядок, свайпы и тапы №1 и №32.",
+              "artifacts": ["standalone-assistant.tsv", "standalone-quick-actions-last.png"]
+            }
+          ],
+          "gaps": ["Полная самостоятельная установка KOAssistant и вызов панелей штатным входом плагина пока не входят в пробу."]
+        }
+      ]
+    },
+    {
+      "id": "assistant.history",
+      "owner": "assistant",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant_chat_history_dialog.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_chat_history_manager.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_message_history.lua"
+      ],
+      "contracts": ["assistant.integration-modes", "assistant.flows"],
+      "states": [
+        {
+          "id": "history-detail-save-reopen-and-rename",
+          "evidence": [
+            {
+              "route": "assistant-chat-en",
+              "checks": ["input", "semantic", "lifecycle"],
+              "assertion": "Сохранение, переименование, повторная запись, история сравнения книг и возврат к документу проверяются на локальных данных.",
+              "artifacts": []
+            }
+          ],
+          "gaps": ["Нет отдельного визуального gate для списка, поиска и пустой истории."]
+        },
+        {
+          "id": "history-bulk-delete-and-retry",
+          "evidence": [
+            {
+              "route": "assistant-chat-en",
+              "checks": ["input", "semantic"],
+              "assertion": "Проверяет отмену, частичный отказ записи, второй вход через Settings и повтор удаления.",
+              "artifacts": ["chat-history-bulk-partial.png"]
+            }
+          ],
+          "gaps": ["Нет проверки геометрии и PNG каждого подтверждения и ошибок."]
+        }
+      ]
+    },
+    {
+      "id": "assistant.export",
+      "owner": "assistant",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant_export.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_chat_history_dialog.lua"
+      ],
+      "contracts": ["assistant.integration-modes"],
+      "states": [
+        {
+          "id": "clipboard-file-and-folder-selector",
+          "evidence": [
+            {
+              "route": "assistant-chat-en",
+              "checks": ["input", "semantic", "lifecycle"],
+              "assertion": "Сверяет полный экспорт истории сравнения в Clipboard и файл, имя, New folder, смену папки и поворот.",
+              "artifacts": ["chat-export-folder-rotated.png", "chat-history-export-rotated.png"]
+            }
+          ],
+          "gaps": ["Визуальный контракт выбора папки и доступность всех вариантов Export в автономном плагине ещё не проверены."]
+        }
+      ]
+    },
+    {
+      "id": "assistant.notebook-and-metadata",
+      "owner": "assistant",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant_notebook_manager.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_notebook.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
+        "addons/plugins/koassistant.koplugin/main.lua"
+      ],
+      "contracts": ["assistant.flows", "assistant.integration-modes"],
+      "states": [
+        {
+          "id": "save-target-title-and-notebook-editor",
+          "evidence": [
+            {
+              "route": "assistant-chat-en",
+              "checks": ["input", "semantic", "lifecycle"],
+              "assertion": "Проверяет Save в нужную книгу, отмену, черновик Notebook, клавиатуру и возврат после поворота.",
+              "artifacts": ["chat-save-notebook.png", "chat-save-notebook-editor-rotated.png"]
+            }
+          ],
+          "gaps": ["Не покрыты отдельным матричным тестом список записей Notebook, удаление, его собственные настройки отображения и все размеры текста."]
+        },
+        {
+          "id": "book-stars-tags-pins",
+          "evidence": [
+            {
+              "route": "assistant-chat-en",
+              "checks": ["input", "semantic"],
+              "assertion": "Проверяет Star/Tags на открытой книге при сохранении и отказе записи и путь Pin из чата.",
+              "artifacts": ["chat-pin-menu.png"]
+            }
+          ],
+          "gaps": ["Полный pinned viewer и меню ошибок метаданных не измеряются."]
+        }
+      ]
+    },
+    {
+      "id": "assistant.artifacts",
+      "owner": "assistant",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant_artifact_browser.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_pinned_manager.lua",
+        "addons/plugins/koassistant.koplugin/main.lua"
+      ],
+      "contracts": ["assistant.integration-modes"],
+      "states": [
+        {
+          "id": "collections-artifacts-and-pinned",
+          "evidence": [
+            {
+              "route": "menu-project",
+              "checks": ["geometry", "semantic", "input", "lifecycle"],
+              "assertion": "Измеряет открытые Artifact, X-Ray, Summary, Wiki и Pin picker с длинными различимыми названиями. Тап открывает выбранную секцию, Hold показывает полное название, закрытие освобождает picker и заголовок.",
+              "artifacts": ["artifacts.tsv"]
+            }
+          ],
+          "gaps": ["Пустые, длинные и смешанные списки, все типы вложенных коллекций и переоткрытие pinned viewer без текущей книги остаются без полного прогона."]
+        }
+      ]
+    },
+    {
+      "id": "assistant.book-picker",
+      "owner": "assistant",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant_book_picker.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua",
+        "addons/plugins/koassistant.koplugin/main.lua"
+      ],
+      "contracts": ["assistant.integration-modes"],
+      "states": [
+        {
+          "id": "multi-book-selection-and-filters",
+          "evidence": [],
+          "gaps": ["Нет маршрута открытия Book Picker с сортировкой, фильтрами, многостраничным списком, выбором нескольких книг и недоступными книгами."]
+        }
+      ]
+    },
+    {
+      "id": "assistant.settings",
+      "owner": "assistant",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/main.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/settings_manager.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_settings_schema.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_update_checker.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_backup_manager.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_model_lists.lua"
+      ],
+      "contracts": ["assistant.integration-modes", "platform.locale-and-library"],
+      "states": [
+        {
+          "id": "root-provider-model-and-setup",
+          "evidence": [
+            {
+              "route": "menu-project",
+              "checks": ["geometry", "semantic", "input"],
+              "assertion": "Проверяет секции KOAssistant, меню custom providers, размеры целей local preset, тап в preset и prefilled URL открывшейся формы.",
+              "artifacts": ["sections.tsv", "dialogs.tsv", "local-provider-picker.png", "local-provider-form.png"]
+            }
+          ],
+          "gaps": ["Нет полных UI-маршрутов первого запуска, API key и редактирования/валидации custom provider и модели."]
+        },
+        {
+          "id": "gestures-context-backup-update-and-about",
+          "evidence": [
+            {
+              "route": "menu-project",
+              "checks": ["semantic"],
+              "assertion": "Проверяет структуру секции KOReader Integration и отрисованные Create Backup, Restore Options, Restore и Backup List с фикстурой архивов.",
+              "artifacts": ["sections.tsv", "dialogs.tsv", "create-backup.png", "restore-options.png", "restore-list.png", "backup-list.png"]
+            }
+          ],
+          "gaps": [
+            "Для резервных копий проверяется вход в диалоги. Завершение/откат операций, диагностика, обновление, About и отдельные жестовые маршруты остаются открыты."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant.action-and-prompt-management",
+      "owner": "assistant",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant_ui/prompts_manager.lua",
+        "addons/plugins/koassistant.koplugin/main.lua",
+        "addons/plugins/koassistant.koplugin/action_service.lua",
+        "addons/plugins/koassistant.koplugin/prompts/actions.lua",
+        "addons/plugins/koassistant.koplugin/prompts/templates.lua"
+      ],
+      "contracts": ["assistant.integration-modes"],
+      "states": [
+        {
+          "id": "action-list-detail-and-editor-steps",
+          "evidence": [],
+          "gaps": ["Шаги Create/Edit, шаблоны, placeholder, модель и provider-specific поля, перенос названий и Delete/Reset требуют проверки в редакторе."]
+        },
+        {
+          "id": "context-menu-order-and-toggle-config",
+          "evidence": [
+            {
+              "route": "menu-project",
+              "checks": ["geometry", "input", "semantic", "lifecycle"],
+              "assertion": "Открывает Panel Actions, Panel Utilities и Sort Items. Проверяет фактическую перестановку utility, якорь меню настроек и закрытие подтверждения Reset без записи.",
+              "artifacts": [
+                "panel-actions-manager.png",
+                "panel-utilities-move.png",
+                "panel-utilities-moved.png",
+                "panel-utilities-options.png",
+                "panel-utilities-reset.png",
+                "panel-settings-manager.png"
+              ]
+            }
+          ],
+          "gaps": ["Отдельные списки Highlight, Dictionary, file browser и Input Actions, их перестановка, переключатели и подтверждённый Reset остаются открыты."]
+        }
+      ]
+    },
+    {
+      "id": "assistant.behaviors-and-domains",
+      "owner": "assistant",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant_ui/behavior_manager.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/domain_manager.lua",
+        "addons/plugins/koassistant.koplugin/main.lua",
+        "addons/plugins/koassistant.koplugin/behavior_loader.lua",
+        "addons/plugins/koassistant.koplugin/domain_loader.lua"
+      ],
+      "contracts": ["assistant.integration-modes"],
+      "states": [
+        {
+          "id": "behavior-list-detail-edit-and-template",
+          "evidence": [],
+          "gaps": ["Нет маршрута создания, выбора встроенного шаблона, длинного текста поведения, редактирования и удаления."]
+        },
+        {
+          "id": "domain-list-details-context-editor-and-template",
+          "evidence": [],
+          "gaps": ["Нет измерения списка доменов, формы редактора, шаблонов и переключения контекста."]
+        }
+      ]
+    },
+    {
+      "id": "assistant.file-manager-actions",
+      "owner": "assistant",
+      "sources": ["addons/plugins/koassistant.koplugin/main.lua", "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua"],
+      "contracts": ["assistant.integration-modes", "platform.locale-and-library"],
+      "states": [
+        {
+          "id": "file-browser-action-menus",
+          "evidence": [],
+          "gaps": ["Нет штатного прогона action menu из FileManager, многострочного выбора и состояний без открытой книги."]
+        }
+      ]
+    },
+    {
+      "id": "xray.details",
+      "owner": "assistant",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant_xray_browser.lua",
+        "addons/plugins/koassistant.koplugin/main.lua",
+        "addons/patches/23-koa-popup.lua"
+      ],
+      "contracts": ["ui.reader-variants", "assistant.flows"],
+      "states": [
+        {
+          "id": "entry-and-details-selection",
+          "evidence": [
+            {
+              "route": "xray",
+              "checks": ["geometry", "input", "semantic", "lifecycle"],
+              "assertion": "Выделение в настоящем Details, защита Close/Settings, Copy/Dictionary, очистка и поворот.",
+              "artifacts": ["xray-geometry.tsv", "xray-rotation-before.png", "xray-rotation-after.png"]
+            }
+          ],
+          "gaps": ["Нет отдельного сравнения PNG и области refresh для каждой команды и позиции выделения."]
+        },
+        {
+          "id": "connections-and-view-settings",
+          "evidence": [
+            {
+              "route": "xray",
+              "checks": ["input", "semantic", "lifecycle"],
+              "assertion": "Длинные и связанные имена, открытие дальнего пункта списков и возврат через Back, восстановление прокрутки.",
+              "artifacts": ["xray-connections-list.png", "xray-connections-linked.png", "xray-long-names-list.png"]
+            }
+          ],
+          "gaps": ["Самостоятельные входы из библиотечных Cache/History и оформление экранов пустого или недоступного X-Ray не сравниваются попиксельно."]
+        }
+      ]
+    },
+    {
+      "id": "reader.scrollable-quote",
+      "owner": "shared_ui",
+      "sources": ["addons/patches/2-quote-style.lua", "addons/plugins/koassistant.koplugin/koassistant_ui/request_scroll.lua"],
+      "contracts": ["ui.rendered-geometry", "assistant.flows", "notes.editor"],
+      "states": [
+        {
+          "id": "selection-and-embedded-quote",
+          "evidence": [
+            {
+              "route": "assistant-chat-en",
+              "checks": ["input", "semantic"],
+              "assertion": "Проверяет достижимость последнего абзаца, выделение цитаты как буквального текста и перенос в копирование.",
+              "artifacts": ["explain-quote-key-focus.png"]
+            },
+            {
+              "route": "vocabulary-definition",
+              "checks": ["input", "refresh", "semantic"],
+              "assertion": "Проверяет независимую прокрутку длинного источника в Review.",
+              "artifacts": ["vocabulary-review-excerpt-end.png", "vocabulary-review-excerpt-refresh.tsv"]
+            }
+          ],
+          "gaps": ["Нет отдельной PNG/gesture матрицы одинакового блока в Notes, Translate, Vocabulary и KOAssistant."]
+        }
+      ]
+    },
+    {
+      "id": "reader.library",
+      "owner": "platform",
+      "sources": ["addons/patches/292-library-compatibility.lua"],
+      "contracts": ["platform.reader", "platform.locale-and-library"],
+      "states": [
+        {
+          "id": "simple-standard-and-layout-picker",
+          "evidence": [
+            {
+              "route": "library-simpleui",
+              "checks": ["input", "semantic"],
+              "assertion": "Видимый Simple UI, выбор режима, List/Grid и переходы между FileManager, Reader и History.",
+              "artifacts": ["library-reselect-grid.txt"]
+            },
+            {
+              "route": "library-standard",
+              "checks": ["semantic"],
+              "assertion": "Проверяет сохранение штатного профиля Standard KOReader.",
+              "artifacts": []
+            },
+            {
+              "route": "library-switch",
+              "checks": ["input", "semantic"],
+              "assertion": "Переключает режимы через перезапуск и восстанавливает параметры.",
+              "artifacts": []
+            },
+            {
+              "route": "library-fallback",
+              "checks": ["semantic"],
+              "assertion": "Проверяет отсутствие Simple UI при штатном fallback.",
+              "artifacts": []
+            }
+          ],
+          "gaps": ["Прямые PNG и краевые тапы всех вариантов списка, сетки и History отсутствуют."]
+        },
+        {
+          "id": "retired-project-title-recovery",
+          "evidence": [
+            {
+              "route": "library-legacy",
+              "checks": ["semantic"],
+              "assertion": "Проверяет позднее пользовательское предпочтение CoverBrowser и исключение старого Project: Title.",
+              "artifacts": []
+            }
+          ],
+          "gaps": ["Маршрут требует историю предыдущего плагина. Его наличие среди CLI сценариев не означает запуск каждой миграции в CI."]
+        }
+      ]
+    },
+    {
+      "id": "reader.library-clock",
+      "owner": "platform",
+      "sources": ["addons/overrides/simpleui-clock.patch"],
+      "contracts": ["runtime.data-overrides", "platform.reader"],
+      "states": [
+        {
+          "id": "topbar-versus-home-refresh",
+          "evidence": [],
+          "gaps": [
+            "docs/ui-design.md описывает замеры при прежнем исправлении. Повторяемой пробы clock tick, остановки таймера и точных областей обновлений в Top bar и Home пока нет."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reader.locked-pdf",
+      "owner": "platform",
+      "sources": ["addons/patches/291-locked-pdf-lifecycle.lua"],
+      "contracts": ["platform.reader"],
+      "states": [
+        {
+          "id": "long-title-password-retry-cancel",
+          "evidence": [
+            {
+              "route": "library-simpleui",
+              "checks": ["input", "semantic", "lifecycle"],
+              "assertion": "Реальный защищённый PDF, полный длинный заголовок, неверный пароль, повтор, отмена и успешный вход.",
+              "artifacts": []
+            }
+          ],
+          "gaps": ["Фактические края кнопок и клавиатура в портрете и альбоме не измеряются по PNG."]
+        }
+      ]
+    },
+    {
+      "id": "reader.first-book-and-native-shell",
+      "owner": "reader_ui",
+      "sources": ["runtime/overrides/reader.patch", "addons/patches/1-english-interface.lua"],
+      "contracts": ["release.package", "platform.locale-and-library", "ui.reader-variants"],
+      "states": [
+        {
+          "id": "open-resume-and-first-render",
+          "evidence": [
+            {
+              "route": "first-book-epub",
+              "checks": ["input", "semantic", "lifecycle"],
+              "assertion": "Открывает EPUB из FileManager, сохраняет аннотацию выделения, перелистывает страницу и проверяет восстановление позиции, аннотации и настройки после перезапуска.",
+              "artifacts": ["first-book.png", "first-book-turn.png", "first-book-position.tsv", "first-book-resume.png"]
+            },
+            {
+              "route": "first-book-pdf",
+              "checks": ["input", "semantic", "lifecycle"],
+              "assertion": "Та же первая сессия для PDF с открытием и повторным входом.",
+              "artifacts": ["first-book.png", "first-book-turn.png", "first-book-position.tsv", "first-book-resume.png"]
+            }
+          ],
+          "gaps": ["Не измеряет каждый контрол Reader, TOC, Book map и штатные настройки чтения."]
+        },
+        {
+          "id": "reading-bars-and-bookmarks-reference",
+          "evidence": [
+            {
+              "route": "menu-stock",
+              "checks": ["semantic"],
+              "assertion": "Открывает штатные панели, Skim и закладки и сохраняет исходные кадры для сравнения.",
+              "artifacts": ["reading.png", "reading-top-navigation.png", "reading-bottom.png", "reading-skim.png", "bookmarks.png"]
+            }
+          ],
+          "gaps": ["Нет симметричного маршрута menu-project для этих штатных экранов. Парный тест native Button/ButtonTable проверяет другой виджетный набор."]
+        },
+        {
+          "id": "legacy-russian-ui-and-keyboard",
+          "evidence": [
+            {
+              "route": "assistant-chat-ru",
+              "checks": ["semantic"],
+              "assertion": "Проверяет переход с сохранённой русской локали на English при сохранённых параметрах языка ответа и клавиатуры.",
+              "artifacts": []
+            }
+          ],
+          "gaps": ["Отдельно не измеряются пиксели системных клавиатур, разные локали оболочки и все строки при первом открытии."]
+        }
+      ]
+    },
+    {
+      "id": "reader.cover-and-screenshot",
+      "owner": "platform",
+      "sources": ["addons/overrides/cover-screenshot.patch"],
+      "contracts": ["runtime.data-overrides"],
+      "states": [
+        {
+          "id": "custom-cover-confirmation-and-error",
+          "evidence": [],
+          "gaps": [
+            "Нет прикладной пробы UI BookInfo и ScreenShoter с повторным входом. Host-проверка сохранности файла не подтверждает, какой текст показан при отказе и какая обложка видна после повторного открытия."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reader.input-and-wake",
+      "owner": "platform",
+      "sources": ["addons/patches/28-reset-scroll-on-input-reset.lua", "addons/patches/29-refresh-after-kindle-screensaver.lua"],
+      "contracts": ["platform.reader", "runtime.resource-budget"],
+      "states": [
+        {
+          "id": "reset-after-scroll-and-reader-close",
+          "evidence": [],
+          "gaps": ["Нет самостоятельного UI-маршрута для прерванного прокручивания с проверкой первого жеста после reset."]
+        },
+        {
+          "id": "first-frame-after-sleep",
+          "evidence": [],
+          "gaps": [
+            "Нет программной пробы с подменённой платформенной границей, которая доказывает области и режим запросов обновления при первом кадре после выхода из screensaver."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kual.launch-menu",
+      "owner": "build/KUAL",
+      "sources": ["addons/kual/menu.json", "addons/kual/project-launch.patch", "addons/kual/koreader-ext.sh"],
+      "contracts": ["release.input-overrides", "release.package"],
+      "states": [
+        {
+          "id": "start-framework-and-update-commands",
+          "evidence": [],
+          "gaps": [
+            "Меню проекта задаёт видимые Start, Start without Kindle framework и Update, включая условие Voyage. Host-проверки установщика не прогоняют его отображение, состояния и выбор в оболочке KUAL."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "native.button-controls",
+      "owner": "shared_ui",
+      "sources": [
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/button.lua",
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/buttontable.lua",
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/buttondialog.lua",
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/titlebar.lua",
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/inputdialog.lua",
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/textwidget.lua",
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/textboxwidget.lua"
+      ],
+      "contracts": ["ui.rendered-geometry"],
+      "states": [
+        {
+          "id": "button-and-button-table-with-overlay",
+          "evidence": [
+            {
+              "route": "menu-stock",
+              "checks": ["geometry", "input", "png"],
+              "assertion": "Реальные Button и ButtonTable с отключённой ячейкой и переносом. Сдвиг +2 px меняет paint и PNG. tools/ui/check_stock_controls.py сравнивает с menu-project после обеих команд.",
+              "artifacts": ["native-controls.tsv", "native-controls-input.tsv", "native-controls-shift.png"]
+            },
+            {
+              "route": "menu-project",
+              "checks": ["geometry", "input", "png"],
+              "assertion": "Парный tools/ui/check_stock_controls.py требует идентичные PNG, paint и реакции Tap/Hold с menu-stock.",
+              "artifacts": ["native-controls.png", "native-controls-input.tsv"]
+            }
+          ],
+          "gaps": ["Парная проба использует фиксированный набор captions, переносов и локалей. Другие штатные классы описаны отдельным состоянием."]
+        },
+        {
+          "id": "other-protected-primitives",
+          "evidence": [],
+          "gaps": [
+            "Нет эквивалента парной пробы для native TitleBar, ButtonDialog, InputDialog, TextBoxWidget и TextWidget. Данные от отдельных потребителей остаются в их состояниях."
+          ]
+        }
+      ]
+    }
+  ],
+  "sharedImpact": [
+    {
+      "id": "action-layout-and-rows",
+      "sources": ["addons/patches/2-action-layout.lua", "addons/modules/kindlehf/ui/action-rows.lua"],
+      "consumers": [
+        "reader.selection",
+        "reader.saved-highlight",
+        "reader.pdf-range",
+        "lookup.dictionary",
+        "lookup.translation",
+        "vocabulary.capture",
+        "vocabulary.words",
+        "vocabulary.review",
+        "vocabulary.card",
+        "vocabulary.source-and-passage",
+        "vocabulary.sync-settings",
+        "notes.editor",
+        "notes.view-and-bookmarks",
+        "reader.library",
+        "reader.locked-pdf",
+        "reader.scrollable-quote",
+        "native.button-controls",
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.composer",
+        "assistant.stream",
+        "assistant.quick-panels",
+        "assistant.history",
+        "assistant.export",
+        "assistant.notebook-and-metadata",
+        "assistant.artifacts",
+        "assistant.book-picker",
+        "assistant.settings",
+        "assistant.action-and-prompt-management",
+        "assistant.behaviors-and-domains",
+        "assistant.file-manager-actions",
+        "xray.details"
+      ]
+    },
+    {
+      "id": "assistant-action-grid-and-menu",
+      "sources": ["addons/plugins/koassistant.koplugin/koassistant_ui/action_grid.lua", "addons/plugins/koassistant.koplugin/koassistant_ui/action_menu.lua"],
+      "consumers": [
+        "lookup.dictionary",
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.composer",
+        "assistant.stream",
+        "assistant.quick-panels",
+        "assistant.history",
+        "assistant.export",
+        "assistant.notebook-and-metadata",
+        "assistant.artifacts",
+        "assistant.book-picker",
+        "assistant.settings",
+        "assistant.action-and-prompt-management",
+        "assistant.behaviors-and-domains",
+        "assistant.file-manager-actions",
+        "xray.details"
+      ]
+    },
+    {
+      "id": "window-ownership",
+      "sources": ["addons/patches/2-dialog-ownership.lua"],
+      "consumers": [
+        "reader.selection",
+        "reader.saved-highlight",
+        "reader.pdf-range",
+        "lookup.dictionary",
+        "lookup.translation",
+        "vocabulary.capture",
+        "vocabulary.words",
+        "vocabulary.review",
+        "vocabulary.card",
+        "vocabulary.source-and-passage",
+        "notes.editor",
+        "notes.view-and-bookmarks",
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.composer",
+        "assistant.stream",
+        "assistant.quick-panels",
+        "assistant.history",
+        "assistant.export",
+        "assistant.notebook-and-metadata",
+        "assistant.artifacts",
+        "assistant.book-picker",
+        "assistant.settings",
+        "assistant.action-and-prompt-management",
+        "assistant.behaviors-and-domains",
+        "assistant.file-manager-actions",
+        "xray.details"
+      ]
+    },
+    {
+      "id": "selectable-quote-style",
+      "sources": ["addons/patches/2-quote-style.lua"],
+      "consumers": [
+        "lookup.translation",
+        "vocabulary.review",
+        "vocabulary.source-and-passage",
+        "notes.view-and-bookmarks",
+        "reader.scrollable-quote",
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.stream"
+      ]
+    },
+    {
+      "id": "assistant-request-scroll",
+      "sources": ["addons/plugins/koassistant.koplugin/koassistant_ui/request_scroll.lua"],
+      "consumers": ["assistant.popup", "assistant.viewer", "assistant.stream", "reader.scrollable-quote"]
+    },
+    {
+      "id": "page-preview",
+      "sources": [
+        "addons/patches/2-vocab-passage.lua",
+        "addons/modules/kindlehf/ui/page-preview.lua",
+        "runtime/kindlehf-v2025.10/koreader/frontend/apps/reader/modules/readerthumbnail.lua"
+      ],
+      "consumers": ["reader.saved-highlight", "reader.pdf-range", "vocabulary.source-and-passage", "notes.editor", "notes.view-and-bookmarks"]
+    },
+    {
+      "id": "book-note-editing",
+      "sources": ["addons/patches/25-editnote-margins.lua"],
+      "consumers": [
+        "reader.selection",
+        "reader.saved-highlight",
+        "reader.pdf-range",
+        "lookup.dictionary",
+        "lookup.translation",
+        "notes.editor",
+        "notes.view-and-bookmarks",
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.stream"
+      ]
+    },
+    {
+      "id": "vocabulary-capture-and-notes",
+      "sources": ["addons/patches/20-vocab-selection.lua", "addons/patches/26-vocab-notes.lua"],
+      "consumers": [
+        "lookup.dictionary",
+        "lookup.translation",
+        "vocabulary.capture",
+        "vocabulary.words",
+        "vocabulary.review",
+        "vocabulary.card",
+        "vocabulary.source-and-passage",
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.stream"
+      ]
+    },
+    {
+      "id": "protected-native-widget-primitives",
+      "sources": [
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/button.lua",
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/buttontable.lua",
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/buttondialog.lua",
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/titlebar.lua",
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/inputdialog.lua",
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/textwidget.lua",
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/textboxwidget.lua"
+      ],
+      "consumers": [
+        "reader.selection",
+        "reader.saved-highlight",
+        "reader.pdf-range",
+        "lookup.dictionary",
+        "lookup.translation",
+        "vocabulary.capture",
+        "vocabulary.words",
+        "vocabulary.review",
+        "vocabulary.card",
+        "vocabulary.source-and-passage",
+        "vocabulary.sync-settings",
+        "notes.editor",
+        "notes.view-and-bookmarks",
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.composer",
+        "assistant.stream",
+        "assistant.quick-panels",
+        "assistant.history",
+        "assistant.export",
+        "assistant.notebook-and-metadata",
+        "assistant.artifacts",
+        "assistant.book-picker",
+        "assistant.settings",
+        "assistant.action-and-prompt-management",
+        "assistant.behaviors-and-domains",
+        "assistant.file-manager-actions",
+        "xray.details",
+        "reader.scrollable-quote",
+        "reader.library",
+        "reader.locked-pdf",
+        "reader.first-book-and-native-shell",
+        "native.button-controls",
+        "reader.cover-and-screenshot"
+      ]
+    },
+    {
+      "id": "reader-locale-bootstrap",
+      "sources": ["addons/patches/1-english-interface.lua"],
+      "consumers": [
+        "reader.selection",
+        "reader.saved-highlight",
+        "reader.pdf-range",
+        "lookup.dictionary",
+        "lookup.translation",
+        "vocabulary.capture",
+        "vocabulary.words",
+        "vocabulary.review",
+        "vocabulary.card",
+        "vocabulary.source-and-passage",
+        "vocabulary.sync-settings",
+        "notes.editor",
+        "notes.view-and-bookmarks",
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.composer",
+        "assistant.stream",
+        "assistant.quick-panels",
+        "assistant.history",
+        "assistant.export",
+        "assistant.notebook-and-metadata",
+        "assistant.artifacts",
+        "assistant.book-picker",
+        "assistant.settings",
+        "assistant.action-and-prompt-management",
+        "assistant.behaviors-and-domains",
+        "assistant.file-manager-actions",
+        "xray.details",
+        "reader.scrollable-quote",
+        "reader.library",
+        "reader.locked-pdf",
+        "reader.first-book-and-native-shell",
+        "native.button-controls"
+      ]
+    },
+    {
+      "id": "assistant-ui-metrics",
+      "sources": ["addons/plugins/koassistant.koplugin/koassistant_ui/constants.lua"],
+      "consumers": ["assistant.viewer", "assistant.stream", "assistant.settings", "assistant.action-and-prompt-management", "assistant.behaviors-and-domains"]
+    },
+    {
+      "id": "assistant-actions-and-models",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/action_service.lua",
+        "addons/plugins/koassistant.koplugin/prompts/actions.lua",
+        "addons/plugins/koassistant.koplugin/prompts/templates.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_model_lists.lua"
+      ],
+      "consumers": [
+        "lookup.dictionary",
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.composer",
+        "assistant.quick-panels",
+        "assistant.settings",
+        "assistant.action-and-prompt-management",
+        "assistant.file-manager-actions"
+      ]
+    },
+    {
+      "id": "assistant-localized-labels",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant_gettext.lua",
+        "addons/plugins/koassistant.koplugin/locale/ar/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/cs/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/de/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/es/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/fr/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/hi/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/id/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/it/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/ja/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/ko_KR/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/nl_NL/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/pl/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/pt/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/pt_BR/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/ru/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/th/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/tr/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/uk/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/vi/LC_MESSAGES/koassistant.po",
+        "addons/plugins/koassistant.koplugin/locale/zh/LC_MESSAGES/koassistant.po"
+      ],
+      "consumers": [
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.composer",
+        "assistant.stream",
+        "assistant.quick-panels",
+        "assistant.history",
+        "assistant.export",
+        "assistant.notebook-and-metadata",
+        "assistant.artifacts",
+        "assistant.book-picker",
+        "assistant.settings",
+        "assistant.action-and-prompt-management",
+        "assistant.behaviors-and-domains",
+        "assistant.file-manager-actions",
+        "xray.details"
+      ]
+    }
+  ]
+}
