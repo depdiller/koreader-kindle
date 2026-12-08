@@ -66,7 +66,8 @@ jobs:
           rules=tools/regression/install-delta.json
           python3 tools/regression_evidence.py compare-inventory \
             "$RUNNER_TEMP/checked-baseline/kindle.zip" "$reports/kindle.zip" \
-            --rules "$rules" --variant distribution > "$reports/inventory-distribution.json"
+            --rules "$rules" --variant distribution \
+            --evidence-root "$RUNNER_TEMP" --evidence-dir "$reports/inventory" > "$reports/inventory-distribution.json"
           for variant in full addons-only
           do
             args=()
@@ -77,7 +78,8 @@ jobs:
             python3 tools/build.py --ref HEAD "${args[@]}" --output "$RUNNER_TEMP/candidate-$variant"
             python3 tools/regression_evidence.py compare-inventory \
               "$RUNNER_TEMP/base-$variant" "$RUNNER_TEMP/candidate-$variant" \
-              --rules "$rules" --variant "$variant" > "$reports/inventory-$variant.json"
+              --rules "$rules" --variant "$variant" \
+              --evidence-root "$RUNNER_TEMP" --evidence-dir "$reports/inventory" > "$reports/inventory-$variant.json"
           done
       - name: Save the reviewed baseline for upgrade replay
         id: baseline-artifact

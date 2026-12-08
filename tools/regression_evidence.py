@@ -223,7 +223,29 @@ def verify_inventory_delta(before, after, allowed, label):
                          f"Unexpected: {sorted(actual - allowed)}. Absent: {sorted(allowed - actual)}")
 
 
-def compare_package_inventory(base, candidate, rules, variant):
+def write_inventory_evidence(base, candidate, before, after, variant, entries, destination, root):
+    def describe(path):
+        return {"path": path.resolve(strict=True).relative_to(root).as_posix(),
+                "sha256": dependencies.sha256(path)}
+
+    def write_json(path, value):
+        path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return path
+
+    root = root.resolve(strict=True)
+    destination = destination.resolve()
+    destination.relative_to(root)
+    destination.mkdir(parents=True, exist_ok=True)
+    if variant != "distribution":
+        base = write_json(destination / f"{variant}-base.json", before)
+        candidate = write_json(destination / f"{variant}-candidate.json", after)
+    comparison = write_json(destination / f"{variant}-comparison.json",
+                            {"base": describe(base), "candidate": describe(candidate)})
+    write_json(destination / f"{variant}-item.json",
+               {"variant": variant, "allowed_paths": sorted(entries), "comparison": describe(comparison)})
+
+
+def compare_package_inventory(base, candidate, rules, variant, destination=None, evidence_root=None):
     if set(rules) != INVENTORY_VARIANTS:
         raise ValueError("Inventory rules must list all three packaging variants")
     entries = rules[variant]
@@ -235,6 +257,8 @@ def compare_package_inventory(base, candidate, rules, variant):
         raise ValueError("Compare ZIPs for distribution or staged directories for full/addons-only")
     before, after = file_inventory(base), file_inventory(candidate)
     verify_inventory_delta(before, after, set(entries), variant)
+    if destination:
+        write_inventory_evidence(base, candidate, before, after, variant, entries, destination, evidence_root)
     report = {"variant": variant, "files_before": len(before), "files_after": len(after),
               "changes": {name: {"base": before.get(name), "candidate": after.get(name)}
                           for name in sorted(entries)}}
@@ -403,6 +427,8 @@ def main():
     delta.add_argument("candidate", type=Path)
     delta.add_argument("--rules", type=Path, required=True)
     delta.add_argument("--variant", choices=sorted(INVENTORY_VARIANTS), required=True)
+    delta.add_argument("--evidence-dir", type=Path, help="write the inventories and the assemble item here")
+    delta.add_argument("--evidence-root", type=Path, help="root for relative evidence paths")
     assemble = commands.add_parser("assemble", help="join executed evidence rows into a report")
     assemble.add_argument("rows", type=Path, nargs="+")
     assemble.add_argument("--inventory", type=Path, action="append", default=[])
@@ -422,7 +448,10 @@ def main():
             print(json.dumps(file_inventory(args.path), indent=2, sort_keys=True))
             return
         if args.command == "compare-inventory":
-            report = compare_package_inventory(args.base, args.candidate, read_json(args.rules), args.variant)
+            if bool(args.evidence_dir) != bool(args.evidence_root):
+                raise ValueError("--evidence-dir and --evidence-root are required together")
+            report = compare_package_inventory(args.base, args.candidate, read_json(args.rules), args.variant,
+                                               args.evidence_dir, args.evidence_root)
             print(json.dumps(report, indent=2, sort_keys=True))
             return
         catalog = read_json(CATALOG)
