@@ -47,6 +47,9 @@ RUNTIME_OVERRIDES = {
     ),
     "cover-screenshot.patch": (
         Path("koreader/frontend/apps/filemanager/filemanagerbookinfo.lua"),
+        Path("koreader/frontend/document/document.lua"),
+        Path("koreader/frontend/document/koptinterface.lua"),
+        Path("koreader/frontend/document/pdfdocument.lua"),
         Path("koreader/frontend/ui/widget/screenshoter.lua"),
     ),
 }

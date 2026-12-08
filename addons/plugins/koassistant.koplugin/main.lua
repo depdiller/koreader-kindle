@@ -143,6 +143,13 @@ local AskGPT = WidgetContainer:extend{
   is_doc_only = false,
 }
 
+local function activeFileDialogPlugin()
+  local manager = FileManager.instance
+  if manager then return manager.koassistant end
+  local reader = package.loaded["apps/reader/readerui"]
+  return reader and reader.instance and reader.instance.koassistant
+end
+
 function AskGPT:init()
   logger.info("KOAssistant plugin: init() called")
 
@@ -293,24 +300,20 @@ function AskGPT:init()
     self:checkRecapReminder()
   end
   
-  -- Register file dialog buttons with delays to ensure they appear at the bottom
-  -- First attempt after a short delay to let core plugins register
-  UIManager:scheduleIn(0.5, function()
-    logger.info("KOAssistant: First file dialog button registration (0.5s delay)")
-    self:addFileDialogButtons()
-  end)
-
-  -- Second attempt after other plugins should be loaded
-  UIManager:scheduleIn(2, function()
-    logger.info("KOAssistant: Second file dialog button registration (2s delay)")
-    self:addFileDialogButtons()
-  end)
-
-  -- Final attempt to ensure registration in all contexts
-  UIManager:scheduleIn(5, function()
-    logger.info("KOAssistant: Final file dialog button registration (5s delay)")
-    self:addFileDialogButtons()
-  end)
+  -- Keep the late registration order without making the task queue own a UI.
+  local owner = setmetatable({ plugin = self }, { __mode = "v" })
+  local function registerFileDialogButtons(delay)
+    local plugin = owner.plugin
+    if plugin and plugin == activeFileDialogPlugin() then
+      logger.info("KOAssistant: File dialog button registration after", delay, "seconds")
+      plugin:addFileDialogButtons()
+    end
+    if plugin and delay == 5 then plugin._file_dialog_registration = nil end
+  end
+  self._file_dialog_registration = registerFileDialogButtons
+  for _, delay in ipairs{ 0.5, 2, 5 } do
+    UIManager:scheduleIn(delay, registerFileDialogButtons, delay)
+  end
   
   -- Patch FileManager for multi-select support
   self:patchFileManagerForMultiSelect()
@@ -606,26 +609,30 @@ function AskGPT:addFileDialogButtons()
     FileManagerFileSearcher = require("apps/filemanager/filemanagerfilesearcher")
   end)
   
-  -- Create closures that bind self
   -- All KOA buttons (utilities + main) distributed across rows (max 4 per row)
   -- Row cache avoids recomputing for each row slot in the same dialog open
-  -- Stored on self so delete callbacks can invalidate it
-  self._file_dialog_row_cache = { file = nil, rows = nil }
+  -- The class-level generators can outlive the registering plugin.
   local row_generators = {}
   local row_keys = { "zzz_koassistant_1a", "zzz_koassistant_1b", "zzz_koassistant_1c" }
   for slot = 1, 3 do
     local row_index = slot
     row_generators[slot] = function(file, is_file, book_props)
-      if self._file_dialog_row_cache.file ~= file then
-        self._file_dialog_row_cache.file = file
-        self._file_dialog_row_cache.rows = self:generateFileDialogRows(file, is_file, book_props)
+      local plugin = activeFileDialogPlugin()
+      if not plugin or (plugin.settings:readSetting("features") or {}).show_in_file_browser == false then return end
+      local cache = plugin._file_dialog_row_cache
+      if not cache or cache.file ~= file then
+        cache = { file = file, rows = plugin:generateFileDialogRows(file, is_file, book_props) }
+        plugin._file_dialog_row_cache = cache
       end
-      return self._file_dialog_row_cache.rows and self._file_dialog_row_cache.rows[row_index]
+      return cache.rows and cache.rows[row_index]
     end
   end
 
   local multi_file_generator = function(file, is_file, book_props)
-    return self:generateMultiSelectButtons(file, is_file, book_props)
+    local plugin = activeFileDialogPlugin()
+    if plugin and (plugin.settings:readSetting("features") or {}).show_in_file_browser ~= false then
+      return plugin:generateMultiSelectButtons(file, is_file, book_props)
+    end
   end
 
   local success_count = 0
@@ -1193,6 +1200,10 @@ function AskGPT:onDispatcherRegisterActions()
 end
 
 function AskGPT:onCloseDocument()
+  if self._file_dialog_registration then
+    UIManager:unschedule(self._file_dialog_registration)
+    self._file_dialog_registration = nil
+  end
   local browser = package.loaded.koassistant_xray_browser
   if browser then
     browser:releaseReader(self)
@@ -9791,9 +9802,6 @@ function AskGPT:patchFileManagerForMultiSelect()
     return
   end
   
-  -- Store reference to self for the closure
-  local koassistant_plugin = self
-
   -- Patch ButtonDialog.new to inject our button into multi-select dialogs
   if not ButtonDialog._orig_new_koassistant then
     ButtonDialog._orig_new_koassistant = ButtonDialog.new
@@ -9808,7 +9816,8 @@ function AskGPT:patchFileManagerForMultiSelect()
         local select_count = util.tableSize(fm.selected_files)
         local actions_enabled = select_count > 0
         
-        if actions_enabled then
+        local koassistant_plugin = fm.koassistant
+        if actions_enabled and koassistant_plugin then
           -- Create the close callback
           local close_callback = function()
             -- The dialog will be assigned to the variable after construction
@@ -11911,7 +11920,13 @@ function AskGPT:patchDocSettingsForChatIndex()
   DocSettings._original_updateLocation = DocSettings.updateLocation
 
   -- Replace with patched version
-  DocSettings.updateLocation = function(old_path, new_path)
+  DocSettings.updateLocation = function(old_path, new_path, copy)
+    -- Native copy/delete and same-path settings relocation keep KOAssistant's
+    -- independent sidecars and indexes under the original path.
+    if copy or not new_path or old_path == new_path then
+      return DocSettings._original_updateLocation(old_path, new_path, copy)
+    end
+
     -- Move custom sidecar files BEFORE calling KOReader's original function
     -- This way, when KOReader's purge() runs, our files are already gone
     -- and the old .sdr directory will be cleaned up automatically
@@ -11950,7 +11965,7 @@ function AskGPT:patchDocSettingsForChatIndex()
 
     -- Now call KOReader's original function
     -- Our files are gone, so purge() will successfully remove the old .sdr directory
-    DocSettings._original_updateLocation(old_path, new_path)
+    DocSettings._original_updateLocation(old_path, new_path, copy)
 
     -- Update KOAssistant chat index (after KOReader's work is done)
     local chat_index = G_reader_settings:readSetting("koassistant_chat_index", {})

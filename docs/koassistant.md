@@ -116,6 +116,8 @@ git archive --format=zip --output=koassistant.koplugin.zip \
 
 Установочная папка плагина может содержать пользовательские `apikeys.lua`, `configuration.lua`, `custom_actions.lua`, `behaviors/`, `domains/`. Ключи из UI также лежат в `settings/koassistant_settings.lua` под `features.api_keys`. Переписка, история, заметки и экспорт живут в `koassistant_chats/`, `koassistant_notebooks/`, `koassistant_exports/`, `settings/koassistant_*` и sidecar-каталогах книг. `koassistant_backups/` может включать ключи. Для кода берите очищенный снимок из `addons` с образцами `*.sample`. Данные с Kindle копируйте отдельно от исходников.
 
+При копировании книги KOReader копирует настройки книги, пользовательскую обложку и метаданные. Самостоятельные файлы и записи индексов KOAssistant остаются у исходной книги. При удалении KOReader убирает свои данные, а KOAssistant сохраняет собственные файлы и записи для восстановления. При перемещении KOAssistant переносит файлы и обновляет индексы.
+
 Публикуемый KOAssistant представляет собой модифицированную версию релиза `v0.19.1`. Сохраняйте `LICENSE`, `OWNER` и исходные уведомления. Вместе с кодом указывайте upstream, версию основы и перечень файлов, изменённых в проекте. SimpleUI и Project: Title входят в архив с исходными версиями и лицензиями.[^5]
 
 [^1]: Zeeyado. (2026). [KOAssistant v0.19.1](https://github.com/zeeyado/koassistant.koplugin/releases/tag/v0.19.1).
