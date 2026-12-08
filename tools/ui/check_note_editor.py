@@ -22,8 +22,9 @@ RESULTS = ("dictionary", "translate", "assistant")
 BOOK_FRAMES = ("first-book", "marker-saved", "first-book-turn", "first-book-resume", "marker-reopened")
 EDITOR_FRAMES = {"first": "editor-first", "second": "editor-second", "intersection-edit": "editor-intersection",
                  **{route: f"editor-{route}" for route in RESULTS}}
-FRAMES = (*BOOK_FRAMES, *EDITOR_FRAMES.values())
-NORMALIZATION = ["note-editor.tsv:process IDs validated then omitted", "editor PNGs: compare the dialog and keyboard rectangles"]
+NOTE_FRAMES = ("note-before-save", "note-after-save")
+FRAMES = (*BOOK_FRAMES, *EDITOR_FRAMES.values(), *NOTE_FRAMES)
+NORMALIZATION = ["note-editor.tsv:process IDs validated then omitted", "dialog PNGs: compare the editor, keyboard and Book note text rectangles"]
 Record = tuple[str, ...]
 
 
@@ -104,7 +105,7 @@ def check_editor(fields: Record, expected: str, suffix: str, size: tuple[int, in
 
 
 def check_visuals(directory: Path, size: tuple[int, int], marker: Record,
-                  editors: Mapping[str, EditorObservation]) -> dict[str, object]:
+                  editors: Mapping[str, EditorObservation], note_box: tuple[int, int, int, int]) -> dict[str, object]:
     from PIL import Image, ImageChops
 
     frames: dict[str, Image.Image] = {}
@@ -127,7 +128,12 @@ def check_visuals(directory: Path, size: tuple[int, int], marker: Record,
             "Restart did not render the saved reading position")
     require(ImageChops.difference(bare, frames["first-book-turn"]).getbbox() is not None,
             "Fixture did not leave the annotation page before closing")
+    note_images = {name: frames[name].crop(note_box) for name in NOTE_FRAMES}
+    require(ImageChops.difference(*note_images.values()).getbbox() is not None
+            and all(image.getextrema()[0] < 128 for image in note_images.values()),
+            "The Book note text did not visibly change after Save")
     return {"marker_box": marker_box, "word_box": (x, y, x + w, y + h),
+            "note_frames": {name: hashlib.sha256(image.tobytes()).hexdigest() for name, image in note_images.items()},
             "book_frames": {name: hashlib.sha256(frames[name].tobytes()).hexdigest() for name in BOOK_FRAMES},
             "editor_frames": {name: {"panel": hashlib.sha256(frames[name].crop(editors[route]["panel"]).tobytes()).hexdigest(),
                                      "keyboard": hashlib.sha256(frames[name].crop(editors[route]["keyboard"]).tobytes()).hexdigest()}
@@ -202,9 +208,13 @@ def measure(directory: Path, archive: Path, ref: str, profile: str, root: Path) 
         draft = single(data, f"{route}-draft")
         require(len(draft) == 6 and draft[:4] == ("3", "Gateway", "nil", "none") and draft[4] != draft[5]
                 and draft[4:] != first[4:], f"{directory}: {route} did not create its own marker-only source range")
-    owner_text, saved_text = single(data, "intersection-owner-text")
-    require(owner_text in (second[2], updated[2]) and saved_text == updated[2],
-            f"{directory}: save returned a different note or diverged from persisted content")
+    owner_text, rendered_text, saved_text, *bounds = single(data, "intersection-owner-text")
+    require(owner_text == rendered_text == saved_text == updated[2],
+            f"{directory}: the repainted note diverges from persisted content")
+    x, y, w, h = map(int, bounds)
+    note_box = (x, y, x + w, y + h)
+    require(0 <= x < x + w <= width and 0 <= y < y + h <= height,
+            f"{directory}: invalid Book note text geometry: {note_box}")
 
     environment = f"Linux {meta['arch']}, SDL {width}x{height} at {dpi} DPI"
     evidence: RunEvidence = {
@@ -220,7 +230,7 @@ def measure(directory: Path, archive: Path, ref: str, profile: str, root: Path) 
                    "created": created, "saved": saved, "reopened": reopened,
                    "result_drafts": {route: single(data, f"{route}-draft") for route in RESULTS},
                    "book_note_viewer_text_after_save": owner_text,
-                   **check_visuals(directory, (width, height), single(data, "marker"), editors)}
+                   **check_visuals(directory, (width, height), single(data, "marker"), editors, note_box)}
     return evidence, observation
 
 

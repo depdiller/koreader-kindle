@@ -50,6 +50,11 @@ def read_run(directory):
     return profile, geometry, log, glyph
 
 
+def evidence_files(directory, side):
+    files = FILES if side == "base" else [*FILES, "dictionary-pencil-input.tsv"]
+    return directory / "run.log", [directory / file for file in files]
+
+
 def compare(before, after):
     base_profile, base, base_log, base_glyph = read_run(before)
     profile, candidate, candidate_log, candidate_glyph = read_run(after)
@@ -99,12 +104,12 @@ def describe(path, root):
 def build_row(before, after, comparison, root, harness):
     def run(directory, failing):
         profile = json.loads((directory / "profile.json").read_bytes())
-        artifacts = FILES if failing else [*FILES, "dictionary-pencil-input.tsv"]
+        log, files = evidence_files(directory, "base" if failing else "candidate")
         result = {
             "status": "expected-fail" if failing else "pass",
             "command_or_steps": "tools/ui_test.py --distribution-zip … --vocabulary manual",
-            "log": describe(directory / "run.log", root),
-            "observables": [describe(directory / file, root) for file in artifacts],
+            "log": describe(log, root),
+            "observables": [describe(file, root) for file in files],
             "distribution_sha256": profile["distribution_sha256"],
             "appimage_sha256": profile["appimage_sha256"],
             "koreader_version": profile["core"],

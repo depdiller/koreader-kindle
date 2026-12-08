@@ -372,17 +372,22 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
         if key[:2] == ("lookup.pencil-target", "usable-edges"):
             from ui import check_pencil_repair
 
-            if (row["oracle_version"] != check_pencil_repair.ORACLE
+            if (row["oracle_version"] != check_pencil_repair.ORACLE or row["normalization"]
                     or row["allowed_deltas"] != check_pencil_repair.ALLOWED_DELTAS):
                 raise ValueError("Dictionary pencil repair uses an unexpected oracle or allowed delta")
+            verify_fixture(row, evidence, check_pencil_repair.FIXTURES)
             directories = [artifacts.check(row[side]["log"]).parent for side in ("base", "candidate")]
             measured = check_pencil_repair.compare(*directories)
             if measured != read_json(comparison) or measured["profile"] != key[2]:
                 raise ValueError("Dictionary pencil comparison differs from its measured results")
-            for side in ("base", "candidate"):
+            for side, directory in zip(("base", "candidate"), directories, strict=True):
                 if (measured[side]["source"] != evidence[side]["commit"] or
                         measured[side]["distribution_sha256"] != row[side]["distribution_sha256"]):
                     raise ValueError(f"Wrong {side} revision or ZIP for Dictionary pencil")
+                log, files = check_pencil_repair.evidence_files(directory, side)
+                recorded = {artifacts.check(item) for item in row[side]["observables"]}
+                if log != artifacts.check(row[side]["log"]) or recorded != set(files):
+                    raise ValueError(f"Missing measured Dictionary pencil artifacts for {side}")
         elif key[0] == "notes.pdf-partial-write":
             from ui import check_pdf_repair
 

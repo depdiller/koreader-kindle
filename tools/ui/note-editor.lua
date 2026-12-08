@@ -293,6 +293,7 @@ local function work(reader)
     local index = item == annotations[1] and 1 or 2
     record("intersection", initial.annotation_item.note, item.note, index, item.pos0, item.pos1)
     local selected_stack = stack()
+    shot("note-before-save")
     tap(button(selected, "edit_book_note"))
     local dialog, keyboard = observeEditor("intersection-edit", item.note, " discard", "editor-intersection")
     finishEditor(reader, "intersection-edit", "back", dialog, keyboard, selected_stack, selected, position)
@@ -303,11 +304,19 @@ local function work(reader)
     local updated = top()
     local returned = updated.annotation_item == item
     local no_extra = sameStack(selected_stack)
-    record("intersection-owner-text", updated.text, item.note)
     assert(returned and no_extra and not UIManager:isWidgetShown(dialog) and not UIManager:isWidgetShown(keyboard)
         and rolling.xpointer == position, "Save did not return to the selected note")
     record("intersection-save-close", "save", returned, no_extra, UIManager:isWidgetShown(dialog),
         UIManager:isWidgetShown(keyboard), rolling.current_page, rolling.xpointer, #annotations)
+    -- BookNoteViewer reconciles its annotation after the repaint that exposes it.
+    coroutine.yield()
+    assert(top() == selected and sameStack(selected_stack), "The saved note changed its window or stack")
+    local rendered = selected.scroll_text_w.text_widget
+    assert(selected.text == item.note and rendered.text == item.note, "BOOK_NOTE_TEXT_STALE_AFTER_REPAINT")
+    local text_box = rendered.dimen
+    record("intersection-owner-text", selected.text, rendered.text, item.note,
+        text_box.x, text_box.y, text_box.w, text_box.h)
+    shot("note-after-save")
     tap(button(updated, "edit_book_note"))
     dialog, keyboard = observeEditor("intersection-reedit", item.note, " discard")
     finishEditor(reader, "intersection-reedit", "cancel", dialog, keyboard, selected_stack, selected, position)
@@ -349,13 +358,13 @@ end
 
 local function library() return FileManager.instance end
 
-local function withFixtureTimestamp(reader)
+local function resumeWithFixtureTimestamp(thread)
     local date = os.date
     os.date = function(format, timestamp)
         if format == "%Y-%m-%d %H:%M:%S" and not timestamp then timestamp = 1767268800 end
         return date(format, timestamp)
     end
-    local ok, err = pcall(work, reader)
+    local ok, err = coroutine.resume(thread)
     os.date = date
     if not ok then error(err, 0) end
 end
@@ -366,13 +375,21 @@ expect("library", library, function(manager)
         if item.path == book then
             chooser:onMenuSelect(item)
             expect("reader", function() return ReaderUI.instance end, function(reader)
-                withFixtureTimestamp(reader)
-                reader:onHome()
-                expect("library after close", library, function()
-                    ledger:close()
-                    print("KINDLE_UI_TEST_OK")
-                    UIManager:quit(0)
-                end)
+                local thread = coroutine.create(function() work(reader) end)
+                local function step()
+                    resumeWithFixtureTimestamp(thread)
+                    if coroutine.status(thread) ~= "dead" then
+                        expect("Book note after Save", top, step)
+                        return
+                    end
+                    reader:onHome()
+                    expect("library after close", library, function()
+                        ledger:close()
+                        print("KINDLE_UI_TEST_OK")
+                        UIManager:quit(0)
+                    end)
+                end
+                step()
             end)
             return
         end
