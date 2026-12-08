@@ -521,7 +521,7 @@
     {
       "id": "vocabulary.card",
       "owner": "vocabulary",
-      "sources": ["addons/patches/27-vocab-anki.lua", "addons/patches/26-vocab-notes.lua"],
+      "sources": ["addons/patches/27-vocab-anki.lua", "addons/patches/26-vocab-notes.lua", "addons/modules/kindlehf/vocabulary/viewer.lua"],
       "contracts": ["vocab.storage-and-review", "vocab.passage", "windows.stack"],
       "states": [
         {
@@ -553,7 +553,7 @@
     {
       "id": "vocabulary.source-and-passage",
       "owner": "vocabulary",
-      "sources": ["addons/patches/2-vocab-passage.lua", "addons/patches/27-vocab-anki.lua", "addons/patches/26-vocab-notes.lua"],
+      "sources": ["addons/patches/2-vocab-passage.lua", "addons/patches/27-vocab-anki.lua", "addons/patches/26-vocab-notes.lua", "addons/modules/kindlehf/vocabulary/viewer.lua"],
       "contracts": ["vocab.passage", "windows.page-preview", "windows.stack"],
       "states": [
         {

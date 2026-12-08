@@ -11,7 +11,6 @@ local Size = require("ui/size")
 local Geom = require("ui/geometry")
 local Blitbuffer = require("ffi/blitbuffer")
 local Button = require("ui/widget/button")
-local ButtonTable = require("ui/widget/buttontable")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
@@ -50,6 +49,7 @@ local modules = DataStorage:getDataDir() .. "/patches/kindlehf/vocabulary/"
 local SQLite = dofile(modules .. "sqlite.lua")
 local Queries = dofile(modules .. "queries.lua")
 local Writes = dofile(modules .. "writes.lua")
+local Viewer = dofile(modules .. "viewer.lua")
 local function openVocabulary(...)
     return SQ3.open(...)
 end
@@ -160,25 +160,6 @@ local function citation(item)
     return quote, title, source
 end
 
-local function fitViewerHeight(self, maximum, inset, min_lines)
-    if #self.text > 2048 then return maximum end
-    local settings = G_reader_settings:readSetting("textviewer_text_types", {})
-    local lookup = settings[self.text_type] or self.text_types[self.text_type]
-    local face = Font:getFace(lookup.monospace_font and "smallinfont" or "x_smallinfofont", lookup.font_size)
-    local measure = TextBoxWidget:new{
-        text = self.text, face = face, auto_para_direction = true, for_measurement_only = true,
-        width = self.width - 2 * inset - ScrollTextWidget.scroll_bar_width - ScrollTextWidget.text_scroll_span,
-    }
-    local body_h = math.max(min_lines, measure:getAllLineCount()) * measure:getLineHeight() + 2 * inset
-    measure:free()
-    local dock = ButtonTable:new{
-        width = self.width - 2 * self.button_padding, buttons = self.buttons_table, zero_sep = true,
-    }
-    local height = self.title_height + body_h + dock:getSize().h
-    dock:free()
-    return math.min(maximum, height)
-end
-
 local function passagePage(item, reader)
     if reader then
         local position, source_matches, range = package.loaded.vocab_notes.resolveSource(item, reader)
@@ -220,7 +201,7 @@ function SourceView:init(reinit)
         })
     end
     local header = FrameContainer:new{ padding = inset, bordersize = 0, book }
-    self.height = fitViewerHeight(self, max_height - header:getSize().h, inset, 1)
+    self.height = Viewer.fitHeight(self, max_height - header:getSize().h, inset, 1)
     if self.has_quote then
         Quote.viewer.init(self, reinit)
     else
@@ -399,51 +380,6 @@ local function editDefinition(owner, item, on_saved)
     dialog:onShowKeyboard()
 end
 
-local CardView = TextViewer:extend{}
-
-function CardView:init(reinit)
-    local inset = self.text_padding + self.text_margin
-    local schedule = FrameContainer:new{
-        padding = 0, padding_left = inset, padding_right = inset, padding_top = Size.padding.default,
-        bordersize = 0,
-        TextBoxWidget:new{
-            text = self.schedule, face = list_info_face, fgcolor = subtitle_color,
-            width = self.width - 2 * inset, auto_para_direction = true,
-        },
-    }
-    local available_h = self.max_frame_height - 2 * Size.border.window - schedule:getSize().h
-    self.height = fitViewerHeight(self, available_h, inset, 3)
-    local previous_frame = reinit and self.frame.dimen
-    if reinit then self.frame:free() end
-    TextViewer.init(self, reinit)
-    -- Keep the glyph size and expand its touch target.
-    for _, button in ipairs({ self.titlebar.left_button, self.titlebar.right_button }) do
-        local extra_height = touchTarget() - button:getSize().h
-        if extra_height > 0 then
-            button.padding_bottom = button.padding_bottom + extra_height
-            button:update()
-        end
-    end
-    local group = self.frame[1]
-    table.insert(group, 2, schedule)
-    group:resetLayout()
-    self.schedule_widget = schedule[1]
-    if self.owner_frame then
-        local size = self.frame:getSize()
-        local owner = self.owner_frame
-        local offset = function(origin, length, frame_length, screen_length)
-            local centered = origin + math.floor((length - frame_length) / 2)
-            return math.max(0, math.min(centered, screen_length - frame_length))
-                - math.floor((screen_length - frame_length) / 2)
-        end
-        self.movable:setMovedOffset(Geom:new{
-            x = offset(owner.x, owner.w, size.w, Screen:getWidth()),
-            y = offset(owner.y, owner.h, size.h, Screen:getHeight()),
-        })
-    end
-    if previous_frame then UIManager:setDirty("all", "partial", previous_frame) end
-end
-
 local function openCard(word, owner, reader, words)
     local notes = package.loaded.vocab_notes
     if not notes or (owner and (not UIManager:isWidgetShown(owner)
@@ -525,10 +461,10 @@ local function openCard(word, owner, reader, words)
     local rows = Layout.toolbarRows(actions, dock_width)
     local schedule = item.due_time and (item.due_time <= os.time() and _("Due now")
         or T(_("Due in %1"), formatTimeUntil(item.due_time))) or _("No review scheduled")
-    viewer = CardView:new{
+    viewer = Viewer.Card:new{
         title = title, text = text, text_type = "lookup", schedule = schedule,
         width = width, title_height = title_height, buttons_table = rows,
-        max_frame_height = max_frame_height, owner_frame = owner_frame,
+        max_frame_height = max_frame_height, owner_frame = owner_frame, touch_target = touchTarget(),
     }
     Windows.attachTextMenu(viewer, { text = _("Delete"), align = "left", callback = confirmDelete })
     Windows.show(owner, viewer, "_vocab_card")
