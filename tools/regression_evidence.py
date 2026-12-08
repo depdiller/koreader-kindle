@@ -19,6 +19,25 @@ SCHEMA = CATALOG.with_name("evidence.schema.json")
 REGISTRY = CATALOG.with_name("ui-surfaces.json")
 INSTALL_DELTA = CATALOG.with_name("install-delta.json")
 DISTRIBUTION_CASES = {
+    ("assistant.flows", "chat-and-stream"),
+    ("assistant.flows", "document-lifetime"),
+    ("assistant.history-rotation", "keep-reply-draft"),
+    ("assistant.history-rotation", "restore-picker-child"),
+    ("assistant.integration-modes", "standalone-actions"),
+    ("assistant.integration-modes", "history-export-and-reload"),
+    ("platform.locale-and-library", "legacy-locale-idempotent"),
+    ("platform.locale-and-library", "library-recovery"),
+    ("platform.reader", "input-and-wake"),
+    ("platform.reader", "locked-and-library"),
+    ("platform.reader", "waveform-contract"),
+    ("ui.reader-variants", "epub-selection"),
+    ("ui.reader-variants", "pdf-range"),
+    ("ui.reader-variants", "xray-details"),
+    ("ui.row-layout", "allocations-and-thresholds"),
+    ("ui.row-layout", "dictionary-navigation"),
+    ("ui.row-layout", "review-rating-inset"),
+    ("ui.row-layout", "assistant-quick-grid"),
+    ("windows.stack", "close-in-order"),
     ("release.package", "first-book-open"),
     ("release.package", "distribution"),
     ("release.package", "upgrade-rollback"),
@@ -367,7 +386,8 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
             for observable in run["observables"]:
                 artifacts.check(observable)
             distribution = run.get("distribution_sha256")
-            if zip_digests and (key[:2] in DISTRIBUTION_CASES or distribution) and distribution != zip_digests[side]:
+            if (zip_digests and (evidence["phase"] == "release" or key[:2] in DISTRIBUTION_CASES or distribution)
+                    and distribution != zip_digests[side]):
                 raise ValueError(f"Wrong {side} distribution SHA-256 for {'/'.join(key)}")
         if key[:2] == ("lookup.pencil-target", "usable-edges"):
             from ui import check_pencil_repair
@@ -681,6 +701,68 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
                 if measured["revisions"][side] != {"source": evidence[side]["commit"],
                                                    "distribution_sha256": row[side]["distribution_sha256"]}:
                     raise ValueError(f"Wrong {side} revision or ZIP for standalone assistant")
+        elif key[0] == "ui.row-layout":
+            from ui import check_row_layout
+
+            if not archive_paths:
+                raise ValueError("Row layout verification requires both measured ZIPs")
+            case = key[1]
+            verify_fixture(row, evidence, check_row_layout.FIXTURES[case])
+            refs = {side: evidence[side]["commit"] for side in ("base", "candidate")}
+            rebuilt = check_row_layout.build_row(comparison.parent, case, key[2], archive_paths, refs, artifacts.root)
+            if row != rebuilt:
+                raise ValueError("Row layout evidence differs from independently measured results")
+        elif key[0] == "assistant.flows":
+            from ui import check_assistant_flows
+
+            case = key[1]
+            verify_fixture(row, evidence, check_assistant_flows.FIXTURES)
+            if (row["oracle_version"] != check_assistant_flows.ORACLE
+                    or row["normalization"] != check_assistant_flows.CASE_NORMALIZATIONS[case]
+                    or row["allowed_deltas"] != check_assistant_flows.ALLOWED_DELTAS[case]):
+                raise ValueError(f"Unexpected assistant flow oracle for {'/'.join(key)}")
+            measured = check_assistant_flows.measure(comparison.parent, case, key[2])
+            if measured != read_json(comparison):
+                raise ValueError("Assistant flow comparison differs from independently measured results")
+            for side in ("base", "candidate"):
+                log, files = check_assistant_flows.evidence_files(comparison.parent, case, side)
+                recorded = [artifacts.check(item) for item in row[side]["observables"]]
+                if log != artifacts.check(row[side]["log"]) or recorded != files:
+                    raise ValueError(f"Wrong measured assistant flow artifacts for {side}")
+                if measured["revisions"][side] != {"source": evidence[side]["commit"],
+                                                   "distribution_sha256": row[side]["distribution_sha256"]}:
+                    raise ValueError(f"Wrong {side} revision or ZIP for assistant flow")
+        elif key[0] == "ui.reader-variants":
+            from ui import check_reader_variants
+
+            if not archive_paths:
+                raise ValueError("Reader variant verification requires both measured ZIPs")
+            case = key[1]
+            fixture = ("tools/ui/check_reader_variants.py", "tools/ui_test.py", "tools/ui/reader-variants.lua",
+                       f"tools/ui/{check_reader_variants.CASES[case]}.lua",
+                       *(f"tools/ui/{asset}" for asset in check_reader_variants.SHARED_ASSETS))
+            verify_fixture(row, evidence, fixture)
+            if (row["oracle_version"] != check_reader_variants.ORACLE
+                    or row["normalization"] != check_reader_variants.NORMALIZATION or row["allowed_deltas"]):
+                raise ValueError(f"Unexpected reader variants oracle for {'/'.join(key)}")
+            expected = read_json(comparison)
+            for side in ("base", "candidate"):
+                run, observed = check_reader_variants.measure(
+                    case, comparison.parent / side, key[2], artifacts.root, archive_paths[side], evidence[side]["commit"])
+                rebuilt = json.loads(json.dumps({"oracle": check_reader_variants.ORACLE, **observed}))
+                if run != row[side] or rebuilt != expected:
+                    raise ValueError(f"Reader variant evidence differs from independently measured {side} results")
+        elif key[0] == "platform.reader":
+            from ui import check_platform_reader
+
+            if not archive_paths:
+                raise ValueError("Platform reader verification requires both measured ZIPs")
+            verify_fixture(row, evidence, check_platform_reader.FIXTURES)
+            rebuilt = check_platform_reader.build_row(comparison.parent, key[2], artifacts.root, archive_paths, key[1])
+            measured = read_json(comparison)
+            if row != rebuilt or any(measured["runs"][side]["source"] != evidence[side]["commit"]
+                                     for side in ("base", "candidate")):
+                raise ValueError("Platform reader comparison differs from independently measured results")
         elif key[0] == "platform.locale-and-library":
             from ui import check_locale_library
 

@@ -187,8 +187,10 @@ local function fail_reader_open(already_released)
 end
 
 fail_reader_open(false)
+if arg[1] == "--trace" then print("failed-open", "sole", refs, native_closes) end
 assert(refs == 0 and native_closes == 1, "failed reader startup leaked the unlocked PDF")
 fail_reader_open(true)
+if arg[1] == "--trace" then print("failed-open", "shared", refs, native_closes) end
 assert(refs == 1 and native_closes == 0, "failed reader startup released the other owner's reference")
 document:close()
 assert(refs == 0 and native_closes == 1)

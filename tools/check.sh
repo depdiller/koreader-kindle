@@ -42,6 +42,7 @@ luajit tools/test-locked-pdf-release.lua
 luajit tools/test-dialog-ownership.lua
 luajit tools/test-action-rows.lua
 luajit tools/test-action-anchors.lua
+luajit tools/test-action-layout-compat.lua "$temp/install/koreader" > /dev/null
 mkdir -p "$temp/module-bootstrap/patches/kindlehf/vocabulary"
 luajit tools/test-module-bootstrap.lua "$temp/install/koreader" "$temp/module-bootstrap"
 luajit tools/test-ffi-subprocess.lua "$temp/install/koreader/ffi/util.lua" "$temp/install/koreader/frontend/util.lua"

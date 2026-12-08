@@ -684,7 +684,7 @@ jobs:
     name: Saved state and dialog transitions (${{ matrix.profile }})
     needs: package
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -718,7 +718,7 @@ jobs:
       - name: Check parsed images
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-pil
+          sudo apt-get install -y --no-install-recommends luajit python3-pil
       - name: Verify locale migration, library recovery and window stacks
         env:
           PROFILE: ${{ matrix.profile }}
@@ -755,6 +755,85 @@ jobs:
               --evidence-root "$root" --run --base-ref "$base" --candidate-ref "$GITHUB_SHA" \
               --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
               --appimage "$RUNNER_TEMP/KOReader.AppImage" > "$pair/row.json"
+          done
+      - name: Verify Dictionary navigation, Review and both Quick Actions layouts
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          layout="$root/rows/$PROFILE"
+          base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          image="$RUNNER_TEMP/KOReader.AppImage"
+          mkdir -p "$layout"/{dictionary,review,quick}
+          row_args=(--profile "$PROFILE" --evidence-root "$root" --base "$base" --candidate "$GITHUB_SHA"
+            --base-zip "$base_zip" --candidate-zip "$candidate_zip")
+          /usr/bin/python3 tools/ui/check_row_layout.py "$layout/dictionary" --case dictionary-navigation \
+            "${row_args[@]}" --appimage "$image" > "$layout/dictionary/row.json"
+          for side in base candidate
+          do
+            ref="$base"
+            archive="$base_zip"
+            if [[ "$side" == candidate ]]; then
+              ref="$GITHUB_SHA"
+              archive="$candidate_zip"
+            fi
+            /usr/bin/python3 tools/ui_test.py --appimage "$image" --ref "$ref" --distribution-zip "$archive" \
+              --profile "$PROFILE" --vocabulary definition --output "$layout/review/$side"
+            /usr/bin/python3 tools/ui_test.py --appimage "$image" --ref "$ref" --distribution-zip "$archive" \
+              --profile "$PROFILE" --assistant-chat en --output "$layout/quick/$side"
+            cp -R "$root/assistant/$PROFILE/standalone-actions/$side" "$layout/quick/$side/fallback"
+          done
+          /usr/bin/python3 tools/ui/check_row_layout.py "$layout/review" --case review-rating-inset \
+            "${row_args[@]}" > "$layout/review/row.json"
+          /usr/bin/python3 tools/ui/check_row_layout.py "$layout/quick" --case assistant-quick-grid \
+            "${row_args[@]}" > "$layout/quick/row.json"
+      - name: Verify native reader variants and integrated assistant flows
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          image="$RUNNER_TEMP/KOReader.AppImage"
+          for case in epub-selection pdf-range xray-details
+          do
+            pair="$root/reader-variants/$PROFILE/$case"
+            mkdir -p "$pair"
+            /usr/bin/python3 tools/ui/check_reader_variants.py run --case "$case" --profile "$PROFILE" --ref "$base" \
+              --distribution-zip "$base_zip" --appimage "$image" --output "$pair/base"
+            /usr/bin/python3 tools/ui/check_reader_variants.py run --case "$case" --profile "$PROFILE" --ref "$GITHUB_SHA" \
+              --distribution-zip "$candidate_zip" --appimage "$image" --output "$pair/candidate"
+            /usr/bin/python3 tools/ui/check_reader_variants.py compare "$pair" --case "$case" --profile "$PROFILE" \
+              --base-ref "$base" --base-zip "$base_zip" --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" \
+              --evidence-root "$root" > "$pair/row.json"
+          done
+          for case in chat-and-stream document-lifetime
+          do
+            pair="$root/assistant-flows/$PROFILE/$case"
+            mkdir -p "$pair"
+            /usr/bin/python3 tools/ui/check_assistant_flows.py "$pair" --case "$case" --profile "$PROFILE" \
+              --base-ref "$base" --base-zip "$base_zip" --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" \
+              --evidence-root "$root" --appimage "$image" --run > "$pair/row.json"
+          done
+      - name: Verify reader wake, locking, locale and refresh
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          profiles=("$PROFILE")
+          if [[ "$PROFILE" == compact ]]; then
+            profiles+=(host)
+          fi
+          for profile in "${profiles[@]}"
+          do
+            /usr/bin/python3 tools/ui/check_platform_reader.py "$root/platform-reader/$profile" \
+              --profile "$profile" --base "$base" --candidate "$GITHUB_SHA" \
+              --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --appimage "$RUNNER_TEMP/KOReader.AppImage" --evidence-root "$root"
           done
       - name: Save window, library and standalone assistant observations
         if: always()
@@ -937,12 +1016,21 @@ jobs:
           done
           /usr/bin/python3 tools/regression_evidence.py assemble evidence-ui-state/window-stack/*/row.json \
             evidence-ui-state/locale-library/*/row-*.json evidence-ui-state/assistant/*/*/row.json \
+            evidence-ui-state/reader-variants/*/*/row.json evidence-ui-state/assistant-flows/*/*/row.json \
+            evidence-ui-state/platform-reader/*/row-*.json \
             --base "$base" --phase local > evidence-ui-state/ui-state.json
+          mkdir -p evidence-ui-row-allocations
+          /usr/bin/python3 tools/ui/check_row_layout.py evidence-ui-row-allocations \
+            --case allocations-and-thresholds --profile host --evidence-root . \
+            --base "$base" --candidate "$GITHUB_SHA" --base-zip checked-baseline/kindle.zip \
+            --candidate-zip checked-package/kindle.zip > evidence-ui-row-allocations/row.json
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-ui-state/rows/*/*/row.json \
+            --base "$base" --phase local > evidence-ui-state/rows.json
           /usr/bin/python3 tools/regression_evidence.py assemble --root . \
             checked-package/package-evidence/*-row.json evidence-window-ownership/host/row.json \
             checked-package/release-inputs/*-row.json \
             evidence-vocabulary-reset/row.json evidence-statistics-sync/row.json evidence-patch-hooks/*/row.json \
-            evidence-vocabulary-compatibility/*/row.json \
+            evidence-vocabulary-compatibility/*/row.json evidence-ui-row-allocations/row.json \
             --group evidence-first-book/first-book.json \
             --group evidence-window-ownership/ai-note.json \
             --group evidence-window-budget/window-budget.json \
@@ -950,6 +1038,7 @@ jobs:
             --group evidence-note-editor/note-editor.json \
             --group evidence-lookup-results/lookup-results.json \
             --group evidence-ui-state/ui-state.json \
+            --group evidence-ui-state/rows.json \
             --group evidence-rendered-geometry/geometry.json \
             --group evidence/pencil-repair.json \
             --group evidence-pdf/pdf-repair.json \
@@ -984,6 +1073,7 @@ jobs:
             evidence-window-budget/
             evidence-page-preview/
             evidence-ui-state/
+            evidence-ui-row-allocations/
             evidence-patch-hooks/
             evidence-window-ownership/
             evidence-vocabulary/

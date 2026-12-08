@@ -55,6 +55,7 @@ local UIManager
 local ReaderUI = {
     onClose = function(self)
         self.saved_xpointer = self.rolling and self.rolling.xpointer
+        self.saved_page_position = self.paging and self.paging.current_pos
         UIManager:close(self.dialog, "full")
     end,
 }
@@ -81,13 +82,14 @@ local function expect_refresh(label, expected)
     UIManager:_checkTasks()
     UIManager:forceRePaint()
     assert(last_mode == expected, label .. " should use " .. tostring(expected) .. ", got " .. tostring(last_mode))
+    if arg[1] == "--trace" then print("refresh", avoid_flashing, label, tostring(last_mode)) end
     last_mode = nil
 end
 
 local scrolling = {
     SCROLL_METHOD_CLASSIC = 1,
     SCROLL_METHOD_ON_RELEASE = 2,
-    cancelInertialScroll = noop,
+    cancelInertialScroll = function(self) self.inertia = false end,
     cancelledByTouch = noop,
     accountManualScroll = noop,
     startInertialScroll = noop,
@@ -130,8 +132,10 @@ local function verify_reader(kind, class_name)
 
     pan(reader)
     expect_refresh(kind .. " pan before input is blocked", "Fast")
+    scrolling.inertia = true
     Input:inhibitInput(true)
     Input:inhibitInput(false)
+    assert(not scrolling.inertia, "Input reset did not cancel inertia")
     expect_refresh(kind .. " final repaint from input reset", "Partial")
     if kind == "rolling" then
         assert(reader.xpointer == document:getXPointer(), "input reset left the old reading position")
@@ -174,7 +178,9 @@ local function verify_reader(kind, class_name)
     assert(UIManager.currently_scrolling and reader._pan_started)
 
     -- Closing a reader and cancelling its replacement leaves no subsequent input reset.
+    scrolling.inertia = true
     window:onClose()
+    assert(not scrolling.inertia, "Closing during a pan did not cancel inertia")
     if kind == "rolling" then
         assert(window.saved_xpointer == document:getXPointer(), "closing saved the old reading position")
     end
@@ -183,6 +189,27 @@ local function verify_reader(kind, class_name)
     ReaderUI.instance = nil
     UIManager:setDirty(nil, "full")
     expect_refresh(kind .. " full in file manager after cancellation", "Full")
+    -- Reconstruct the controller with the persisted location, as on a new book open.
+    local saved = kind == "rolling" and tonumber(window.saved_xpointer:match("^position%-(%d+)$")) or window.saved_page_position
+    local next_reader = setmetatable({ current_pos = saved, ui = reader.ui, view = reader.view,
+        scroll_method = scrolling.SCROLL_METHOD_CLASSIC, scroll_activation_delay = 1, pan_interval = 1,
+        _gotoPos = reader._gotoPos, onPanningRel = reader.onPanningRel }, { __index = class })
+    document.getXPointer = function() return "position-" .. next_reader.current_pos end
+    ReaderUI.instance = setmetatable({ [kind] = next_reader, dialog = dialog, document = document, scrolling = scrolling },
+        { __index = ReaderUI })
+    UIManager:show(dialog, "full")
+    expect_refresh(kind .. " reopen", "Full")
+    pan(next_reader)
+    assert(next_reader.current_pos == saved + 20)
+    expect_refresh(kind .. " first reopened pan", "Fast")
+    next_reader:onPanRelease()
+    expect_refresh(kind .. " first reopened release", "Partial")
+    ReaderUI.instance:onClose()
+    expect_refresh(kind .. " close reopened reader", "Full")
+    ReaderUI.instance = nil
+    if arg[1] == "--trace" then
+        print("position", avoid_flashing, kind, reader.current_pos, tostring(window.saved_xpointer), scrolling.inertia)
+    end
 end
 
 for _, avoid in ipairs({ false, true }) do

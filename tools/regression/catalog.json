@@ -309,7 +309,10 @@
         "addons/patches/2-action-layout.lua",
         "addons/patches/21-tidy-dict.lua",
         "addons/patches/27-vocab-anki.lua",
-        "addons/plugins/koassistant.koplugin/koassistant_ui/action_grid.lua"
+        "addons/plugins/koassistant.koplugin/koassistant_ui/action_grid.lua",
+        "tools/test-action-layout-compat.lua",
+        "tools/ui/dictionary-navigation.lua",
+        "tools/ui/check_row_layout.py"
       ],
       "cases": [
         {
@@ -320,8 +323,8 @@
           "fixture": "Чётная и нечётная ширина, размеры коротких и длинных подписей, размеры разделителя",
           "exercise": "Прогнать подходящие ряды старых строителей и общего расчёта на пороге ширины и на ±1 px. Для каждого варианта проверить объявленный выбор ряда.",
           "oracle": "Целочисленные ячейки и явные промежутки исчерпывают ширину. Остаток, порядок, парность и перенос соответствуют варианту. Границы не перекрываются.",
-          "currentEvidence": "source-only",
-          "entry": "Предлагаемый модульный стенд LuaJIT"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_row_layout.py"
         },
         {
           "id": "dictionary-navigation",
@@ -333,8 +336,8 @@
           "fixture": "StarDict с несколькими статьями, AI в кнопке и в AI…, короткая и длинная русская подпись Vocabulary",
           "exercise": "Открыть нижние ряды, пройти стрелками по статьям, сохранить слово. Проверить перенос и зеркальность при RTL.",
           "oracle": "Крайние стрелки симметричны, промежутки и полный вертикальный диапазон совпадают со спецификацией. Центр, обрезка и команды проверены на отрисованных кнопках.",
-          "currentEvidence": "ci-partial",
-          "entry": "tools/ui_test.py --vocabulary manual + замер paintTo, ввод и PNG"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_row_layout.py"
         },
         {
           "id": "review-rating-inset",
@@ -346,8 +349,8 @@
           "fixture": "Again и Remembered с коротким и длинным интервалами",
           "exercise": "Открыть рецензирование карточки, показать ответ и нажать обе оценки у соседних границ на отдельных фикстурах.",
           "oracle": "Группы подпись + интервал центрированы и помещаются. Видны оба конца укороченной линии. На обеих сторонах срабатывает правильная оценка ровно один раз.",
-          "currentEvidence": "ci-partial",
-          "entry": "tools/ui_test.py --vocabulary manual + замер paintTo, ввод и PNG"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_row_layout.py"
         },
         {
           "id": "assistant-quick-grid",
@@ -359,8 +362,8 @@
           "fixture": "Quick Settings и Quick Actions с короткой подписью и длинным названием модели",
           "exercise": "Проверить порог укладки пары, неравные ячейки, одинарную строку, прокрутку длинного списка, вариант штатного адаптера и автономный fallback.",
           "oracle": "Порядок команд сохранён. Каждый вариант удовлетворяет своему выравниванию, границам линии и порогу высоты. Первая и последняя доступные команды принимают касания.",
-          "currentEvidence": "ci-partial",
-          "entry": "tools/ui/assistant-chat.lua и сценарий автономного KOAssistant + замеры, ввод и PNG"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_row_layout.py"
         }
       ]
     },
@@ -828,7 +831,9 @@
         "addons/plugins/koassistant.koplugin",
         "tools/ui/assistant-chat.lua",
         "tools/ui/assistant-stream.lua",
-        "tools/test-koassistant-storage.lua"
+        "tools/test-koassistant-storage.lua",
+        "tools/ui/check_assistant_flows.py",
+        "tools/ui/assistant-document-lifetime.lua"
       ],
       "cases": [
         {
@@ -841,8 +846,8 @@
           "fixture": "Русский и английский профили, офлайн SSE/NDJSON, частичный ответ и клавиатура",
           "exercise": "Запустить из книги, ответить, остановить, повторить после обрыва, открыть сохранённую историю и действия текста.",
           "oracle": "Тексты, порядок и ограничения обновлений, клавиатура, черновик, история и перенос выделенного текста в действие совпадают с принятыми трассами. Нет активного запроса после закрытия.",
-          "currentEvidence": "ci-partial",
-          "entry": "tools/ui_test.py --assistant-chat en/ru и --assistant-stream"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_flows.py"
         },
         {
           "id": "document-lifetime",
@@ -854,8 +859,8 @@
           "fixture": "Книга из одной страницы и EPUB из нескольких страниц, локальный X-Ray cache",
           "exercise": "Получить контекст видимой/скрытой книги, открыть Dictionary → X-Ray, закрыть книгу и проверить очередь.",
           "oracle": "Последняя страница включена, чтение не сдвигается, закрытые окна и Reader не удерживаются через config/очередь.",
-          "currentEvidence": "ci-partial",
-          "entry": "tools/ui_test.py --xray, тест Dictionary → X-Ray в tools/ui/vocabulary.lua"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_assistant_flows.py"
         }
       ]
     },
@@ -877,7 +882,12 @@
         "addons/patches/29-refresh-after-kindle-screensaver.lua",
         "addons/patches/291-locked-pdf-lifecycle.lua",
         "addons/patches/292-library-compatibility.lua",
-        "runtime/kindlehf-v2025.10/koreader/ffi/framebuffer_mxcfb.lua"
+        "runtime/kindlehf-v2025.10/koreader/ffi/framebuffer_mxcfb.lua",
+        "tools/ui/check_platform_reader.py",
+        "tools/ui/platform-reader.lua",
+        "tools/ui/platform-framebuffer.lua",
+        "tools/test-scroll-reset.lua",
+        "tools/test-locked-pdf-release.lua"
       ],
       "cases": [
         {
@@ -888,8 +898,8 @@
           "fixture": "Прерванный жест, оба режима обновления, штатные и повторные события Kindle",
           "exercise": "Сбросить ввод, закрыть Reader, открыть снова. Пройти OutOfSS, ExitingSS и несвязанные события.",
           "oracle": "Инерция остановлена, позиция сохранена, полное обновление поставлено один раз в нужный момент. Следующий жест работает.",
-          "currentEvidence": "ci",
-          "entry": "luajit tools/test-scroll-reset.lua"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_platform_reader.py"
         },
         {
           "id": "locked-and-library",
@@ -901,8 +911,8 @@
           "fixture": "Защищённый PDF, нестандартная обложка, legacy Project: Title, прежний русский профиль",
           "exercise": "Cancel, неверный и верный пароль, принудительный отказ открытия, смена оформления, перезапуск, новый выбор языка.",
           "oracle": "Отменённый PDF освобождён, успешный передан Reader. Старое оформление и язык мигрируют в ожидаемый момент, последующий предпочтительный выбор сохраняется.",
-          "currentEvidence": "ci-partial",
-          "entry": "tools/ui_test.py --library и --vocabulary manual-legacy; luajit tools/test-locked-pdf-release.lua"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_platform_reader.py"
         },
         {
           "id": "waveform-contract",
@@ -914,8 +924,8 @@
           "fixture": "Записанные события wake, поворота и прокрутки, задержанный ответ, соответствующий профиль Kindle и mock на границе framebuffer.",
           "exercise": "Вызвать реальные функции патчей и адаптера на стенде. Подать обычные, повторные и отменённые события. Пройти длинный поток и возврат к странице через AppImage.",
           "oracle": "Наблюдаемые режим, координаты и порядок обновлений, позиция чтения, первый жест и конечный PNG соответствуют принятому контракту. Команды проверяются до границы ОС.",
-          "currentEvidence": "ci-partial",
-          "entry": "luajit tools/test-scroll-reset.lua, tools/ui_test.py --assistant-stream + предлагаемый тест адаптера framebuffer"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_platform_reader.py"
         }
       ]
     },
@@ -1131,7 +1141,9 @@
         "tools/ui/epub-selection.lua",
         "tools/ui/pdf-selection.lua",
         "tools/ui/xray.lua",
-        "tools/ui/highlight.lua"
+        "tools/ui/highlight.lua",
+        "tools/ui/check_reader_variants.py",
+        "tools/ui/reader-variants.lua"
       ],
       "cases": [
         {
@@ -1144,8 +1156,8 @@
           "fixture": "EPUB со ссылкой, арабским текстом и аннотацией",
           "exercise": "Войти по ссылке, выделить несколько строк, открыть меню, сменить ориентацию при наличии маршрута и вернуться.",
           "oracle": "Точная позиция и источник, правильные действия, сохранность аннотации, читаемая панель.",
-          "currentEvidence": "local-partial",
-          "entry": "tools/ui_test.py --epub-selection"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_reader_variants.py"
         },
         {
           "id": "pdf-range",
@@ -1157,8 +1169,8 @@
           "fixture": "PDF с пустой страницей внутри диапазона и обычным/Reflow режимом",
           "exercise": "Выделить диапазон, отменить и повторить, открыть словарь, проверить якорь и повторное открытие аннотации.",
           "oracle": "Фактические диапазон, источник и позиция совпадают. Кадр, геометрия и обновление проверены.",
-          "currentEvidence": "local-partial",
-          "entry": "tools/ui_test.py --pdf-selection"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_reader_variants.py"
         },
         {
           "id": "xray-details",
@@ -1170,8 +1182,8 @@
           "fixture": "Current State, длинный список Details и вложенный словарь",
           "exercise": "Выделить нижнюю строку, открыть словарь, прокрутить к концу, открыть Settings, повернуть и закрыть.",
           "oracle": "Кнопки доступны, действие получает выбранный текст, позиция чтения сохранена, закрытое окно не удерживается.",
-          "currentEvidence": "local-partial",
-          "entry": "tools/ui_test.py --xray и предлагаемый замер удержания"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_reader_variants.py"
         }
       ]
     },

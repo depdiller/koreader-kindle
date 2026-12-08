@@ -256,11 +256,23 @@ return function(reader, _, output, finish)
                     "Wrong partial response state")
                 assert(not _G.KOAssistantStreaming, "Stream still marked active")
                 assert(UIManager:getTopmostVisibleWidget() == reader, "Stream dialog still open")
+                local retained = 0
                 for _, queued in ipairs(UIManager._task_queue) do
                     local delay = tasks[queued.action]
+                    if delay then retained = retained + 1 end
                     assert(not delay, ("Stream case %d retained a %.3fs callback after close"):format(index, delay or 0))
                 end
                 assertReaped(function()
+                    if os.getenv("KINDLE_ASSISTANT_FLOW_EVIDENCE") == "1" then
+                        local file = assert(io.open(output .. "/assistant-stream-events.jsonl", "a"))
+                        assert(file:write(require("json").encode({
+                            index = index, ok = ok, text = text or "", error = err or "",
+                            reasoning = reasoning or "", partial = partial or "", stopped = stopped == true,
+                            active = not not _G.KOAssistantStreaming, callbacks = retained,
+                            returned_to_book = UIManager:getTopmostVisibleWidget() == reader,
+                        }), "\n"))
+                        file:close()
+                    end
                     if not case.close_dialog then
                         step(index + 1)
                         return
