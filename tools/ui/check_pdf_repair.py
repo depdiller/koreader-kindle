@@ -16,6 +16,7 @@ else:
 
 
 ORACLE = "pdf-note-rollback-v1"
+FIXTURES = ("tools/ui_test.py", "tools/ui/pdf-selection.lua", "tools/ui/highlight.lua", "tools/ui/check_pdf_repair.py")
 ASSERTIONS = {
     "cancel": "PDF_PARTIAL_PAGE_WRITE_PERSISTED",
     "retry": "PDF_PARTIAL_PAGE_WRITE_BEFORE_RETRY",
@@ -122,19 +123,23 @@ def compare(directory, action):
     }
 
 
+def evidence_files(directory, side, action):
+    before, after = (directory / f"{side}-{phase}-{action}" for phase in PHASES)
+    return after / "run.log", [before / "run.log", *(path / name for path in (before, after) for name in ARTIFACTS)]
+
+
 def build_row(directory, action, comparison, root):
     data = compare(directory, action)
     comparison.write_text(json.dumps(data, indent=2) + "\n")
 
     def evidence(side):
         profile = data[side]
-        dirs = [directory / f"{side}-{phase}-{action}" for phase in PHASES]
+        log, files = evidence_files(directory, side, action)
         result = {
             "status": "expected-fail" if side == "base" else "pass",
             "command_or_steps": f"tools/ui_test.py --distribution-zip … --pdf-selection --pdf-write-failure before-{action}/after-{action}",
-            "log": describe(dirs[-1] / "run.log", root),
-            "observables": [describe(dirs[0] / "run.log", root), *(
-                describe(path / name, root) for path in dirs for name in ARTIFACTS)],
+            "log": describe(log, root),
+            "observables": [describe(path, root) for path in files],
             "distribution_sha256": profile["distribution_sha256"],
             "appimage_sha256": profile["appimage_sha256"],
             "koreader_version": profile["core"],
@@ -145,9 +150,8 @@ def build_row(directory, action, comparison, root):
         return result
 
     harness = Path(__file__).resolve().parents[2]
-    fixtures = ("tools/ui_test.py", "tools/ui/pdf-selection.lua", "tools/ui/highlight.lua", "tools/ui/check_pdf_repair.py")
     fixture = hashlib.sha256()
-    for filename in fixtures:
+    for filename in FIXTURES:
         fixture.update(hashlib.sha256((harness / filename).read_bytes()).digest())
     return {
         "contract": "notes.pdf-partial-write", "case": f"fail-then-{action}", "profile": data["profile"], "mode": "repair",

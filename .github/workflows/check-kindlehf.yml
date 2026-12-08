@@ -513,6 +513,44 @@ jobs:
           fi
           /usr/bin/python3 tools/ui/check_page_preview.py "$pair" \
             --profile "$PROFILE" --evidence-root "$root" > "$pair/row.json"
+      - name: Verify the note editor and stacked lookup results from both ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          image="$RUNNER_TEMP/KOReader.AppImage"
+          lookup="builds/lookup-results-evidence"
+          notes="builds/note-editor-evidence"
+          mkdir -p "$lookup/$PROFILE" "$notes/$PROFILE"
+          /usr/bin/python3 tools/ui/check_lookup_results.py "$lookup/$PROFILE" --profile "$PROFILE" \
+            --evidence-root "$lookup" --run --base-ref "$baseline" --base-zip "$base_zip" \
+            --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" --appimage "$image" \
+            > "$lookup/$PROFILE/row.json"
+          /usr/bin/python3 tools/ui/check_note_editor.py run --ref "$baseline" --distribution-zip "$base_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$notes/$PROFILE/base"
+          /usr/bin/python3 tools/ui/check_note_editor.py run --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$notes/$PROFILE/candidate"
+          /usr/bin/python3 tools/ui/check_note_editor.py compare "$notes/$PROFILE" --profile "$PROFILE" \
+            --evidence-root "$notes" --base-ref "$baseline" --base-zip "$base_zip" \
+            --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" > "$notes/$PROFILE/row.json"
+      - name: Save note editor measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: note-editor-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/note-editor-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Save stacked lookup measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lookup-results-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/lookup-results-evidence/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Save page preview measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -706,6 +744,16 @@ jobs:
           path: evidence-page-preview
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: note-editor-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-note-editor
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: lookup-results-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-lookup-results
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           pattern: patch-hooks-evidence-*-${{ github.run_attempt }}
           merge-multiple: true
           path: evidence-patch-hooks
@@ -766,6 +814,10 @@ jobs:
             --base "$base" --phase local > evidence-pdf-persistence/pdf-persistence.json
           /usr/bin/python3 tools/regression_evidence.py assemble evidence-page-preview/*/row.json \
             --base "$base" --phase local > evidence-page-preview/page-preview.json
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-note-editor/*/row.json \
+            --base "$base" --phase local > evidence-note-editor/note-editor.json
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-lookup-results/*/row.json \
+            --base "$base" --phase local > evidence-lookup-results/lookup-results.json
           for profile in compact paperwhite12 paperwhite12-landscape
           do
             pair="evidence-patch-hooks/$profile"
@@ -802,6 +854,8 @@ jobs:
             --group evidence-window-ownership/ai-note.json \
             --group evidence-window-budget/window-budget.json \
             --group evidence-page-preview/page-preview.json \
+            --group evidence-note-editor/note-editor.json \
+            --group evidence-lookup-results/lookup-results.json \
             --group evidence-rendered-geometry/geometry.json \
             --group evidence/pencil-repair.json \
             --group evidence-pdf/pdf-repair.json \

@@ -249,12 +249,13 @@ local function checkVocabularyPreview(filename, selection, output, finish)
     local origin = reader.paging.current_page
     local deadline = time.now() + time.s(12)
     local function step()
-        if preview.page_request and time.now() < deadline then
+        local pending = preview.requests and preview.requests.pending or preview.page_request
+        if pending and time.now() < deadline then
             UIManager:scheduleIn(0.05, step)
             return
         end
         local ok, err = xpcall(function()
-            local image = assert(not preview.page_request and preview.image, "PDF source page did not render")
+            local image = assert(not pending and preview.image, "PDF source page did not render")
             local gray = 0
             for y = 0, image:getHeight() - 1, 3 do
                 for x = 0, image:getWidth() - 1, 3 do

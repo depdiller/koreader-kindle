@@ -103,6 +103,16 @@ return function(reader, point, output, finish, repaint)
         UIManager:close(message)
     end
 
+    if os.getenv("KINDLE_STACKED_LOOKUPS") == "1" then
+        local ok, err = xpcall(function()
+            local scenario = assert(os.getenv("KINDLE_SELECTION_RESULTS_SCENARIO"))
+            local helper = dofile((scenario:gsub("selection%-results%.lua$", "lookup-results.lua")))
+            helper(reader, output, finish, pressIcon, pressAI, replaceQuery)
+        end, debug.traceback)
+        if not ok then finish(false, err) end
+        return
+    end
+
     local ok, err = xpcall(function()
         dictionary.startSdcv = function()
             return { { dict = "Fixture", word = "Reader", definition = "One who reads." } }

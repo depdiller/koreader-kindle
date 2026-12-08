@@ -1876,37 +1876,41 @@ local function checkDictionaryXrayRelease(reader, nextStep, finish)
         assert(not UIManager:isWidgetShown(dictionary) and not reader.dictionary.dict_window)
     end
 
-    local function afterClose(step)
-        -- Check reachability after gesture dispatch and the repaint have returned.
-        UIManager:tickAfterNext(function()
+    local function afterRelease(key, step)
+        -- Visibility must change synchronously. Check Lua reachability after
+        -- gesture dispatch, repaint and input-loop temporaries have unwound.
+        local deadline = time.now() + time.s(1)
+        local function check()
             local ok, err = xpcall(function()
                 UIManager:forceRePaint()
                 collectgarbage("collect")
                 collectgarbage("collect")
-                step()
+                if not windows[key] then
+                    step()
+                elseif time.now() < deadline then
+                    UIManager:scheduleIn(0.05, check)
+                else
+                    error("X-Ray retained closed widget: " .. key)
+                end
             end, debug.traceback)
             if not ok then finish(false, err) end
-        end)
+        end
+        UIManager:tickAfterNext(check)
     end
 
     lookup("Missing", false)
-    afterClose(function()
-        local missing_released = windows.Missing == nil
+    afterRelease("Missing", function()
         lookup("Reader", true)
-        afterClose(function()
-            local source_released = windows.Reader == nil
+        afterRelease("Reader", function()
             UIManager:close(browser._detail_viewer)
             UIManager:close(browser.menu)
-            afterClose(function()
+            afterRelease("detail", function()
                 if previous_actions then
                     settings:saveSetting("dictionary_popup_actions", previous_actions)
                 else
                     settings:delSetting("dictionary_popup_actions")
                 end
                 assert(cache.clearXrayCache(file))
-                assert(missing_released and source_released and not windows.detail,
-                    ("X-Ray retained closed widgets (no results: %s, Dictionary with results: %s, details: %s)"):format(
-                        tostring(not missing_released), tostring(not source_released), tostring(windows.detail ~= nil)))
                 nextStep()
             end)
         end)

@@ -261,8 +261,8 @@
           "fixture": "StarDict с двумя определениями, фиксированный перевод и офлайн AI",
           "exercise": "Открыть результат из выделения, выделить его текст, открыть вложенный словарь и вернуться.",
           "oracle": "Колбэк получает выбранный текст. Касания у краёв нижних кнопок работают, hitbox не перекрывает соседнюю команду. Цитата, прокрутка, фокус и очистка выделения совпадают с базой.",
-          "currentEvidence": "ci-partial",
-          "entry": "tools/ui_test.py --vocabulary manual, --translation, --selection-results"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_lookup_results.py --run"
         }
       ]
     },
@@ -651,8 +651,8 @@
           "fixture": "EPUB с пересекающимися отметками и заметка без подсветки",
           "exercise": "Выбрать нужное пересечение, открыть редактор из книги и результатов, Save/Back/Cancel, проверить очередной запуск.",
           "oracle": "Правильный индекс/текст, клавиатура и фокус, черновик и marker, позиция книги и состояние после перезапуска, без лишних окон.",
-          "currentEvidence": "ci-partial",
-          "entry": "tools/ui_test.py --notes и --epub-selection"
+          "currentEvidence": "ci-typed",
+          "entry": "tools/ui/check_note_editor.py run и compare"
         }
       ]
     },

@@ -28,6 +28,8 @@ DISTRIBUTION_CASES = {
     ("runtime.resource-budget", "cycles-after-warmup"),
     ("windows.page-preview", "notes-and-card-preview"),
     ("notes.pdf-annotation", "pdf-save-delete"),
+    ("notes.editor", "editor-entry-and-return"),
+    ("lookup.results", "stacked-results"),
     ("vocab.sync-reset", "unilateral-reset"),
     ("vocab.sync-shared-service", "statistics-original-call"),
     ("vocab.sync-compatibility", "transport-faults"),
@@ -325,7 +327,7 @@ def verify_fixture(row, evidence, files):
         raise ValueError(f"Wrong fixture hash for {row['contract']}/{row['case']}")
 
 
-def verify_rows(evidence, catalog, artifacts, zip_digests):
+def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
     impact = evidence["impact"]
     full = impact["method"] == "full"
     if evidence["phase"] == "release" and not full:
@@ -384,9 +386,10 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
         elif key[0] == "notes.pdf-partial-write":
             from ui import check_pdf_repair
 
-            if (row["oracle_version"] != check_pdf_repair.ORACLE
+            if (row["oracle_version"] != check_pdf_repair.ORACLE or row["normalization"]
                     or row["allowed_deltas"] != check_pdf_repair.ALLOWED_DELTAS):
                 raise ValueError("PDF note repair uses an unexpected oracle or allowed delta")
+            verify_fixture(row, evidence, check_pdf_repair.FIXTURES)
             action = key[1].removeprefix("fail-then-")
             measured = check_pdf_repair.compare(comparison.parent, action)
             if measured != read_json(comparison) or measured["profile"] != key[2]:
@@ -395,6 +398,10 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                 if (measured[side]["source"] != evidence[side]["commit"] or
                         measured[side]["distribution_sha256"] != row[side]["distribution_sha256"]):
                     raise ValueError(f"Wrong {side} revision or ZIP for PDF note")
+                log, files = check_pdf_repair.evidence_files(comparison.parent, side, action)
+                recorded = {artifacts.check(item) for item in row[side]["observables"]}
+                if log != artifacts.check(row[side]["log"]) or recorded != set(files):
+                    raise ValueError(f"Missing measured PDF note artifacts for {side}")
         elif key[0] in {"vocab.window-recovery", "vocab.words-touch"}:
             from ui import check_vocabulary_repairs
 
@@ -593,6 +600,42 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                 if measured["revisions"][side] != {"source": evidence[side]["commit"],
                                                    "distribution_sha256": row[side]["distribution_sha256"]}:
                     raise ValueError(f"Wrong {side} revision or ZIP for page preview")
+        elif key[:2] == ("lookup.results", "stacked-results"):
+            from ui import check_lookup_results
+
+            if (row["oracle_version"] != check_lookup_results.ORACLE
+                    or row["normalization"] != check_lookup_results.NORMALIZATION or row["allowed_deltas"]):
+                raise ValueError(f"Unexpected stacked lookup oracle for {'/'.join(key)}")
+            verify_fixture(row, evidence, check_lookup_results.FIXTURES)
+            measured = check_lookup_results.measure(comparison.parent, key[2])
+            if measured != read_json(comparison):
+                raise ValueError("Stacked lookup comparison differs from its measured results")
+            for side in ("base", "candidate"):
+                log, files = check_lookup_results.evidence_files(comparison.parent, side)
+                recorded = {artifacts.check(item) for item in row[side]["observables"]}
+                if log != artifacts.check(row[side]["log"]) or recorded != set(files):
+                    raise ValueError(f"Missing measured stacked lookup artifacts for {side}")
+                if measured["revisions"][side] != {"source": evidence[side]["commit"],
+                                                   "distribution_sha256": row[side]["distribution_sha256"]}:
+                    raise ValueError(f"Wrong {side} revision or ZIP for stacked lookup")
+        elif key[:2] == ("notes.editor", "editor-entry-and-return"):
+            from ui import check_note_editor
+
+            if (row["oracle_version"] != check_note_editor.ORACLE
+                    or row["normalization"] != check_note_editor.NORMALIZATION or row["allowed_deltas"]):
+                raise ValueError(f"Unexpected note editor oracle for {'/'.join(key)}")
+            if not archive_paths:
+                raise ValueError("Note editor verification requires both measured ZIPs")
+            verify_fixture(row, evidence, check_note_editor.FIXTURES)
+            expected = read_json(comparison)
+            for side in ("base", "candidate"):
+                run, observed = check_note_editor.measure(
+                    comparison.parent / side, archive_paths[side], evidence[side]["commit"], key[2], artifacts.root)
+                if run != row[side]:
+                    raise ValueError(f"Wrong measured note editor artifacts or metadata for {side}")
+                rebuilt = json.loads(json.dumps({"oracle": check_note_editor.ORACLE, **observed}))
+                if rebuilt != expected:
+                    raise ValueError(f"Note editor comparison differs from measured results for {side}")
         elif key[0] == "vocab.sync-compatibility":
             import check_vocab_compatibility
 
@@ -841,7 +884,8 @@ def main():
             zip_digests = {side: dependencies.sha256(getattr(args, f"{side}_zip"))
                            for side in ("base", "candidate")}
         artifacts = Artifacts(args.root)
-        verify_rows(evidence, catalog, artifacts, zip_digests)
+        archive_paths = {side: getattr(args, f"{side}_zip") for side in zip_digests}
+        verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths)
         verify_inventory(evidence, artifacts, zip_digests)
         print(f"Verified {len(evidence['rows'])} regression evidence rows")
     except ModuleNotFoundError as error:
