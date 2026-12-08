@@ -7,6 +7,7 @@ local InputDialog = require("ui/widget/inputdialog")
 local TextViewer = require("ui/widget/textviewer")
 local Size = require("ui/size")
 local ReaderBookmark = require("apps/reader/modules/readerbookmark")
+local ReaderHighlight = require("apps/reader/modules/readerhighlight")
 local Device = require("device")
 local UIManager = require("ui/uimanager")
 local _ = require("gettext")
@@ -22,8 +23,8 @@ function NoteInputDialog:onCloseWidget()
     bookPassage.closeConfirmation(self)
     InputDialog.onCloseWidget(self)
     local discard = self.discard_draft
-    self.discard_draft = nil
     if discard then discard() end
+    self.discard_draft = nil
 end
 
 function NoteInputDialog:init()
@@ -252,12 +253,28 @@ local function getRemoveBookmarkCallback()
     end
 end
 
+local orig_editNote = ReaderHighlight.editNote
+function ReaderHighlight:editNote(index, is_new_note, text, owner)
+    if not owner then return orig_editNote(self, index, is_new_note, text) end
+    local function refreshNoteMarker()
+        if self.view.highlight.note_mark then UIManager:setDirty(self.dialog, "ui") end
+    end
+    return self.ui.bookmark:setBookmarkNote(index, is_new_note, text, refreshNoteMarker, owner)
+end
+
 local orig_setBookmarkNote = ReaderBookmark.setBookmarkNote
-function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, caller_callback)
+function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, caller_callback, owner)
     local remove_from_details = not is_new_note and getRemoveBookmarkCallback()
-    local top = UIManager:getTopmostVisibleWidget()
-    if top and top.name == "edit_highlight_dialog" then top = top._kindle_dialog_owner end
-    local owner = top and (top.note_menu or top.note_editor_owner) and top or self.ui
+    if owner then
+        if owner ~= self.ui and not owner._kindle_dialog_owner then
+            -- The editor belongs to the result, but both must close before the book is torn down.
+            Windows.track(self.ui, owner)
+        end
+    else
+        local top = UIManager:getTopmostVisibleWidget()
+        if top and top.name == "edit_highlight_dialog" then top = top._kindle_dialog_owner end
+        owner = top and (top.note_menu or top.note_editor_owner) and top or self.ui
+    end
     local dialog
     local orig_new = InputDialog.new
     InputDialog.new = function(_class, opts)
@@ -324,12 +341,12 @@ function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, ca
         end
         dialog = orig_new(NoteInputDialog, opts)
         dialog.discard_draft = discard
+        Windows.track(owner, dialog)
         return dialog
     end
     local ok, err = pcall(orig_setBookmarkNote, self, item_or_index, is_new_note, new_note, caller_callback)
     InputDialog.new = orig_new
     if not ok then error(err, 0) end
-    if dialog then Windows.track(owner, dialog) end
 end
 
 local function snapshotNoteTargets(bookmark, rows)

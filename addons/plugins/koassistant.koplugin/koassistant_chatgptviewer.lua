@@ -4780,8 +4780,10 @@ function ChatGPTViewer:saveToNote(anchor, parent)
     end
 
     -- Close translate view before opening note editor (so note editor appears on top of book)
+    local owner = self
     if self.translate_view then
       UIManager:close(self)
+      owner = reader_ui
     end
 
     local highlight = reader_ui.highlight
@@ -4795,7 +4797,7 @@ function ChatGPTViewer:saveToNote(anchor, parent)
       highlight.selected_text = previous
     end
     if ok and index then
-      highlight:editNote(index, true, note_text)
+      highlight:editNote(index, true, note_text, owner)
     else
       if not ok then logger.warn("KOAssistant: failed to create book note", index) end
       UIManager:show(Notification:new{ text = _("Could not create the book note"), timeout = 2 })

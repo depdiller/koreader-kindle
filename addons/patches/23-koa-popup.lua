@@ -109,7 +109,7 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                     if not highlight or not highlight.saveBookNote then return end
                     local ok, index = pcall(highlight.saveBookNote, highlight, opts.selection, true)
                     if ok and index then
-                        highlight:editNote(index, true, text)
+                        highlight:editNote(index, true, text, owner)
                     else
                         if not ok then logger.warn("KOA popup: failed to create note highlight", index) end
                         UIManager:show(Notification:new{ text = _("Failed to create highlight") })

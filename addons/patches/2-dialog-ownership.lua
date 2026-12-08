@@ -19,9 +19,9 @@ function Windows.detach(widget)
 end
 
 function Windows.close(widget)
-    if not widget then return end
-    Windows.detach(widget)
+    if not widget or Windows.isClosing(widget) then return end
     if UIManager:isWidgetShown(widget) then UIManager:close(widget) end
+    Windows.detach(widget)
 end
 
 function Windows.lastChild(owner)
@@ -30,11 +30,25 @@ function Windows.lastChild(owner)
 end
 
 function Windows.closeChildren(owner)
-    local child = Windows.lastChild(owner)
-    while child do
-        Windows.close(child)
-        child = Windows.lastChild(owner)
+    local children = owner and owner._kindle_dialog_children
+    if not children then return end
+    local attempted = {}
+    local failed, first_error
+    local function nextChild()
+        for i = #children, 1, -1 do
+            if not attempted[children[i]] then return children[i] end
+        end
     end
+    local child = nextChild()
+    while child do
+        attempted[child] = true
+        local ok, err = pcall(Windows.close, child)
+        if not ok and not failed then
+            failed, first_error = true, err
+        end
+        child = nextChild()
+    end
+    if failed then error(first_error, 0) end
 end
 
 function Windows.isClosing(widget)
@@ -46,12 +60,16 @@ local function watch(widget)
     local close = widget.onCloseWidget
     widget._kindle_dialog_watched = true
     function widget:onCloseWidget()
-        if Windows.isClosing(self) then return end
+        if Windows.isClosing(self) or not UIManager:isWidgetShown(self) then return end
         self._kindle_dialog_closing = true
-        Windows.detach(self)
-        Windows.closeChildren(self)
-        local result = close and close(self)
+        local ok, result = pcall(function()
+            Windows.closeChildren(self)
+            if close then return close(self) end
+        end)
         self._kindle_dialog_closing = nil
+        if not ok then error(result, 0) end
+        -- UIManager removes the widget from its stack after CloseWidget returns.
+        Windows.detach(self)
         return result
     end
 end
@@ -59,8 +77,8 @@ end
 -- Track dialogs opened by native widgets as well as dialogs created by the caller.
 function Windows.track(owner, child, slot)
     if not owner then return end
+    if slot and owner[slot] ~= child then Windows.close(owner[slot]) end
     Windows.detach(child)
-    if slot then Windows.close(owner[slot]) end
     local children = owner._kindle_dialog_children or {}
     owner._kindle_dialog_children = children
     children[#children + 1] = child
