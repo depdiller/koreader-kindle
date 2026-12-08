@@ -127,7 +127,7 @@ jobs:
     name: Interface (${{ matrix.profile }})
     needs: package
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -332,13 +332,37 @@ jobs:
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --assistant-chat "$language" --output builds/ui-ci/assistant-chat
-      - name: Compare stock and project buttons and check standalone assistant controls
+      - name: Measure button center, divider pixels and gestures against both ZIPs
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pil
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/rendered-geometry-evidence
+          pair="$root/$PROFILE"
+          mkdir -p "$pair/candidate-controls"
+          cp -R builds/ui-ci/vocabulary-definition-baseline "$pair/base"
+          cp -R builds/ui-ci/vocabulary-definition "$pair/candidate"
+          cp -R builds/ui-ci/assistant-chat/menu-design "$pair/candidate-controls/"
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-            --profile "$PROFILE" --menu-design stock --output builds/ui-ci/native-controls
-          python3 tools/ui/check_stock_controls.py builds/ui-ci/native-controls builds/ui-ci/assistant-chat/menu-design
+            --profile "$PROFILE" --menu-design stock --output "$pair/stock"
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --profile "$PROFILE" --menu-design project --output "$pair/base-controls/menu-design"
+          for case in divider-and-content input-edges stock-control oracle-sensitivity
+          do
+            /usr/bin/python3 tools/ui/check_rendered_geometry.py "$pair" "$case" \
+              --profile "$PROFILE" --evidence-root "$root" > "$pair/$case-row.json"
+          done
+      - name: Save rendered geometry evidence in this profile
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rendered-geometry-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/rendered-geometry-evidence/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Open Quick Settings and Quick Actions in the packaged standalone plugin
         env:
           PROFILE: ${{ matrix.profile }}
@@ -497,6 +521,11 @@ jobs:
           path: evidence-first-book
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: rendered-geometry-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-rendered-geometry
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           artifact-ids: ${{ needs.package.outputs.artifact_id }}
           merge-multiple: true
           path: checked-package
@@ -508,7 +537,7 @@ jobs:
       - name: Verify report schema, artifact hashes and rendered measurements
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-jsonschema python3-pypdf
+          sudo apt-get install -y --no-install-recommends python3-jsonschema python3-pypdf python3-pil
           base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
           /usr/bin/python3 tools/regression_evidence.py assemble evidence/*/row.json \
             --base "$base" --phase local > evidence/pencil-repair.json
@@ -541,8 +570,11 @@ jobs:
           fi
           /usr/bin/python3 tools/regression_evidence.py assemble evidence-first-book/*/row.json \
             --base "$base" --phase local > evidence-first-book/first-book.json
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-rendered-geometry/*/*-row.json \
+            --base "$base" --phase local > evidence-rendered-geometry/geometry.json
           /usr/bin/python3 tools/regression_evidence.py assemble checked-package/package-evidence/*-row.json --root . \
             --group evidence-first-book/first-book.json \
+            --group evidence-rendered-geometry/geometry.json \
             --group evidence/pencil-repair.json \
             --group evidence-pdf/pdf-repair.json \
             --group evidence-vocabulary/vocabulary-repairs.json \
@@ -563,6 +595,7 @@ jobs:
             checked-package/inventory/
             checked-package/package-evidence/
             evidence-first-book/
+            evidence-rendered-geometry/
             evidence/
             evidence-pdf/
             evidence-vocabulary/

@@ -23,6 +23,10 @@ DISTRIBUTION_CASES = {
     ("release.package", "distribution"),
     ("release.package", "upgrade-rollback"),
     ("release.package", "manual-overlay"),
+    ("ui.rendered-geometry", "divider-and-content"),
+    ("ui.rendered-geometry", "input-edges"),
+    ("ui.rendered-geometry", "stock-control"),
+    ("ui.rendered-geometry", "oracle-sensitivity"),
     ("selection.menus", "actions-and-order"),
     ("selection.menus", "refresh-and-clear"),
     ("notes.pdf-partial-write", "fail-then-cancel"),
@@ -432,6 +436,26 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                     measured["distribution_sha256"][side] != row[side]["distribution_sha256"]
                     for side in ("base", "candidate")):
                 raise ValueError("Packaging comparison differs from its measured results")
+        elif key[0] == "ui.rendered-geometry":
+            from ui import check_rendered_geometry
+
+            normalization = [] if key[1] == "stock-control" else check_rendered_geometry.NORMALIZATION
+            if (row["oracle_version"] != check_rendered_geometry.ORACLE
+                    or row["normalization"] != normalization or row["allowed_deltas"]):
+                raise ValueError(f"Unexpected rendered geometry oracle for {'/'.join(key)}")
+            verify_fixture(row, evidence, check_rendered_geometry.fixture_files(key[1]))
+            for side in ("base", "candidate"):
+                log, files = check_rendered_geometry.evidence_files(comparison.parent, side, key[1])
+                recorded = {artifacts.check(item) for item in row[side]["observables"]}
+                if log != artifacts.check(row[side]["log"]) or recorded != set(files):
+                    raise ValueError(f"Missing measured geometry artifacts for {side}")
+            measured = check_rendered_geometry.measure(comparison.parent, key[2], key[1])
+            if measured != read_json(comparison):
+                raise ValueError(f"Geometry comparison differs from its measured results for {'/'.join(key)}")
+            for side in ("base", "candidate"):
+                if measured["revisions"][side] != {"source": evidence[side]["commit"],
+                                                   "distribution_sha256": row[side]["distribution_sha256"]}:
+                    raise ValueError(f"Wrong {side} revision or ZIP for rendered geometry")
         elif key[0] == "selection.menus":
             from ui import check_selection_parity
 
