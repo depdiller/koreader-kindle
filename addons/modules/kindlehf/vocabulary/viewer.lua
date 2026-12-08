@@ -9,6 +9,7 @@ local Size = require("ui/size")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextViewer = require("ui/widget/textviewer")
 local UIManager = require("ui/uimanager")
+local Layout = require("kindle_action_layout")
 
 local Viewer = {}
 local list_info_face = Font:getFace("cfont", 14)
@@ -52,11 +53,7 @@ function Viewer.Card:init(reinit)
     TextViewer.init(self, reinit)
     -- Keep the glyph size and expand its touch target.
     for _, button in ipairs({ self.titlebar.left_button, self.titlebar.right_button }) do
-        local extra_height = self.touch_target - button:getSize().h
-        if extra_height > 0 then
-            button.padding_bottom = button.padding_bottom + extra_height
-            button:update()
-        end
+        Layout.fitIconTarget(button, self.touch_target)
     end
     local group = self.frame[1]
     table.insert(group, 2, schedule)

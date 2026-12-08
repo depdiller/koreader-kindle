@@ -90,9 +90,7 @@ local function writeVocabulary(message, write, ...)
     return result
 end
 
-local function touchTarget()
-    return math.ceil(9.6 * (Device:getDeviceScreenDPI() or Screen:getDPI()) / 25.4)
-end
+local touchTarget = Layout.target
 
 local action_rule_height = Size.line.medium
 
@@ -123,10 +121,9 @@ end
 
 local function actionRow(width, height, specs)
     local group, buttons = HorizontalGroup:new{ align = "center" }, {}
-    local available = width - (#specs - 1) * action_rule_height
     for i, spec in ipairs(specs) do
         local bold = spec[3] == true
-        local w = math.floor(i * available / #specs) - math.floor((i - 1) * available / #specs)
+        local w = Layout.equalColumnWidth(width, #specs, i)
         local button = ActionButton:new{
             text = spec[1], detail = spec.detail, callback = spec[2], width = w, height = height,
             padding_v = 0, padding_h = Size.padding.button, margin = 0, bordersize = 0,
@@ -536,11 +533,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         local target = touchTarget()
         local hit_height = 0
         for _, button in ipairs({ vbw.title_bar.left_button, vbw.title_bar.right_button }) do
-            local extra_height = target - button:getSize().h
-            if extra_height > 0 then
-                button.padding_bottom = button.padding_bottom + extra_height
-                button:update()
-            end
+            Layout.fitIconTarget(button, target)
             hit_height = math.max(hit_height, button:getSize().h)
         end
         local title_gap = math.max(0, hit_height - vbw.title_bar:getHeight())

@@ -129,14 +129,21 @@ function Layout.buttonHeight()
     return Layout.target() - 2 * Size.padding.buttontable
 end
 
-function Layout.fitTitleMenuTarget(titlebar)
-    local button = titlebar.left_button
-    local extra = Layout.target() - button.dimen.h
+function Layout.fitIconTarget(button, target)
+    local extra = target - button:getSize().h
     if extra > 0 then
-        -- TitleBar extends the hit area below the icon without moving its glyph.
+        -- Extend the hit area below the icon without moving its glyph.
         button.padding_bottom = button.padding_bottom + extra
         button:update()
     end
+end
+
+function Layout.fitTitleMenuTarget(titlebar)
+    Layout.fitIconTarget(titlebar.left_button, Layout.target())
+end
+
+function Layout.equalColumnWidth(width, count, column)
+    return Rows.columnWidth(width, count, column, Size.line.medium)
 end
 
 -- A group of one action keeps the action's own label, state and callback.
@@ -187,7 +194,7 @@ function Layout.iconRows(actions, width, height, columns, fill_last_row, show_se
         local row_start = (row_index - 1) * columns
         local row_columns = fill_last_row and math.min(columns, #actions - row_start) or columns
         rows[row_index] = rows[row_index] or {}
-        action.width = Rows.columnWidth(width, row_columns, i - row_start, Size.line.medium)
+        action.width = Layout.equalColumnWidth(width, row_columns, i - row_start)
         action.height = height
         table.insert(rows[row_index], action)
     end
@@ -250,7 +257,7 @@ function Layout.selectionRows(icons, labels, max_width, on_label_overflow, show_
     for _, row in ipairs(label_rows) do
         local height = 0
         for column, action in ipairs(row) do
-            action.width = Rows.columnWidth(inner, #row, column, Size.line.medium)
+            action.width = Layout.equalColumnWidth(inner, #row, column)
             if not action.icon and (widths[i] > action.width or multiline[i]) then
                 if Layout.wrapLabel(action, 3) and on_label_overflow then
                     on_label_overflow(action)
