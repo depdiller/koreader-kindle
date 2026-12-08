@@ -377,6 +377,8 @@
       "semantic"
     ],
     "reader.input-and-wake/first-frame-after-sleep": [
+      "lifecycle",
+      "refresh",
       "semantic"
     ],
     "kual.launch-menu/start-framework-and-update-commands": [
@@ -1008,7 +1010,7 @@
     ],
     "reader.input-and-wake/first-frame-after-sleep": [
       {
-        "case": "platform.reader/waveform-contract",
+        "case": "platform.reader/input-and-wake",
         "checks": [
           "semantic",
           "lifecycle",

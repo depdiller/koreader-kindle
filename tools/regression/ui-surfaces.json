@@ -142,6 +142,11 @@
       "source": "tools/ui/assistant-configuration.lua",
       "entry": "tools/ui/check_assistant_configuration.py"
     },
+    "platform-reader-host": {
+      "args": [],
+      "source": "tools/test-scroll-reset.lua",
+      "entry": "tools/ui/check_platform_reader.py"
+    },
     "assistant-book-picker": {
       "args": ["--assistant-chat", "en"],
       "source": "tools/ui/assistant-book-picker.lua",
@@ -1577,10 +1582,15 @@
         },
         {
           "id": "first-frame-after-sleep",
-          "evidence": [],
-          "gaps": [
-            "Нет программной пробы с подменённой платформенной границей, которая доказывает области и режим запросов обновления при первом кадре после выхода из screensaver."
-          ]
+          "evidence": [
+            {
+              "route": "platform-reader-host",
+              "checks": ["semantic", "lifecycle", "refresh"],
+              "assertion": "KindlePaperWhite6 после OutOfSS и ExitingSS запрашивает один Full в области 0,0,1272,1696. Повторный ExitingSS не обновляет экран. Активная прокрутка сохраняет Fast.",
+              "artifacts": ["input.log"]
+            }
+          ],
+          "gaps": []
         }
       ]
     },
