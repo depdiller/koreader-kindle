@@ -144,6 +144,7 @@
       "owner": "reader_ui",
       "sources": [
         "addons/patches/2-highlight-compact.lua",
+        "addons/modules/kindlehf/selection/actions.lua",
         "addons/icons/hl.dict.svg",
         "addons/icons/hl.translate.svg",
         "addons/icons/hl.add-note.svg",

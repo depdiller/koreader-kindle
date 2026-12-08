@@ -11,17 +11,12 @@ local Device = require("device")
 local Screen = Device.screen
 local Size = require("ui/size")
 local Geom = require("ui/geometry")
-local ffiUtil = require("ffi/util")
+local DataStorage = require("datastorage")
 local ButtonDialog = require("ui/widget/buttondialog")
 local TextViewer = require("ui/widget/textviewer")
 local Layout = require("kindle_action_layout")
 local Windows = require("kindle_dialog_ownership")
-
-local EXCLUDED_BUTTONS = {
-    ["05_wikipedia"] = true,
-    ["09_view_html"] = true,
-    ["12_generate_qr_code"] = true,
-}
+local Actions = dofile(DataStorage:getDataDir() .. "/patches/kindlehf/selection/actions.lua")
 
 local orig_init = ReaderHighlight.init
 local orig_clear = ReaderHighlight.clear
@@ -181,21 +176,6 @@ function ReaderHighlight:init()
     end
 end
 
-local function getAssistantRole(id)
-    if id == "koassistant_dialog" then return "ask" end
-    if id:match("^90_%d+_koassistant_quick_define$") then return "definition" end
-    if id:match("^90_%d+_koassistant_explain$") then return "explain" end
-end
-
-local ICON_ACTIONS = {
-    { "05_dict", "lookup_selection" },
-    { "03_translate", "translate_selection" },
-    { "02_highlight", "save_book_highlight" },
-    { "04_note", "book_note" },
-    { "06_search", "search_selection" },
-    { "80_copy", "copy_selection" },
-}
-
 local function newHighlightDialog(rows, width)
     local dialog = ButtonDialog:new{
         width = width,
@@ -298,44 +278,10 @@ function ReaderHighlight:onShowHighlightMenu(index)
     local target = Layout.target()
     local frame = 2 * (Size.border.window + Size.padding.button)
     local max_inner = math.floor(Screen:getWidth() * 0.94) - frame
-    local primary, tools, ai, extra_ai, controls = {}, {}, {}, {}, {}
     local mirrored = Bidi.mirroredUILayout()
     local forward = mirrored and " ←" or " →"
     local ai_labels = { definition = _("Quick Define"), explain = _("Explain"), ask = _("Ask AI…") .. forward }
-    for id, factory in ffiUtil.orderedPairs(self._highlight_buttons) do
-        if not EXCLUDED_BUTTONS[id] and (id ~= "01_select" or index) then
-            local button = factory(self, index)
-            if button and (not button.show_in_highlight_dialog_func or button.show_in_highlight_dialog_func()) then
-                if id == "01_select" then button.id = "extend_book_selection" end
-                button.font_size = button.font_size or 18
-                button.font_bold = false
-                local role = getAssistantRole(id)
-                if role then
-                    if button.enabled ~= false then
-                        button.text = ai_labels[role]
-                        ai[role] = button
-                    end
-                elseif id:match("^90_%d+_koassistant_") then
-                    if button.enabled ~= false then
-                        button.text = button.text and button.text:gsub(" %(KOA%)$", "")
-                        table.insert(extra_ai, button)
-                    end
-                else
-                    controls[id] = button
-                end
-            end
-        end
-    end
-
-    for _, action in ipairs(ICON_ACTIONS) do
-        local id, role = unpack(action)
-        local button = controls[id]
-        if button then
-            table.insert(primary, Layout.selectionIcon(button, role))
-            controls[id] = nil
-        end
-    end
-    for _, button in ffiUtil.orderedPairs(controls) do table.insert(tools, button) end
+    local primary, tools, ai, extra_ai = Actions.collect(self, index, ai_labels, Layout.selectionIcon)
 
     local function runAI(callback)
         local panel = self.highlight_dialog

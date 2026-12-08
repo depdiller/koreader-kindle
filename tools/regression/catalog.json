@@ -201,6 +201,7 @@
       ],
       "sources": [
         "addons/patches/2-highlight-compact.lua",
+        "addons/modules/kindlehf/selection/actions.lua",
         "addons/patches/2-action-layout.lua",
         "tools/ui/highlight.lua"
       ],
