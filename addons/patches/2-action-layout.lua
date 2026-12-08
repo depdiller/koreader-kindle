@@ -1,4 +1,5 @@
 local Blitbuffer = require("ffi/blitbuffer")
+local DataStorage = require("datastorage")
 local Device = require("device")
 local Screen = Device.screen
 local Size = require("ui/size")
@@ -11,6 +12,7 @@ local Button = require("ui/widget/button")
 local Notification = require("ui/widget/notification")
 local UIManager = require("ui/uimanager")
 
+local Rows = dofile(DataStorage:getDataDir() .. "/patches/kindlehf/ui/action-rows.lua")
 local Layout = {}
 
 local function labelPadding(action)
@@ -104,31 +106,23 @@ end
 -- ButtonTable takes explicit pixel widths and puts padding outside its height override.
 function Layout.fit(actions, width, show_separators)
     local target = Layout.target()
-    local available = width - Size.line.medium * (#actions - 1)
-    local widths, total, row_height, flexible = {}, 0, 0, 0
+    local measured = {}
     for i, action in ipairs(actions) do
-        widths[i], action.height = Layout.measure(action, target)
-        total = total + widths[i]
-        row_height = math.max(row_height, action.height)
-        if not usesCompactSlot(action) then flexible = flexible + 1 end
+        local minimum, height = Layout.measure(action, target)
+        action.height = height
+        measured[i] = { width = minimum, height = height, compact = usesCompactSlot(action) }
     end
-    if total > available then return end
-    local remainder = available - total
-    local shared = 0
+    local widths, row_height = Rows.fit(measured, width, Size.line.medium)
+    if not widths then return end
     for i, action in ipairs(actions) do
         action.width, action.height = widths[i], row_height
-        if not usesCompactSlot(action) then
-            local next_share = math.floor((shared + 1) * remainder / flexible)
-            action.width = action.width + next_share - math.floor(shared * remainder / flexible)
-            shared = shared + 1
-        end
     end
     if not show_separators then Layout.styleToolbar(actions) end
     return actions
 end
 
 function Layout.target(touch_mm)
-    return math.ceil((touch_mm or 9.6) * (Device:getDeviceScreenDPI() or Screen:getDPI()) / 25.4)
+    return Rows.touchTarget(Device:getDeviceScreenDPI() or Screen:getDPI(), touch_mm)
 end
 
 function Layout.buttonHeight()
@@ -182,15 +176,8 @@ function Layout.iconRowSize(actions, available)
         width = math.max(width, w)
         height = math.max(height, h)
     end
-    local separator = Size.line.medium
-    local capacity = math.max(1, math.floor((available + separator) / (width + separator)))
-    local columns = #actions > capacity and math.ceil(#actions / math.ceil(#actions / capacity)) or #actions
-    return math.max(target, columns * (width + separator) - separator), height, columns
-end
-
-local function columnWidth(width, columns, column)
-    local available = width - (columns - 1) * Size.line.medium
-    return math.floor(column * available / columns) - math.floor((column - 1) * available / columns)
+    local row_width, columns = Rows.iconShape(#actions, width, available, Size.line.medium)
+    return math.max(target, row_width), height, columns
 end
 
 function Layout.iconRows(actions, width, height, columns, fill_last_row, show_separators)
@@ -200,7 +187,7 @@ function Layout.iconRows(actions, width, height, columns, fill_last_row, show_se
         local row_start = (row_index - 1) * columns
         local row_columns = fill_last_row and math.min(columns, #actions - row_start) or columns
         rows[row_index] = rows[row_index] or {}
-        action.width = columnWidth(width, row_columns, i - row_start)
+        action.width = Rows.columnWidth(width, row_columns, i - row_start, Size.line.medium)
         action.height = height
         table.insert(rows[row_index], action)
     end
@@ -263,7 +250,7 @@ function Layout.selectionRows(icons, labels, max_width, on_label_overflow, show_
     for _, row in ipairs(label_rows) do
         local height = 0
         for column, action in ipairs(row) do
-            action.width = columnWidth(inner, #row, column)
+            action.width = Rows.columnWidth(inner, #row, column, Size.line.medium)
             if not action.icon and (widths[i] > action.width or multiline[i]) then
                 if Layout.wrapLabel(action, 3) and on_label_overflow then
                     on_label_overflow(action)
