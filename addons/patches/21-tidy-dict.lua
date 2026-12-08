@@ -33,10 +33,10 @@ function DictQuickLookup:adjustLookupEditButtonSpec(spec)
     spec.padding_left = math.max(spec.padding_left, target - spec.width)
     spec.padding_bottom = math.max(spec.padding, target - spec.height)
     local close = self.dict_title.right_button
-    if close then
-        -- TitleBar allows Close to extend below its painted row. Gesture ranges include the far edge.
-        return close:getSize().h - self.dict_title:getHeight() + 1
-    end
+    -- TitleBar allows Close to extend below its painted row. Gesture ranges include the far edge.
+    local clearance = close and close:getSize().h - self.dict_title:getHeight() + 1
+    -- The enlarged edit target already has padding between the count and the glyph.
+    return clearance, 0
 end
 
 local function menuViewport(frame)

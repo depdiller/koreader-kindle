@@ -460,6 +460,7 @@ local function checkDictionaryPencil(popup, output)
     assert(ink > 0 and ink < glyph.w * glyph.h, "Dictionary pencil icon is absent from the screenshot")
     assert(rect.w >= target() and rect.h >= target(), "PENCIL_HITBOX_BELOW_PROFILE_TARGET")
     assert(rect:contains(glyph) and not rect:intersectWith(count), "Pencil overlaps its neighboring result count")
+    assert(count.x + count.w == rect.x, "Extra space between the result count and the pencil target")
     local close = popup.dict_title.right_button.ges_events.TapIconButton[1].range
     assert(rect.y > close.y + close.h, "TitleBar Close overlaps the pencil's top edge")
     local inputs = {}
@@ -477,11 +478,11 @@ local function checkDictionaryPencil(popup, output)
         inputs[#inputs + 1] = ("%s\t%d\t%d\tedit"):format(unpack(edge))
     end
     local editor, index = popup.input_dialog, popup.dict_index
-    tapCenter(count)
+    local edge_x, center_y = count.x + count.w - 1, count.y + math.floor(count.h / 2)
+    tap(edge_x, center_y)
     assert(popup.input_dialog == editor and popup.dict_index == index and UIManager:getTopmostVisibleWidget() == popup,
         "Tapping the result count invoked the adjacent pencil")
-    inputs[#inputs + 1] = ("count\t%d\t%d\tunchanged"):format(count.x + math.floor(count.w / 2),
-        count.y + math.floor(count.h / 2))
+    inputs[#inputs + 1] = ("count-right\t%d\t%d\tunchanged"):format(edge_x, center_y)
     local input_log = assert(io.open(output .. "/dictionary-pencil-input.tsv", "w"))
     input_log:write("sample\tx\ty\tresult\n", table.concat(inputs, "\n"), "\n")
     input_log:close()
