@@ -1,0 +1,47 @@
+{
+  "addons-only": [
+    "koreader/frontend/apps/cloudstorage/syncservice.lua",
+    "koreader/frontend/ui/widget/dictquicklookup.lua",
+    "koreader/patches/2-action-layout.lua",
+    "koreader/patches/2-dialog-ownership.lua",
+    "koreader/patches/21-tidy-dict.lua",
+    "koreader/patches/23-koa-popup.lua",
+    "koreader/patches/25-editnote-margins.lua",
+    "koreader/patches/27-vocab-anki.lua",
+    "koreader/patches/kindlehf/ui/action-rows.lua",
+    "koreader/patches/kindlehf/vocabulary/queries.lua",
+    "koreader/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
+    "koreader/plugins/vocabbuilder.koplugin/db.lua",
+    "koreader/plugins/vocabbuilder.koplugin/main.lua"
+  ],
+  "distribution": [
+    "KOReader-UPDATE.sha256",
+    "koreader/frontend/apps/cloudstorage/syncservice.lua",
+    "koreader/frontend/ui/widget/dictquicklookup.lua",
+    "koreader/patches/2-action-layout.lua",
+    "koreader/patches/2-dialog-ownership.lua",
+    "koreader/patches/21-tidy-dict.lua",
+    "koreader/patches/23-koa-popup.lua",
+    "koreader/patches/25-editnote-margins.lua",
+    "koreader/patches/27-vocab-anki.lua",
+    "koreader/patches/kindlehf/ui/action-rows.lua",
+    "koreader/patches/kindlehf/vocabulary/queries.lua",
+    "koreader/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
+    "koreader/plugins/vocabbuilder.koplugin/db.lua",
+    "koreader/plugins/vocabbuilder.koplugin/main.lua"
+  ],
+  "full": [
+    "koreader/frontend/apps/cloudstorage/syncservice.lua",
+    "koreader/frontend/ui/widget/dictquicklookup.lua",
+    "koreader/patches/2-action-layout.lua",
+    "koreader/patches/2-dialog-ownership.lua",
+    "koreader/patches/21-tidy-dict.lua",
+    "koreader/patches/23-koa-popup.lua",
+    "koreader/patches/25-editnote-margins.lua",
+    "koreader/patches/27-vocab-anki.lua",
+    "koreader/patches/kindlehf/ui/action-rows.lua",
+    "koreader/patches/kindlehf/vocabulary/queries.lua",
+    "koreader/plugins/vocabbuilder.koplugin/db.lua",
+    "koreader/plugins/vocabbuilder.koplugin/main.lua"
+  ]
+}

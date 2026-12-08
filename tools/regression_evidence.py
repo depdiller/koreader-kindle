@@ -183,6 +183,37 @@ def read_file_inventory(path):
     return inventory
 
 
+
+def verify_inventory_delta(before, after, allowed, label):
+    actual = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+    for name in allowed:
+        safe_relative(name)
+    if actual != allowed:
+        raise ValueError(f"Wrong inventory delta for {label}. "
+                         f"Unexpected: {sorted(actual - allowed)}. Absent: {sorted(allowed - actual)}")
+
+
+def compare_package_inventory(base, candidate, rules, variant):
+    if set(rules) != INVENTORY_VARIANTS:
+        raise ValueError("Inventory rules must list all three packaging variants")
+    entries = rules[variant]
+    if not isinstance(entries, list) or not all(isinstance(name, str) for name in entries):
+        raise ValueError(f"Invalid inventory rules for {variant}")
+    if len(set(entries)) != len(entries):
+        raise ValueError(f"Duplicate paths in {variant} inventory rules")
+    if any(path.is_file() != (variant == "distribution") for path in (base, candidate)):
+        raise ValueError("Compare ZIPs for distribution or staged directories for full/addons-only")
+    before, after = file_inventory(base), file_inventory(candidate)
+    verify_inventory_delta(before, after, set(entries), variant)
+    report = {"variant": variant, "files_before": len(before), "files_after": len(after),
+              "changes": {name: {"base": before.get(name), "candidate": after.get(name)}
+                          for name in sorted(entries)}}
+    if variant == "distribution":
+        report["distribution_sha256"] = {"base": dependencies.sha256(base),
+                                         "candidate": dependencies.sha256(candidate)}
+    return report
+
+
 def verify_inventory(evidence, artifacts, zip_digests):
     seen = set()
     for item in evidence.get("inventory_delta", []):
@@ -201,11 +232,7 @@ def verify_inventory(evidence, artifacts, zip_digests):
                 raise ValueError(f"Inventory references a different {side} distribution")
         before, after = (read_file_inventory(artifacts.check(report[side])) if variant != "distribution"
                          else file_inventory(artifacts.check(report[side])) for side in ("base", "candidate"))
-        actual = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
-        allowed = set(item["allowed_paths"])
-        if actual != allowed:
-            raise ValueError(f"Wrong inventory delta for {variant}. "
-                             f"Unexpected: {sorted(actual - allowed)}. Absent: {sorted(allowed - actual)}")
+        verify_inventory_delta(before, after, set(item["allowed_paths"]), variant)
     if evidence["phase"] == "release" and seen != INVENTORY_VARIANTS:
         raise ValueError(f"Release requires inventory for all variants: {', '.join(sorted(INVENTORY_VARIANTS - seen))}")
 
@@ -238,7 +265,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
             raise ValueError(f"Evidence mode differs from the catalog for {'/'.join(key)}")
         if assertion and (row["base"] or {}).get("assertion") != assertion:
             raise ValueError(f"Wrong baseline failure for {'/'.join(key)}")
-        artifacts.check(row["comparison"])
+        comparison = artifacts.check(row["comparison"])
         for side in ("base", "candidate"):
             run = row[side]
             if run is None:
@@ -249,6 +276,43 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
             distribution = run.get("distribution_sha256")
             if zip_digests and (key[:2] in DISTRIBUTION_CASES or distribution) and distribution != zip_digests[side]:
                 raise ValueError(f"Wrong {side} distribution SHA-256 for {'/'.join(key)}")
+        if key[:2] == ("lookup.pencil-target", "usable-edges"):
+            from ui import check_pencil_repair
+
+            if (row["oracle_version"] != check_pencil_repair.ORACLE
+                    or row["allowed_deltas"] != check_pencil_repair.ALLOWED_DELTAS):
+                raise ValueError("Dictionary pencil repair uses an unexpected oracle or allowed delta")
+            directories = [artifacts.check(row[side]["log"]).parent for side in ("base", "candidate")]
+            measured = check_pencil_repair.compare(*directories)
+            if measured != read_json(comparison) or measured["profile"] != key[2]:
+                raise ValueError("Dictionary pencil comparison differs from its measured results")
+            for side in ("base", "candidate"):
+                if (measured[side]["source"] != evidence[side]["commit"] or
+                        measured[side]["distribution_sha256"] != row[side]["distribution_sha256"]):
+                    raise ValueError(f"Wrong {side} revision or ZIP for Dictionary pencil")
+
+
+
+def assemble_report(rows, catalog, base, candidate, harness, phase, inventories=None):
+    chosen = sorted({row["contract"] for row in rows})
+    if not chosen:
+        raise ValueError("No regression evidence rows")
+    full = set(chosen) == {contract["id"] for contract in catalog["contracts"]}
+    report = {
+        "version": 3,
+        "phase": phase,
+        "base": revision(base),
+        "candidate": revision(candidate),
+        "harness_commit": commit_id(harness),
+        "catalog_sha256": dependencies.sha256(CATALOG),
+        "impact": {"method": "full" if full else "scoped", "contracts": chosen,
+                   "reason": "Executed evidence rows",
+                   "expected_keys_sha256": key_digest(catalog_keys(catalog, chosen))},
+        "rows": sorted(rows, key=lambda row: (row["contract"], row["case"], row["profile"])),
+    }
+    if inventories:
+        report["inventory_delta"] = inventories
+    return report
 
 
 def main():
@@ -261,19 +325,32 @@ def main():
     scope.add_argument("candidate")
     inventory = commands.add_parser("inventory", help="print file contents and permissions for a directory or ZIP")
     inventory.add_argument("path", type=Path)
+    delta = commands.add_parser("compare-inventory", help="compare two builds with a reviewed list of changed paths")
+    delta.add_argument("base", type=Path)
+    delta.add_argument("candidate", type=Path)
+    delta.add_argument("--rules", type=Path, required=True)
+    delta.add_argument("--variant", choices=sorted(INVENTORY_VARIANTS), required=True)
+    assemble = commands.add_parser("assemble", help="join executed evidence rows into a report")
+    assemble.add_argument("rows", type=Path, nargs="+")
+    assemble.add_argument("--inventory", type=Path, action="append", default=[])
     verify = commands.add_parser("verify", help="validate evidence and check referenced artifacts")
     verify.add_argument("evidence", type=Path)
     verify.add_argument("--root", type=Path, required=True, help="directory containing the evidence artifacts")
-    verify.add_argument("--phase", choices=("local", "pr", "release"), required=True)
-    verify.add_argument("--base", required=True, help="expected baseline ref")
-    verify.add_argument("--candidate", default="HEAD", help="expected candidate ref")
-    verify.add_argument("--harness", default="HEAD", help="expected test harness ref")
+    for operation in (verify, assemble):
+        operation.add_argument("--phase", choices=("local", "pr", "release"), required=True)
+        operation.add_argument("--base", required=True, help="expected baseline ref")
+        operation.add_argument("--candidate", default="HEAD", help="expected candidate ref")
+        operation.add_argument("--harness", default="HEAD", help="expected test harness ref")
     verify.add_argument("--base-zip", type=Path)
     verify.add_argument("--candidate-zip", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "inventory":
             print(json.dumps(file_inventory(args.path), indent=2, sort_keys=True))
+            return
+        if args.command == "compare-inventory":
+            report = compare_package_inventory(args.base, args.candidate, read_json(args.rules), args.variant)
+            print(json.dumps(report, indent=2, sort_keys=True))
             return
         catalog = read_json(CATALOG)
         if args.command == "keys":
@@ -286,6 +363,13 @@ def main():
             expected = catalog_keys(catalog, selected)
             print(json.dumps({"method": method, "contracts": selected,
                               "expected_keys_sha256": key_digest(expected)}, indent=2))
+            return
+
+        if args.command == "assemble":
+            report = assemble_report([read_json(path) for path in args.rows], catalog,
+                                     args.base, args.candidate, args.harness, args.phase,
+                                     [read_json(path) for path in args.inventory])
+            print(json.dumps(report, indent=2))
             return
 
         from jsonschema import Draft202012Validator

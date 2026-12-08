@@ -20,7 +20,7 @@ jobs:
       artifact_id: ${{ steps.package-artifact.outputs.artifact-id }}
       baseline_id: ${{ steps.baseline-artifact.outputs.artifact-id }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Check out the installation sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,6 +51,26 @@ jobs:
           baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
           python3 tools/build.py --ref "$baseline" --distribution --package kindle.zip \
             --output "$RUNNER_TEMP/checked-baseline"
+      - name: Compare all staged file contents and permissions with the reviewed baseline
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          reports="$RUNNER_TEMP/checked-package"
+          rules=tools/regression/install-delta.json
+          python3 tools/regression_evidence.py compare-inventory \
+            "$RUNNER_TEMP/checked-baseline/kindle.zip" "$reports/kindle.zip" \
+            --rules "$rules" --variant distribution > "$reports/inventory-distribution.json"
+          for variant in full addons-only
+          do
+            args=()
+            if [[ "$variant" == addons-only ]]; then
+              args=(--addons-only --with-koassistant)
+            fi
+            python3 tools/build.py --ref "$baseline" "${args[@]}" --output "$RUNNER_TEMP/base-$variant"
+            python3 tools/build.py --ref HEAD "${args[@]}" --output "$RUNNER_TEMP/candidate-$variant"
+            python3 tools/regression_evidence.py compare-inventory \
+              "$RUNNER_TEMP/base-$variant" "$RUNNER_TEMP/candidate-$variant" \
+              --rules "$rules" --variant "$variant" > "$reports/inventory-$variant.json"
+          done
       - name: Save the reviewed baseline for upgrade replay
         id: baseline-artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -142,6 +162,36 @@ jobs:
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --vocabulary manual --output builds/ui-ci/vocabulary-manual
+      - name: Record the Dictionary pencil repair against both ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          if python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+              --profile "$PROFILE" --vocabulary manual --output builds/ui-ci/vocabulary-pencil-baseline
+          then
+            echo "Baseline should fail the measured pencil-target assertion." >&2
+            exit 1
+          fi
+          root=builds/pencil-evidence
+          mkdir -p "$root/$PROFILE"/{base,candidate}
+          files=(run.log profile.json dictionary-pencil.tsv dictionary-pencil-glyph.png)
+          for file in "${files[@]}"
+          do
+            cp "builds/ui-ci/vocabulary-pencil-baseline/$file" "$root/$PROFILE/base/"
+            cp "builds/ui-ci/vocabulary-manual/$file" "$root/$PROFILE/candidate/"
+          done
+          cp builds/ui-ci/vocabulary-manual/dictionary-pencil-input.tsv "$root/$PROFILE/candidate/"
+          python3 tools/ui/check_pencil_repair.py "$root/$PROFILE/base" "$root/$PROFILE/candidate" \
+            --evidence-root "$root" --comparison "$root/$PROFILE/comparison.json" > "$root/$PROFILE/row.json"
+      - name: Save Dictionary repair evidence in this profile
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pencil-repair-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/pencil-evidence/
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify a legacy automatic setting
         if: matrix.profile == 'paperwhite12'
         run: |
@@ -247,4 +297,46 @@ jobs:
         with:
           name: ui-${{ matrix.profile }}-${{ github.run_attempt }}
           path: builds/ui-ci/
+          retention-days: 30
+
+  dictionary-repair-evidence:
+    name: Verify measured Dictionary repair across all profiles
+    needs: [package, ui]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pencil-repair-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          merge-multiple: true
+          path: evidence-input/candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.baseline_id }}
+          merge-multiple: true
+          path: evidence-input/base
+      - name: Verify report schema, artifact hashes and rendered measurements
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-jsonschema
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence/*/row.json \
+            --base "$base" --phase local > evidence/pencil-repair.json
+          /usr/bin/python3 tools/regression_evidence.py verify evidence/pencil-repair.json \
+            --root evidence --phase local --base "$base" \
+            --base-zip evidence-input/base/kindle.zip --candidate-zip evidence-input/candidate/kindle.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dictionary-repair-evidence-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: error
           retention-days: 30
