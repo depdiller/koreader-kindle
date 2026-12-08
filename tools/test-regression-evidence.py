@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 from zipfile import ZipFile
 
 from jsonschema import Draft202012Validator
@@ -179,6 +180,19 @@ class EvidenceTest(unittest.TestCase):
         row["candidate"]["distribution_sha256"] = "0" * 64
         stale = ui_scope.measure(catalog, registry, assurance, refs, digests, [row])
         self.assertIn(state, ui_scope.blockers(stale)["compact"])
+
+    def test_installation_assurance_checks_unchanged_surfaces(self):
+        registry = evidence.read_json(evidence.REGISTRY)
+        assurance = evidence.read_json(ui_scope.ASSURANCE)
+        refs = {side: self.catalog["reviewedBase"] for side in ("base", "candidate")}
+        digests = {"base": "a" * 64, "candidate": "b" * 64}
+        input_paths = ["addons/plugins/koassistant.koplugin/koassistant_ui/prompts_manager.lua"]
+        with mock.patch.object(ui_scope, "changed_paths", return_value=input_paths):
+            scoped = ui_scope.measure(self.catalog, registry, assurance, refs, digests, [])
+            release = ui_scope.measure(self.catalog, registry, assurance, refs, digests, [], full=True)
+        self.assertEqual(scoped["method"], "scoped")
+        self.assertLess(set(scoped["surfaces"]), set(release["surfaces"]))
+        self.assertEqual(set(release["profiles"]["compact"]), set(assurance["requiredStates"]))
 
     def test_ui_consumers_expand_the_same_contract_scope(self):
         registry = evidence.read_json(evidence.REGISTRY)

@@ -17,8 +17,8 @@ from validate_ui_registry import CHECKS
 
 ASSURANCE = REGISTRY.with_name("ui-assurance.json")
 CONTRACT = "ui.surface-coverage"
-CASE = "modified-surfaces"
-ORACLE = "ui-surface-scope-v1"
+CASE = "all-surfaces"
+ORACLE = "ui-surface-scope-v2"
 SIDES = ("base", "candidate")
 PROFILES = ("compact", "paperwhite12", "paperwhite12-landscape")
 FIXTURES = ("tools/regression/ui-surfaces.json", "tools/regression/ui-assurance.json",
@@ -61,9 +61,10 @@ def validate_assurance(catalog, registry, assurance):
     return registered, profiles
 
 
-def measure(catalog, registry, assurance, refs, zip_digests, rows, profiles=PROFILES):
+def measure(catalog, registry, assurance, refs, zip_digests, rows, profiles=PROFILES, *, full=False):
     registered, case_profiles = validate_assurance(catalog, registry, assurance)
-    affected = impact(catalog, registry, changed_paths(refs["base"], refs["candidate"]))
+    paths = [] if full else changed_paths(refs["base"], refs["candidate"])
+    affected = impact(catalog, registry, paths)
     states = sorted(state for state in registered if state.split("/")[0] in affected["surfaces"])
     recorded = {(row["contract"] + "/" + row["case"], row["profile"]): row for row in rows
                 if row["contract"] != CONTRACT and all(
@@ -103,7 +104,7 @@ def blockers(report):
 def build_row(directory, root, archives, refs, rows, profile, write=False):
     catalog, registry, assurance = (read_json(file) for file in (CATALOG, REGISTRY, ASSURANCE))
     digests = {side: checked_distribution(archives[side]) for side in SIDES}
-    data = measure(catalog, registry, assurance, refs, digests, rows, (profile,))
+    data = measure(catalog, registry, assurance, refs, digests, rows, (profile,), full=True)
     missing = blockers(data)[profile]
     if missing:
         raise ValueError(f"{profile}: incomplete UI state evidence for " + ", ".join(missing))
@@ -146,7 +147,8 @@ def main():
         refs = {side: evidence[side]["commit"] for side in SIDES}
         archives = {side: getattr(args, side + "_zip") for side in SIDES}
         digests = {side: checked_distribution(archives[side]) for side in SIDES}
-        report = measure(read_json(CATALOG), read_json(REGISTRY), read_json(ASSURANCE), refs, digests, evidence["rows"])
+        report = measure(read_json(CATALOG), read_json(REGISTRY), read_json(ASSURANCE), refs, digests,
+                         evidence["rows"], full=bool(args.rows_out) or evidence["phase"] == "release")
         print(json.dumps(report, ensure_ascii=False, indent=2))
         if args.rows_out:
             if any(blockers(report).values()):
