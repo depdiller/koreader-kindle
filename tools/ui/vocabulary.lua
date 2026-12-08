@@ -112,9 +112,13 @@ end
 
 local function checkAiDictionary(reader, output, finish, original_selection, on_ready)
     local Viewer = require("koassistant_chatgptviewer")
+    local response = "A short definition for the offline fixture."
+    local history = require("koassistant_message_history"):new()
+    history:addAssistantMessage(response)
     local viewer = Viewer:new{
         title = "Quick Define",
-        text = "A short definition for the offline fixture.",
+        text = response,
+        original_history = history,
         original_highlighted_text = "AI fixture",
         configuration = { features = {
             dictionary_view = true,
@@ -199,9 +203,11 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     viewer.selection_data = nil
     viewer.configuration.document_path = nil
 
+    viewer.original_history = nil
     tapBox(copy.dimen)
     shot("-error")
     dismissNotification("No response to copy")
+    viewer.original_history = history
     local live_selection = reader.highlight.selected_text
     reader.highlight.selected_text = original_selection
     viewer.configuration.document_path = "/offline/original-book.epub"
@@ -209,7 +215,7 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     tapBox(button.dimen)
     reader.highlight.selected_text = live_selection
     local saved = assert(vocabularyRow("AI fixture"), "AI dictionary manual action did not save")
-    assert(not saved[7] and saved[2] == "AI lookup",
+    assert(saved[3] == response and not saved[7] and saved[2] == "AI lookup",
         "An old AI response borrowed the live book's title or passage")
     assert(reader:handleEvent(Event:new("WordLookedUp", "AI verified source", "Fixture", true, {
         document_path = reader.document.file, selection = original_selection,

@@ -1120,9 +1120,9 @@ end
 function ChatGPTViewer:getVocabularyAction()
   local notes = package.loaded.vocab_notes
   local word = self.original_highlighted_text
-  local enabled = notes and word and word ~= ""
-      and (not self.translate_view or getLatestResponse(self._message_history or self.original_history):find("%S"))
-  local saved = enabled and notes.hasWord(word)
+  local has_word = notes and word and word ~= ""
+  local saved = has_word and notes.hasWord(word)
+  local enabled = has_word and (saved or getLatestResponse(self._message_history or self.original_history):find("%S"))
   local add_label, view_label = _("Add to Vocabulary"), _("View card")
   return {
     text = saved and view_label or add_label,
@@ -1249,16 +1249,12 @@ function ChatGPTViewer:activateVocabularyCard()
   else
     local features = self.configuration.features or {}
     local book = features.book_metadata
-    local entry = self._vocabulary_entry or { word = word, book_title = book and book.title or _("AI lookup") }
-    if self.translate_view then
-      local translation = getLatestResponse(self._message_history or self.original_history)
-      if not translation:find("%S") then return end
-      -- Keep the source captured at launch and store the response visible now.
-      local translated_entry = {}
-      for key, value in pairs(entry) do translated_entry[key] = value end
-      translated_entry.note = translation
-      entry = translated_entry
-    end
+    local response = getLatestResponse(self._message_history or self.original_history)
+    if not response:find("%S") then return end
+    -- Keep the captured source and save only the assistant's current answer.
+    local entry = { word = word, book_title = book and book.title or _("AI lookup") }
+    for key, value in pairs(self._vocabulary_entry or {}) do entry[key] = value end
+    entry.note = response
     local ok, detail = notes.addWord(entry)
     if ok then
       self:refreshVocabularyAction()

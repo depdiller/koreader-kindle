@@ -1,0 +1,22 @@
+--- a/koreader/frontend/ui/widget/scrolltextwidget.lua
++++ b/koreader/frontend/ui/widget/scrolltextwidget.lua
+@@ -60,4 +60,5 @@
+         image_alt_face = self.image_alt_face,
+         fgcolor = self.fgcolor,
++        bgcolor = self.bgcolor,
+         width = self.width - self.scroll_bar_width - self.text_scroll_span,
+         height = self.height,
+--- a/koreader/frontend/ui/widget/textviewer.lua
++++ b/koreader/frontend/ui/widget/textviewer.lua
+@@ -287,4 +287,5 @@
+         face = Font:getFace(text_font_face, self.text_font_size),
+         fgcolor = self.fgcolor,
++        bgcolor = self.text_bgcolor,
+         width = self.width - 2*self.text_padding - 2*self.text_margin,
+         height = textw_height - 2*self.text_padding -2*self.text_margin,
+@@ -301,4 +302,5 @@
+         padding = self.text_padding,
+         margin = self.text_margin,
++        background = self.text_bgcolor,
+         bordersize = 0,
+         self.scroll_text_w
