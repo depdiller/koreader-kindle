@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      require_full_evidence:
+        type: boolean
+        default: false
     outputs:
       package_artifact_id:
         value: ${{ jobs.package.outputs.artifact_id }}
@@ -474,12 +478,12 @@ jobs:
         with:
           artifact-ids: ${{ needs.package.outputs.artifact_id }}
           merge-multiple: true
-          path: evidence-input/candidate
+          path: checked-package
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.package.outputs.baseline_id }}
           merge-multiple: true
-          path: evidence-input/base
+          path: checked-baseline
       - name: Verify report schema, artifact hashes and rendered measurements
         run: |
           sudo apt-get update
@@ -489,26 +493,50 @@ jobs:
             --base "$base" --phase local > evidence/pencil-repair.json
           /usr/bin/python3 tools/regression_evidence.py verify evidence/pencil-repair.json \
             --root evidence --phase local --base "$base" \
-            --base-zip evidence-input/base/kindle.zip --candidate-zip evidence-input/candidate/kindle.zip
+            --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
           /usr/bin/python3 tools/regression_evidence.py assemble evidence-pdf/*/row-*.json \
             --base "$base" --phase local > evidence-pdf/pdf-repair.json
           /usr/bin/python3 tools/regression_evidence.py verify evidence-pdf/pdf-repair.json \
             --root evidence-pdf --phase local --base "$base" \
-            --base-zip evidence-input/base/kindle.zip --candidate-zip evidence-input/candidate/kindle.zip
+            --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
           /usr/bin/python3 tools/regression_evidence.py assemble evidence-vocabulary/*/*/row.json \
             --base "$base" --phase local > evidence-vocabulary/vocabulary-repairs.json
           /usr/bin/python3 tools/regression_evidence.py verify evidence-vocabulary/vocabulary-repairs.json \
             --root evidence-vocabulary --phase local --base "$base" \
-            --base-zip evidence-input/base/kindle.zip --candidate-zip evidence-input/candidate/kindle.zip
+            --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
           /usr/bin/python3 tools/regression_evidence.py assemble evidence-selection/*/*-row.json \
             --base "$base" --phase local > evidence-selection/selection-parity.json
           /usr/bin/python3 tools/regression_evidence.py verify evidence-selection/selection-parity.json \
             --root evidence-selection --phase local --base "$base" \
-            --base-zip evidence-input/base/kindle.zip --candidate-zip evidence-input/candidate/kindle.zip
+            --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
+      - name: Verify the combined archive evidence and packaging inventories
+        env:
+          REQUIRE_FULL_EVIDENCE: ${{ inputs.require_full_evidence }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          phase=local
+          if [[ "$REQUIRE_FULL_EVIDENCE" == true ]]; then
+            phase=release
+          fi
+          /usr/bin/python3 tools/regression_evidence.py assemble --root . \
+            --group evidence/pencil-repair.json \
+            --group evidence-pdf/pdf-repair.json \
+            --group evidence-vocabulary/vocabulary-repairs.json \
+            --group evidence-selection/selection-parity.json \
+            --inventory checked-package/inventory/distribution-item.json \
+            --inventory checked-package/inventory/full-item.json \
+            --inventory checked-package/inventory/addons-only-item.json \
+            --base "$base" --phase "$phase" > combined-regression-evidence.json
+          /usr/bin/python3 tools/regression_evidence.py verify combined-regression-evidence.json \
+            --root . --phase "$phase" --base "$base" \
+            --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
           name: measured-repair-evidence-${{ github.run_attempt }}
           path: |
+            combined-regression-evidence.json
+            checked-package/inventory/
             evidence/
             evidence-pdf/
             evidence-vocabulary/

@@ -108,6 +108,21 @@ class EvidenceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "outside the root"):
                 self.artifacts.check({"path": "outside.log", "sha256": dependencies.sha256(file)})
 
+    def test_grouped_reports_keep_relative_artifacts_under_the_evidence_root(self):
+        group = self.root / "report"
+        group.mkdir()
+        grouped_log = group / "host.log"
+        grouped_log.write_text("test fixture\n")
+        report = group / "run.json"
+        report.write_text(json.dumps(self.report(self.row)))
+        row, = evidence.grouped_rows([report], self.root)
+        for descriptor in (row["comparison"], row["candidate"]["log"], *row["candidate"]["observables"]):
+            self.assertEqual(self.artifacts.check(descriptor), grouped_log)
+        self.row["comparison"]["path"] = "../host.log"
+        report.write_text(json.dumps(self.report(self.row)))
+        with self.assertRaisesRegex(ValueError, "Invalid evidence path"):
+            list(evidence.grouped_rows([report], self.root))
+
     def test_release_requires_all_cases_and_simulated_profiles(self):
         report = self.report(self.row)
         report["phase"] = "release"

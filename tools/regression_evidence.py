@@ -302,7 +302,10 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
     impact = evidence["impact"]
     full = impact["method"] == "full"
     if evidence["phase"] == "release" and not full:
-        raise ValueError("Release requires the full regression catalog")
+        recorded = {(row["contract"], row["case"], row["profile"]) for row in evidence["rows"]}
+        missing = catalog_keys(catalog, []).keys() - recorded
+        raise ValueError(f"Release requires the full regression catalog. Missing {len(missing)} cases: "
+                         + ", ".join("/".join(key) for key in sorted(missing)))
     chosen = impact["contracts"]
     keys = catalog_keys(catalog, [] if full else chosen)
     if full and set(chosen) != {key[0] for key in keys}:
@@ -415,6 +418,22 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
 
 
 
+
+def grouped_rows(reports, root):
+    root = root.resolve(strict=True)
+    for report in reports:
+        directory = report.resolve(strict=True).parent.relative_to(root)
+        for row in read_json(report)["rows"]:
+            descriptors = [row["comparison"]]
+            for side in ("base", "candidate"):
+                if row[side]:
+                    descriptors.append(row[side]["log"])
+                    descriptors.extend(row[side]["observables"])
+            for descriptor in descriptors:
+                descriptor["path"] = (directory / safe_relative(descriptor["path"])).as_posix()
+            yield row
+
+
 def assemble_report(rows, catalog, base, candidate, harness, phase, inventories=None):
     chosen = sorted({row["contract"] for row in rows})
     if not chosen:
@@ -455,7 +474,10 @@ def main():
     delta.add_argument("--evidence-dir", type=Path, help="write the inventories and the assemble item here")
     delta.add_argument("--evidence-root", type=Path, help="root for relative evidence paths")
     assemble = commands.add_parser("assemble", help="join executed evidence rows into a report")
-    assemble.add_argument("rows", type=Path, nargs="+")
+    assemble.add_argument("rows", type=Path, nargs="*")
+    assemble.add_argument("--group", type=Path, action="append", default=[],
+                          help="include rows from a report with paths relative to its directory")
+    assemble.add_argument("--root", type=Path, help="common containing directory for grouped reports")
     assemble.add_argument("--inventory", type=Path, action="append", default=[])
     verify = commands.add_parser("verify", help="validate evidence and check referenced artifacts")
     verify.add_argument("evidence", type=Path)
@@ -493,7 +515,11 @@ def main():
             return
 
         if args.command == "assemble":
-            report = assemble_report([read_json(path) for path in args.rows], catalog,
+            if args.group and not args.root:
+                raise ValueError("--group requires --root")
+            rows = [read_json(path) for path in args.rows]
+            rows.extend(grouped_rows(args.group, args.root) if args.group else ())
+            report = assemble_report(rows, catalog,
                                      args.base, args.candidate, args.harness, args.phase,
                                      [read_json(path) for path in args.inventory])
             print(json.dumps(report, indent=2))

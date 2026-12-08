@@ -22,6 +22,8 @@ defaults:
 jobs:
   checks:
     uses: ./.github/workflows/check-kindlehf.yml
+    with:
+      require_full_evidence: ${{ inputs.publish }}
 
   prepare:
     name: Prepare release files
