@@ -18,6 +18,8 @@ CATALOG = dependencies.ROOT / "tools/regression/catalog.json"
 SCHEMA = CATALOG.with_name("evidence.schema.json")
 DISTRIBUTION_CASES = {
     ("release.package", "first-book-open"),
+    ("notes.pdf-partial-write", "fail-then-cancel"),
+    ("notes.pdf-partial-write", "fail-then-retry"),
     ("release.input-overrides", "launcher-and-ota"),
 }
 INVENTORY_VARIANTS = {"distribution", "addons-only", "full"}
@@ -290,6 +292,20 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                 if (measured[side]["source"] != evidence[side]["commit"] or
                         measured[side]["distribution_sha256"] != row[side]["distribution_sha256"]):
                     raise ValueError(f"Wrong {side} revision or ZIP for Dictionary pencil")
+        if key[0] == "notes.pdf-partial-write":
+            from ui import check_pdf_repair
+
+            if (row["oracle_version"] != check_pdf_repair.ORACLE
+                    or row["allowed_deltas"] != check_pdf_repair.ALLOWED_DELTAS):
+                raise ValueError("PDF note repair uses an unexpected oracle or allowed delta")
+            action = key[1].removeprefix("fail-then-")
+            measured = check_pdf_repair.compare(comparison.parent, action)
+            if measured != read_json(comparison) or measured["profile"] != key[2]:
+                raise ValueError("PDF note comparison differs from its measured results")
+            for side in ("base", "candidate"):
+                if (measured[side]["source"] != evidence[side]["commit"] or
+                        measured[side]["distribution_sha256"] != row[side]["distribution_sha256"]):
+                    raise ValueError(f"Wrong {side} revision or ZIP for PDF note")
 
 
 

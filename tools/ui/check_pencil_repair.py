@@ -53,7 +53,7 @@ def read_run(directory):
 def compare(before, after):
     base_profile, base, base_log, base_glyph = read_run(before)
     profile, candidate, candidate_log, candidate_glyph = read_run(after)
-    ignore = {"source", "distribution_sha256"}
+    ignore = {"source", "distribution_sha256", "pdf_note_wrapper_sha256"}
     if ({key: value for key, value in base_profile.items() if key not in ignore}
             != {key: value for key, value in profile.items() if key not in ignore}):
         raise ValueError("Both runs must use the same renderer, profile and scenario")

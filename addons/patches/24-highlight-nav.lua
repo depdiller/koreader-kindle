@@ -16,6 +16,7 @@ local _ = require("gettext")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ButtonTable = require("ui/widget/buttontable")
 local ConfirmBox = require("ui/widget/confirmbox")
+local InfoMessage = require("ui/widget/infomessage")
 local Layout = require("kindle_action_layout")
 local PagePreview = require("kindle_vocab_passage")
 local Quote = require("kindle_quote_style")
@@ -249,9 +250,23 @@ local orig_writePdfAnnotation = ReaderHighlight.writePdfAnnotation
 
 function ReaderHighlight:writePdfAnnotation(action, item, content)
     if item.drawer == "none" then return end -- Note-only items have no markup in the PDF.
-    if action == "content" and content == nil and self.document.is_pdf then
-        -- MuPDF requires a C string when clearing the annotation contents.
-        content = ""
+    if action == "content" and self.document.is_pdf and self.highlight_write_into_pdf and not self.ui.rolling then
+        local placements = {}
+        local first_page, last_page = item.pos0.page, item.pos1.page
+        for page = first_page, last_page do
+            local part = first_page == last_page and item or item.ext and item.ext[page]
+            if not part or type(part.pboxes) ~= "table" then
+                error("Missing saved PDF note placement geometry on page " .. page, 0)
+            end
+            if #part.pboxes > 0 then
+                placements[#placements + 1] = { page = page, pboxes = part.pboxes }
+            end
+        end
+        if #placements > 0 then
+            -- MuPDF requires a C string when clearing the annotation contents.
+            return self.document:updateHighlightContentsBatch(placements, item.drawer, content or "")
+        end
+        return
     end
     if item.ext and self.highlight_write_into_pdf then
         for _, part in pairs(item.ext) do
@@ -273,11 +288,20 @@ function ReaderHighlight:writePdfAnnotation(action, item, content)
 end
 
 function ReaderHighlight:removeBookNoteText(item)
-    self:writePdfAnnotation("content", item, nil)
+    local ok, problem = pcall(self.writePdfAnnotation, self, "content", item, nil)
+    if not ok then
+        logger.warn("Unable to remove book note text", problem)
+        local message = self.document._kindlehf_pdf_write_blocked
+            and _("PDF changes could not be restored. Reopen this book to edit its notes.")
+            or _("Could not remove the note text.")
+        UIManager:show(InfoMessage:new{ text = message })
+        return false
+    end
     item.note = nil
     self.ui:handleEvent(Event:new("AnnotationsModified",
         { item, nb_highlights_added = 1, nb_notes_added = -1 }))
     if self.view.highlight.note_mark then UIManager:setDirty(self.dialog, "ui") end
+    return true
 end
 
 local orig_showChooseHighlightDialog = ReaderHighlight.showChooseHighlightDialog
@@ -366,9 +390,12 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
             ok_callback = function()
                 local current = currentIndex()
                 if not current then return end
-                textviewer:onClose()
-                if not only_text then return self:deleteHighlight(current) end
-                self:removeBookNoteText(item)
+                if only_text then
+                    if self:removeBookNoteText(item) then textviewer:onClose() end
+                else
+                    textviewer:onClose()
+                    return self:deleteHighlight(current)
+                end
             end,
         })
     end

@@ -2,6 +2,7 @@
 """Exercise the project's highlight menu with KOReader's Linux renderer."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -213,6 +214,8 @@ def exercise(args, output, core, source, digest, distribution_digest):
         "first_book_open": args.first_book_open,
         "legacy_russian_ui": legacy_russian_ui,
     }
+    if args.pdf_write_failure:
+        metadata["pdf_write_failure"] = args.pdf_write_failure
     if distribution_digest:
         metadata["distribution_sha256"] = distribution_digest
     if args.upgrade_from:
@@ -263,7 +266,36 @@ def exercise(args, output, core, source, digest, distribution_digest):
                 raise ValueError(f"Desktop {relative} differs from the patch's KindleHF base")
             runtime_files[relative] = expected
 
+        library = application / build.MUPDF_WRAPPER
+        native_wrappers = {}
+        for overlay, ref in ((previous, args.upgrade_from), (staged, source)):
+            if not overlay or not (overlay / build.MUPDF_WRAPPER).is_file():
+                continue
+            def source_bytes(relative):
+                if args.worktree and overlay == staged:
+                    return (build.ROOT / relative).read_bytes()
+                return git("show", f"{ref}:{relative.as_posix()}")
+
+            folder = build.PDF_NOTE_RUNTIME
+            native_lock = json.loads(source_bytes(folder / "lock.json"))
+            pin = native_lock["targets"].get(platform.machine())
+            if not pin or native_lock["koreader_commit"] != core["commit"]:
+                raise ValueError("No matching desktop build of the PDF note wrapper")
+            if dependencies.sha256(library) != pin["stock_sha256"]:
+                raise ValueError("AppImage MuPDF differs from the PDF note native build lock")
+            data = source_bytes(folder / platform.machine() / library.name)
+            if hashlib.sha256(data).hexdigest() != pin["binary_sha256"]:
+                raise ValueError("Desktop MuPDF differs from the PDF note native build lock")
+            native_wrappers[overlay] = data
+            if overlay == staged:
+                metadata["pdf_note_wrapper_sha256"] = pin["binary_sha256"]
+                (output / "profile.json").write_text(json.dumps(metadata, indent=2) + "\n")
+
+        original_library = library.read_bytes() if native_wrappers else None
+
         def install_runtime(overlay):
+            if original_library is not None:
+                library.write_bytes(native_wrappers.get(overlay, original_library))
             for relative, expected in runtime_files.items():
                 target = overlay / relative
                 (application / relative).write_bytes(target.read_bytes() if target.is_file() else expected)
@@ -436,6 +468,10 @@ def exercise(args, output, core, source, digest, distribution_digest):
             write_selection_epub(epub)
             env["KINDLE_SELECTION_EPUB"] = str(epub)
             env["KINDLE_EPUB_SELECTION_SCENARIO"] = str(ASSETS / "epub-selection.lua")
+        if args.pdf_write_failure:
+            phase, action = args.pdf_write_failure.split("-", 1)
+            env["KINDLE_PDF_WRITE_INJECTION"] = phase
+            env["KINDLE_PDF_WRITE_FAILURE_CASE"] = action
         if args.pdf_selection:
             pdf = workspace / "selection.pdf"
             write_selection_pdf(pdf)
@@ -556,6 +592,8 @@ def argument_parser():
     scenario.add_argument("--first-book-open", choices=("epub", "pdf"),
                           help="open a book from the library and resume it after restarting")
     scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")
+    parser.add_argument("--pdf-write-failure", choices=("before-cancel", "after-cancel", "before-retry", "after-retry"),
+                        help="simulate an error around the second PDF annotation update")
     parser.add_argument("--library-layout", choices=("simpleui", "projecttitle", "standard", "fallback", "switch", "legacy-manual"),
                         default="simpleui", help="choose the initial layout or startup conflict for --library")
     parser.add_argument("--legacy-russian-ui", action="store_true",
@@ -575,6 +613,8 @@ def main():
     if any((args.upgrade_from, args.upgrade_zip)) and not all(
             (args.upgrade_from, args.upgrade_zip, args.distribution_zip, args.first_book_open)):
         parser.error("upgrade requires --upgrade-from, --upgrade-zip, --distribution-zip and --first-book-open")
+    if args.pdf_write_failure and not args.pdf_selection:
+        parser.error("--pdf-write-failure requires --pdf-selection")
     if args.distribution_zip and args.menu_design == "stock":
         parser.error("--distribution-zip requires the project overlay")
     if platform.system() != "Linux":

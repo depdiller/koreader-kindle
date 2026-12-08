@@ -33,6 +33,22 @@
       "args": ["--pdf-selection"],
       "source": "tools/ui/pdf-selection.lua"
     },
+    "pdf-note-before-cancel": {
+      "args": ["--pdf-selection", "--pdf-write-failure", "before-cancel"],
+      "source": "tools/ui/pdf-selection.lua"
+    },
+    "pdf-note-after-cancel": {
+      "args": ["--pdf-selection", "--pdf-write-failure", "after-cancel"],
+      "source": "tools/ui/pdf-selection.lua"
+    },
+    "pdf-note-before-retry": {
+      "args": ["--pdf-selection", "--pdf-write-failure", "before-retry"],
+      "source": "tools/ui/pdf-selection.lua"
+    },
+    "pdf-note-after-retry": {
+      "args": ["--pdf-selection", "--pdf-write-failure", "after-retry"],
+      "source": "tools/ui/pdf-selection.lua"
+    },
     "vocabulary-manual": {
       "args": ["--vocabulary", "manual"],
       "source": "tools/ui/vocabulary.lua"
@@ -583,7 +599,7 @@
     {
       "id": "notes.editor",
       "owner": "notes",
-      "sources": ["addons/patches/25-editnote-margins.lua", "addons/patches/2-highlight-compact.lua"],
+      "sources": ["addons/patches/25-editnote-margins.lua", "addons/patches/2-highlight-compact.lua", "addons/modules/kindlehf/pdf/note-contents.lua", "addons/overrides/pdf-note-transaction.patch"],
       "contracts": ["notes.editor", "notes.pdf-partial-write", "windows.close-error"],
       "states": [
         {
@@ -614,10 +630,28 @@
               "artifacts": []
             },
             {
-              "route": "pdf-selection",
-              "checks": ["semantic", "lifecycle"],
-              "assertion": "Проверяет сохранение черновика после отказа записи и корректность повторной попытки.",
-              "artifacts": ["pdf-write.tsv"]
+              "route": "pdf-note-before-cancel",
+              "checks": ["semantic", "input", "lifecycle"],
+              "assertion": "Проверяет черновик, данные на каждой странице и sidecar после ошибки и переоткрытия.",
+              "artifacts": ["pdf-write.tsv", "pdf-write-after-failure.pdf", "pdf-write-reopened.pdf"]
+            },
+            {
+              "route": "pdf-note-after-cancel",
+              "checks": ["semantic", "input", "lifecycle"],
+              "assertion": "Проверяет черновик, данные на каждой странице и sidecar после ошибки и переоткрытия.",
+              "artifacts": ["pdf-write.tsv", "pdf-write-after-failure.pdf", "pdf-write-reopened.pdf"]
+            },
+            {
+              "route": "pdf-note-before-retry",
+              "checks": ["semantic", "input", "lifecycle"],
+              "assertion": "Проверяет черновик, данные на каждой странице и sidecar после ошибки и переоткрытия.",
+              "artifacts": ["pdf-write.tsv", "pdf-write-after-failure.pdf", "pdf-write-reopened.pdf"]
+            },
+            {
+              "route": "pdf-note-after-retry",
+              "checks": ["semantic", "input", "lifecycle"],
+              "assertion": "Проверяет черновик, данные на каждой странице и sidecar после ошибки и переоткрытия.",
+              "artifacts": ["pdf-write.tsv", "pdf-write-after-failure.pdf", "pdf-write-reopened.pdf"]
             }
           ],
           "gaps": ["Размер и визуальное состояние уведомления об ошибке не сверяются."]

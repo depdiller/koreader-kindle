@@ -32,7 +32,7 @@ jobs:
       - name: Install Lua and evidence validator dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends luajit lua-lpeg python3-jsonschema
+          sudo apt-get install -y --no-install-recommends luajit lua-lpeg python3-jsonschema python3-pypdf qemu-user libc6-armhf-cross
       - name: Validate UI surface registration
         run: |
           baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
@@ -41,6 +41,10 @@ jobs:
         run: /usr/bin/python3 tools/test-regression-evidence.py
       - name: Verify the full installation archive
         run: bash tools/check.sh --output "$RUNNER_TEMP/checked-package"
+      - name: Verify native PDF rollback and retry from the checked ARM archive
+        run: |
+          /usr/bin/python3 tools/test-pdf-note-native.py "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --sysroot /usr/arm-linux-gnueabihf --output "$RUNNER_TEMP/checked-package/arm-pdf"
       - name: Check both Kindle launch modes and OTA offline
         run: |
           docker build -t kindlehf-verify tools/ui
@@ -273,6 +277,40 @@ jobs:
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
               --profile "$PROFILE" "--$scenario" --output "builds/ui-ci/$scenario"
           done
+      - name: Prove PDF note rollback and retry with both checked ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          sudo apt-get install -y --no-install-recommends python3-pypdf
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/pdf-repair-evidence
+          for action in cancel retry
+          do
+            for phase in before after
+            do
+              case="$phase-$action"
+              if python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+                --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+                --profile "$PROFILE" --pdf-selection --pdf-write-failure "$case" --output "$root/$PROFILE/base-$case"
+              then
+                echo "Baseline should fail the PDF note rollback assertion for $case." >&2
+                exit 1
+              fi
+              python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+                --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+                --profile "$PROFILE" --pdf-selection --pdf-write-failure "$case" --output "$root/$PROFILE/candidate-$case"
+            done
+            /usr/bin/python3 tools/ui/check_pdf_repair.py "$root/$PROFILE" "$action" \
+              --evidence-root "$root" --comparison "$root/$PROFILE/pdf-$action.json" > "$root/$PROFILE/row-$action.json"
+          done
+      - name: Save PDF rollback evidence in this profile
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pdf-repair-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/pdf-repair-evidence/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Check opening and resuming books from a fresh install
         env:
           PROFILE: ${{ matrix.profile }}
@@ -303,8 +341,8 @@ jobs:
           path: builds/ui-ci/
           retention-days: 30
 
-  dictionary-repair-evidence:
-    name: Verify measured Dictionary repair across all profiles
+  measured-repair-evidence:
+    name: Verify measured Dictionary and PDF repairs across all profiles
     needs: [package, ui]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -320,6 +358,11 @@ jobs:
           path: evidence
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: pdf-repair-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-pdf
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           artifact-ids: ${{ needs.package.outputs.artifact_id }}
           merge-multiple: true
           path: evidence-input/candidate
@@ -331,16 +374,23 @@ jobs:
       - name: Verify report schema, artifact hashes and rendered measurements
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-jsonschema
+          sudo apt-get install -y --no-install-recommends python3-jsonschema python3-pypdf
           base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
           /usr/bin/python3 tools/regression_evidence.py assemble evidence/*/row.json \
             --base "$base" --phase local > evidence/pencil-repair.json
           /usr/bin/python3 tools/regression_evidence.py verify evidence/pencil-repair.json \
             --root evidence --phase local --base "$base" \
             --base-zip evidence-input/base/kindle.zip --candidate-zip evidence-input/candidate/kindle.zip
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-pdf/*/row-*.json \
+            --base "$base" --phase local > evidence-pdf/pdf-repair.json
+          /usr/bin/python3 tools/regression_evidence.py verify evidence-pdf/pdf-repair.json \
+            --root evidence-pdf --phase local --base "$base" \
+            --base-zip evidence-input/base/kindle.zip --candidate-zip evidence-input/candidate/kindle.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dictionary-repair-evidence-${{ github.run_attempt }}
-          path: evidence/
+          name: measured-repair-evidence-${{ github.run_attempt }}
+          path: |
+            evidence/
+            evidence-pdf/
           if-no-files-found: error
           retention-days: 30

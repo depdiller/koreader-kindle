@@ -640,31 +640,38 @@
       "sources": [
         "addons/patches/24-highlight-nav.lua",
         "addons/patches/25-editnote-margins.lua",
-        "runtime/kindlehf-v2025.10/koreader/ffi/mupdf.lua"
+        "runtime/kindlehf-v2025.10/koreader/ffi/mupdf.lua",
+        "addons/modules/kindlehf/pdf/note-contents.lua",
+        "addons/overrides/pdf-note-transaction.patch",
+        "addons/native/pdf-note"
       ],
       "cases": [
         {
           "id": "fail-then-cancel",
           "profiles": [
-            "host"
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
           ],
           "fixture": "Настоящий многостраничный PDF, известный исходный текст каждой страницы, fault injector до/после изменения N",
           "exercise": "Сохранить с ошибкой на второй странице, Cancel, закрыть и открыть PDF с sidecar.",
           "oracle": "Обе страницы и sidecar содержат прежние значения. Проверка при невозможной компенсации обязана получить явную ошибку, а успешное сохранение не объявляется.",
-          "currentEvidence": "reproduced-probe",
-          "entry": "Расширение tools/ui/pdf-selection.lua после эксперимента с MuPDF",
+          "currentEvidence": "automated",
+          "entry": "tools/ui_test.py --pdf-selection --pdf-write-failure и tools/ui/check_pdf_repair.py",
           "expectedBaseFailure": "PDF_PARTIAL_PAGE_WRITE_PERSISTED"
         },
         {
           "id": "fail-then-retry",
           "profiles": [
-            "host"
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
           ],
           "fixture": "Такой же PDF, ошибка второй страницы снимается после первой попытки",
           "exercise": "На первом Save проверить конфликт страниц, затем повторить и переоткрыть документ.",
           "oracle": "Перед успешным повтором черновик доступен и прежнее состояние восстановлено. После повтора новый текст виден во всех размещениях и sidecar.",
-          "currentEvidence": "reproduced-probe",
-          "entry": "Расширение tools/ui/pdf-selection.lua после эксперимента с MuPDF",
+          "currentEvidence": "automated",
+          "entry": "tools/ui_test.py --pdf-selection --pdf-write-failure и tools/ui/check_pdf_repair.py",
           "expectedBaseFailure": "PDF_PARTIAL_PAGE_WRITE_BEFORE_RETRY"
         }
       ]

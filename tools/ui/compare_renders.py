@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 
 
-REVISION_FIELDS = {"source", "distribution_sha256"}
+REVISION_FIELDS = {"source", "distribution_sha256", "pdf_note_wrapper_sha256"}
 SCREEN_ARTIFACTS = {"highlight.png", "geometry.tsv", "highlight-buttons.tsv",
                     "saved-highlight.png", "saved-highlight-buttons.tsv", "refresh.tsv"}
 REFRESH_FIELDS = ["cycle", "elapsed_ms", "phase", "mode", "x", "y", "w", "h", "dither"]
@@ -66,8 +66,8 @@ def compare(before, after):
         "comparison": "rendered-selection-v1",
         "profile": candidate["profile"],
         "appimage_sha256": candidate["appimage_sha256"],
-        "base": {key: base[key] for key in sorted(REVISION_FIELDS)},
-        "candidate": {key: candidate[key] for key in sorted(REVISION_FIELDS)},
+        "base": {key: base.get(key) for key in sorted(REVISION_FIELDS)},
+        "candidate": {key: candidate.get(key) for key in sorted(REVISION_FIELDS)},
         "sha256": hashes,
         "normalization": ["refresh.tsv:elapsed_ms"],
     }

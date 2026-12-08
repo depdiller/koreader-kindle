@@ -109,20 +109,35 @@ local function checkPartialWrite(reader, item, output, case)
     assert(editor and editor:getInputText() == old_note, "Stock book note editor did not open")
     editor:setInputText(draft)
     local save = editor.buttons[1][3].callback
-    local write = document.updateHighlightContents
     local injected = 0
-    function document:updateHighlightContents(page, part, value)
-        if page ~= pages[2] then return write(self, page, part, value) end
-        injected = injected + 1
-        if phase == "after" then write(self, page, part, value) end
-        error("Injected failure on the second markup placement")
+    local seam, replace
+    if document.updateHighlightContentsBatch then
+        seam = "_writeNotePlacement"
+        replace = function(self, update, index, value)
+            if index ~= 2 then return update(index, value) end
+            injected = injected + 1
+            if phase == "after" then update(index, value) end
+            error("Injected failure on the second markup placement")
+        end
+    else
+        seam = "updateHighlightContents"
+        local write = document[seam]
+        replace = function(self, page, part, value)
+            if page ~= pages[2] then return write(self, page, part, value) end
+            injected = injected + 1
+            if phase == "after" then write(self, page, part, value) end
+            error("Injected failure on the second markup placement")
+        end
     end
+    local previous = rawget(document, seam)
+    document[seam] = replace
     local ok, err = pcall(save)
-    document.updateHighlightContents = write
+    document[seam] = previous
     if not ok then error(err, 0) end
     assert(injected == 1, "The write did not reach the injected MuPDF failure")
     assert(UIManager:isWidgetShown(editor) and editor:getInputText() == draft and item.note == old_note,
         "Failed Save lost the draft or changed the sidecar value")
+    local failed_sidecar = item.note
     local notice = UIManager:getTopmostVisibleWidget()
     assert(notice and notice.text == "Could not save this note. Your draft is still open.",
         "Failed Save did not report the error")
@@ -146,13 +161,14 @@ local function checkPartialWrite(reader, item, output, case)
     for _, page in ipairs(pages) do
         report:write(("%d\t%s\t%s\t%s\n"):format(page, seeded[page], before_retry[page], reopened_markup[page]))
     end
-    report:write(("sidecar\t%s\t%s\t%s\n"):format(old_note, old_note, sidecar[1].note))
+    report:write(("sidecar\t%s\t%s\t%s\n"):format(old_note, failed_sidecar, sidecar[1].note))
     report:close()
     assert(reopened_markup[2] == nil, "The empty page gained markup")
     assert(sidecar[1].note == (case == "cancel" and old_note or draft), "Unexpected reopened sidecar value")
     for _, page in ipairs(pages) do
         if case == "cancel" then
             assert(reopened_markup[page] == expected[page], "PDF_PARTIAL_PAGE_WRITE_PERSISTED")
+            assert(before_retry[page] == expected[page], "PDF_PARTIAL_PAGE_WRITE_BEFORE_CANCEL")
         else
             assert(reopened_markup[page] == draft, "Retry did not update all PDF placements")
             assert(before_retry[page] == expected[page], "PDF_PARTIAL_PAGE_WRITE_BEFORE_RETRY")
@@ -372,6 +388,15 @@ return function(current_reader, _, output, finish)
             return content
         end
         local note = "Reviewing the coast"
+        if document.updateHighlightContentsBatch then
+            local middle = saved.ext[3]
+            saved.ext[3] = nil
+            local ok, problem = pcall(highlight.writePdfAnnotation, highlight, "content", saved, note)
+            saved.ext[3] = middle
+            assert(not ok and problem:find("Missing saved PDF note placement geometry", 1, true))
+            assert(not pdfData("pdf-with-missing-placement"):find(note, 1, true),
+                "Incomplete sidecar coordinates allowed a partial note update")
+        end
         saved.note = note
         highlight:writePdfAnnotation("content", saved, note)
         assert(pdfData("pdf-with-note"):find(note, 1, true), "MuPDF did not save note content in the annotation")

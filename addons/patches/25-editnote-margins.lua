@@ -317,10 +317,18 @@ function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, ca
                     local ok, err = pcall(save)
                     if ok then return end
                     if not UIManager:isWidgetShown(dialog) then error(err, 0) end
+                    if annotation.note ~= previous then
+                        -- Persistence succeeded. A downstream controller failed while publishing the change.
+                        UIManager:close(dialog)
+                        error(err, 0)
+                    end
                     dialog.discard_draft = discard
-                    annotation.note = previous
                     logger.warn("Unable to save book note", err)
-                    UIManager:show(InfoMessage:new{ text = _("Could not save this note. Your draft is still open.") })
+                    local document = self.ui.document
+                    local message = document and document._kindlehf_pdf_write_blocked
+                        and _("PDF changes could not be restored. Copy your draft before reopening the book.")
+                        or _("Could not save this note. Your draft is still open.")
+                    UIManager:show(InfoMessage:new{ text = message })
                 end
                 if dialog:getInputText() ~= "" then return saveDraft() end
                 if is_new_note and annotation.drawer == "none" then return cancel() end
