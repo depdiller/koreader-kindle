@@ -2122,7 +2122,7 @@ function AskGPT:showAddCustomProviderDialog(preset)
               name = name,
               base_url = base_url,
               default_model = default_model,
-              api_key_required = preset and preset.api_key_required or true,
+              api_key_required = preset and preset.api_key_required,
             })
 
             if success then
