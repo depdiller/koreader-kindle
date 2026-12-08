@@ -105,7 +105,7 @@ local function verify(reader)
         local file = assert(io.open(position_file, "r"))
         local _, last = file:read("*n", "*n")
         file:close()
-        local expected_page = phase == "rollback" and last + page_step or last
+        local expected_page = phase == "rollback" and last + 1 or last
         assert(pagination.current_page == expected_page, "Restart did not resume the saved page")
         local item = assert(reader.annotation.annotations[1], "Annotation was lost on restart")
         assert(#reader.annotation.annotations == 1 and item.text:find("Anchorage", 1, true),
@@ -119,7 +119,7 @@ local function verify(reader)
             record("resume", expected_page, item)
             snapshot("first-book-resume")
             if upgrading then
-                local updated_page = last + page_step
+                local updated_page = last + 1
                 turn(reader, pagination, updated_page, "first-book-update-turn")
                 G_reader_settings:saveSetting(setting, true)
                 record("update", updated_page, item)
