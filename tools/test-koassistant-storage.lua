@@ -369,8 +369,9 @@ injectFailure(staged(general), "write")
 local imported, import_error = Backup:restoreChatsFromJSON(json_file, false)
 io.open = open_file
 assert(not imported and import_error and read(general) == general_before_restore)
-assert(doc_settings.data.koassistant_chats.restored and not doc_settings.data.koassistant_chats.a)
+assert(doc_settings.data.koassistant_chats.a and not doc_settings.data.koassistant_chats.restored)
 assert(Backup:restoreChatsFromJSON(json_file, true) and History:getGeneralChatById("new"))
+assert(doc_settings.data.koassistant_chats.a and doc_settings.data.koassistant_chats.restored)
 
 -- Reject a partial backup before publication, and release its lock for a retry.
 local creating = setmetatable({ BACKUP_DIR = scratch, PLUGIN_DIR = scratch, SETTINGS_DIR = scratch },
