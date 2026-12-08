@@ -9913,8 +9913,7 @@ end
 
 -- Reset custom actions only (user-created actions)
 function AskGPT:resetCustomActions(silent)
-  self.settings:delSetting("custom_actions")
-  self.settings:flush()
+  self.action_service:resetUserActions()
 
   if not silent then
     UIManager:show(Notification:new{

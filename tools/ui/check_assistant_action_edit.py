@@ -32,7 +32,7 @@ def fixture_digest():
     return hashlib.sha256(b"".join(hashlib.sha256(file.read_bytes()).digest() for file in FILES)).hexdigest()
 
 
-def exercise(output, profile, source, archive, appimage):
+def exercise(output, profile, source, archive, appimage, *, pinned=False):
     output = output.absolute()
     output.mkdir(parents=True)
     source_opt = ["--ref", source] if archive else ["--worktree"]
@@ -48,6 +48,8 @@ def exercise(output, profile, source, archive, appimage):
         env = kwargs["env"].copy()
         (Path(env["KO_HOME"]) / "patches/299-ui-test.lua").write_bytes(FIXTURE.read_bytes())
         env["KINDLE_ACTION_EDIT_PHASE"] = "write"
+        if pinned:
+            env["KINDLE_ACTION_EDIT_SCENARIO"] = "pinned"
         launch(command, *args, **{**kwargs, "env": env}).check_returncode()
         env["KINDLE_ACTION_EDIT_PHASE"] = "read"
         return launch(command, *args, **{**kwargs, "env": env})
@@ -90,6 +92,30 @@ def read_trace(path: Path, width: int, height: int) -> list[list[str]]:
             fields = fields[:3]
         records.append(fields)
     return records
+
+
+def verify_pinned(directory: Path, profile: str, regression: bool) -> None:
+    width, height, _ = ui_test.PROFILES[profile]
+    write = read_trace(directory / "write.tsv", width, height)
+    read = read_trace(directory / "read.tsv", width, height)
+    name = "Charlie" if regression else "Bravo"
+    prompt = f"Only {name} {{highlighted_text}}"
+    menus = ("getHighlightMenuActionObjects", "getDictionaryPopupActionObjects")
+    for menu in menus:
+        require(["resolved", "seed", menu, "ui_2", "Bravo", "Only Bravo {highlighted_text}"] in write,
+                "The seeded pins must initially resolve to Bravo")
+        require(["resolved", "deleted", menu, "ui_2", name, prompt] in write
+                and ["resolved", "cold", menu, "ui_2", name, prompt] in read,
+                "The observed pin resolution does not match the expected deletion and cold replay")
+    require(["input", "hold", "☑  ★ Alpha"] in write
+            and ["input", "tap", "Delete"] in write
+            and ["input", "tap", "OK"] in write
+            and ["notice", "Action deleted successfully"] in write,
+            "The original action was not deleted through the real menu")
+    require([entry for entry in read if entry[0] == "dispatch"] == [["dispatch", "ui_2", name, prompt, "Harbour"]],
+            "The Dictionary action dispatched a different payload after restarting")
+    require(read[-1] == ["oracle", "WRONG_PINNED_ACTION" if regression else "PASS"],
+            "Unexpected pinned action result")
 
 
 def verify_settings(directory: Path, regression: bool) -> None:
@@ -214,6 +240,7 @@ def main() -> None:
     source.add_argument("--worktree", action="store_true", help="development run without release evidence")
     run.add_argument("--appimage", type=Path, required=True)
     run.add_argument("--expect-regression", action="store_true")
+    run.add_argument("--pinned", action="store_true", help="delete another action, then invoke a saved pin")
     compare.add_argument("directory", type=Path)
     compare.add_argument("--evidence-root", type=Path, required=True)
     for side in SIDE_NAMES:
@@ -223,8 +250,11 @@ def main() -> None:
     try:
         if args.command == "run":
             ref = source_ref(args.ref)
-            exercise(args.output, args.profile, ref, args.distribution_zip, args.appimage)
-            observe(args.output, args.profile, ref, args.distribution_zip, args.expect_regression)
+            exercise(args.output, args.profile, ref, args.distribution_zip, args.appimage, pinned=args.pinned)
+            if args.pinned:
+                verify_pinned(args.output, args.profile, args.expect_regression)
+            else:
+                observe(args.output, args.profile, ref, args.distribution_zip, args.expect_regression)
         else:
             row = build_row(args.directory, args.profile, args.evidence_root, args.base_zip, source_ref(args.base_ref),
                             args.candidate_zip, source_ref(args.candidate_ref), write=True)

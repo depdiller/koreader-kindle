@@ -4686,12 +4686,7 @@ function PromptsManager:addPrompt(state)
             api_params = { temperature = state.temperature }
         end
 
-        -- Calculate the action ID that will be assigned
-        -- UI actions get IDs like "ui_1", "ui_2", etc.
-        local current_ui_actions = self.plugin.settings:readSetting("custom_actions") or {}
-        local new_action_id = "ui_" .. (#current_ui_actions + 1)
-
-        service:addUserAction({
+        local new_action_id = service:addUserAction({
             text = state.name,
             behavior_variant = state.behavior_variant,
             behavior_override = behavior_override,
@@ -4760,12 +4755,6 @@ function PromptsManager:updatePrompt(existing_prompt, state)
         end
 
         if existing_prompt.source == "ui" then
-            -- Extract index from prompt ID (format: "ui_N")
-            local index = nil
-            if existing_prompt.id and existing_prompt.id:match("^ui_(%d+)$") then
-                index = tonumber(existing_prompt.id:match("^ui_(%d+)$"))
-            end
-
             local prompt_data = {
                 text = state.name,
                 behavior_variant = state.behavior_variant,
@@ -4800,23 +4789,10 @@ function PromptsManager:updatePrompt(existing_prompt, state)
                 enabled = true,
             }
 
-            if index then
-                service:updateUserAction(index, prompt_data)
+            if service:updateUserAction(existing_prompt.id, prompt_data) then
                 UIManager:show(InfoMessage:new{
                     text = _("Action updated successfully"),
                 })
-            else
-                -- Fallback: find by original name
-                local custom_prompts = self.plugin.settings:readSetting("custom_actions") or {}
-                for i, prompt in ipairs(custom_prompts) do
-                    if prompt.text == existing_prompt.text then
-                        service:updateUserPrompt(i, prompt_data)
-                        UIManager:show(InfoMessage:new{
-                            text = _("Action updated successfully"),
-                        })
-                        break
-                    end
-                end
             end
         elseif existing_prompt.source == "config" then
             -- Prompts from custom_actions.lua cannot be edited via UI
@@ -4828,20 +4804,11 @@ function PromptsManager:updatePrompt(existing_prompt, state)
 end
 
 function PromptsManager:deletePrompt(prompt)
-    if self.plugin.action_service and prompt.source == "ui" then
-        -- Find the index of this action in custom_actions
-        local custom_actions = self.plugin.settings:readSetting("custom_actions") or {}
-
-        for i = #custom_actions, 1, -1 do
-            if custom_actions[i].text == prompt.text then
-                self.plugin.action_service:deleteUserAction(i)
-
-                UIManager:show(InfoMessage:new{
-                    text = _("Action deleted successfully"),
-                })
-                break
-            end
-        end
+    local service = self.plugin.action_service
+    if service and prompt.source == "ui" and service:deleteUserAction(prompt.id) then
+        UIManager:show(InfoMessage:new{
+            text = _("Action deleted successfully"),
+        })
     end
 end
 

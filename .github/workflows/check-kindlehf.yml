@@ -968,6 +968,12 @@ jobs:
           image="$RUNNER_TEMP/KOReader.AppImage"
           /usr/bin/python3 tools/ui/check_assistant_action_edit.py run --ref "$base" --distribution-zip "$base_zip" \
             --profile "$PROFILE" --appimage "$image" --output "$pair/base" --expect-regression
+          if [[ "$PROFILE" == compact ]]; then
+            /usr/bin/python3 tools/ui/check_assistant_action_edit.py run --pinned --ref "$base" --distribution-zip "$base_zip" \
+              --profile "$PROFILE" --appimage "$image" --output "$pair/pinned-base" --expect-regression
+            /usr/bin/python3 tools/ui/check_assistant_action_edit.py run --pinned --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" \
+              --profile "$PROFILE" --appimage "$image" --output "$pair/pinned-candidate"
+          fi
           /usr/bin/python3 tools/ui/check_assistant_action_edit.py run --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" \
             --profile "$PROFILE" --appimage "$image" --output "$pair/candidate"
           /usr/bin/python3 tools/ui/check_assistant_action_edit.py compare "$pair" --profile "$PROFILE" \

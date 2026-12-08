@@ -247,17 +247,17 @@ function ActionService:loadActions()
         end
     end
 
-    -- 2.5. Migrate custom actions (infer open book flags from prompt text)
-    -- This ensures actions created before flag inference was added get their flags set
+    -- 3. Resolve stable identities before inferring flags on legacy entries.
+    local ui_actions = self:_userActions()
     self:migrateCustomActionsOpenBookFlags()
-
-    -- 3. Load UI-created actions from settings
-    local ui_actions = self.settings:readSetting("custom_actions") or {}
-    logger.info("ActionService: Loading " .. #ui_actions .. " UI-created actions")
-    for i, action in ipairs(ui_actions) do
-        local id = "ui_" .. i
-        self:addCustomAction(id, action, "ui", disabled_actions)
+    local count = 0
+    for _, action in ipairs(ui_actions) do
+        if action.context then
+            self:addCustomAction(action.ui_id, action, "ui", disabled_actions)
+            count = count + 1
+        end
     end
+    logger.info("ActionService: Loaded " .. count .. " UI-created actions")
 
     -- Log summary
     self:logLoadSummary()
@@ -352,7 +352,7 @@ function ActionService:migrateCustomActionsOpenBookFlags()
 
         -- If no existing flags, try to infer from prompt text
         -- But SKIP double-gated flags - those require explicit user consent
-        if not has_existing_flags and action.prompt then
+        if action.context and not has_existing_flags and action.prompt then
             local inferred = self.Actions.inferOpenBookFlags(action.prompt)
             local flags_added = false
             for flag, value in pairs(inferred) do
@@ -401,35 +401,110 @@ function ActionService:setActionEnabled(context, action_id, enabled)
     self.actions_cache = nil
 end
 
--- Add a user-created action
-function ActionService:addUserAction(action_data)
-    local custom_actions = self.settings:readSetting("custom_actions") or {}
-    table.insert(custom_actions, action_data)
-    self.settings:saveSetting("custom_actions", custom_actions)
+-- ui_N is also stored outside this plugin (e.g. KOReader gesture bindings).
+-- Keep its slot occupied, including on downgrade: older versions enumerate
+-- custom_actions by position and expand a missing context into zero actions.
+-- Empty text/prompt also let the backup validator round-trip a retired slot.
+local function retiredSlot(i)
+    return { ui_id = "ui_" .. i, text = "", prompt = "" }
+end
+
+local function slotNumber(id)
+    if type(id) == "number" then return id end -- previous service API
+    return type(id) == "string" and tonumber(id:match("^ui_([1-9]%d*)$")) or nil
+end
+
+-- Legacy records have no ui_id. Preserve their original position, and restore
+-- explicit IDs first if an imported list was reordered. Never let a duplicate
+-- displace the record already in its own slot or reuse a retired slot.
+function ActionService:_userActions()
+    local actions = self.settings:readSetting("custom_actions") or {}
+    local slots, pending, last, count = {}, {}, 0, 0
+    for i, action in pairs(actions) do
+        if type(i) == "number" and i > 0 and i == math.floor(i) and type(action) == "table" then
+            last = math.max(last, i)
+            count = count + 1
+            if action.ui_id == "ui_" .. i then
+                slots[i] = action
+            else
+                table.insert(pending, i)
+            end
+        end
+    end
+    if #pending == 0 and count == last then return actions end
+
+    -- A valid backup includes retired slots. Never expand to an arbitrary
+    -- imported ui_id, and bound gaps left by validation of damaged backups.
+    if last > count + 1024 then error("Invalid sparse custom action list") end
+    table.sort(pending)
+    local displaced = {}
+    for _, i in ipairs(pending) do
+        local action = actions[i]
+        local slot = slotNumber(action.ui_id)
+        if slot and slot <= last and not slots[slot] then
+            slots[slot] = action
+        else
+            table.insert(displaced, i)
+        end
+    end
+    for _, i in ipairs(displaced) do
+        local action = self:copyAction(actions[i])
+        local slot = i
+        if action.ui_id ~= nil or slots[i] then
+            last = last + 1
+            slot = last
+        end
+        action.ui_id = "ui_" .. slot
+        slots[slot] = action
+    end
+    for i = 1, last do
+        if not slots[i] then slots[i] = retiredSlot(i) end
+    end
+    self.settings:saveSetting("custom_actions", slots)
+    self.settings:flush()
+    return slots
+end
+
+function ActionService:_saveUserActions(actions)
+    self.settings:saveSetting("custom_actions", actions)
     self.settings:flush()
     self.actions_cache = nil
 end
 
--- Update a user-created action
-function ActionService:updateUserAction(index, action_data)
-    local custom_actions = self.settings:readSetting("custom_actions") or {}
-    if custom_actions[index] then
-        custom_actions[index] = action_data
-        self.settings:saveSetting("custom_actions", custom_actions)
-        self.settings:flush()
-        self.actions_cache = nil
-    end
+function ActionService:addUserAction(action_data)
+    local actions = self:_userActions()
+    local action = self:copyAction(action_data)
+    action.ui_id = "ui_" .. (#actions + 1)
+    table.insert(actions, action)
+    self:_saveUserActions(actions)
+    return action.ui_id
 end
 
--- Delete a user-created action
-function ActionService:deleteUserAction(index)
-    local custom_actions = self.settings:readSetting("custom_actions") or {}
-    if custom_actions[index] then
-        table.remove(custom_actions, index)
-        self.settings:saveSetting("custom_actions", custom_actions)
-        self.settings:flush()
-        self.actions_cache = nil
-    end
+function ActionService:updateUserAction(id, action_data)
+    local actions = self:_userActions()
+    local i = slotNumber(id)
+    if not actions[i] or not actions[i].context then return false end
+    local action = self:copyAction(action_data)
+    action.ui_id = "ui_" .. i
+    actions[i] = action
+    self:_saveUserActions(actions)
+    return true
+end
+
+function ActionService:deleteUserAction(id)
+    local actions = self:_userActions()
+    local i = slotNumber(id)
+    if not actions[i] or not actions[i].context then return false end
+    actions[i] = retiredSlot(i)
+    self:_saveUserActions(actions)
+    return true
+end
+
+function ActionService:resetUserActions()
+    local actions = self:_userActions()
+    if #actions == 0 then return end
+    for i = 1, #actions do actions[i] = retiredSlot(i) end
+    self:_saveUserActions(actions)
 end
 
 -- Get the behavior variant setting
