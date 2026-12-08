@@ -19,11 +19,11 @@ CONTRACT = "windows.close-error"
 ORACLE = "window-ownership-repair-v1"
 CASES = {"child-close-throws": {
     "failure": "WINDOW_CLOSE_RETRY_ORPHANS",
-    "delta": ["Closing preserves the failing child and allows a second attempt to remove it."],
+    "delta": ["retry-preserves-open-child"],
     "fixture": ("tools/test-dialog-ownership.lua",),
 }, "ai-note-owner": {
     "failure": "AI_NOTE_OUTLIVES_RESULT",
-    "delta": ["An unsaved AI Book note and its keyboard close with their result or book."],
+    "delta": ["close-discards-owned-ai-draft"],
     "fixture": ("tools/ui_test.py", "tools/ui/lifecycle.lua", "tools/ui/highlight.lua"),
 }}
 METHOD_FILES = ("frontend/ui/uimanager.lua", "patches/2-dialog-ownership.lua")
