@@ -22,8 +22,6 @@ defaults:
 jobs:
   checks:
     uses: ./.github/workflows/check-kindlehf.yml
-    with:
-      save_package: true
 
   prepare:
     name: Prepare release files

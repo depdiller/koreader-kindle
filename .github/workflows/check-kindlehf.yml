@@ -7,10 +7,6 @@ on:
     branches: [main]
   workflow_dispatch:
   workflow_call:
-    inputs:
-      save_package:
-        type: boolean
-        default: false
     outputs:
       package_artifact_id:
         value: ${{ jobs.package.outputs.artifact_id }}
@@ -22,6 +18,7 @@ jobs:
   package:
     outputs:
       artifact_id: ${{ steps.package-artifact.outputs.artifact-id }}
+      baseline_id: ${{ steps.baseline-artifact.outputs.artifact-id }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -29,23 +26,41 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           submodules: false
           persist-credentials: false
-      - name: Install LuaJIT and LPeg
+      - name: Install Lua and evidence validator dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends luajit lua-lpeg
+          sudo apt-get install -y --no-install-recommends luajit lua-lpeg python3-jsonschema
+      - name: Test the evidence verifier
+        run: /usr/bin/python3 tools/test-regression-evidence.py
       - name: Verify the full installation archive
-        env:
-          SAVE_PACKAGE: ${{ inputs.save_package }}
+        run: bash tools/check.sh --output "$RUNNER_TEMP/checked-package"
+      - name: Check both Kindle launch modes and OTA offline
         run: |
-          if [[ "$SAVE_PACKAGE" == true ]]; then
-            bash tools/check.sh --output "$RUNNER_TEMP/checked-package"
-          else
-            bash tools/check.sh
-          fi
+          docker build -t kindlehf-verify tools/ui
+          docker run --rm --network none \
+            -v "$PWD/tools/test-kindle-launch.py:/test-kindle-launch.py:ro" \
+            -v "$RUNNER_TEMP/checked-package:/package:ro" \
+            kindlehf-verify python3 /test-kindle-launch.py \
+            /package/kindle.zip --sha256-file /package/SHA256SUMS \
+            > "$RUNNER_TEMP/checked-package/launcher.json"
+      - name: Build the reviewed baseline for upgrade replay
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          python3 tools/build.py --ref "$baseline" --distribution --package kindle.zip \
+            --output "$RUNNER_TEMP/checked-baseline"
+      - name: Save the reviewed baseline for upgrade replay
+        id: baseline-artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checked-kindlehf-baseline-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/checked-baseline/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
       - name: Save the exact archive verified by the package check
-        if: inputs.save_package
         id: package-artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -57,8 +72,9 @@ jobs:
 
   ui:
     name: Interface (${{ matrix.profile }})
+    needs: package
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -68,8 +84,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           submodules: false
           persist-credentials: false
+      - name: Download the checked distribution
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/checked-package
+      - name: Download the tested upgrade baseline
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.baseline_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/checked-baseline
       - name: Download the matching upstream AppImage
         run: |
           version=$(python3 -c 'import json; print(json.load(open("runtime/dependencies.json"))["kindlehf"]["version"])')
@@ -83,30 +112,41 @@ jobs:
           for attempt in 1 2
           do
             python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
               --profile "$PROFILE" --output "builds/ui-ci/attempt-$attempt"
           done
-          cmp builds/ui-ci/attempt-{1,2}/highlight.png
-          cmp builds/ui-ci/attempt-{1,2}/geometry.tsv
+          python3 tools/ui/compare_renders.py builds/ui-ci/attempt-{1,2} \
+            > builds/ui-ci/highlight-repeatability.json
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --profile "$PROFILE" --output builds/ui-ci/highlight-baseline
+          python3 tools/ui/compare_renders.py builds/ui-ci/highlight-baseline builds/ui-ci/attempt-1 \
+            > builds/ui-ci/highlight-comparison.json
       - name: Verify the setting that suppresses flashing UI refreshes
         if: matrix.profile == 'paperwhite12'
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile paperwhite12 --avoid-flashing-ui --output builds/ui-ci/avoid-flashing-ui
       - name: Exercise the longer default menu on a small screen
         if: matrix.profile == 'compact'
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile compact --menu defaults --output builds/ui-ci/default-menu
       - name: Verify the manual dictionary action and nested lookup
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --vocabulary manual --output builds/ui-ci/vocabulary-manual
       - name: Verify a legacy automatic setting
         if: matrix.profile == 'paperwhite12'
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile paperwhite12 --vocabulary manual-legacy --legacy-russian-ui \
             --output builds/ui-ci/vocabulary-manual-legacy
       - name: Verify the first manual definition and its source
@@ -114,12 +154,14 @@ jobs:
           PROFILE: ${{ matrix.profile }}
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --vocabulary definition --output builds/ui-ci/vocabulary-definition
       - name: Verify the KOAssistant stream with offline responses
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --assistant-stream --legacy-russian-ui --output builds/ui-ci/assistant-stream
       - name: Verify the full KOAssistant chat with the virtual keyboard
         env:
@@ -130,25 +172,75 @@ jobs:
             language=ru
           fi
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --assistant-chat "$language" --output builds/ui-ci/assistant-chat
+      - name: Compare stock and project buttons and check standalone assistant controls
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --profile "$PROFILE" --menu-design stock --output builds/ui-ci/native-controls
+          python3 tools/ui/check_stock_controls.py builds/ui-ci/native-controls builds/ui-ci/assistant-chat/menu-design
       - name: Verify the note editor, navigation and bookmark actions
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --notes --output builds/ui-ci/notes
+      - name: Verify window ownership across rotation and reader reload
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --profile "$PROFILE" --lifecycle 12 --output builds/ui-ci/lifecycle
       - name: Verify Simple UI and protected PDF entry
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --library --output builds/ui-ci/library
       - name: Verify translation, original passage and selection actions
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --translation --output builds/ui-ci/translation
+      - name: Verify EPUB, PDF and X-Ray selection
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          for scenario in epub-selection pdf-selection xray
+          do
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --profile "$PROFILE" "--$scenario" --output "builds/ui-ci/$scenario"
+          done
+      - name: Check opening and resuming books from a fresh install
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          for format in epub pdf
+          do
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --profile "$PROFILE" --first-book-open "$format" --output "builds/ui-ci/first-book-$format"
+          done
+      - name: Open, annotate and resume EPUB and PDF across an update
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          for format in epub pdf
+          do
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --upgrade-from "$baseline" --upgrade-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+              --profile "$PROFILE" --first-book-open "$format" --output "builds/ui-ci/upgrade-$format"
+          done
       - name: Save screenshots, logs and measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

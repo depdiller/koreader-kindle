@@ -579,6 +579,15 @@ local function run(remaining)
     end
     local ok, result = xpcall(function()
         assert(reader and UIManager:getTopmostVisibleWidget() == reader, "Fixture book did not open")
+        if not baseline then
+            local directory = assert(os.getenv("KINDLE_MENU_DESIGN_SCENARIO"):match("^(.+)/[^/]+$"))
+            local control = dofile(directory .. "/stock-controls.lua")
+            control.native(output)
+            if mode == "stock" then
+                control.native(output, true)
+                control.standalone(output, assert(os.getenv("KINDLE_STANDALONE_ASSISTANT_MODULES")))
+            end
+        end
         if mode == "stock" then stock(reader) else return project(reader) end
     end, debug.traceback)
     if not ok then

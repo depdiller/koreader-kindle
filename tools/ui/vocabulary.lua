@@ -5,6 +5,7 @@ local _ = require("gettext")
 local Device = require("device")
 local Event = require("ui/event")
 local Geom = require("ui/geometry")
+local Pic = require("ffi/pic")
 local DictQuickLookup = require("ui/widget/dictquicklookup")
 local Size = require("ui/size")
 local SQ3 = require("lua-ljsqlite3/init")
@@ -14,6 +15,11 @@ local Widget = require("ui/widget/widget")
 
 local baseline = os.getenv("KINDLE_DESIGN_BASELINE") == "1"
 local target = require("kindle_action_layout").target
+local action_geometry
+if not baseline then
+    local directory = assert(os.getenv("KINDLE_VOCABULARY_SCENARIO"):match("^(.+)/[^/]+$"))
+    action_geometry = dofile(directory .. "/action-geometry.lua")
+end
 
 local function vocabularyRow(word)
     local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
@@ -407,6 +413,81 @@ end
 
 local function tapCenter(box)
     tap(box.x + math.floor(box.w / 2), box.y + math.floor(box.h / 2))
+end
+
+local function checkDictionaryEditing(popup, output)
+    local header = popup.dict_frame[1][3][1]
+    local pencil = header[2]
+    local counter = assert(popup.displaynb_text, "The editing fixture must have a result count")
+    local count
+    local paint, own_paint = counter.paintTo, rawget(counter, "paintTo")
+    counter.paintTo = function(self, bb, x, y)
+        local size = self:getSize()
+        count = Geom:new{ x = x, y = y, w = size.w, h = size.h }
+        return paint(self, bb, x, y)
+    end
+    local ok, err = pcall(function()
+        UIManager:setDirty("all", "ui")
+        UIManager:forceRePaint()
+    end)
+    counter.paintTo = own_paint
+    assert(ok, err)
+    assert(count, "The result count was not painted")
+    local rect = pencil.ges_events.TapIconButton[1].range
+    local glyph = pencil.image.dimen
+    local metrics = assert(io.open(output .. "/dictionary-pencil.tsv", "w"))
+    metrics:write("part\tx\ty\tw\th\n")
+    for _, part in ipairs({ { "pencil", rect }, { "glyph", glyph }, { "count", count } }) do
+        local box = part[2]
+        metrics:write(("%s\t%d\t%d\t%d\t%d\n"):format(part[1], box.x, box.y, box.w, box.h))
+    end
+    metrics:close()
+    local glyph_size = Device.screen:scaleBySize(32)
+    assert(glyph.w == glyph_size and glyph.h == glyph_size, "Dictionary pencil icon size changed")
+    local screenshot = output .. "/dictionary-pencil.png"
+    Device.screen:shot(screenshot)
+    local image = Pic.openPNGDocument(screenshot)
+    local crop = image.image_bb:viewport(glyph.x, glyph.y, glyph.w, glyph.h)
+    crop:writePNG(output .. "/dictionary-pencil-glyph.png")
+    local ink = 0
+    for y = 0, glyph.h - 1 do
+        for x = 0, glyph.w - 1 do
+            if crop:getPixel(x, y):getColor8().a < 255 then ink = ink + 1 end
+        end
+    end
+    crop:free()
+    image:close()
+    assert(ink > 0 and ink < glyph.w * glyph.h, "Dictionary pencil icon is absent from the screenshot")
+    assert(rect.w >= target() and rect.h >= target(),
+        ("PENCIL_HITBOX_BELOW_PROFILE_TARGET: %d×%d, target %d"):format(rect.w, rect.h, target()))
+    assert(rect:contains(glyph) and not rect:intersectWith(count), "Pencil overlaps its neighboring result count")
+    local close = popup.dict_title.right_button.ges_events.TapIconButton[1].range
+    assert(rect.y > close.y + close.h, "TitleBar Close overlaps the pencil's top edge")
+    local inputs = {}
+    local function openAndClose(edge, x, y)
+        tap(x, y)
+        local editor = assert(popup.input_dialog)
+        assert(UIManager:isWidgetShown(editor) and editor:getInputText() == popup.word,
+            ("Dictionary pencil did not open its editor at %d,%d"):format(x, y))
+        editor:onCloseDialog()
+        UIManager:forceRePaint()
+        assert(UIManager:getTopmostVisibleWidget() == popup, "Closing the pencil editor did not return to Dictionary")
+        inputs[#inputs + 1] = ("%s\t%d\t%d\tedit"):format(edge, x, y)
+    end
+    local x, y = rect.x + math.floor(rect.w / 2), rect.y + math.floor(rect.h / 2)
+    openAndClose("left", rect.x, y)
+    openAndClose("right", rect.x + rect.w - 1, y)
+    openAndClose("top", x, rect.y)
+    openAndClose("bottom", x, rect.y + rect.h - 1)
+    local editor, index = popup.input_dialog, popup.dict_index
+    local count_x, count_y = count.x + math.floor(count.w / 2), count.y + math.floor(count.h / 2)
+    tap(count_x, count_y)
+    assert(popup.input_dialog == editor and popup.dict_index == index and UIManager:getTopmostVisibleWidget() == popup,
+        "Tapping the result count invoked the adjacent pencil")
+    inputs[#inputs + 1] = ("count\t%d\t%d\tunchanged"):format(count_x, count_y)
+    local input_log = assert(io.open(output .. "/dictionary-pencil-input.tsv", "w"))
+    input_log:write("sample\tx\ty\tresult\n", table.concat(inputs, "\n"), "\n")
+    input_log:close()
 end
 
 local function failWordsRead(callback)
@@ -965,7 +1046,14 @@ local function checkSecondBookTitle(reader, finish, saved_definition, output)
                             button.callback()
                             assert(not notes.hasWord(unmatched), "Dictionary saved a placeholder as an article")
                             missing:onClose()
-                            finish(true)
+                            if baseline then finish(true); return end
+                            second.dictionary:onLookupWord("Choice", true)
+                            waitForLookup(second, missing, function(multiple)
+                                assert(#multiple.results == 2, "The editing fixture must have two results")
+                                checkDictionaryEditing(multiple, output)
+                                multiple:onClose()
+                                finish(true)
+                            end, finish)
                         end, finish)
                     end, finish)
                 end, finish)
@@ -1501,7 +1589,27 @@ local function checkDictionaryToolbar(popup, output, scene, saved)
     assert(math.abs(center - (vocab.dimen.x + vocab.dimen.w / 2)) <= 1,
         "Vocabulary label is off the center of its button")
     assert(not not popup._vocabulary_badge_visible == not not saved, "In Vocabulary visibility is incorrect")
+    if action_geometry and scene ~= "saved" then
+        local row_index = #toolbar.buttons
+        local ids = {}
+        for i, spec in ipairs(toolbar.buttons[row_index]) do ids[i] = assert(spec.id) end
+        action_geometry.check(output, "dictionary-" .. scene, toolbar.container[#toolbar.container - 1],
+            ids, 0, scene == "single" and 1 or nil)
+        if row_index > 1 then
+            action_geometry.check(output, "dictionary-" .. scene .. "-upper",
+                toolbar.container[#toolbar.container - 5], { "vocabulary" }, 0)
+        end
+    end
     return vocab, ai
+end
+
+local function checkReviewGeometry(words, output, scene, probe)
+    if not action_geometry then return end
+    local grades = words.layout[#words.layout]
+    local panel = words.main_content[#words.main_content - 1][1]
+    local row = panel[2]
+    assert(row[1] == grades[1] and row[3] == grades[2], "Review geometry probe did not find the rating row")
+    action_geometry.check(output, scene, row, { "again", "remembered" }, Size.padding.small, probe)
 end
 
 local function checkActionsMenu(popup, trigger, expected_ids, placement)
@@ -1724,20 +1832,7 @@ local function checkConfiguredActions(reader, output, finish)
             assertOnScreen(button.dimen)
         end
         Device.screen:shot(output .. "/dictionary-navigation.png")
-        local pencil = popup.dict_frame[1][3][1][2]
-        local rect = pencil.dimen
-        local glyph = pencil.image.dimen
-        local metrics = assert(io.open(output .. "/dictionary-pencil.tsv", "w"))
-        metrics:write("part\tx\ty\tw\th\n")
-        for name, box in pairs({ pencil = rect, glyph = glyph }) do
-            metrics:write(("%s\t%d\t%d\t%d\t%d\n"):format(name, box.x, box.y, box.w, box.h))
-        end
-        metrics:close()
-        tapCenter(glyph)
-        local editor = assert(popup.input_dialog)
-        assert(UIManager:isWidgetShown(editor) and editor:getInputText() == popup.word)
-        editor:onCloseDialog()
-        UIManager:forceRePaint()
+        if not baseline then checkDictionaryEditing(popup, output) end
         tapCenter(popup.dict_title.left_button.dimen)
         local results = UIManager:getTopmostVisibleWidget()
         assert(results ~= popup and #results.buttons == 2)
@@ -2317,6 +2412,7 @@ return function(reader, point, output, finish)
                     ("%s (%s) does not fit its %d×%d button (labels: %d×%d)"):format(
                         button.text, button.detail, button.dimen.w, button.dimen.h, labels:getSize().w, labels:getSize().h))
             end
+            checkReviewGeometry(words, output, "review-ratings", 2)
             db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
             db:execsql([[
                 CREATE TRIGGER reject_review BEFORE UPDATE OF review_count ON vocabulary
@@ -2329,7 +2425,9 @@ return function(reader, point, output, finish)
             db:exec("DROP TRIGGER reject_review")
             db:exec("UPDATE vocabulary SET due_time = " .. (os.time() + 3600) .. " WHERE word = 'Postponed Review fixture'")
             local earliest_due = os.time() + 30 * 60
-            grade.callback()
+            UIManager:forceRePaint()
+            tap(grade.dimen.x, grade.dimen.y + math.floor(grade.dimen.h / 2))
+            assert(words.review_stats.correct == 1, "The near edge of Remembered did not record the correct grade")
             grade.callback()
             local reviewed = assert(vocabularyRow("Reader"))
             assert(tonumber(reviewed[9]) == tonumber(updated[9]) + 1 and tonumber(reviewed[8]) >= earliest_due
@@ -2362,7 +2460,7 @@ return function(reader, point, output, finish)
             widgetAction(words, "Back to Words").callback()
             local db_path = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
             db = SQ3.open(db_path)
-            stmt = db:prepare("UPDATE vocabulary SET due_time=0, source=NULL WHERE word=?")
+            stmt = db:prepare("UPDATE vocabulary SET due_time=0, source=NULL, review_count=2, streak_count=2 WHERE word=?")
             stmt:bind(long_word):step()
             stmt:close()
             db:close()
@@ -2382,7 +2480,17 @@ return function(reader, point, output, finish)
             end
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-long-word.png")
-            words:handleEvent(Event:new("Back"))
+            checkReviewGeometry(words, output, "review-ratings-long")
+            local long_grades = words.layout[#words.layout]
+            local again_edge = long_grades[1].dimen
+            local earliest_again = os.time() + 5 * 60
+            tap(again_edge.x + again_edge.w - 1, again_edge.y + math.floor(again_edge.h / 2))
+            local forgotten = assert(vocabularyRow(long_word))
+            assert(tonumber(forgotten[9]) == 1 and tonumber(forgotten[8]) >= earliest_again
+                and tonumber(forgotten[8]) <= os.time() + 5 * 60
+                and words.review_stats.total == 1 and words.review_stats.correct == 0,
+                "The near edge of Again did not record the expected grade exactly once")
+            widgetAction(words, "Back to Words").callback()
             db = SQ3.open(db_path)
             db:exec("UPDATE title SET filter = 0")
             db:close()

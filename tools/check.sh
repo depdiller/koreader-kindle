@@ -39,10 +39,15 @@ sh -n "$temp/install/koreader/koreader.sh"
 sh -n "$temp/install/extensions/koreader/bin/koreader-ext.sh"
 luajit tools/test-scroll-reset.lua
 luajit tools/test-locked-pdf-release.lua
+luajit tools/test-dialog-ownership.lua
+luajit tools/test-action-rows.lua
+mkdir -p "$temp/module-bootstrap/patches/kindlehf/vocabulary"
+luajit tools/test-module-bootstrap.lua "$temp/install/koreader" "$temp/module-bootstrap"
 luajit tools/test-ffi-subprocess.lua "$temp/install/koreader/ffi/util.lua" "$temp/install/koreader/frontend/util.lua"
 mkdir "$temp/assistant-storage"
 luajit tools/test-koassistant-storage.lua "$temp/install/koreader/frontend" \
     "$temp/install/koreader/plugins/koassistant.koplugin" "$temp/assistant-storage"
+luajit tools/test-vocab-queries.lua "$temp/install/koreader" "$temp/vocab-queries.sqlite3"
 mkdir "$temp/vocab-sync"
 luajit tools/test-vocab-sync.lua "$temp/install/koreader" "$temp/vocab-sync"
 if [[ -n "$output" ]]; then

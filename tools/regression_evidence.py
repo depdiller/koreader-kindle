@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""Check regression evidence against the KindleHF contract catalog."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
+import re
+import stat
+import subprocess
+import zipfile
+
+from compare_install import sha256 as sha256_stream
+import dependencies
+
+
+CATALOG = dependencies.ROOT / "tools/regression/catalog.json"
+SCHEMA = CATALOG.with_name("evidence.schema.json")
+DISTRIBUTION_CASES = {
+    ("release.package", "first-book-open"),
+    ("release.input-overrides", "launcher-and-ota"),
+}
+INVENTORY_VARIANTS = {"distribution", "addons-only", "full"}
+
+
+def read_json(path):
+    def unique_fields(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError(f"{path}: duplicate JSON field {key!r}")
+            result[key] = value
+        return result
+
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=dependencies.ROOT)
+
+
+def commit_id(ref):
+    return git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
+
+
+def revision(ref):
+    commit = commit_id(ref)
+    return {
+        "commit": commit,
+        "tree": git("rev-parse", commit + "^{tree}").decode().strip(),
+        "dependency_lock_sha256": hashlib.sha256(
+            git("show", f"{commit}:{dependencies.LOCK.as_posix()}")).hexdigest(),
+    }
+
+
+def under(path, source):
+    return path == source or path.startswith(source + "/")
+
+
+def impact_for(catalog, changed):
+    shared = {
+        ".github/workflows", "runtime", "addons/modules", "tools/build.py", "tools/check.sh",
+        "tools/regression", "tools/regression_evidence.py", "tools/ui_test.py",
+    }
+    paths = set(changed)
+    if not paths or any(under(path, source) for path in paths for source in shared):
+        return "full", [contract["id"] for contract in catalog["contracts"]]
+    edges = catalog.get("observedStructure", {}).get("observedCrossPackageEdges", [])
+    pending = list(paths)
+    while pending:
+        path = pending.pop()
+        for edge in edges:
+            if edge["producer"] == path and edge["consumer"] not in paths:
+                paths.add(edge["consumer"])
+                pending.append(edge["consumer"])
+    owners = {
+        path: {contract["id"] for contract in catalog["contracts"]
+               if any(under(path, source) for source in contract["sources"])}
+        for path in paths
+    }
+    if any(not names for names in owners.values()):
+        return "full", [contract["id"] for contract in catalog["contracts"]]
+    return "scoped", sorted(set.union(*owners.values()))
+
+
+def changed_paths(base, candidate):
+    return [path.decode("utf-8") for path in
+            git("diff", "--name-only", "--no-renames", "-z", base, candidate, "--").split(b"\0") if path]
+
+
+def catalog_keys(catalog, selected):
+    keys = {}
+    seen = set()
+    for contract in catalog["contracts"]:
+        contract_id = contract["id"]
+        if contract_id in seen:
+            raise ValueError(f"Duplicate contract in catalog: {contract_id}")
+        seen.add(contract_id)
+        if selected and contract_id not in selected:
+            continue
+        case_ids = set()
+        for case in contract["cases"]:
+            if case["id"] in case_ids:
+                raise ValueError(f"Duplicate case in catalog: {contract_id}/{case['id']}")
+            case_ids.add(case["id"])
+            for profile in case["profiles"]:
+                key = (contract_id, case["id"], profile)
+                if key in keys:
+                    raise ValueError(f"Duplicate case/profile in catalog: {'/'.join(key)}")
+                keys[key] = (contract["mode"], case.get("expectedBaseFailure"))
+    unknown = set(selected) - seen
+    if unknown:
+        raise ValueError(f"Unknown contracts: {', '.join(sorted(unknown))}")
+    return keys
+
+
+def key_digest(keys):
+    data = "".join("/".join(key) + "\n" for key in sorted(keys))
+    return hashlib.sha256(data.encode("ascii")).hexdigest()
+
+
+def safe_relative(name):
+    relative = PurePosixPath(name)
+    if relative.is_absolute() or ".." in relative.parts or relative.as_posix() != name or name == ".":
+        raise ValueError(f"Invalid evidence path: {name!r}")
+    return relative
+
+
+class Artifacts:
+    def __init__(self, root):
+        self.root = root.resolve(strict=True)
+        self.digests = {}
+
+    def check(self, artifact):
+        relative = safe_relative(artifact["path"])
+        path = (self.root / relative).resolve(strict=True)
+        if not path.is_relative_to(self.root) or not path.is_file():
+            raise ValueError(f"Evidence path is outside the root or is not a file: {relative}")
+        if path not in self.digests:
+            self.digests[path] = dependencies.sha256(path)
+        if self.digests[path] != artifact["sha256"]:
+            raise ValueError(f"Wrong SHA-256 for {relative}")
+        return path
+
+
+def file_inventory(path):
+    """Record the exact file names, byte digests and permission bits."""
+    inventory = {}
+    if path.is_dir():
+        for entry in path.rglob("*"):
+            if entry.is_symlink():
+                raise ValueError(f"Symlink in inventory: {entry}")
+            if entry.is_file():
+                relative = entry.relative_to(path).as_posix()
+                inventory[relative] = [dependencies.sha256(entry), stat.S_IMODE(entry.stat().st_mode)]
+    else:
+        with zipfile.ZipFile(path) as archive:
+            for entry in archive.infolist():
+                if entry.is_dir():
+                    continue
+                name = safe_relative(entry.filename).as_posix()
+                mode = entry.external_attr >> 16
+                if name in inventory or not stat.S_ISREG(mode):
+                    raise ValueError(f"Duplicate or non-regular entry in {path}: {name}")
+                with archive.open(entry) as stream:
+                    digest = sha256_stream(stream)
+                inventory[name] = [digest, stat.S_IMODE(mode)]
+    if not inventory:
+        raise ValueError(f"Empty file inventory: {path}")
+    return inventory
+
+
+def read_file_inventory(path):
+    inventory = read_json(path)
+    if not isinstance(inventory, dict) or not inventory:
+        raise ValueError(f"Empty or invalid file inventory: {path}")
+    for name, metadata in inventory.items():
+        safe_relative(name)
+        if (not isinstance(metadata, list) or len(metadata) != 2 or not isinstance(metadata[0], str)
+                or re.fullmatch(r"[a-f0-9]{64}", metadata[0]) is None
+                or type(metadata[1]) is not int or not 0 <= metadata[1] <= 0o7777):
+            raise ValueError(f"Invalid digest or mode in {path} for {name}")
+    return inventory
+
+
+def verify_inventory(evidence, artifacts, zip_digests):
+    seen = set()
+    for item in evidence.get("inventory_delta", []):
+        variant = item["variant"]
+        if variant in seen:
+            raise ValueError(f"Duplicate inventory variant: {variant}")
+        seen.add(variant)
+        report = read_json(artifacts.check(item["comparison"]))
+        if set(report) != {"base", "candidate"}:
+            raise ValueError(f"Invalid inventory comparison for {variant}")
+        for side in report:
+            descriptor = report[side]
+            if set(descriptor) != {"path", "sha256"}:
+                raise ValueError(f"Invalid {side} inventory descriptor for {variant}")
+            if variant == "distribution" and zip_digests and descriptor["sha256"] != zip_digests[side]:
+                raise ValueError(f"Inventory references a different {side} distribution")
+        before, after = (read_file_inventory(artifacts.check(report[side])) if variant != "distribution"
+                         else file_inventory(artifacts.check(report[side])) for side in ("base", "candidate"))
+        actual = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+        allowed = set(item["allowed_paths"])
+        if actual != allowed:
+            raise ValueError(f"Wrong inventory delta for {variant}. "
+                             f"Unexpected: {sorted(actual - allowed)}. Absent: {sorted(allowed - actual)}")
+    if evidence["phase"] == "release" and seen != INVENTORY_VARIANTS:
+        raise ValueError(f"Release requires inventory for all variants: {', '.join(sorted(INVENTORY_VARIANTS - seen))}")
+
+
+def verify_rows(evidence, catalog, artifacts, zip_digests):
+    impact = evidence["impact"]
+    full = impact["method"] == "full"
+    if evidence["phase"] == "release" and not full:
+        raise ValueError("Release requires the full regression catalog")
+    chosen = impact["contracts"]
+    keys = catalog_keys(catalog, [] if full else chosen)
+    if full and set(chosen) != {key[0] for key in keys}:
+        raise ValueError("Full evidence must list all contracts")
+    if impact["expected_keys_sha256"] != key_digest(keys):
+        raise ValueError("Expected keys digest differs from the catalog")
+
+    rows = {}
+    for row in evidence["rows"]:
+        key = (row["contract"], row["case"], row["profile"])
+        if key in rows:
+            raise ValueError(f"Duplicate evidence row: {'/'.join(key)}")
+        rows[key] = row
+    if rows.keys() != keys.keys():
+        raise ValueError(f"Wrong evidence keys. Missing: {sorted(keys.keys() - rows.keys())}. "
+                         f"Unexpected: {sorted(rows.keys() - keys.keys())}")
+
+    for key, row in rows.items():
+        mode, assertion = keys[key]
+        if row["mode"] != mode:
+            raise ValueError(f"Evidence mode differs from the catalog for {'/'.join(key)}")
+        if assertion and (row["base"] or {}).get("assertion") != assertion:
+            raise ValueError(f"Wrong baseline failure for {'/'.join(key)}")
+        artifacts.check(row["comparison"])
+        for side in ("base", "candidate"):
+            run = row[side]
+            if run is None:
+                continue
+            artifacts.check(run["log"])
+            for observable in run["observables"]:
+                artifacts.check(observable)
+            distribution = run.get("distribution_sha256")
+            if zip_digests and (key[:2] in DISTRIBUTION_CASES or distribution) and distribution != zip_digests[side]:
+                raise ValueError(f"Wrong {side} distribution SHA-256 for {'/'.join(key)}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    keys = commands.add_parser("keys", help="list scoped or full case/profile keys")
+    keys.add_argument("contracts", nargs="*")
+    scope = commands.add_parser("scope", help="derive required contracts from two committed source trees")
+    scope.add_argument("base")
+    scope.add_argument("candidate")
+    inventory = commands.add_parser("inventory", help="print file contents and permissions for a directory or ZIP")
+    inventory.add_argument("path", type=Path)
+    verify = commands.add_parser("verify", help="validate evidence and check referenced artifacts")
+    verify.add_argument("evidence", type=Path)
+    verify.add_argument("--root", type=Path, required=True, help="directory containing the evidence artifacts")
+    verify.add_argument("--phase", choices=("local", "pr", "release"), required=True)
+    verify.add_argument("--base", required=True, help="expected baseline ref")
+    verify.add_argument("--candidate", default="HEAD", help="expected candidate ref")
+    verify.add_argument("--harness", default="HEAD", help="expected test harness ref")
+    verify.add_argument("--base-zip", type=Path)
+    verify.add_argument("--candidate-zip", type=Path)
+    args = parser.parse_args()
+    try:
+        if args.command == "inventory":
+            print(json.dumps(file_inventory(args.path), indent=2, sort_keys=True))
+            return
+        catalog = read_json(CATALOG)
+        if args.command == "keys":
+            expected = catalog_keys(catalog, args.contracts)
+            print(json.dumps({"keys": sorted(expected), "sha256": key_digest(expected)}, indent=2))
+            return
+
+        if args.command == "scope":
+            method, selected = impact_for(catalog, changed_paths(commit_id(args.base), commit_id(args.candidate)))
+            expected = catalog_keys(catalog, selected)
+            print(json.dumps({"method": method, "contracts": selected,
+                              "expected_keys_sha256": key_digest(expected)}, indent=2))
+            return
+
+        from jsonschema import Draft202012Validator
+
+        evidence = read_json(args.evidence)
+        validator = Draft202012Validator(read_json(SCHEMA))
+        error = next(validator.iter_errors(evidence), None)
+        if error:
+            raise ValueError(f"{error.json_path}: {error.message}")
+        if evidence["phase"] != args.phase:
+            raise ValueError("Evidence phase differs from the requested phase")
+        for side in ("base", "candidate"):
+            expected = revision(getattr(args, side))
+            if evidence[side] != expected:
+                raise ValueError(f"Wrong {side} commit, tree or dependency lock SHA-256")
+        if evidence["harness_commit"] != commit_id(args.harness):
+            raise ValueError("Wrong harness commit")
+        if evidence["catalog_sha256"] != dependencies.sha256(CATALOG):
+            raise ValueError("Wrong catalog SHA-256")
+
+        if args.phase == "pr" and evidence["impact"]["method"] == "scoped":
+            paths = changed_paths(evidence["base"]["commit"], evidence["candidate"]["commit"])
+            method, selected = impact_for(catalog, paths)
+            if method == "full":
+                raise ValueError("Shared or unmapped changes require full PR evidence")
+            missing = set(selected) - set(evidence["impact"]["contracts"])
+            if missing:
+                raise ValueError(f"PR evidence omits affected contracts: {', '.join(sorted(missing))}")
+
+        zip_digests = {}
+        if args.base_zip or args.candidate_zip or args.phase == "release":
+            if not (args.base_zip and args.candidate_zip):
+                raise ValueError("Exact base and candidate distribution ZIPs are both required")
+            zip_digests = {side: dependencies.sha256(getattr(args, f"{side}_zip"))
+                           for side in ("base", "candidate")}
+        artifacts = Artifacts(args.root)
+        verify_rows(evidence, catalog, artifacts, zip_digests)
+        verify_inventory(evidence, artifacts, zip_digests)
+        print(f"Verified {len(evidence['rows'])} regression evidence rows")
+    except ModuleNotFoundError as error:
+        parser.exit(2, f"Evidence verification requires Python jsonschema with Draft 2020-12 support: {error}\n")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
+        parser.exit(1, f"Evidence check failed: {error}\n")
+
+
+if __name__ == "__main__":
+    main()
