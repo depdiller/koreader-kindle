@@ -1097,6 +1097,61 @@ local function checkSecondBookTitle(reader, finish, saved_definition, output)
     end)
 end
 
+local function checkVocabularyBootstrap(widget, output)
+    local class = getmetatable(widget)
+    local plugin = widget.vocabbuilder
+    widget:onClose()
+    local probe = class:new{ title = widget.title, vocabbuilder = plugin, ui = widget.ui }
+    plugin.widget = probe
+    local original = {}
+    for key, value in pairs(probe) do original[key] = value end
+    local key_events = probe.key_events
+    local close, back = key_events.Close, key_events.Back
+    local footer = probe.refreshFooter
+    local calls = 0
+    probe.refreshFooter = function(self)
+        calls = calls + 1
+        footer(self)
+        error("WORD_FOOTER_INJECTED_FAILURE")
+    end
+    UIManager:show(probe)
+    local restored = not probe._anki_patched and probe.key_events == key_events
+        and key_events.Close == close and key_events.Back == back
+    for _, key in ipairs({1, "dimen", "title_bar", "page_info", "main_content", "footer_left",
+        "width_widget", "item_width", "covers_fullscreen"}) do
+        restored = restored and probe[key] == original[key]
+    end
+    local metrics = assert(io.open(output .. "/vocabulary-bootstrap.tsv", "w"))
+    metrics:write("stage\tfooter_calls\trestored\tvisible\n")
+    metrics:write(("failure\t%d\t%s\t%s\n"):format(calls, tostring(restored),
+        tostring(UIManager:getTopmostVisibleWidget() == probe)))
+    metrics:close()
+    assert(calls == 1 and restored and UIManager:getTopmostVisibleWidget() == probe,
+        "WORD_WINDOW_LEFT_PARTIALLY_PATCHED")
+    UIManager:forceRePaint()
+    Device.screen:shot(output .. "/vocabulary-bootstrap-native.png")
+    UIManager:close(probe)
+    probe.refreshFooter = function(self)
+        calls = calls + 1
+        return footer(self)
+    end
+    UIManager:show(probe)
+    assert(calls == 2 and probe._anki_patched and probe._view_mode == "list"
+        and UIManager:getTopmostVisibleWidget() == probe, "Vocabulary did not patch the same window on retry")
+    local open_menu = probe.onShowMenu
+    UIManager:close(probe)
+    UIManager:show(probe)
+    assert(calls == 2 and probe.onShowMenu == open_menu, "Vocabulary reapplied its wrappers")
+    probe.refreshFooter = original.refreshFooter
+    UIManager:forceRePaint()
+    Device.screen:shot(output .. "/vocabulary-bootstrap-retry.png")
+    metrics = assert(io.open(output .. "/vocabulary-bootstrap.tsv", "a"))
+    metrics:write(("retry\t%d\t%s\t%s\n"):format(calls, tostring(probe._anki_patched),
+        tostring(UIManager:getTopmostVisibleWidget() == probe)))
+    metrics:close()
+    return probe
+end
+
 local function checkVocabularyMenu(reader, output)
     local db_path = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
     local db = SQ3.open(db_path)
@@ -2004,6 +2059,17 @@ end
 
 return function(reader, point, output, finish)
     local mode = assert(os.getenv("KINDLE_VOCABULARY_MODE"))
+    if mode == "bootstrap" then
+        local ok, err = xpcall(function()
+            reader:handleEvent(Event:new("ShowVocabBuilder"))
+            local widget = assert(reader.vocabbuilder.widget)
+            local probe = checkVocabularyBootstrap(widget, output)
+            probe:onClose()
+            assert(UIManager:getTopmostVisibleWidget() == reader, "Closing Vocabulary lost its reader")
+        end, debug.traceback)
+        finish(ok, err)
+        return
+    end
     local function verify(popup)
         assert(popup.lookupword == "Reader" and popup.results[1].dict == "Test dictionary",
             "Unexpected dictionary result for " .. popup.lookupword .. ": " .. tostring(popup.results[1].dict))

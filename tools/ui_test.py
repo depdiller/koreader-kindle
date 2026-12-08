@@ -624,7 +624,7 @@ def argument_parser():
     scenario.add_argument("--xray", action="store_true", help="exercise the X-Ray Details selection menu")
     scenario.add_argument("--first-book-open", choices=("epub", "pdf"),
                           help="open a book from the library and resume it after restarting")
-    scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition"), help="follow the highlight test with a Vocabulary Builder scenario")
+    scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition", "bootstrap"), help="follow the highlight test with a Vocabulary Builder scenario")
     parser.add_argument("--pdf-write-failure", choices=("before-cancel", "after-cancel", "before-retry", "after-retry"),
                         help="simulate an error around the second PDF annotation update")
     parser.add_argument("--library-layout", choices=("simpleui", "projecttitle", "standard", "fallback", "switch", "legacy-manual"),

@@ -489,18 +489,24 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
     show_installed = true
     local orig_uimanager_show = UIManager.show
     function UIManager:show(widget, ...)
-        if widget and widget._populateItems and widget.vocabbuilder then
+        if widget and widget._populateItems and widget.vocabbuilder and not widget._anki_patched then
+            local original = {}
+            for key, value in pairs(widget) do original[key] = value end
             local ok, err = pcall(patchVocabWidget, widget)
-            if not ok then logger.warn("Vocab anki patch error:", err) end
+            if ok then
+                widget._anki_patched = true
+            else
+                for key in pairs(widget) do
+                    if original[key] == nil then widget[key] = nil end
+                end
+                for key, value in pairs(original) do widget[key] = value end
+                logger.warn("Vocab anki patch error:", err)
+            end
         end
         return orig_uimanager_show(self, widget, ...)
     end
 
     patchVocabWidget = function(vbw)
-        if not vbw or not vbw._populateItems then return end
-        if vbw._anki_patched then return end
-        vbw._anki_patched = true
-
         -- Floating window dimensions
         local border_w = Size.border.window
         local frame_w = Screen:getWidth() - FLOAT_MARGIN * 2
@@ -548,8 +554,12 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         }
         vbw._title_height = title_panel:getSize().h
         if vbw.key_events.Close then
-            vbw.key_events.Back = vbw.key_events.Close
-            vbw.key_events.Close = nil
+            -- Keep the original key event table intact until initialization succeeds.
+            local events = {}
+            for key, value in pairs(vbw.key_events) do events[key] = value end
+            events.Back = events.Close
+            events.Close = nil
+            vbw.key_events = events
         end
 
         -- Rebuild footer (temporarily set dimen to float size for width calculations)
