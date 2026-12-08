@@ -2070,6 +2070,14 @@ function AskGPT:showLocalProviderPresets()
   UIManager:show(dialog)
 end
 
+-- The default width follows the shorter side. In landscape the wrapped URL
+-- can push the action row under the keyboard, so use the available width.
+local function providerDialogWidth()
+  if Screen:getWidth() > Screen:getHeight() then
+    return Screen:getWidth() - 2 * (Size.margin.default + Size.border.window)
+  end
+end
+
 -- Helper: Show dialog to add a new custom provider
 -- @param preset table: Optional pre-fill values {name, base_url, api_key_required}
 function AskGPT:showAddCustomProviderDialog(preset)
@@ -2078,6 +2086,7 @@ function AskGPT:showAddCustomProviderDialog(preset)
   local dialog
   dialog = MultiInputDialog:new{
     title = preset and T(_("Add: %1"), preset.name) or _("Add Custom Provider"),
+    width = providerDialogWidth(),
     fields = {
       {
         text = preset and preset.name or "",
@@ -2144,6 +2153,7 @@ function AskGPT:showEditCustomProviderDialog(provider)
   local dialog
   dialog = MultiInputDialog:new{
     title = T(_("Edit: %1"), provider.name),
+    width = providerDialogWidth(),
     fields = {
       {
         text = provider.name or "",
