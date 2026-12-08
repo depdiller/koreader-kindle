@@ -29,7 +29,7 @@ BOOTSTRAP = "failed-bootstrap"
 BOOTSTRAP_FIXTURE = ("tools/test-module-bootstrap.lua",)
 BOOTSTRAP_OUTPUT = (
     b"Packaged Vocabulary rejects a missing or failing module before activating hooks\n"
-    b"Packaged Vocabulary installs its hook once after the complete package loads\n"
+    b"Packaged Vocabulary installs its own hook once per class without replacing UIManager.show\n"
 )
 ROOT = dependencies.ROOT
 
@@ -175,7 +175,7 @@ def measure_bootstrap(root, replay=False):
     if replay and replay_bootstrap(path) != BOOTSTRAP_OUTPUT:
         raise ValueError("Independently replayed bootstrap reported a different result")
     return {"oracle": ORACLE, "case": BOOTSTRAP, "distribution_sha256": digest,
-            "verified": ["failure-isolation", "neighbor-loaded", "hook-after-module-recovery", "single-window-hook"]}
+            "verified": ["failure-isolation", "neighbor-loaded", "hook-after-module-recovery", "plugin-window-hook"]}
 
 
 def build_bootstrap_row(root):
