@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the KUAL entry points against real ZIPs and injected process failures."""
 
+from functools import partial
 from hashlib import sha256
 import json
 import os
@@ -15,8 +16,6 @@ import time
 from zipfile import ZipFile
 
 
-ROOT = Path(__file__).resolve().parents[1]
-UPDATER = ROOT / "addons/kual/koreader-ext.sh"
 VERSION = "2025.10-4"
 PACKAGE = f"koreader-kindlehf-v{VERSION}.zip"
 LEGACY_PACKAGE = "koreader-kindlehf-v2025.10-3.zip"
@@ -60,11 +59,6 @@ if [ "$FAULT" = start ]; then
 fi
 """
 BASE = {FIRST: b"old first", SECOND: b"old second", RETIRED: b"old retired"}
-CANDIDATE = {
-    FIRST: b"new first", SECOND: b"new second", ADDED: b"new third",
-    LAUNCHER: LAUNCH_STUB, SCRIPT: UPDATER.read_bytes(),
-    MENU: (ROOT / "addons/kual/menu.json").read_bytes(),
-}
 
 
 def lines(files):
@@ -92,7 +86,8 @@ def wait_for(path):
 
 
 class Fixture:
-    def __init__(self, base, established=True):
+    def __init__(self, base, established=True, *, payload):
+        self.payload = payload
         self.base = base
         self.storage = base / "storage"
         self.tools = base / "bin"
@@ -104,7 +99,9 @@ class Fixture:
         self.state = self.storage / STATE
         self.original_state = (f"{'0' * 64}  {LEGACY_PACKAGE}\n" + lines(BASE)).encode()
         self.driver = base / "driver.sh"
-        self.driver.write_text(UPDATER.read_text()
+        source = payload[SCRIPT].decode("utf-8")
+        assert source.count("storage=/mnt/us") == source.count("lock=/tmp/koreader-project.lock") == 1
+        self.driver.write_text(source
                                .replace("storage=/mnt/us", f"storage='{self.storage}'")
                                .replace("lock=/tmp/koreader-project.lock", f"lock='{self.lock}'"))
         self.tool("curl", r'''
@@ -167,7 +164,7 @@ except BlockingIOError:
     def serve(self, files=None, reference=None, package=PACKAGE):
         target = self.assets / package
         if reference is None:
-            archive(target, CANDIDATE if files is None else files)
+            archive(target, self.payload if files is None else files)
         else:
             shutil.copyfile(reference, target)
         (self.assets / "SHA256SUMS").write_text(lines({package: target.read_bytes()}))
@@ -220,10 +217,10 @@ def expect(outcome, code, message):
     assert (outcome[0] == 0) == (code == 0) and message in outcome[1], outcome
 
 
-def verify_font_diagnostic(work):
+def verify_font_diagnostic(work, fixture, payload):
     font_path = "koreader/fonts/noto/NotoSansCJKsc-Regular.otf"
-    font_conflict = Fixture(work / "font-conflict")
-    font_conflict.serve(CANDIDATE | {font_path: b"release font"})
+    font_conflict = fixture(work / "font-conflict")
+    font_conflict.serve(payload | {font_path: b"release font"})
     write(font_conflict.storage / font_path, b"local font")
     write(font_conflict.storage / "extensions/koreader/bin/libkohelper.sh", b'''has_fbink() { return 0; }
 eips_print_bottom_centered() {
@@ -254,10 +251,14 @@ printf '%s|%s\n' "$2" "$3" >> "$TEST_ROOT/eips-screen"
 
 
 def verify(work, distribution):
-    full = Fixture(work / "distribution", established=False)
-    (full.storage / "koreader/data/ca-bundle.crt").unlink()
-    # Existing KOReader supplies the trust bundle on-device.
     with ZipFile(distribution) as bundle:
+        payload = {
+            FIRST: b"new first", SECOND: b"new second", ADDED: b"new third",
+            LAUNCHER: LAUNCH_STUB, SCRIPT: bundle.read(SCRIPT), MENU: bundle.read(MENU),
+        }
+        fixture = partial(Fixture, payload=payload)
+        full = fixture(work / "distribution", established=False)
+        # Existing KOReader supplies the trust bundle on-device.
         write(full.storage / "koreader/data/ca-bundle.crt", bundle.read("koreader/data/ca-bundle.crt"))
         assert all(stat.S_ISREG(entry.external_attr >> 16) for entry in bundle.infolist())
         manifest = bundle.read(MANIFEST).decode()
@@ -284,7 +285,7 @@ def verify(work, distribution):
     expect(full.run(), 0, "already installed")
     full.clean()
 
-    success = Fixture(work / "success")
+    success = fixture(work / "success")
     success.serve()
     expect(success.run(), 0, "installed. Start KOReader")
     assert not (success.storage / RETIRED).exists()
@@ -305,52 +306,52 @@ def verify(work, distribution):
     assert (success.storage / FIRST).read_bytes() == b"manually changed after update"
     (success.storage / FIRST).unlink()
     expect(success.run(), 0, "installed. Start KOReader")
-    assert (success.storage / FIRST).read_bytes() == CANDIDATE[FIRST]
+    assert (success.storage / FIRST).read_bytes() == payload[FIRST]
     success.clean()
 
     for fault, message in (("offline", "Download failed"), ("write", "Restoring replaced files"),
                            ("state", "Restoring replaced files"), ("running", "Exit KOReader"),
                            ("no-space", "Insufficient space")):
-        case = Fixture(work / fault)
+        case = fixture(work / fault)
         case.serve()
         expect(case.run(fault), 1, message)
         case.old()
 
-    bad_sum = Fixture(work / "bad-sum")
+    bad_sum = fixture(work / "bad-sum")
     bad_sum.serve()
     (bad_sum.assets / "SHA256SUMS").write_text(f"{'0' * 64}  {PACKAGE}\n")
     expect(bad_sum.run(), 1, "ZIP checksum did not match")
     bad_sum.old()
 
     for i, protected in enumerate((*USER_FILES[:-2], "koreader/.sdr", "koreader/ota/project-release")):
-        case = Fixture(work / f"protected-{i}")
-        case.serve(CANDIDATE | {protected: b"blocked"})
+        case = fixture(work / f"protected-{i}")
+        case.serve(payload | {protected: b"blocked"})
         expect(case.run(), 1, "package rejected")
         case.old()
 
-    verify_font_diagnostic(work)
+    verify_font_diagnostic(work, fixture, payload)
 
     for name in ("koreader/patches/2-local.lua", "koreader/icons/local.png"):
-        case = Fixture(work / Path(name).name)
-        case.serve(CANDIDATE | {name: b"new project bytes"})
+        case = fixture(work / Path(name).name)
+        case.serve(payload | {name: b"new project bytes"})
         expect(case.run(), 1, f"Local file differs from the release: {name}")
         case.old()
 
-    casing = Fixture(work / "case-only-rename")
+    casing = fixture(work / "case-only-rename")
     # Remove the old spelling from the release (leave its installed entry).
-    renamed = CANDIDATE | {"koreader/FIRST.lua": BASE[FIRST]}
+    renamed = payload | {"koreader/FIRST.lua": BASE[FIRST]}
     del renamed[FIRST]
     casing.serve(renamed)
     expect(casing.run(), 1, "A managed path changed letter case")
     casing.old()
 
-    historical = Fixture(work / "historical")
+    historical = fixture(work / "historical")
     (historical.assets / "SHA256SUMS").write_text(
         f"041f017cdd32b07fe276dad92f0b5ada9bfde72247ff6573c23fd19ee06d9d38  {LEGACY_PACKAGE}\n")
     expect(historical.run(), 1, "no project release with Wi-Fi update support")
     historical.old()
 
-    stale = Fixture(work / "stale")
+    stale = fixture(work / "stale")
     stale.serve()
     stale.state.write_bytes(stale.original_state.replace(b"2025.10-3", b"2025.10-10"))
     newer_state = stale.state.read_bytes()
@@ -361,7 +362,7 @@ def verify(work, distribution):
 
     for established in (False, True):
         # The newer USB record wins even if the device has an older Wi-Fi state.
-        manual = Fixture(work / f"manual-{established}", established=established)
+        manual = fixture(work / f"manual-{established}", established=established)
         usb_files = BASE | {FIRST: b"first from USB"}
         for name, data in usb_files.items():
             write(manual.storage / name, data)
@@ -376,7 +377,7 @@ def verify(work, distribution):
         assert not (manual.storage / RETIRED).exists()
         manual.clean()
 
-    usb_rollback = Fixture(work / "usb-rollback")
+    usb_rollback = fixture(work / "usb-rollback")
     usb_files = BASE | {FIRST: b"first from rolled back USB release"}
     usb_release = f"{'1' * 64}  koreader-kindlehf-v2025.10-8.zip\n"
     usb_record = usb_release.encode() + lines(usb_files).encode()
@@ -393,7 +394,7 @@ def verify(work, distribution):
     assert not (usb_rollback.storage / RETIRED).exists()
     usb_rollback.clean()
 
-    stale_usb = Fixture(work / "stale-usb-after-wifi")
+    stale_usb = fixture(work / "stale-usb-after-wifi")
     stale_usb.state.write_bytes(stale_usb.original_state.replace(b"2025.10-3", b"2025.10-9"))
     write(stale_usb.storage / MANUAL_STATE, usb_record)
     stale_usb.serve(package="koreader-kindlehf-v2025.10-8.zip")
@@ -412,7 +413,7 @@ def verify(work, distribution):
     # Older USB installs have no installed release record or copied manifest. Only
     # bytes in a verified released manifest can be adopted in that case.
     legacy_hash = "400394bcfffb2ed882fc28baf4b87d3f6956a79d497538b295d1bc52bc1a0efc"
-    untracked = Fixture(work / "manual-before-manifest", established=False)
+    untracked = fixture(work / "manual-before-manifest", established=False)
     write(untracked.storage / FIRST, BASE[FIRST])
     known_zip = untracked.assets / "koreader-kindlehf-v2025.10-6.zip"
     archive(known_zip, {FIRST: BASE[FIRST]})
@@ -420,10 +421,10 @@ def verify(work, distribution):
         legacy_hash, sha256(known_zip.read_bytes()).hexdigest()))
     untracked.serve(package="koreader-kindlehf-v2025.10-7.zip")
     expect(untracked.run(), 0, "KOReader 2025.10-7 installed")
-    assert (untracked.storage / FIRST).read_bytes() == CANDIDATE[FIRST]
+    assert (untracked.storage / FIRST).read_bytes() == payload[FIRST]
     untracked.clean()
 
-    obsolete = Fixture(work / "obsolete")
+    obsolete = fixture(work / "obsolete")
     previous_work = obsolete.storage / ".koreader-update.leftover"
     write(previous_work / "backup", b"interrupted old update")
     for action in ("start_koreader", "update_koreader"):
@@ -431,12 +432,12 @@ def verify(work, distribution):
     assert (previous_work / "backup").read_bytes() == b"interrupted old update"
     obsolete.old()
 
-    clean = Fixture(work / "clean")
+    clean = fixture(work / "clean")
     write(clean.storage / PACKAGE, b"interrupted local ZIP copy")
     expect(clean.run("", "install_koreader"), 1, "Clean Install is disabled")
     clean.old()
 
-    legacy = Fixture(work / "legacy", established=False)
+    legacy = fixture(work / "legacy", established=False)
     for name, data in BASE.items():
         write(legacy.storage / name, data)
     legacy_zip = legacy.assets / LEGACY_PACKAGE
@@ -449,41 +450,41 @@ def verify(work, distribution):
     expect(legacy.run(), 0, "installed. Start KOReader")
     legacy.clean()
 
-    interrupted = Fixture(work / "interrupted")
+    interrupted = fixture(work / "interrupted")
     interrupted.serve()
     interrupted.stop_after_write("apply", signal.SIGKILL)
     assert interrupted.pending.exists()
-    assert (interrupted.storage / FIRST).read_bytes() == CANDIDATE[FIRST]
+    assert (interrupted.storage / FIRST).read_bytes() == payload[FIRST]
     interrupted.stop_after_write("restore", signal.SIGKILL)
     assert interrupted.pending.exists()
     expect(interrupted.run("offline"), 1, "Download failed")
     interrupted.old()
 
-    incomplete = Fixture(work / "damaged-backup")
+    incomplete = fixture(work / "damaged-backup")
     incomplete.serve()
     incomplete.stop_after_write("apply", signal.SIGKILL)
     write(incomplete.pending / "backup" / SECOND, b"damaged backup")
     expect(incomplete.run("", "start_koreader"), 1, "recovery files were preserved")
     assert incomplete.pending.exists()
-    assert (incomplete.storage / FIRST).read_bytes() == CANDIDATE[FIRST]
+    assert (incomplete.storage / FIRST).read_bytes() == payload[FIRST]
 
-    targeted = Fixture(work / "targeted")
+    targeted = fixture(work / "targeted")
     targeted.serve()
     targeted.stop_after_write("apply", signal.SIGTERM, group=False)
     targeted.old()
 
-    journal = Fixture(work / "journal-published")
+    journal = fixture(work / "journal-published")
     journal.serve()
     journal.stop_after_write("publish-journal", signal.SIGTERM, group=False)
     journal.old()
 
-    committed = Fixture(work / "committed")
+    committed = fixture(work / "committed")
     committed.serve()
     committed.stop_after_write("commit", signal.SIGTERM, group=False)
     committed.clean()
     expect(committed.run(), 0, "already installed")
 
-    upstream = Fixture(work / "upstream")
+    upstream = fixture(work / "upstream")
     upstream.serve()
     pending_ota = upstream.storage / "koreader/ota/koreader.updated.tar"
     write(pending_ota, b"user-managed OTA package")
@@ -492,7 +493,7 @@ def verify(work, distribution):
     assert pending_ota.read_bytes() == b"user-managed OTA package"
     upstream.old()
 
-    running = Fixture(work / "concurrent")
+    running = fixture(work / "concurrent")
     running.serve()
     process = running.start("start", "start_koreader", "--kual")
     try:
