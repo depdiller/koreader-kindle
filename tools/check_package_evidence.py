@@ -25,6 +25,12 @@ CASES = {
     "upgrade-rollback": ("tools/test-kual-update.py",),
     "manual-overlay": ("tools/test-manual-install.py", "tools/compare_install.py"),
 }
+BOOTSTRAP = "failed-bootstrap"
+BOOTSTRAP_FIXTURE = ("tools/test-module-bootstrap.lua",)
+BOOTSTRAP_OUTPUT = (
+    b"Packaged Vocabulary rejects a missing or failing module before activating hooks\n"
+    b"Packaged Vocabulary installs its hook once after the complete package loads\n"
+)
 ROOT = dependencies.ROOT
 
 
@@ -126,6 +132,70 @@ def build_row(root, case):
     }
 
 
+
+def bootstrap_files(root):
+    stage = root / "checked-package"
+    return stage / "package-evidence/failed-bootstrap.log", stage / "kindle.zip"
+
+
+def replay_bootstrap(path):
+    required = ("koreader/frontend/userpatch.lua", "koreader/frontend/sort.lua",
+                "koreader/patches/2-quote-style.lua", "koreader/patches/27-vocab-anki.lua")
+    with tempfile.TemporaryDirectory(prefix="kindlehf-verified-bootstrap-") as directory, ZipFile(path) as archive:
+        root = Path(directory)
+        install = root / "install"
+        scratch = root / "fixture"
+        (scratch / "patches/kindlehf/vocabulary").mkdir(parents=True)
+        dependencies_to_load = [name for name in archive.namelist()
+                                if name.startswith("koreader/patches/kindlehf/vocabulary/")]
+        for name in (*required, *dependencies_to_load):
+            if name not in required and (not name.endswith(".lua")
+                                         or Path(name).parent.as_posix() != "koreader/patches/kindlehf/vocabulary"):
+                raise ValueError(f"Unexpected Vocabulary module path: {name}")
+            target = install / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(archive.read(name))
+        output = subprocess.check_output(
+            ["luajit", str(ROOT / BOOTSTRAP_FIXTURE[0]), str(install / "koreader"), str(scratch)], cwd=ROOT)
+        return output
+
+
+def measure_bootstrap(root, replay=False):
+    log, path = bootstrap_files(root)
+    digest = checked_distribution(path)
+    if log.read_bytes() != BOOTSTRAP_OUTPUT:
+        raise ValueError("Vocabulary bootstrap suite did not complete as expected")
+    if replay and replay_bootstrap(path) != BOOTSTRAP_OUTPUT:
+        raise ValueError("Independently replayed bootstrap reported a different result")
+    return {"oracle": ORACLE, "case": BOOTSTRAP, "distribution_sha256": digest,
+            "verified": ["failure-isolation", "neighbor-loaded", "hook-after-module-recovery", "single-window-hook"]}
+
+
+def build_bootstrap_row(root):
+    log, archive = bootstrap_files(root)
+    checked_distribution(archive)
+    log.write_bytes(replay_bootstrap(archive))
+    result = measure_bootstrap(root)
+    comparison = log.with_suffix(".json")
+    comparison.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    sha = hashlib.sha256()
+    for path in BOOTSTRAP_FIXTURE:
+        sha.update(hashlib.sha256((ROOT / path).read_bytes()).digest())
+    return {
+        "contract": "runtime.module-install", "case": BOOTSTRAP, "profile": "host", "mode": "candidate-only",
+        "base_absence_reason": "The original patch loads no separately packaged Vocabulary modules",
+        "input": {"fixture_sha256": sha.hexdigest()}, "base": None,
+        "candidate": {
+            "status": "pass", "command_or_steps": BOOTSTRAP_FIXTURE[0],
+            "log": describe(log, root), "observables": [describe(archive, root)],
+            "distribution_sha256": result["distribution_sha256"], "koreader_version": "v2025.10",
+            "environment": f"{platform.system()} {platform.machine()}, LuaJIT",
+        },
+        "comparison": describe(comparison, root), "oracle_version": ORACLE,
+        "normalization": [], "allowed_deltas": [],
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
@@ -133,8 +203,9 @@ def main():
     try:
         root = args.root.resolve(strict=True)
         proof = root / "checked-package/package-evidence"
-        for case in CASES:
-            row = build_row(root, case)
+        rows = [build_row(root, case) for case in CASES] + [build_bootstrap_row(root)]
+        for row in rows:
+            case = row["case"]
             (proof / f"{case}-row.json").write_text(json.dumps(row, indent=2) + "\n", encoding="utf-8")
     except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Packaging evidence failed: {error}\n")

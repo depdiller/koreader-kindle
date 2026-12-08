@@ -75,7 +75,7 @@ class EvidenceTest(unittest.TestCase):
         Draft202012Validator.check_schema(self.schema)
         report = self.report(self.row)
         Draft202012Validator(self.schema).validate(report)
-        with self.assertRaisesRegex(ValueError, "No verified oracle"):
+        with self.assertRaisesRegex(ValueError, "Unexpected Vocabulary module oracle"):
             self.verify_rows(report)
 
     def test_required_profile_cannot_be_omitted(self):

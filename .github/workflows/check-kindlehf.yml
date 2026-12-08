@@ -537,7 +537,7 @@ jobs:
       - name: Verify report schema, artifact hashes and rendered measurements
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-jsonschema python3-pypdf python3-pil
+          sudo apt-get install -y --no-install-recommends luajit python3-jsonschema python3-pypdf python3-pil
           base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
           /usr/bin/python3 tools/regression_evidence.py assemble evidence/*/row.json \
             --base "$base" --phase local > evidence/pencil-repair.json

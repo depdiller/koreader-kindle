@@ -23,6 +23,7 @@ DISTRIBUTION_CASES = {
     ("release.package", "distribution"),
     ("release.package", "upgrade-rollback"),
     ("release.package", "manual-overlay"),
+    ("runtime.module-install", "failed-bootstrap"),
     ("ui.rendered-geometry", "divider-and-content"),
     ("ui.rendered-geometry", "input-edges"),
     ("ui.rendered-geometry", "stock-control"),
@@ -436,6 +437,20 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                     measured["distribution_sha256"][side] != row[side]["distribution_sha256"]
                     for side in ("base", "candidate")):
                 raise ValueError("Packaging comparison differs from its measured results")
+        elif key[:2] == ("runtime.module-install", "failed-bootstrap"):
+            import check_package_evidence
+
+            if (row["oracle_version"] != check_package_evidence.ORACLE
+                    or row["normalization"] or row["allowed_deltas"]):
+                raise ValueError("Unexpected Vocabulary module oracle or allowed delta")
+            verify_fixture(row, evidence, check_package_evidence.BOOTSTRAP_FIXTURE)
+            log, archive = check_package_evidence.bootstrap_files(artifacts.root)
+            recorded = {artifacts.check(item) for item in row["candidate"]["observables"]}
+            if log != artifacts.check(row["candidate"]["log"]) or recorded != {archive}:
+                raise ValueError("Missing packaged Vocabulary module artifacts")
+            measured = check_package_evidence.measure_bootstrap(artifacts.root, replay=True)
+            if measured != read_json(comparison) or measured["distribution_sha256"] != row["candidate"]["distribution_sha256"]:
+                raise ValueError("Module comparison differs from independently replayed results")
         elif key[0] == "ui.rendered-geometry":
             from ui import check_rendered_geometry
 
