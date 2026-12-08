@@ -48,10 +48,11 @@ git apply --3way builds/koassistant-local.patch
 
 Поставка использует MuPDF 1.26.10 из закреплённого KOReader с пятью дополнительными функциями для изменения аннотаций. [Фиксация исходников и бинарников](../addons/native/pdf-note/lock.json) хранит KOReader, KOReader-base, SHA-256 штатной библиотеки, исходников и пересобранных файлов. ZIP получает ARM-библиотеку. AppImage получает соответствующую библиотеку Linux aarch64 или x86_64 только на время теста.
 
-Для пересборки из корня проекта используй Docker и Python 3.11 или новее. Возьми объект KOReader-base из закреплённого upstream-подмодуля либо из отдельного клона `https://github.com/koreader/koreader-base.git`.
+Для пересборки из корня проекта используй Docker и Python 3. Возьми объект KOReader-base из закреплённого upstream-подмодуля либо из отдельного клона `https://github.com/koreader/koreader-base.git`.
 
 ```sh
-git submodule update --init --recursive upstream/koreader
+git submodule update --init upstream/koreader
+git -C upstream/koreader submodule update --init base
 python3 tools/native/pdf-note/build.py \
   --base upstream/koreader/base \
   --cache builds/pdf-note-deps \
@@ -60,7 +61,7 @@ python3 tools/native/pdf-note/build.py \
   --output builds/pdf-note-rebuild
 ```
 
-Сценарий получает восемь закреплённых зависимостей и затем компилирует без сети. Сначала он сравнивает контрольную библиотеку со штатной посекционно, исключая отладочную ссылку. Затем проверяет все экспортируемые функции и SHA-256 новой ARM-библиотеки. Результат находится в `builds/pdf-note-rebuild/prod/libwrap-mupdf.so`. При сборке на ARM-хосте можно указать закреплённый статический `qemu-x86_64` через `--qemu`.
+На Linux каталог для результата должен быть доступен контейнерному пользователю ko (UID 1001). Сценарий получает восемь закреплённых зависимостей и затем компилирует без сети. Сначала он сравнивает контрольную библиотеку со штатной посекционно, исключая отладочную ссылку. Затем проверяет все экспортируемые функции и SHA-256 новой ARM-библиотеки. Результат находится в `builds/pdf-note-rebuild/prod/libwrap-mupdf.so`. При сборке на ARM-хосте можно указать закреплённый статический `qemu-x86_64` через `--qemu`.
 
 Для проверочных библиотек вызови `bash tools/native/pdf-note/desktop.sh ARCH builds/pdf-note-rebuild/inputs EXTRACTED_APPIMAGE addons/native/pdf-note NEW_OUTPUT`. Для `aarch64` дополнительно нужны собранный образ `koreader-ui-test:latest` из [tools/ui/Dockerfile](../tools/ui/Dockerfile) и шестой аргумент с каталогом пакетов из [контрольного списка](../tools/native/pdf-note/aarch64.sha256). Для `x86_64` шестой аргумент на ARM-хосте принимает путь к статическому QEMU. Сверь `NEW_OUTPUT/production/libwrap-mupdf.so` с SHA-256 для соответствующей архитектуры.
 

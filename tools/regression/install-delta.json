@@ -1,5 +1,6 @@
 {
   "addons-only": [
+    "koreader/MUPDF-NOTICES.txt",
     "koreader/frontend/apps/cloudstorage/syncservice.lua",
     "koreader/frontend/apps/reader/modules/readerbookmark.lua",
     "koreader/frontend/document/pdfdocument.lua",
@@ -27,6 +28,8 @@
   ],
   "distribution": [
     "KOReader-UPDATE.sha256",
+    "README-KINDLE.md",
+    "koreader/MUPDF-NOTICES.txt",
     "koreader/frontend/apps/cloudstorage/syncservice.lua",
     "koreader/frontend/apps/reader/modules/readerbookmark.lua",
     "koreader/frontend/document/pdfdocument.lua",
@@ -53,6 +56,7 @@
     "koreader/plugins/vocabbuilder.koplugin/main.lua"
   ],
   "full": [
+    "koreader/MUPDF-NOTICES.txt",
     "koreader/frontend/apps/cloudstorage/syncservice.lua",
     "koreader/frontend/apps/reader/modules/readerbookmark.lua",
     "koreader/frontend/document/pdfdocument.lua",
