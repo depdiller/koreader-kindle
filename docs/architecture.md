@@ -6,21 +6,70 @@ _Рабочая сборка Kindle HF на базе KOReader v2025.10. Архи
 
 ## 📦 Версия и границы сборки
 
-Основа проекта — официальный пакет `koreader-kindlehf-v2025.10.zip`. SHA-256 исходного ZIP совпал с GitHub Releases. Тег KOReader указывает на коммит `8726233`, подмодуль `base` на `1ec45dc`. [Релиз](https://github.com/koreader/koreader/releases/tag/v2025.10) · [SHA-256 пакета Kindle HF](https://github.com/koreader/koreader/releases/expanded_assets/v2025.10) · [Дерево исходников тега](https://github.com/koreader/koreader/tree/v2025.10).
+Основа проекта — официальный `koreader-kindlehf-v2025.10.zip` на `8726233` с KOReader Base `1ec45dc`. [Манифест зависимостей](../runtime/dependencies.json) закрепляет версии и контрольные суммы входов. [Релиз KOReader](https://github.com/koreader/koreader/releases/tag/v2025.10).
 
-В [runtime/kindlehf-v2025.10](../runtime/kindlehf-v2025.10/) лежит развёрнутая основа установки с Lua-исходниками, готовыми Linux ARM HF библиотеками и ресурсами. Исходное дерево с файлами сборки и тестами находится в [upstream/koreader](../upstream/koreader/). Цели сборки и нативные зависимости привязаны к тегу KOReader и его подмодулям. [Исходники KOReader Base](https://github.com/koreader/koreader-base/tree/1ec45dcacb39b20a9b60916b8c9721519447cd5e) · [Сборка из исходников](../upstream/koreader/doc/Building.md).
+В [runtime/kindlehf-v2025.10](../runtime/kindlehf-v2025.10/) лежит развёрнутая основа установки с Lua, Linux ARM HF библиотеками и ресурсами. [upstream/koreader](../upstream/koreader/) закрепляет дерево исходников для сверки штатного поведения и нативной сборки. Собственные Lua-патчи, модули, иконки и проектные diff находятся в [addons](../addons/).
 
-Сравнение рабочей сборки с официальным ZIP показало две замены файлов из поставки и 16 новых файлов для Kindle. Проектные инструкции Claude и служебные файлы macOS находятся за пределами установки.
+[KOAssistant](koassistant.md) поставляется отдельным плагином. SimpleUI находится в `optional-plugins/`. [Сборщик](../tools/build.py) берёт согласованные `runtime/` и `addons/` из одной ревизии, применяет diff с точным контекстом и создаёт полный ZIP или слой расширений в новом каталоге.
 
-| Изменение | Назначение |
+## Владельцы патчей
+
+| Lua-патч | Владелец и штатная точка входа |
 | --- | --- |
-| [Восемь патчей Lua](../addons/patches/) | Загружаются при запуске KOReader из `koreader/patches/`. |
-| [Контурные SVG `hl.*`](../addons/icons/) | Иконки пользовательских действий в диалогах. При развёртывании попадают в `koreader/icons/`. |
-| [Переопределение `reader.lua`](../runtime/overrides/reader.patch) | Сохраняет содержимое файла из базовой сборки. Отличие только в комментарии `confwig` вместо `config`. |
-| [Переопределение Vocab Builder](../addons/overrides/vocabbuilder.patch) | В ручном действии «добавить слово из словаря» передаёт в `WordLookedUp` источник в формате `title - authors` при наличии обоих полей. Использует `title`, `display_title` или локализованное `Dictionary lookup` как запасные значения. |
-| [KOAssistant](koassistant.md) | Отдельный каталог `koassistant.koplugin`, устанавливается как плагин в `koreader/plugins/`. В первоначальном дереве KOReader этого каталога нет. |
+| [1-english-interface](../addons/patches/1-english-interface.lua) | Платформа. Миграция локали и клавиатуры до выбора языка интерфейса. |
+| [2-action-layout](../addons/patches/2-action-layout.lua) | Общая геометрия действий. Адаптеры Button, ButtonTable и экранные якоря. |
+| [2-dialog-ownership](../addons/patches/2-dialog-ownership.lua) | Жизненный цикл вложенных окон. Связи экземпляров, очистка и закрытие в обратном порядке. |
+| [2-highlight-compact](../addons/patches/2-highlight-compact.lua) | Выделение в Reader. Штатные жесты ReaderHighlight, меню действий и сброс выделения. |
+| [2-quote-style](../addons/patches/2-quote-style.lua) | Общий вид книжных цитат. Разметка и прокрутка TextViewer. |
+| [2-vocab-passage](../addons/patches/2-vocab-passage.lua) | Просмотр источника Vocabulary. Координаты книги, ReaderThumbnail и возврат в карточку. |
+| [20-vocab-selection](../addons/patches/20-vocab-selection.lua) | Сохранение выбранного определения. Связывает Dictionary, Translator и KOAssistant с записью Vocabulary и окном результата. |
+| [21-tidy-dict](../addons/patches/21-tidy-dict.lua) | Dictionary. Компактный DictQuickLookup, сохранение определения и возврат из вложенного поиска. |
+| [22-translator-highlight](../addons/patches/22-translator-highlight.lua) | Translator. Жесты и команды привязаны к конкретному окну перевода и книжному контексту. |
+| [23-koa-popup](../addons/patches/23-koa-popup.lua) | Ответы KOAssistant. Обработчики выделения в ChatGPTViewer устанавливаются после создания плагина с защитой от повторного оборачивания класса. |
+| [24-highlight-nav](../addons/patches/24-highlight-nav.lua) | Навигация по аннотациям и просмотр книжной заметки. Продолжает цепочку ReaderHighlight после компактного меню. |
+| [25-editnote-margins](../addons/patches/25-editnote-margins.lua) | Редактор заметок. ReaderBookmark, InputDialog, клавиатура и владелец, из которого открыт редактор. |
+| [26-vocab-notes](../addons/patches/26-vocab-notes.lua) | Дополнительные поля Vocabulary. Миграция после штатного init и сохранение определения и ссылки на источник. |
+| [27-vocab-anki](../addons/patches/27-vocab-anki.lua) | Карточка Vocabulary, список Words и Review. Координирует окна, расписание и действия с хранилищем. |
+| [28-reset-scroll-on-input-reset](../addons/patches/28-reset-scroll-on-input-reset.lua) | Ввод и перерисовка Reader. Завершает прерванное состояние прокрутки при сбросе ввода и закрытии. |
+| [29-refresh-after-kindle-screensaver](../addons/patches/29-refresh-after-kindle-screensaver.lua) | Жизненный цикл Kindle. Планирует обновление экрана после системной заставки. |
+| [291-locked-pdf-lifecycle](../addons/patches/291-locked-pdf-lifecycle.lua) | Открытие защищённого PDF. ReaderUI владеет документом только после успешной разблокировки, путь обложки освобождает свой документ отдельно. |
+| [292-library-compatibility](../addons/patches/292-library-compatibility.lua) | Совместимость библиотеки. PluginLoader и FileManager восстанавливают совместимое оформление для прежних настроек. |
 
-Это сравнение устанавливает происхождение локальных файлов. Версии дополнительных файлов на физическом Kindle нужно сверять с самим устройством.
+Изменение места подключения проверяй по исходному классу, сигнатуре и моменту создания экземпляра. У точек входа [20](../addons/patches/20-vocab-selection.lua), [26](../addons/patches/26-vocab-notes.lua) и [27](../addons/patches/27-vocab-anki.lua) сохраняются совместимые вызовы из Dictionary, Translator и KOAssistant. [Разбор поведения патчей](patches.md) · [Инвентарь методов и зависимостей](../tools/regression/catalog.json).
+
+## Модули
+
+Сборщик помещает 13 модулей в подпапку `koreader/patches/kindlehf/`. Загрузчик верхнеуровневых Lua-патчей её не обходит. Владельцы загружают модули явно из `DataStorage:getDataDir()`, поэтому один комплект поддерживает отдельный `KO_HOME`.
+
+| Каталог и модули | Владелец и граница |
+| --- | --- |
+| [selection](../addons/modules/kindlehf/selection/) · `actions.lua` | ReaderHighlight собирает видимые штатные и проектные действия. Компактное меню управляет показом и вызовом. |
+| [ui](../addons/modules/kindlehf/ui/) · `action-anchors.lua`, `action-rows.lua` | Общий расчёт размещения, размеров и раскладки. Патч 2-action-layout связывает расчёт со штатными виджетами. |
+| [ui](../addons/modules/kindlehf/ui/) · `book-note.lua` | Просмотр заметки и фрагмента книги. Патч 24 подключает модуль, а редактор 25 открывает его со своим владельцем. |
+| [ui](../addons/modules/kindlehf/ui/) · `page-preview.lua`, `source-thumbnails.lua` | Vocabulary. Номер и диапазон страницы, очередь запросов и отмена. Отрисовка страницы остаётся у ReaderThumbnail. |
+| [vocabulary](../addons/modules/kindlehf/vocabulary/) · `sqlite.lua`, `queries.lua`, `writes.lua` | Vocabulary. Подготовка и закрытие statement, чтение и команды записи. Патч 27 передаёт зависимости штатного плагина и путь к базе. |
+| [vocabulary](../addons/modules/kindlehf/vocabulary/) · `review.lua`, `viewer.lua`, `words-row.lua` | Vocabulary. Состояние сессии Review, виджет карточки и строка списка. Патч 27 связывает эти части с окнами и действиями. |
+| [pdf](../addons/modules/kindlehf/pdf/) · `note-contents.lua` | PdfDocument. Запись текста одной или нескольких PDF-аннотаций через адаптер штатного документа. Транзакционный примитив поставляется с закреплённой ARM-библиотекой MuPDF. |
+
+### Миграция Vocabulary W03
+
+Разделение запросов, команд записи, Review и виджетов уже отражено в таблице. Проверка переноса точки подготовки виджета в штатный путь Vocabulary ещё идёт. Для приёмки нужны `vocab.storage-and-review` и `vocab.passage` на точной паре ZIP. [Контракты регрессий](../tools/regression/catalog.json).
+
+## Проектные diff
+
+Семь diff в [addons/overrides](../addons/overrides/) меняют файлы закреплённой поставки на этапе сборки. Их владельцы проверяют новый контекст при обновлении upstream. FFI и sidecar последовательно меняют один `ffi/util.lua`. PDF-заметки и обложки последовательно меняют `pdfdocument.lua`. Порядок задаёт [сборщик](../tools/build.py).
+
+| Diff | Владелец и изменяемый вход |
+| --- | --- |
+| [vocabbuilder.patch](../addons/overrides/vocabbuilder.patch) | Vocabulary и синхронизация. `main.lua`, `db.lua`, SyncService и адаптеры WebDAV и Dropbox. |
+| [ffi-subprocess.patch](../addons/overrides/ffi-subprocess.patch) | Запуск и завершение подпроцесса в `ffi/util.lua`. |
+| [sidecar-copy.patch](../addons/overrides/sidecar-copy.patch) | Копирование и перенос записей книги. FileManager через DocSettings, util и FFI. |
+| [dictionary-edit-button.patch](../addons/overrides/dictionary-edit-button.patch) | Штатный DictQuickLookup. Точка настройки размера Edit и зазора рядом с текстом найденного слова. |
+| [pdf-note-transaction.patch](../addons/overrides/pdf-note-transaction.patch) | PdfDocument и ReaderBookmark. Согласованная запись заметки в MuPDF и состояние книги при отказе. |
+| [cover-screenshot.patch](../addons/overrides/cover-screenshot.patch) | Обложки и снимки экрана. FileManagerBookInfo, Screenshoter и документные API, включая PDF и KoptInterface. |
+| [simpleui-clock.patch](../addons/overrides/simpleui-clock.patch) | SimpleUI. Верхняя панель обновляет измеренные области часов и сохраняет таймер. Применяется к необязательному плагину полного ZIP. |
+
+Полная сборка также применяет [diff запуска и OTA](../addons/kual/project-launch.patch) к `koreader.sh` и `otamanager.lua`, устанавливает [скрипт KUAL](../addons/kual/koreader-ext.sh) и сохраняет историческую [правку комментария reader.lua](../runtime/overrides/reader.patch). Отдельно упаковывается согласованная [замена libwrap-mupdf.so](../addons/native/pdf-note/lock.json). Пин исходников и контрольные суммы связывают её с версией ядра.
 
 ## 🧩 Запуск, чтение и интерфейс
 
@@ -40,7 +89,7 @@ _Рабочая сборка Kindle HF на базе KOReader v2025.10. Архи
 
 Диаграмма показывает путь успешного создания плагина при открытии книги или файлового менеджера. [Редактируемая схема PlantUML](diagrams/plugin-startup.puml).
 
-[`userpatch.lua`](../runtime/kindlehf-v2025.10/koreader/frontend/userpatch.lua) читает обычные файлы `<DataStorage:getDataDir()>/patches/` без рекурсии. На Kindle без `KO_HOME` каталог данных — текущий каталог установки. Первая цифра имени задаёт фазу. `0` — ранний запуск после обновления при наличии маркера, `1` — ранний запуск каждый раз, `2` — после загрузки UIManager, `8` — перед сохранением настроек при завершении, `9` — после `Device:exit()`. Внутри фазы действует естественная сортировка. Все девять патчей проекта относятся к фазе `2`. [Справка User patches](https://github.com/koreader/koreader/wiki/User-patches).
+[`userpatch.lua`](../runtime/kindlehf-v2025.10/koreader/frontend/userpatch.lua) читает обычные файлы `<DataStorage:getDataDir()>/patches/` без рекурсии. На Kindle без `KO_HOME` каталог данных — текущий каталог установки. Первая цифра имени задаёт фазу. `0` — ранний запуск после обновления при наличии маркера, `1` — ранний запуск каждый раз, `2` — после загрузки UIManager, `8` — перед сохранением настроек при завершении, `9` — после `Device:exit()`. Внутри фазы действует естественная сортировка. Один вход проекта выполняется в фазе `1`, остальные 17 в фазе `2`. [Справка User patches](https://github.com/koreader/koreader/wiki/User-patches).
 
 Каждый Lua-файл запускается через `pcall(dofile, fullpath)`. Результат пишется в `userpatch.execution_status`, ошибка попадает в лог, а ошибка при загрузке позднего патча ещё выводится через `InfoMessage`. Статус успешной загрузки описывает исполнение верхнеуровневого Lua. Он не подтверждает, что подменённый метод вызван в нужном сценарии, и не восстанавливает частично заменённые методы.
 
@@ -48,7 +97,7 @@ _Рабочая сборка Kindle HF на базе KOReader v2025.10. Архи
 
 `userpatch.registerPatchPluginFunc(name, callback)` оборачивает `PluginLoader:createPluginInstance`. После успешного создания передаёт в callback **класс плагина**, который в коде называется `plugin`. Для доступа к новому экземпляру самого плагина существует `PluginLoader:getPluginInstance(name)`. Регистрация действует для следующих созданий подходящего плагина. Имя берётся из итоговой таблицы класса после загрузки `_meta.lua`. У Vocab Builder `_meta.lua` заменяет `vocabulary_builder` из `main.lua` на `vocabbuilder`. Поскольку callback вызывается при каждом создании, обёртки должны выдерживать повторный вызов. Метод `plugin.init` уже завершён к моменту callback.
 
-Lua кэширует `require` по строке запроса. `require("db")` в Vocab Builder и `require("plugins/vocabbuilder.koplugin/db")` из патча могут загрузить один файл в разные таблицы. Для патча важна таблица, которой реально пользуется целевой код. Временная замена общего метода, такого как `InputDialog.new` или `Screen.getHeight`, требует восстановления сразу после защищённого вызова и до проброса ошибки. Замечания Claude `feedback_require_cache_keys.md` и `feedback_pcall_global_overrides.md` фиксируют эти причины для патчей проекта. [Разбор восьми патчей](patches.md).
+Lua кэширует `require` по строке запроса. `require("db")` в Vocab Builder и `require("plugins/vocabbuilder.koplugin/db")` из патча могут загрузить один файл в разные таблицы. Для патча важна таблица, которой реально пользуется целевой код. Временная замена общего метода, такого как `InputDialog.new` или `Screen.getHeight`, требует восстановления сразу после защищённого вызова и до проброса ошибки. Замечания Claude `feedback_require_cache_keys.md` и `feedback_pcall_global_overrides.md` фиксируют эти причины для патчей проекта. [Разбор патчей](patches.md).
 
 ## 📝 Выделения, заметки и состояние
 
@@ -57,6 +106,13 @@ Lua кэширует `require` по строке запроса. `require("db")`
 - [`ReaderAnnotation`](../runtime/kindlehf-v2025.10/koreader/frontend/apps/reader/modules/readerannotation.lua) ведёт отсортированную коллекцию аннотаций и сохраняет её через `DocSettings`. Режимы rolling и paging используют разные координаты — строковые указатели позиции и числовые страницы соответственно. Сценарии, зависящие от геометрии, проверяй на обоих режимах.
 - [`ReaderView`](../runtime/kindlehf-v2025.10/koreader/frontend/apps/reader/modules/readerview.lua) преобразует выделения в экранные прямоугольники и рисует их. В `drawHighlightRect` стиль выделения и маркер заметки — отдельные ветки. Параметр `draw_note_mark` используется вместе с настройкой `highlight_note_marker`.
 - [`DataStorage`](../runtime/kindlehf-v2025.10/koreader/datastorage.lua) определяет корень данных. `settings.reader.lua` хранит настройки приложения, [`DocSettings`](../runtime/kindlehf-v2025.10/koreader/frontend/docsettings.lua) хранит настройки и аннотации книги, SQLite-файл `settings/vocabulary_builder.sqlite3` хранит словарь и прогресс изучения. Апгрейд или откат файлов установки проводят с отдельной копией этих данных. [Vocab Builder DB](../runtime/kindlehf-v2025.10/koreader/plugins/vocabbuilder.koplugin/db.lua).
+
+## Поставка и воспроизводимый откат
+
+1. Собери принятый ref и кандидат в разные каталоги. Для каждого ref дважды запусти `python3 tools/build.py --ref REF --distribution --package kindle.zip --output NEW_DIRECTORY` с инструментами сборки этой ревизии. Сверь байты и `SHA256SUMS`. В полном ZIP манифест `KOReader-UPDATE.sha256` содержит SHA-256 устанавливаемых файлов.
+2. Выполни переход принятый ZIP → кандидат → принятый ZIP на отдельном профиле. На первом запуске открой EPUB и PDF. Сохрани выделение, позицию чтения и настройку. После обновления и отката проверь их повторное открытие, сохранение локальных файлов и отсутствие добавленных кандидатом путей. Прогони компактный экран и обе ориентации Paperwhite 12. [Сценарий первого открытия и отката](testing.md#локальный-запуск).
+3. Проверь обновление и прерванный откат на временном томе. KUAL строит план из старого и нового манифестов. При прерывании запуск и обновление сначала восстанавливают предыдущие файлы по журналу `.koreader-project-pending-v1`. Для планового отката по USB сопоставь ZIP и `KOReader-INSTALL.state` одной версии. Книги, настройки, `.sdr` и базы копируй отдельно до миграции данных. [Установка и откат](deployment.md).
+4. Сохрани отчёт и артефакты с хешами обоих ZIP и AppImage. Повторная проверка `tools/regression_evidence.py verify` связывает сценарии и сохранённые наблюдения с точными входами. Правила выпуска и полный перечень экранных проверок описаны в [кандидате в релиз](testing.md#кандидат-в-релиз).
 
 ## 🔍 Уточнения к прежнему CLAUDE.md
 
