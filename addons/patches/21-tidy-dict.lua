@@ -29,15 +29,17 @@ local REMOVE_BUTTON_IDS = {
 function DictQuickLookup:adjustLookupEditButtonSpec(spec)
     if self.is_wiki or self.is_wiki_fullpage or not Device:isTouchDevice() then return end
     local target = Layout.target()
-    -- Balance the visible gap to the count with the inset from the dialog border.
-    spec.padding_left = math.max(spec.padding, Size.padding.large - Size.padding.tiny)
-    spec.padding_right = math.max(spec.padding, target - spec.width - spec.padding_left)
+    local outer_inset = Size.padding.small
+    local extra_width = math.max(0, target - spec.width)
+    -- Account for the count's trailing whitespace when balancing the two visible gaps.
+    spec.padding_left = math.max(spec.padding, math.floor((extra_width + outer_inset - Size.padding.default) / 2))
+    spec.padding_right = math.max(spec.padding, extra_width - spec.padding_left)
     spec.padding_bottom = math.max(spec.padding, target - spec.height)
     local close = self.dict_title.right_button
     -- TitleBar allows Close to extend below its painted row. Gesture ranges include the far edge.
     local clearance = close and close:getSize().h - self.dict_title:getHeight() + 1
     -- Use the outer margin for the touch target while keeping the word aligned with the definition.
-    return clearance, Size.padding.small
+    return clearance, outer_inset
 end
 
 local function menuViewport(frame)
