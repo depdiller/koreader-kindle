@@ -10,6 +10,24 @@ local book = assert(os.getenv("KINDLE_FIRST_BOOK"))
 local phase = assert(os.getenv("KINDLE_FIRST_BOOK_PHASE"))
 local output = assert(os.getenv("KINDLE_TEST_OUTPUT"))
 local position_file = output .. "/first-book-position.tsv"
+local state_file = output .. "/first-book-state.tsv"
+local setting = "highlight_action_on_single_word"
+local upgrading = os.getenv("KINDLE_FIRST_BOOK_UPGRADE") == "1"
+
+local function record(label, page, item)
+    local file = assert(io.open(state_file, "a"))
+    local text = item.text:gsub("%s+", " ")
+    file:write(label, "\t", tostring(page), "\t", text, "\t",
+        tostring(G_reader_settings:isTrue(setting)), "\n")
+    file:close()
+end
+
+local function turn(reader, pagination, page, frame)
+    reader:handleEvent(Event:new("GotoPage", page))
+    UIManager:forceRePaint()
+    assert(pagination.current_page == page, "Page turn did not reach the next reading location")
+    screen:shot(output .. "/" .. frame .. ".png")
+end
 
 local function expect(what, lookup, ready)
     local deadline = time.now() + time.s(15)
@@ -60,6 +78,7 @@ local function verify(reader)
     end
     local pagination = reader.paging or reader.rolling
     assert(pagination and pagination.current_page)
+    local page_step = reader.paging and 2 or 1
     if phase == "open" then
         assert(#reader.annotation.annotations == 0, "Fresh profile already has an annotation")
         snapshot("first-book")
@@ -75,12 +94,10 @@ local function verify(reader)
         assert(item.text:find("Anchorage", 1, true), "Saved annotation has a different word")
 
         local page = pagination.current_page
-        local next_page = page + (reader.paging and 2 or 1)
-        reader:handleEvent(Event:new("GotoPage", next_page))
-        snapshot("first-book-turn")
-        assert(pagination.current_page == next_page, "Page turn did not reach the next reading location")
-
-        G_reader_settings:saveSetting("highlight_action_on_single_word", false)
+        local next_page = page + page_step
+        turn(reader, pagination, next_page, "first-book-turn")
+        G_reader_settings:saveSetting(setting, false)
+        record("open", next_page, item)
         local file = assert(io.open(position_file, "w"))
         file:write(tostring(page), "\t", tostring(next_page), "\n")
         file:close()
@@ -88,12 +105,26 @@ local function verify(reader)
         local file = assert(io.open(position_file, "r"))
         local _, last = file:read("*n", "*n")
         file:close()
-        assert(pagination.current_page == last, "Restart did not resume the saved page")
+        local expected_page = phase == "rollback" and last + page_step or last
+        assert(pagination.current_page == expected_page, "Restart did not resume the saved page")
         local item = assert(reader.annotation.annotations[1], "Annotation was lost on restart")
         assert(#reader.annotation.annotations == 1 and item.text:find("Anchorage", 1, true),
             "Annotation changed on restart")
-        assert(G_reader_settings:isFalse("highlight_action_on_single_word"), "Reader setting was lost on restart")
-        snapshot("first-book-resume")
+        if phase == "rollback" then
+            assert(G_reader_settings:isTrue(setting), "Rollback lost the setting saved by the new version")
+            record("rollback", expected_page, item)
+            snapshot("first-book-rollback")
+        else
+            assert(G_reader_settings:isFalse(setting), "Reader setting was lost on restart")
+            record("resume", expected_page, item)
+            snapshot("first-book-resume")
+            if upgrading then
+                local updated_page = last + page_step
+                turn(reader, pagination, updated_page, "first-book-update-turn")
+                G_reader_settings:saveSetting(setting, true)
+                record("update", updated_page, item)
+            end
+        end
     end
 
     reader:onHome()

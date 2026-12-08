@@ -308,6 +308,8 @@ def exercise(args, output, core, source, digest, distribution_digest):
             install_profile_overlay(home, initial)
         else:
             (home / "patches").mkdir()
+        if previous:
+            (home / "patches/local-configuration.txt").write_text("local user file\n")
         plugins = home / "plugins"
         if args.library:
             pins = (dependencies.read_lock(build.ROOT) if args.worktree
@@ -517,6 +519,7 @@ def exercise(args, output, core, source, digest, distribution_digest):
                                   stderr=subprocess.STDOUT, timeout=args.timeout)
 
         if args.first_book_open:
+            env["KINDLE_FIRST_BOOK_UPGRADE"] = "1" if previous else "0"
             env["KINDLE_FIRST_BOOK_PHASE"] = "open"
             launch().check_returncode()
             if previous:
@@ -524,6 +527,19 @@ def exercise(args, output, core, source, digest, distribution_digest):
                 install_profile_overlay(home, staged, previous)
             env["KINDLE_FIRST_BOOK_PHASE"] = "resume"
             result = launch()
+            if previous:
+                result.check_returncode()
+                install_runtime(previous)
+                install_profile_overlay(home, previous, staged)
+                if (home / "patches/local-configuration.txt").read_text() != "local user file\n":
+                    raise ValueError("Profile update or rollback changed an unmanaged file")
+                for directory in PROJECT_TREES:
+                    for path in (staged / directory).rglob("*"):
+                        relative = path.relative_to(staged)
+                        if path.is_file() and not (previous / relative).is_file() and (home / relative).is_file():
+                            raise ValueError(f"Rollback left candidate-only path {relative}")
+                env["KINDLE_FIRST_BOOK_PHASE"] = "rollback"
+                result = launch()
         elif args.library and args.library_layout == "switch":
             initial_target = "choose-projecttitle" if "projecttitle" in pins else "choose-standard"
             for stage in (initial_target, "choose-simpleui", "verify-simpleui"):
@@ -544,12 +560,14 @@ def exercise(args, output, core, source, digest, distribution_digest):
         result.check_returncode()
 
     lines = (output / "run.log").read_text(errors="replace").splitlines()
-    required_runs = 2 if args.first_book_open else 1
-    if lines.count("KINDLE_UI_TEST_OK") < required_runs:
+    required_runs = 3 if args.upgrade_from else (2 if args.first_book_open else 1)
+    if lines.count("KINDLE_UI_TEST_OK") != required_runs:
         raise ValueError("KOReader exited before finishing the UI scenario")
     frames = ("assistant-settings",) if args.menu_design == "project" else ("highlight",)
     if args.first_book_open:
         frames = ("first-book", "first-book-turn", "first-book-resume")
+        if args.upgrade_from:
+            frames += ("first-book-update-turn", "first-book-rollback")
     for frame in frames:
         png = (output / (frame + ".png")).read_bytes()
         if png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", png[16:24]) != (width, height):
@@ -567,7 +585,7 @@ def argument_parser():
     source.add_argument("--worktree", action="store_true", help="test local source edits")
     parser.add_argument("--appimage", type=Path, required=True, help="matching official Linux AppImage")
     parser.add_argument("--distribution-zip", type=Path, help="exercise project files from a checked KindleHF ZIP")
-    parser.add_argument("--upgrade-from", help="baseline source ref to seed a first-book upgrade")
+    parser.add_argument("--upgrade-from", help="baseline source ref for an upgrade and rollback replay")
     parser.add_argument("--upgrade-zip", type=Path, help="checked baseline ZIP to seed a first-book upgrade")
     parser.add_argument("--profile", choices=PROFILES, required=True)
     parser.add_argument("--menu", choices=("four-actions", "defaults"), default="four-actions")
