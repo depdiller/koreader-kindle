@@ -16,7 +16,7 @@ temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 
 python3 tools/dependencies.py status
-python3 tools/build.py --ref HEAD --distribution --package kindle.zip --output "$temp/first"
+TZ=UTC python3 tools/build.py --ref HEAD --distribution --package kindle.zip --output "$temp/first"
 TZ=Pacific/Honolulu python3 tools/build.py --ref HEAD --distribution --package kindle.zip --output "$temp/second"
 cmp "$temp/first/kindle.zip" "$temp/second/kindle.zip"
 (cd "$temp/first" && shasum -a 256 -c SHA256SUMS && unzip -tq kindle.zip)
@@ -54,5 +54,6 @@ luajit tools/test-vocab-sync.lua "$temp/install/koreader" "$temp/vocab-sync"
 if [[ -n "$output" ]]; then
     mkdir -- "$output"
     cp "$temp/first/kindle.zip" "$temp/first/SHA256SUMS" "$output/"
+    cp "$temp/second/kindle.zip" "$output/repeat-kindle.zip"
 fi
 echo "Lua syntax and repeatable packaging verified"

@@ -20,6 +20,9 @@ REGISTRY = CATALOG.with_name("ui-surfaces.json")
 INSTALL_DELTA = CATALOG.with_name("install-delta.json")
 DISTRIBUTION_CASES = {
     ("release.package", "first-book-open"),
+    ("release.package", "distribution"),
+    ("release.package", "upgrade-rollback"),
+    ("release.package", "manual-overlay"),
     ("selection.menus", "actions-and-order"),
     ("selection.menus", "refresh-and-clear"),
     ("notes.pdf-partial-write", "fail-then-cancel"),
@@ -412,6 +415,23 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
             measured = check_first_book.measure(comparison.parent, key[2], revisions["base"], revisions["candidate"])
             if measured != read_json(comparison):
                 raise ValueError("First-book comparison differs from its measured results")
+        elif key[0] == "release.package":
+            import check_package_evidence
+
+            if (row["oracle_version"] != check_package_evidence.ORACLE
+                    or row["normalization"] or row["allowed_deltas"]):
+                raise ValueError("Unexpected packaging oracle or allowed delta")
+            verify_fixture(row, evidence, check_package_evidence.CASES[key[1]])
+            for side in ("base", "candidate"):
+                log, files = check_package_evidence.files(artifacts.root, key[1], side)
+                recorded = {artifacts.check(item) for item in row[side]["observables"]}
+                if log != artifacts.check(row[side]["log"]) or recorded != set(files):
+                    raise ValueError(f"Missing measured packaging artifacts for {side}")
+            measured = check_package_evidence.measure(artifacts.root, key[1], replay=True)
+            if measured != read_json(comparison) or any(
+                    measured["distribution_sha256"][side] != row[side]["distribution_sha256"]
+                    for side in ("base", "candidate")):
+                raise ValueError("Packaging comparison differs from its measured results")
         elif key[0] == "selection.menus":
             from ui import check_selection_parity
 

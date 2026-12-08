@@ -61,8 +61,12 @@ jobs:
       - name: Build the reviewed baseline for upgrade replay
         run: |
           baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
-          python3 tools/build.py --ref "$baseline" --distribution --package kindle.zip \
+          TZ=UTC python3 tools/build.py --ref "$baseline" --distribution --package kindle.zip \
             --output "$RUNNER_TEMP/checked-baseline"
+          TZ=Pacific/Honolulu python3 tools/build.py --ref "$baseline" --distribution --package kindle.zip \
+            --output "$RUNNER_TEMP/repeated-baseline"
+          cmp "$RUNNER_TEMP/checked-baseline/kindle.zip" "$RUNNER_TEMP/repeated-baseline/kindle.zip"
+          mv "$RUNNER_TEMP/repeated-baseline/kindle.zip" "$RUNNER_TEMP/checked-baseline/repeat-kindle.zip"
       - name: Compare all staged file contents and permissions with the reviewed baseline
         run: |
           baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
@@ -93,6 +97,13 @@ jobs:
             --base-addons "$RUNNER_TEMP/base-addons-only" \
             --candidate-addons "$RUNNER_TEMP/candidate-addons-only" \
             > "$RUNNER_TEMP/checked-package/manual-install.json"
+      - name: Record archive reproducibility, updater recovery and manual-copy evidence
+        run: |
+          reports="$RUNNER_TEMP/checked-package/package-evidence"
+          mkdir "$reports"
+          python3 tools/test-kual-update.py "$RUNNER_TEMP/checked-baseline/kindle.zip" > "$reports/base-upgrade.log"
+          python3 tools/test-kual-update.py "$RUNNER_TEMP/checked-package/kindle.zip" > "$reports/candidate-upgrade.log"
+          python3 tools/check_package_evidence.py "$RUNNER_TEMP"
       - name: Save the reviewed baseline for upgrade replay
         id: baseline-artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -453,7 +464,7 @@ jobs:
     name: Verify measured repairs and selection parity
     needs: [package, ui]
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -479,6 +490,11 @@ jobs:
           pattern: selection-parity-*-${{ github.run_attempt }}
           merge-multiple: true
           path: evidence-selection
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: first-book-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-first-book
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.package.outputs.artifact_id }}
@@ -523,7 +539,10 @@ jobs:
           if [[ "$REQUIRE_FULL_EVIDENCE" == true ]]; then
             phase=release
           fi
-          /usr/bin/python3 tools/regression_evidence.py assemble --root . \
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-first-book/*/row.json \
+            --base "$base" --phase local > evidence-first-book/first-book.json
+          /usr/bin/python3 tools/regression_evidence.py assemble checked-package/package-evidence/*-row.json --root . \
+            --group evidence-first-book/first-book.json \
             --group evidence/pencil-repair.json \
             --group evidence-pdf/pdf-repair.json \
             --group evidence-vocabulary/vocabulary-repairs.json \
@@ -542,6 +561,8 @@ jobs:
           path: |
             combined-regression-evidence.json
             checked-package/inventory/
+            checked-package/package-evidence/
+            evidence-first-book/
             evidence/
             evidence-pdf/
             evidence-vocabulary/
