@@ -29,6 +29,7 @@ DISTRIBUTION_CASES = {
     ("windows.page-preview", "notes-and-card-preview"),
     ("notes.pdf-annotation", "pdf-save-delete"),
     ("vocab.sync-reset", "unilateral-reset"),
+    ("vocab.sync-shared-service", "statistics-original-call"),
     ("windows.close-error", "ai-note-owner"),
     ("windows.close-error", "child-close-throws"),
     ("ui.rendered-geometry", "divider-and-content"),
@@ -590,6 +591,27 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                 if measured["revisions"][side] != {"source": evidence[side]["commit"],
                                                    "distribution_sha256": row[side]["distribution_sha256"]}:
                     raise ValueError(f"Wrong {side} revision or ZIP for page preview")
+        elif key[:2] == ("vocab.sync-shared-service", "statistics-original-call"):
+            import check_vocab_stats_evidence
+
+            if (row["oracle_version"] != check_vocab_stats_evidence.ORACLE
+                    or row["normalization"] or row["allowed_deltas"]):
+                raise ValueError(f"Unexpected Statistics sync oracle for {'/'.join(key)}")
+            verify_fixture(row, evidence, check_vocab_stats_evidence.FIXTURES)
+            archives = {}
+            for side in ("base", "candidate"):
+                log = artifacts.check(row[side]["log"])
+                recorded = [artifacts.check(item) for item in row[side]["observables"]]
+                if log != comparison.parent / f"{side}.log" or len(recorded) != 1:
+                    raise ValueError(f"Missing measured Statistics sync artifacts for {side}")
+                archives[side] = recorded[0]
+            measured = check_vocab_stats_evidence.measure(comparison.parent, archives)
+            if measured != read_json(comparison):
+                raise ValueError("Statistics sync comparison differs from independently replayed results")
+            for side in ("base", "candidate"):
+                for field in ("distribution_sha256", "koreader_version"):
+                    if measured[side][field] != row[side][field]:
+                        raise ValueError(f"Wrong {side} {field} for shared Statistics sync")
         elif key[:2] == ("vocab.sync-reset", "unilateral-reset"):
             import check_vocab_reset_evidence
 

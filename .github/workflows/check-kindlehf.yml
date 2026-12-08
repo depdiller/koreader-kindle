@@ -781,10 +781,14 @@ jobs:
           /usr/bin/python3 tools/check_vocab_reset_evidence.py evidence-vocabulary-reset \
             --evidence-root . --base-zip checked-baseline/kindle.zip \
             --candidate-zip checked-package/kindle.zip > evidence-vocabulary-reset/row.json
+          mkdir -p evidence-statistics-sync
+          /usr/bin/python3 tools/check_vocab_stats_evidence.py evidence-statistics-sync \
+            --evidence-root . --base-zip checked-baseline/kindle.zip \
+            --candidate-zip checked-package/kindle.zip > evidence-statistics-sync/row.json
           /usr/bin/python3 tools/regression_evidence.py assemble --root . \
             checked-package/package-evidence/*-row.json evidence-window-ownership/host/row.json \
             checked-package/release-inputs/*-row.json \
-            evidence-vocabulary-reset/row.json evidence-patch-hooks/*/row.json \
+            evidence-vocabulary-reset/row.json evidence-statistics-sync/row.json evidence-patch-hooks/*/row.json \
             --group evidence-first-book/first-book.json \
             --group evidence-window-ownership/ai-note.json \
             --group evidence-window-budget/window-budget.json \
@@ -826,6 +830,7 @@ jobs:
             evidence-window-ownership/
             evidence-vocabulary/
             evidence-vocabulary-reset/
+            evidence-statistics-sync/
             evidence-selection/
           if-no-files-found: error
           retention-days: 30
