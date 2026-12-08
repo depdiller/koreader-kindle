@@ -57,7 +57,7 @@ def check_wikipedia(stock, project, width, height):
             raise ValueError(f"Wikipedia {state} pixels changed with the overlay")
 
 
-def check(stock, project):
+def check(stock, project, verbose=True):
     native = json.loads((stock / "profile.json").read_text())
     overlay = json.loads((project / "profile.json").read_text())
     if native["menu_design"] != "stock" or overlay["menu_design"] != "project":
@@ -85,7 +85,8 @@ def check(stock, project):
     if shifted["paint geometry"].decode().splitlines() != expected:
         raise ValueError("The text-shift probe changed the wrong geometry")
     check_wikipedia(stock, project, native["width"], native["height"])
-    print(f"Native buttons and Wikipedia match on {native['profile']}; the text-shift probe changed paint and pixels only")
+    if verbose:
+        print(f"Native buttons and Wikipedia match on {native['profile']}; the text-shift probe changed paint and pixels only")
 
 
 def main():
