@@ -497,6 +497,27 @@ jobs:
           path: builds/pdf-repair-evidence/
           if-no-files-found: warn
           retention-days: 7
+      - name: Compare PDF note persistence across both checked ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/pdf-persistence-evidence
+          pair="$root/$PROFILE"
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --profile "$PROFILE" --pdf-selection --output "$pair/base"
+          cp -r builds/ui-ci/pdf-selection "$pair/candidate"
+          /usr/bin/python3 tools/ui/check_pdf_persistence.py "$pair" \
+            --profile "$PROFILE" --evidence-root "$root" > "$pair/row.json"
+      - name: Save PDF note persistence evidence in this profile
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pdf-persistence-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/pdf-persistence-evidence/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Check fresh reading, update and rollback on both archived revisions
         env:
           PROFILE: ${{ matrix.profile }}
@@ -556,6 +577,11 @@ jobs:
           pattern: pdf-repair-*-${{ github.run_attempt }}
           merge-multiple: true
           path: evidence-pdf
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pdf-persistence-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-pdf-persistence
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: vocabulary-repair-*-${{ github.run_attempt }}
@@ -638,6 +664,8 @@ jobs:
             --base "$base" --phase local > evidence-window-budget/window-budget.json
           /usr/bin/python3 tools/regression_evidence.py assemble evidence-window-ownership/*/row.json \
             --base "$base" --phase local > evidence-window-ownership/ai-note.json
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-pdf-persistence/*/row.json \
+            --base "$base" --phase local > evidence-pdf-persistence/pdf-persistence.json
           mkdir -p evidence-window-ownership/host
           /usr/bin/python3 tools/ui/check_ownership_repair.py evidence-window-ownership/host child-close-throws \
             --profile host --evidence-root . --base-zip checked-baseline/kindle.zip \
@@ -649,6 +677,7 @@ jobs:
             --group evidence-rendered-geometry/geometry.json \
             --group evidence/pencil-repair.json \
             --group evidence-pdf/pdf-repair.json \
+            --group evidence-pdf-persistence/pdf-persistence.json \
             --group evidence-vocabulary/vocabulary-repairs.json \
             --group evidence-selection/selection-parity.json \
             --inventory checked-package/inventory/distribution-item.json \
@@ -670,6 +699,9 @@ jobs:
             evidence-rendered-geometry/
             evidence/
             evidence-pdf/
+            evidence-pdf-persistence/
+            evidence-window-budget/
+            evidence-window-ownership/
             evidence-vocabulary/
             evidence-selection/
           if-no-files-found: error

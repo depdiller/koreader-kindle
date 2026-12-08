@@ -75,6 +75,12 @@ local function readFixtureMarkup(reader, output, label)
     return contents
 end
 
+local function findEditor()
+    for widget in UIManager:topdown_widgets_iter() do
+        if widget.getInputText then return widget end
+    end
+end
+
 local function checkPartialWrite(reader, item, output, case)
     assert(case == "cancel" or case == "retry", "Unknown PDF write case")
     local phase = os.getenv("KINDLE_PDF_WRITE_INJECTION") or "before"
@@ -99,13 +105,7 @@ local function checkPartialWrite(reader, item, output, case)
     end
     assert(seeded[2] == nil, "The empty page should have no markup")
     highlight:editNote(1)
-    local editor
-    for widget in UIManager:topdown_widgets_iter() do
-        if widget.getInputText then
-            editor = widget
-            break
-        end
-    end
+    local editor = findEditor()
     assert(editor and editor:getInputText() == old_note, "Stock book note editor did not open")
     editor:setInputText(draft)
     local save = editor.buttons[1][3].callback
@@ -387,7 +387,36 @@ return function(current_reader, _, output, finish)
             pdf:close()
             return content
         end
-        local note = "Reviewing the coast"
+        local note, marker = "Reviewing the coast", "Coastal marker without PDF markup"
+        local util = require("ffi/util")
+        local function saveEditor(text)
+            local editor = assert(findEditor(), "Book note editor not found")
+            editor:setInputText(text, true)
+            UIManager:forceRePaint()
+            gesture("tap", center(editor.button_table.buttons_layout[1][3].dimen))
+            assert(not UIManager:isWidgetShown(editor), "Save left the Book note editor open")
+        end
+        local function reopen(stage, expected_count, expected_note, marker_only)
+            reader:onClose()
+            util.copyFile(filename, output .. "/pdf-note-" .. stage .. ".pdf")
+            local annotations = DocSettings:open(filename):readSetting("annotations") or {}
+            local item = annotations[1]
+            assert(#annotations == expected_count and (not item or item.note == expected_note),
+                "Unexpected persisted PDF note sidecar")
+            if item then assert((item.drawer == "none") == (marker_only == true)) end
+            local metrics = assert(io.open(output .. "/pdf-note-persistence.tsv", stage == "saved" and "w" or "a"))
+            metrics:write(("%s\t%d\t%s\t%s\t%s\t%s\n"):format(stage, #annotations, tostring(item and item.note),
+                tostring(item and item.drawer), tostring(item and item.pos0.page), tostring(item and item.pos1.page)))
+            metrics:close()
+            ReaderUI:doShowReader(filename)
+            UIManager:forceRePaint()
+            reader = assert(ReaderUI.instance)
+            highlight = reader.highlight
+            highlight.highlight_write_into_pdf = true
+            assert(#reader.annotation.annotations == #annotations)
+            if item then assert(reader.annotation.annotations[1].note == item.note) end
+            return reader.annotation.annotations[1]
+        end
         if document.updateHighlightContentsBatch then
             local middle = saved.ext[3]
             saved.ext[3] = nil
@@ -397,9 +426,11 @@ return function(current_reader, _, output, finish)
             assert(not pdfData("pdf-with-missing-placement"):find(note, 1, true),
                 "Incomplete sidecar coordinates allowed a partial note update")
         end
-        saved.note = note
-        highlight:writePdfAnnotation("content", saved, note)
+        highlight:editNote(1)
+        saveEditor(note)
+        assert(saved.note == note, "Saving through the editor did not update the book note")
         assert(pdfData("pdf-with-note"):find(note, 1, true), "MuPDF did not save note content in the annotation")
+        saved = reopen("saved", 1, note)
         local origin = reader.paging.current_page
         highlight:showHighlightNoteOrDialog(1)
         local book_note = UIManager:getTopmostVisibleWidget()
@@ -415,8 +446,34 @@ return function(current_reader, _, output, finish)
         assert(not saved.note and content:find("/Subtype/Highlight", 1, true)
             and not content:find(note, 1, true), "MuPDF did not clear the note and preserve highlight markup")
 
+        reopen("text-removed", 1)
         highlight:deleteHighlight(1)
+        reopen("deleted", 0)
+
+        gotoPage(reader, 1)
+        select(reader, 1, "Anchorage")
+        highlight:addNote()
+        highlight:onClose()
+        saveEditor(marker)
+        reopen("marker", 1, marker, true)
+        highlight:deleteHighlight(1)
+        reopen("marker-deleted", 0)
+
+        reader.view:onSetScrollMode(false)
+        gotoPage(reader, 3)
+        G_reader_settings:saveSetting("default_highlight_action", "select")
+        select(reader, 3, "Midway")
+        G_reader_settings:saveSetting("default_highlight_action", "ask")
+        gotoPage(reader, 4)
+        select(reader, 4, "Harbour")
+        highlight:onShowHighlightMenu()
         UIManager:forceRePaint()
+        tapButton(highlight.highlight_dialog, "save_book_highlight")
+        highlight:editNote(1)
+        saveEditor(note)
+        reopen("contiguous-saved", 1, note)
+        highlight:deleteHighlight(1)
+        reopen("contiguous-deleted", 0)
         checkReflow(reader, output)
         checkVocabularyPreview(filename, selection, output, finish)
     end, debug.traceback)

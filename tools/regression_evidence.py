@@ -25,6 +25,7 @@ DISTRIBUTION_CASES = {
     ("release.package", "manual-overlay"),
     ("runtime.module-install", "failed-bootstrap"),
     ("runtime.resource-budget", "cycles-after-warmup"),
+    ("notes.pdf-annotation", "pdf-save-delete"),
     ("windows.close-error", "ai-note-owner"),
     ("windows.close-error", "child-close-throws"),
     ("ui.rendered-geometry", "divider-and-content"),
@@ -521,6 +522,24 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                 if measured["revisions"][side] != {"source": evidence[side]["commit"],
                                                    "distribution_sha256": row[side]["distribution_sha256"]}:
                     raise ValueError(f"Wrong {side} revision or ZIP for window budget")
+        elif key[:2] == ("notes.pdf-annotation", "pdf-save-delete"):
+            from ui import check_pdf_persistence
+
+            if (row["oracle_version"] != check_pdf_persistence.ORACLE
+                    or row["normalization"] or row["allowed_deltas"]):
+                raise ValueError(f"Unexpected PDF persistence oracle for {'/'.join(key)}")
+            verify_fixture(row, evidence, check_pdf_persistence.FIXTURES)
+            measured = check_pdf_persistence.measure(comparison.parent, key[2])
+            if measured != read_json(comparison):
+                raise ValueError(f"PDF persistence comparison differs from its measured results for {'/'.join(key)}")
+            for side in ("base", "candidate"):
+                log, files = check_pdf_persistence.evidence_files(comparison.parent, side)
+                recorded = {artifacts.check(item) for item in row[side]["observables"]}
+                if log != artifacts.check(row[side]["log"]) or recorded != set(files):
+                    raise ValueError(f"Missing measured PDF persistence artifacts for {side}")
+                if measured["revisions"][side] != {"source": evidence[side]["commit"],
+                                                   "distribution_sha256": row[side]["distribution_sha256"]}:
+                    raise ValueError(f"Wrong {side} revision or ZIP for PDF persistence")
         elif key[0] == "selection.menus":
             from ui import check_selection_parity
 

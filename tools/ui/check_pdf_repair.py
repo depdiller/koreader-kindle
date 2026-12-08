@@ -31,7 +31,7 @@ DRAFT = "Draft for all pages"
 PREVIOUS_SIDECAR = "Original note in sidecar"
 
 
-def read_markup(path):
+def read_markup(path, expected_pages=PAGES, allow_popups=True):
     reader = PdfReader(path, strict=True)
     if len(reader.pages) != 4:
         raise ValueError(f"{path}: missing pages")
@@ -39,7 +39,7 @@ def read_markup(path):
     for number, page in enumerate(reader.pages, 1):
         for reference in page.get("/Annots", []):
             annot = reference.get_object()
-            if annot["/Subtype"] == "/Popup":
+            if allow_popups and annot["/Subtype"] == "/Popup":
                 continue
             key = str(number)
             if annot["/Subtype"] != "/Highlight" or key in annotations:
@@ -53,8 +53,8 @@ def read_markup(path):
                 "quads": [float(x) for x in annot["/QuadPoints"]],
                 "appearance_sha256": hashlib.sha256(appearance.get_object().get_data()).hexdigest() if appearance else None,
             }
-    if tuple(annotations) != PAGES:
-        raise ValueError(f"{path}: expected one highlight on each of pages {', '.join(PAGES)}")
+    if tuple(annotations) != expected_pages:
+        raise ValueError(f"{path}: unexpected highlight pages {list(annotations)}, expected {list(expected_pages)}")
     return annotations
 
 
