@@ -1,15 +1,6 @@
 local Queries = {}
 
-function Queries.runStatement(conn, sql, ...)
-    local stmt = conn:prepare(sql)
-    stmt:bind(...)
-    local ok, row = pcall(stmt.step, stmt)
-    stmt:close()
-    if not ok then error(row, 0) end
-    return row
-end
-
-function Queries.new(open, db_location, lowercase, now)
+function Queries.new(SQLite, open, db_location, lowercase, now)
     local query = {}
 
     local function readVocabulary(action)
@@ -53,7 +44,7 @@ function Queries.new(open, db_location, lowercase, now)
 
     function query.getReviewCard(word, cutoff)
         return readVocabulary(function(conn)
-            local row = Queries.runStatement(conn, [[
+            local row = SQLite.runStatement(conn, [[
                 SELECT create_time, review_time, due_time, review_count, streak_count,
                     note, source, prev_context, next_context, highlight, title.name
                 FROM vocabulary LEFT JOIN title ON title_id = title.id

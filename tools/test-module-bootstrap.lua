@@ -65,13 +65,30 @@ end
 load("sort", native_dofile(install .. "/frontend/sort.lua"))
 local userpatch = native_dofile(install .. "/frontend/userpatch.lua")
 load("userpatch", userpatch)
-userpatch.applyPatches(userpatch.late)
-verify(userpatch, "queries.lua")
+local function applyAndVerify(problem)
+    warnings, notices, checked = {}, {}, false
+    userpatch.applyPatches(userpatch.late)
+    verify(userpatch, problem)
+end
 
-local broken = assert(io.open(root .. "/kindlehf/vocabulary/queries.lua", "w"))
-broken:write('error("injected nested module load error")\n')
-broken:close()
-warnings, notices, checked = {}, {}, false
-userpatch.applyPatches(userpatch.late)
-verify(userpatch, "injected nested module load error")
+local function stage(name, contents)
+    if not contents then
+        local shipped = assert(io.open(install .. "/patches/kindlehf/vocabulary/" .. name, "rb"))
+        contents = shipped:read("*a")
+        shipped:close()
+    end
+    local output = assert(io.open(root .. "/kindlehf/vocabulary/" .. name, "wb"))
+    output:write(contents)
+    output:close()
+end
+
+applyAndVerify("sqlite.lua")
+stage("sqlite.lua")
+applyAndVerify("queries.lua")
+stage("queries.lua", 'error("injected nested query load error")\n')
+applyAndVerify("injected nested query load error")
+stage("queries.lua")
+applyAndVerify("writes.lua")
+stage("writes.lua", 'error("injected nested write load error")\n')
+applyAndVerify("injected nested write load error")
 print("Packaged Vocabulary rejects a missing or failing module before activating hooks")

@@ -46,15 +46,19 @@ local Quote = require("kindle_quote_style")
 local Passage = require("kindle_vocab_passage")
 
 local db_location = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
-local Queries = dofile(DataStorage:getDataDir() .. "/patches/kindlehf/vocabulary/queries.lua")
-local vocabulary = Queries.new(function(...)
+local modules = DataStorage:getDataDir() .. "/patches/kindlehf/vocabulary/"
+local SQLite = dofile(modules .. "sqlite.lua")
+local Queries = dofile(modules .. "queries.lua")
+local Writes = dofile(modules .. "writes.lua")
+local function openVocabulary(...)
     return SQ3.open(...)
-end, db_location, Utf8Proc.lowercase, os.time)
+end
+local vocabulary = Queries.new(SQLite, openVocabulary, db_location, Utf8Proc.lowercase, os.time)
+local writes = Writes.new(SQLite, openVocabulary, db_location, os.time)
 local getWords = vocabulary.getWords
 local getDueWords = vocabulary.getDueWords
 local getReviewCard = vocabulary.getReviewCard
 local summary = vocabulary.summary
-local runStatement = Queries.runStatement
 
 local card_word_face = Font:getFace("tfont", 26)
 local card_note_face = Font:getFace("cfont", 20)
@@ -75,68 +79,14 @@ local function formatTimeUntil(future_time)
     return T(_("%1d"), math.ceil(diff / 86400))
 end
 
-local function writeVocabulary(message, write)
-    local conn
-    local started = false
-    local ok, err = pcall(function()
-        conn = SQ3.open(db_location, "rw")
-        conn:exec("BEGIN IMMEDIATE")
-        started = true
-        write(conn)
-        conn:exec("COMMIT")
-    end)
-    if conn then
-        if not ok and started then pcall(conn.exec, conn, "ROLLBACK") end
-        local closed, close_err = pcall(conn.close, conn)
-        if not closed then logger.warn("Vocab Anki: failed to close database", close_err) end
-    end
-    if not ok then
-        logger.warn("Vocab Anki: database write failed", err)
+local function writeVocabulary(message, write, ...)
+    local result, problem, cleanup_problem = write(...)
+    if cleanup_problem then logger.warn("Vocab Anki: database write cleanup failed", cleanup_problem) end
+    if problem then
+        logger.warn("Vocab Anki: database write failed", problem)
         UIManager:show(Notification:new{ text = message })
     end
-    return ok
-end
-
-local function deleteWords(words)
-    return writeVocabulary(_("Unable to delete vocabulary."), function(conn)
-        local stmt = conn:prepare("DELETE FROM vocabulary WHERE word = ?")
-        for _, word in ipairs(words) do
-            stmt:bind(word)
-            stmt:step()
-            stmt:clearbind():reset()
-        end
-        stmt:close()
-    end)
-end
-
-local function saveReview(DB, item, is_got)
-    local applied
-    local saved = writeVocabulary(_("Unable to save review progress."), function(conn)
-        -- Grade the answer and schedule shown on this card, even when another device synced during Review.
-        local reviewed = {
-            word = item.word, review_count = item.review_count, streak_count = item.streak_count,
-            review_time = item.review_time, due_time = item.due_time,
-        }
-        DB:gotOrForgot(reviewed, is_got)
-        runStatement(conn, [[
-            UPDATE vocabulary
-            SET review_count = ?, streak_count = ?, review_time = ?, due_time = ?
-            WHERE word = ? AND create_time = ? AND review_time IS ? AND due_time = ?
-                AND COALESCE(review_count, 0) = ? AND COALESCE(streak_count, 0) = ?
-                AND note IS ? AND source IS ?
-                AND COALESCE((SELECT filter FROM title WHERE id = vocabulary.title_id), 1) = 1
-        ]], reviewed.review_count, reviewed.streak_count, reviewed.review_time, reviewed.due_time,
-            item.word, item.create_time, item.review_time, item.due_time, item.review_count, item.streak_count,
-            item.note, item.source)
-        applied = tonumber(conn:rowexec("SELECT changes()")) == 1
-    end)
-    if saved then return applied end
-end
-
-local function resetProgress()
-    return writeVocabulary(_("Unable to reset review progress."), function(conn)
-        conn:exec(string.format("UPDATE vocabulary SET review_count = 0, streak_count = 0, due_time = %d", os.time()))
-    end)
+    return result
 end
 
 local function touchTarget()
@@ -520,7 +470,7 @@ local function openCard(word, owner, reader, words)
             text = _("Delete this Vocabulary card?"), ok_text = _("Delete"),
             keep_dialog_open = true,
             ok_callback = function()
-                if not deleteWords({ word }) then return end
+                if not writeVocabulary(_("Unable to delete vocabulary."), writes.deleteWords, { word }) then return end
                 viewer:onClose()
                 refreshWords()
                 if owner and owner.refreshVocabularyAction then owner:refreshVocabularyAction() end
@@ -903,7 +853,8 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
 
         function vbw:_reviewAnswer(is_got, item)
             if not self.review_revealed or not item or self.review_item ~= item or not item.note or item.note == "" then return end
-            local saved = saveReview(DB, item, is_got)
+            local saved = writeVocabulary(_("Unable to save review progress."),
+                writes.saveReview, DB, item, is_got)
             if saved == nil then return end
             if not saved then
                 self.review_item = nil
@@ -1342,7 +1293,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 text = T(_.ngettext("Delete %1 selected word?", "Delete %1 selected words?", #words), #words),
                 ok_text = _("Delete"),
                 ok_callback = function()
-                    if not deleteWords(words) then return end
+                    if not writeVocabulary(_("Unable to delete vocabulary."), writes.deleteWords, words) then return end
                     self._list_selected = {}
                     self._list_items = nil
                     self.review_queue = nil
@@ -1518,7 +1469,9 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                             text = _("Reset progress of all words?"),
                             ok_text = _("Reset"),
                             ok_callback = function()
-                                if resetProgress() then self:reloadItems() end
+                                if writeVocabulary(_("Unable to reset review progress."), writes.resetProgress) then
+                                    self:reloadItems()
+                                end
                             end,
                         })
                     end,

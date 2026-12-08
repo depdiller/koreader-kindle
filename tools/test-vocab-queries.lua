@@ -11,7 +11,10 @@ end
 
 package.preload["ffi/posix_h"] = function() return true end
 local SQ3 = require("lua-ljsqlite3/init")
-local Queries = dofile(install .. "/patches/kindlehf/vocabulary/queries.lua")
+local modules = install .. "/patches/kindlehf/vocabulary/"
+local SQLite = dofile(modules .. "sqlite.lua")
+local Queries = dofile(modules .. "queries.lua")
+local Writes = dofile(modules .. "writes.lua")
 local writer = SQ3.open(database)
 writer:execsql([[
     CREATE TABLE title (id INTEGER PRIMARY KEY, name TEXT, filter INTEGER);
@@ -26,7 +29,7 @@ writer:close()
 
 local connection
 local fail_open, fail_read
-local queries = Queries.new(function(path, mode)
+local queries = Queries.new(SQLite, function(path, mode)
     assert(path == database and mode == "ro")
     if fail_open then error("injected open failure") end
     connection = SQ3.open(path, mode)
@@ -81,3 +84,80 @@ fail_open = true
 result, problem = queries.getWords()
 assert(result == nil and problem:find("injected open failure", 1, true))
 print("Vocabulary reads and SQLite connection lifetime verified")
+
+local write_connection
+local writes = Writes.new(SQLite, function(path, mode)
+    assert(path == database and mode == "rw")
+    write_connection = SQ3.open(path, mode)
+    return write_connection
+end, database, function() return 500 end)
+local grade = {
+    gotOrForgot = function(_, draft, is_got)
+        assert(is_got)
+        draft.review_count = draft.review_count + 1
+        draft.streak_count = draft.streak_count + 1
+        draft.review_time, draft.due_time = 120, 400
+    end,
+}
+local function readWord(word)
+    local conn = SQ3.open(database, "ro")
+    local row = SQLite.runStatement(conn, [[
+        SELECT review_count, streak_count, review_time, due_time, note
+        FROM vocabulary WHERE word = ?
+    ]], word)
+    conn:close()
+    return row
+end
+
+writer = SQ3.open(database)
+SQLite.runStatement(writer, "UPDATE vocabulary SET note = ? WHERE word = ?", "changed by sync", card.word)
+writer:close()
+assert(writes.saveReview(grade, card, true) == false and write_connection._closed)
+local changed = readWord(card.word)
+assert(tonumber(changed[1]) == 3 and tonumber(changed[4]) == 100 and changed[5] == "changed by sync")
+
+fail_open = false
+local current = queries.getReviewCard(card.word, 100)
+assert(writes.saveReview(grade, current, true) == true and write_connection._closed)
+local graded = readWord(card.word)
+assert(tonumber(graded[1]) == 4 and tonumber(graded[2]) == 3
+    and tonumber(graded[3]) == 120 and tonumber(graded[4]) == 400 and graded[5] == "changed by sync")
+assert(current.review_count == 3 and current.due_time == 100)
+assert(writes.saveReview(grade, current, true) == false and write_connection._closed)
+
+writer = SQ3.open(database)
+writer:execsql([[
+    CREATE TRIGGER protect_second BEFORE DELETE ON vocabulary WHEN old.word = 'earlier'
+    BEGIN SELECT RAISE(ABORT, 'second delete blocked'); END;
+]])
+writer:close()
+result, problem = writes.deleteWords({ card.word, "earlier" })
+assert(result == nil and problem:find("second delete blocked", 1, true) and write_connection._closed)
+assert(readWord(card.word)[5] == "changed by sync" and readWord("earlier"))
+
+writer = SQ3.open(database)
+writer:execsql("DROP TRIGGER protect_second")
+writer:close()
+assert(writes.deleteWords({ "earlier", "future" }) == true and write_connection._closed)
+assert(not readWord("earlier") and not readWord("future"))
+assert(writes.resetProgress() == true and write_connection._closed)
+local reset = readWord(card.word)
+assert(tonumber(reset[1]) == 0 and tonumber(reset[2]) == 0 and tonumber(reset[3]) == 120
+    and tonumber(reset[4]) == 500 and reset[5] == "changed by sync")
+assert(tonumber(readWord("hidden")[4]) == 500 and tonumber(readWord("alpha")[4]) == 500)
+
+local unopenable = Writes.new(SQLite, function() error("injected write open failure") end, database, os.time)
+result, problem = unopenable.resetProgress()
+assert(result == nil and problem:find("injected write open failure", 1, true))
+local bad_bind_closed
+local fake_conn = { prepare = function()
+    return {
+        bind = function() error("injected bind error") end,
+        step = function() error("a failed bind must never step") end,
+        close = function() bad_bind_closed = true end,
+    }
+end }
+local ok
+ok, problem = pcall(SQLite.runStatement, fake_conn, "unused", "bad parameter")
+assert(not ok and problem:find("injected bind error", 1, true) and bad_bind_closed)
+print("Vocabulary guard, write rollback, reset and statement cleanup verified")
