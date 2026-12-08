@@ -835,7 +835,7 @@ jobs:
             "${row_args[@]}" > "$layout/review/row.json"
           for case in vocabulary-backdrop vocabulary-review-prompt vocabulary-search-and-filter
           do
-            /usr/bin/python3 tools/ui/check_rendered_geometry.py "$layout/review" --case "$case" \
+            /usr/bin/python3 tools/ui/check_rendered_geometry.py "$layout/review" "$case" \
               --profile "$PROFILE" --evidence-root "$root" > "$layout/review/row-$case.json"
           done
           /usr/bin/python3 tools/ui/check_row_layout.py "$layout/quick" --case assistant-quick-grid \
