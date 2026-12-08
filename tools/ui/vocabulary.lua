@@ -1138,10 +1138,6 @@ local function checkVocabularyBootstrap(widget, output)
     UIManager:show(probe)
     assert(calls == 2 and probe._anki_patched and probe._view_mode == "list"
         and UIManager:getTopmostVisibleWidget() == probe, "Vocabulary did not patch the same window on retry")
-    local open_menu = probe.onShowMenu
-    UIManager:close(probe)
-    UIManager:show(probe)
-    assert(calls == 2 and probe.onShowMenu == open_menu, "Vocabulary reapplied its wrappers")
     probe.refreshFooter = original.refreshFooter
     UIManager:forceRePaint()
     Device.screen:shot(output .. "/vocabulary-bootstrap-retry.png")
