@@ -16,7 +16,11 @@ return function(reader, point, output, finish)
     local phase
     local refresh = assert(io.open(output .. "/notes-refresh.tsv", "w"))
     local geometry = assert(io.open(output .. "/notes-geometry.tsv", "w"))
-    local function done(ok, err)
+    local function pendingPageRequest(view)
+    return view.requests and view.requests.pending or view.page_request
+end
+
+local function done(ok, err)
         dbg.v = original_verbose
         refresh:close()
         geometry:close()
@@ -613,7 +617,7 @@ return function(reader, point, output, finish)
     local preview = preview_or_error
     local deadline = time.now() + time.s(12)
     local function await_page()
-        if preview.image and not preview.page_request then
+        if preview.image and not pendingPageRequest(preview) then
             local edited = "Updated through the native Highlight menu."
             local ready, reason = xpcall(function()
                 stage("note-viewer-page")
@@ -645,7 +649,7 @@ return function(reader, point, output, finish)
             end)
             return
         end
-        if not preview.page_request or time.now() >= deadline then return done(false, "Book note page failed to render") end
+        if not pendingPageRequest(preview) or time.now() >= deadline then return done(false, "Book note page failed to render") end
         UIManager:scheduleIn(0.05, await_page)
     end
     await_page()

@@ -21,6 +21,10 @@ if not baseline then
     action_geometry = dofile(directory .. "/action-geometry.lua")
 end
 
+local function pendingPageRequest(view)
+    return view.requests and view.requests.pending or view.page_request
+end
+
 local function reviewState(widget)
     -- Base and candidate use the same test and keep the same observable session state.
     return widget._review or {
@@ -691,10 +695,10 @@ end
 local function waitForPassage(view, on_ready, finish)
     local deadline = time.now() + time.s(12)
     local function step()
-        if view.image and not view.page_request then
+        if view.image and not pendingPageRequest(view) then
             local ok, err = xpcall(on_ready, debug.traceback)
             if not ok then finish(false, err) end
-        elseif not view.page_request or time.now() >= deadline then
+        elseif not pendingPageRequest(view) or time.now() >= deadline then
             finish(false, "The book passage did not render")
         else
             UIManager:scheduleIn(0.05, step)
@@ -929,7 +933,7 @@ local function checkReviewLookupOwner(reader, output, finish)
                         Device.screen:shot(output .. "/vocabulary-review-book-passage.png")
                         withUnavailableSource(reader, function()
                             tapCenter(review_passage.next_button.dimen)
-                            assert(not review_passage.image and not review_passage.page_request
+                            assert(not review_passage.image and not pendingPageRequest(review_passage)
                                 and review_passage.status.text == "This passage is no longer available.",
                                 "The open preview kept browsing the replaced book")
                         end, true)

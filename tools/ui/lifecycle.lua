@@ -9,6 +9,10 @@ local Trapper = require("ui/trapper")
 local lfs = require("libs/libkoreader-lfs")
 local time = require("ui/time")
 
+local function pendingPageRequest(view)
+    return view.requests and view.requests.pending or view.page_request
+end
+
 local function top()
     return UIManager:getTopmostVisibleWidget()
 end
@@ -367,7 +371,7 @@ return function(reader, point, output, finish)
         reader:reloadDocument(function()
             checkClosed(note, "Previous book note")
             checkClosed(preview, "Previous page preview")
-            assert(not preview.image and not preview.page_request and not preview.page_timeout,
+            assert(not preview.image and not pendingPageRequest(preview) and not preview.page_timeout,
                 "Page preview retained resources after closing its document")
         end, true, function()
             UIManager:nextTick(function()
@@ -443,34 +447,34 @@ return function(reader, point, output, finish)
         local callbacks = {}
         thumbnail.getPageThumbnail = function(_, page, _width, _height, batch, callback)
             callbacks[#callbacks + 1] = callback
-            assert(note._book_passage.page_request == batch and note._book_passage.page == page)
+            assert(pendingPageRequest(note._book_passage) == batch and note._book_passage.page == page)
         end
         local late_tile = setmetatable({}, { __index = function() error("Obsolete preview tile was read") end })
         local ok, result = xpcall(function()
             click(note.button_table, "view_note_page")
             local preview = assert(note._book_passage)
-            local first = assert(preview.page_request)
+            local first = assert(pendingPageRequest(preview))
             local next_page = reader.document:getNextPage(preview.page)
             preview:onNextPage()
             if next_page == 0 then
-                assert(preview.page_request == first, "Turning at the end replaced the current request")
+                assert(pendingPageRequest(preview) == first, "Turning at the end replaced the current request")
                 next_page = preview.page
                 preview:loadPage(next_page)
             end
-            local second = assert(preview.page_request)
+            local second = assert(pendingPageRequest(preview))
             assert(#callbacks == 2 and second ~= first and preview.page == next_page)
             callbacks[1](late_tile, first, true)
-            assert(preview.page_request == second and not preview.image, "Late tile replaced the current request")
+            assert(pendingPageRequest(preview) == second and not preview.image, "Late tile replaced the current request")
             callbacks[2](nil, second, true)
-            assert(not preview.image and not preview.page_request and not preview.page_timeout
+            assert(not preview.image and not pendingPageRequest(preview) and not preview.page_timeout
                 and preview.status.text == "Unable to display page. Tap to retry.")
             preview:onTap()
-            assert(#callbacks == 3 and preview.page_request, "Failed thumbnail could not be retried")
+            assert(#callbacks == 3 and pendingPageRequest(preview), "Failed thumbnail could not be retried")
             return preview
         end, debug.traceback)
         thumbnail.getPageThumbnail = original
         if not ok then error(result, 0) end
-        local preview, batch = result, result.page_request
+        local preview, batch = result, pendingPageRequest(result)
         local screen = Device.screen
         local mode = screen:getRotationMode()
         UIManager:broadcastEvent(Event:new("SetRotationMode", (mode + 1) % 4))
@@ -478,7 +482,7 @@ return function(reader, point, output, finish)
             local rotated, err = xpcall(function()
                 checkClosed(preview, "Rotated page preview")
                 callbacks[3](late_tile, batch, true)
-                assert(not preview.image and not preview.page_request and not preview.page_timeout)
+                assert(not preview.image and not pendingPageRequest(preview) and not preview.page_timeout)
                 assert(not note._book_passage, "Rotated preview retained its owner's slot")
                 if UIManager:isWidgetShown(note) then note:onClose() end
                 UIManager:broadcastEvent(Event:new("SetRotationMode", mode))

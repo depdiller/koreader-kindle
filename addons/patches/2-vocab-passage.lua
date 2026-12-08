@@ -41,6 +41,7 @@ local function tapBounds(zone, area)
 end
 
 function Passage:init()
+    self.requests = Preview.newRequests(self.thumbnails, UIManager)
     self.dimen = Screen:getSize()
     local target = Layout.target()
     local inset = Size.padding.default
@@ -128,17 +129,6 @@ function Passage:onShow()
     UIManager:setDirty(self, "ui", self.dimen)
 end
 
-function Passage:cancelPageRequest()
-    if self.page_request then
-        self.thumbnails:cancelPageThumbnailRequests(self.page_request)
-        self.page_request = nil
-    end
-    if self.page_timeout then
-        UIManager:unschedule(self.page_timeout)
-        self.page_timeout = nil
-    end
-end
-
 function Passage:setStatus(text)
     if self.status then self.status:free() end
     self.status = text and TextWidget:new{
@@ -181,7 +171,7 @@ end
 
 function Passage:loadPage(page)
     if self:viewportChanged() then return self:onClose() end
-    self:cancelPageRequest()
+    self.requests:cancel()
     self.page = page
     if not self:sourceAvailable() then
         self:display(page, nil, false)
@@ -195,27 +185,20 @@ function Passage:loadPage(page)
         self:setStatus(_("Loading…"))
         UIManager:setDirty(self, "ui", self.page_refresh_region)
     end
-    local batch = {}
-    self.page_request = batch
-    local function finish(tile, _, async)
-        if self.page_request ~= batch then return end
-        self:cancelPageRequest()
-        if self:viewportChanged() then return self:onClose() end
-        if async and not self.image then
-            UIManager:waitForVSync()
+    local area = self.page_area
+    self.requests:start(function(batch, finish)
+        if self.vocab_source then
+            local range = Preview.rangeOnPage(page, self.source_first_page, self.source_last_page, self.source_range)
+            SourceThumbnails.request(self.thumbnails, page, area.w, area.h, batch, range, finish)
+        else
+            self.thumbnails:getPageThumbnail(page, area.w, area.h, batch, finish)
         end
+    end, function(tile, async)
+        if self:viewportChanged() then return self:onClose() end
+        if async and not self.image then UIManager:waitForVSync() end
         local available = self:sourceAvailable()
         self:display(page, available and tile or nil, available)
-    end
-    self.page_timeout = function() finish(nil) end
-    UIManager:scheduleIn(15, self.page_timeout)
-    local area = self.page_area
-    if self.vocab_source then
-        local range = Preview.rangeOnPage(page, self.source_first_page, self.source_last_page, self.source_range)
-        SourceThumbnails.request(self.thumbnails, page, area.w, area.h, batch, range, finish)
-    else
-        self.thumbnails:getPageThumbnail(page, area.w, area.h, batch, finish)
-    end
+    end)
 end
 
 function Passage:neighbor(direction)
@@ -226,7 +209,7 @@ end
 function Passage:turn(direction)
     if self:viewportChanged() then return self:onClose() end
     if not self:sourceAvailable() then
-        self:cancelPageRequest()
+        self.requests:cancel()
         self:display(self.page, nil, false)
     else
         local page = self:neighbor(direction)
@@ -253,7 +236,7 @@ function Passage:onSwipe(_, gesture)
 end
 
 function Passage:onTap(_, gesture)
-    if not self:sourceAvailable() or not (self.image or self.page_request) then
+    if not self:sourceAvailable() or not (self.image or self.requests.pending) then
         self:loadPage(self.page)
     elseif G_reader_settings:nilOrFalse("page_turns_disable_tap") then
         if self.tap_backward:contains(gesture.pos) then return self:onPrevPage() end
@@ -270,7 +253,7 @@ end
 Passage.onBack = Passage.onClose
 
 function Passage:onCloseWidget()
-    self:cancelPageRequest()
+    self.requests:cancel()
     if self.image then
         self.image:free()
         self.image = nil
