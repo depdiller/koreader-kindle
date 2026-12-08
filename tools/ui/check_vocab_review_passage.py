@@ -1,0 +1,408 @@
+#!/usr/bin/env python3
+"""Compare Vocabulary Review persistence and passage identity on exact KindleHF ZIPs."""
+
+import argparse
+from contextlib import closing
+import io
+import hashlib
+import json
+from pathlib import Path
+import platform
+import re
+import sqlite3
+import subprocess
+import sys
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
+from unittest.mock import patch
+import zipfile
+
+if TYPE_CHECKING:
+    from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import ui_test
+from ui.check_pencil_repair import describe
+
+
+CONTRACTS = {"write-and-grade": "vocab.storage-and-review", "source-identity": "vocab.passage"}
+SIDES = ("base", "candidate")
+PROFILES = ("compact", "paperwhite12", "paperwhite12-landscape")
+FIXTURES = ("tools/ui_test.py", "tools/ui/highlight.lua", "tools/ui/vocab-review-passage.lua",
+            "tools/ui/check_vocab_review_passage.py")
+ORACLE = "vocabulary-sqlite-review-passage-v1"
+SCENARIO = "vocab-review-passage.json"
+
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ValueError(message)
+
+
+def fixture_digest() -> str:
+    value = hashlib.sha256()
+    for path in FIXTURES:
+        value.update(hashlib.sha256((ui_test.build.ROOT / path).read_bytes()).digest())
+    return value.hexdigest()
+
+
+def exercise(directory: Path, case: str, profile: str, source: str, archive: Path, appimage: Path) -> None:
+    directory = directory.resolve()
+    directory.mkdir(parents=True)
+    inputs = directory / "books"
+    if case == "source-identity":
+        inputs.mkdir()
+        epub = inputs / "selection.epub"
+        ui_test.write_selection_epub(epub)
+        original = io.BytesIO(epub.read_bytes())
+        with zipfile.ZipFile(original) as before, zipfile.ZipFile(epub, "w") as stable:
+            for name in before.namelist():
+                stable.writestr(zipfile.ZipInfo(name, (2025, 1, 1, 0, 0, 0)), before.read(name))
+        ui_test.write_selection_pdf(inputs / "selection.pdf")
+    args = ui_test.argument_parser().parse_args([
+        "--ref", source, "--distribution-zip", str(archive), "--appimage", str(appimage),
+        "--profile", profile, "--cycles", "1", "--output", str(directory), "--vocabulary", "manual-legacy",
+    ])
+    launch = subprocess.run
+    fixture = fixture_digest()
+
+    def audit(command: list[str], *args: Any, **kwargs: Any) -> subprocess.CompletedProcess:
+        if not isinstance(command, list) or command[0] != "./reader.lua":
+            return launch(command, *args, **kwargs)
+        kwargs["env"] = dict(
+            kwargs["env"], KINDLE_VOCABULARY_SCENARIO=str(ui_test.ASSETS / "vocab-review-passage.lua"),
+            KINDLE_VOCAB_FORMAL_CASE=case, KINDLE_VOCAB_EPUB=str(inputs / "selection.epub"),
+            KINDLE_VOCAB_PDF=str(inputs / "selection.pdf"),
+        )
+        return launch(command, *args, **kwargs)
+
+    core = json.loads(ui_test.git("show", f"{source}:{ui_test.dependencies.LOCK.as_posix()}"))["kindlehf"]
+    digest = ui_test.APPIMAGE_SHA256[core["version"]][platform.machine()]
+    distribution = ui_test.checked_distribution(archive)
+    with patch.object(subprocess, "run", audit):
+        ui_test.exercise(args, directory, core, source, digest, distribution)
+    require(fixture_digest() == fixture, "Vocabulary fixtures changed during the run")
+    (directory / "runner.json").write_text(json.dumps({
+        "source": source, "profile": profile, "case": case,
+        "distribution_sha256": distribution, "fixture_sha256": fixture,
+    }) + "\n")
+
+
+TIMESTAMP = 1_700_000_000
+WRITES = (
+    "before-add", "failed-add", "added", "assistant", "before-grade", "after-gestures",
+    "failed-grade", "stale-grade", "remembered", "review-closed", "deleted", "translator", "reader-closed",
+)
+TEXT = "The definition scrolls without grading. " + "A longer explanation for Review. " * 75
+NORMALIZATION = ["replace absolute path in serialized SQLite source after verifying the file fingerprint"]
+SELECTIONS = {"epub": ("Anchorage", 1), "pdf": ("Midway", 3)}
+PNG_SUFFIXES = ("unhighlighted", "card-first", "card-next", "review-first", "review-next")
+
+
+class Card(TypedDict):
+    title: str
+    note: str | None
+    source: list[Any] | None
+    create_time: int
+    due_time: int
+    review_time: int
+    review_count: int
+    streak_count: int
+    prev_context: str | None
+    next_context: str | None
+    highlight: str | None
+
+
+class View(TypedDict):
+    queue: NotRequired[list[str]]
+    index: int
+    word: str
+    note: str
+    revealed: bool
+    total: int
+    correct: int
+
+
+def load_json(path: Path) -> Any:
+    return json.loads(path.read_bytes())
+
+
+def fixture_fingerprint(path: Path) -> str:
+    # KOReader samples the first KiB, then every next power of four KiB.
+    digest = hashlib.md5(usedforsecurity=False)
+    data = path.read_bytes()
+    for offset in (0, *(1024 << (2 * i) for i in range(11))):
+        sample = data[offset:offset + 1024]
+        if not sample:
+            break
+        digest.update(sample)
+    return digest.hexdigest()
+
+
+def sqlite_snapshot(path: Path, folder: Path) -> dict[str, Card]:
+    with closing(sqlite3.connect(path.resolve(strict=True).as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        require(db.execute("PRAGMA quick_check").fetchall()[0][0] == "ok", f"Corrupt snapshot: {path}")
+        cards: dict[str, Card] = {}
+        for record in db.execute("""
+            SELECT word, title.name AS title, note, source, create_time, due_time, review_time,
+                   review_count, streak_count, prev_context, next_context, highlight
+            FROM vocabulary LEFT JOIN title ON title_id = title.id
+            ORDER BY word
+        """):
+            row = dict(record)
+            word = row.pop("word")
+            if row["source"] is not None:
+                source = json.loads(row["source"])
+                book = Path(source[0])
+                fixture = folder / ("test-book.txt" if book.name == "test-book.txt" else "books/" + book.name)
+                require(book.is_absolute() and (book == fixture or book.name == "test-book.txt")
+                        and source[1] == fixture_fingerprint(fixture),
+                        f"{path}: invalid source identity for {word}")
+                source[0] = book.name
+                row["source"] = source
+            cards[word] = row
+        return cards
+
+
+def review_state(index: int, word: str, note: str, revealed: bool, total: int, correct: int) -> View:
+    return {"queue": ["Reader", "AI fixture"], "index": index, "word": word, "note": note,
+            "revealed": revealed, "total": total, "correct": correct}
+
+
+def grading(folder: Path, log: str) -> dict[str, Any]:
+    trace = load_json(folder / SCENARIO)
+    require(log.count("fixture blocked add") == log.count("fixture blocked grade") == 1,
+            f"{folder}: SQLite did not reject both writes")
+    dbs = {label: sqlite_snapshot(folder / (label + ".sqlite3"), folder) for label in WRITES}
+    require(dbs["before-add"] == dbs["failed-add"] == {}, "Failed Add created a durable card")
+    first = dbs["added"]["Reader"]
+    source = first["source"]
+    require(set(dbs["added"]) == {"Reader"} and first["note"] == "A person who reads."
+            and first["title"] == "Vocabulary Test Book - Test Author"
+            and schedule(first) == (TIMESTAMP, TIMESTAMP, TIMESTAMP + 300, 0, 0)
+            and source is not None and source[0] == "test-book.txt" and source[3] == "Reader"
+            and source[2] == source[6][0] and source[6][0] != source[6][1],
+            f"{folder}: Add lost its definition, source or initial interval")
+
+    ai = dbs["assistant"]["AI fixture"]
+    require(set(dbs["assistant"]) == {"Reader", "AI fixture"} and dbs["assistant"]["Reader"] == first
+            and ai["title"] == "AI lookup" and ai["source"] is None
+            and ai["note"] == "Offline selected AI definition" and schedule(ai) == schedule(first),
+            f"{folder}: AI definition changed source or scheduling")
+    original, second = dbs["before-grade"]["Reader"], dbs["before-grade"]["AI fixture"]
+    require(original == dict(first, due_time=1, note=TEXT)
+            and second == dict(ai, due_time=2, review_count=2, streak_count=2),
+            f"{folder}: unexpected Review seed")
+    require(dbs["before-grade"] == dbs["after-gestures"] == dbs["failed-grade"],
+            f"{folder}: gesture or failed grade changed SQLite")
+    revised = dict(original, note="Revised answer")
+    require(dbs["stale-grade"] == {"Reader": revised, "AI fixture": second},
+            f"{folder}: stale grade overwrote the current card")
+    remembered = dict(revised, review_count=1, streak_count=1, review_time=TIMESTAMP, due_time=TIMESTAMP + 1800)
+    require(dbs["remembered"] == {"Reader": remembered, "AI fixture": second},
+            f"{folder}: Remembered lost definition/source or wrote the wrong schedule")
+    again = dict(second, review_count=1, streak_count=0, review_time=TIMESTAMP, due_time=TIMESTAMP + 300)
+    require(dbs["review-closed"] == {"Reader": remembered, "AI fixture": again}
+            and dbs["deleted"] == {"AI fixture": again}, f"{folder}: Review close or Delete lost data")
+    translated = dbs["translator"]["Reader"]
+    require(translated == dict(first, note="Fixture")
+            and dbs["translator"] == dbs["reader-closed"] == {"Reader": translated, "AI fixture": again},
+            f"{folder}: Translator lost the source or Readers did not close cleanly")
+
+    before = review_state(1, "Reader", TEXT, True, 0, 0)
+    complete: View = {"index": 3, "word": "", "note": "", "revealed": False, "total": 2, "correct": 1}
+    require(trace == {
+        "dictionary": "Reader", "assistant": "AI fixture", "translator": "Reader",
+        "revealed": before, "scrolled": True, "failed": before,
+        "stale": review_state(1, "Reader", "Revised answer", False, 0, 0),
+        "remembered": review_state(2, "AI fixture", "Offline selected AI definition", False, 1, 1),
+        "again": complete,
+    }, f"{folder}: UI advanced ahead of durable SQLite or failed to restore the stale card")
+    return {"view": trace, "sqlite": dbs, "book": hashlib.sha256((folder / "test-book.txt").read_bytes()).hexdigest()}
+
+
+def schedule(row: Card) -> tuple[int, int, int, int, int]:
+    return row["create_time"], row["review_time"], row["due_time"], row["review_count"], row["streak_count"]
+
+
+def pixels(path: Path) -> "Image.Image":
+    from PIL import Image
+
+    with Image.open(path) as image:
+        require(image.format == "PNG", f"{path}: missing PNG")
+        return image.convert("L")
+
+
+def image_observations(folder: Path, format: str) -> dict[str, Any]:
+    from PIL import ImageChops
+
+    images = {suffix: pixels(folder / f"{format}-{suffix}.png") for suffix in PNG_SUFFIXES}
+    first, following, plain = (images[name] for name in ("card-first", "card-next", "unhighlighted"))
+    require(first.size == plain.size and first.tobytes() == images["review-first"].tobytes()
+            and following.tobytes() == images["review-next"].tobytes()
+            and first.tobytes() != following.tobytes(),
+            f"{folder}: card and Review rendered different passages or next page repeated")
+    diff = ImageChops.difference(first, plain)
+    bbox = diff.getbbox()
+    require(bbox is not None, f"{folder}: {format.upper()} source highlight is missing from the rendered page")
+    x0, y0, x1, y1 = bbox
+    require(0 < x1 - x0 < first.width // 2 and 0 < y1 - y0 < first.height // 8,
+            f"{folder}: {format.upper()} highlight is not confined to the selected line")
+    shade = ImageChops.subtract(plain, first).crop(bbox)
+    require(sum(shade.histogram()[12:]) > 12 and sum(ImageChops.subtract(first, plain).histogram()[12:]) == 0,
+            f"{folder}: {format.upper()} unhighlighted control did not expose a darkened source range")
+    return {"width": first.width, "height": first.height, "highlight": list(bbox)}
+
+
+def passages(folder: Path) -> dict[str, Any]:
+    trace = load_json(folder / SCENARIO)
+    records: dict[str, Any] = {}
+    require(set(trace) == set(SELECTIONS), f"{folder}: EPUB and PDF observations required")
+    for format, (word, page) in SELECTIONS.items():
+        seen = trace[format]
+        db = sqlite_snapshot(folder / f"{format}-saved.sqlite3", folder)
+        card = db[word]
+        source = card["source"]
+        excerpt = "Midway continues" if format == "pdf" else word
+        quote = f"【{excerpt}】"
+        expected = [excerpt, *source[6]] if source else []
+        original = seen["origin"]
+        review = {"queue": [word], "index": 1, "word": word, "note": f"Saved definition for {word}",
+                  "revealed": True, "total": 0, "correct": 0}
+        returned = {"position": original, "selection": expected, "review": review}
+        require(source and source[0] == f"selection.{format}" and source[3] == excerpt
+                and card["note"] == review["note"] and card["due_time"] == 0
+                and seen == {
+                    "origin": original, "initial": review, "selection": expected,
+                    "card_range": expected, "review_range": expected, "card_pages": [page, page + 1],
+                    "review_pages": [page, page + 1], "card_return": returned, "review_return": returned,
+                    "replaced_open": "This passage is no longer available.",
+                    "replaced_quote": quote, "missing_quote": quote, "legacy_quote": quote,
+                }, f"{folder}: {format.upper()} source, page, or return identity differs")
+        if format == "epub":
+            require(original["page"] == page and original["xpointer"] and original["history"] == 0
+                    and all(isinstance(endpoint, str) for endpoint in expected[1:])
+                    and source[2] == expected[1] and expected[1] != expected[2],
+                    f"{folder}: invalid EPUB range")
+        else:
+            require(original == {"page": page, "xpointer": "", "history": 0} and source[2] == page
+                    and all(len(endpoint) == 3 and endpoint[0] == page for endpoint in expected[1:])
+                    and expected[1][1] < expected[2][1], f"{folder}: invalid PDF range")
+        records[format] = {
+            "view": seen, "sqlite": db, "images": image_observations(folder, format),
+            "book": hashlib.sha256((folder / "books" / f"selection.{format}").read_bytes()).hexdigest(),
+        }
+    return records
+
+
+def measure(directory: Path, profile: str, archives: dict[str, Path], case: str) -> dict[str, Any]:
+    fixture = fixture_digest()
+    width, height, dpi = ui_test.PROFILES[profile]
+    runs = {}
+    environment = None
+    for side in SIDES:
+        folder = directory / side
+        stamp = load_json(folder / "runner.json")
+        metadata = load_json(folder / "profile.json")
+        distribution = ui_test.checked_distribution(archives[side])
+        identity = {key: metadata[key] for key in ("core", "arch", "appimage_sha256")}
+        require(stamp == {"source": metadata["source"], "profile": profile, "case": case,
+                           "distribution_sha256": distribution, "fixture_sha256": fixture}
+                and re.fullmatch(r"[a-f0-9]{40}", metadata["source"]) is not None
+                and (metadata["width"], metadata["height"], metadata["dpi"]) == (width, height, dpi)
+                and metadata["profile"] == profile and metadata["distribution_sha256"] == distribution
+                and metadata["menu"] == "four-actions" and metadata["cycles"] == 1
+                and metadata["vocabulary"] == "manual-legacy" and metadata["legacy_russian_ui"] is False
+                and identity["appimage_sha256"] == ui_test.APPIMAGE_SHA256[identity["core"]][identity["arch"]]
+                and environment in (None, identity), f"{folder}: wrong fixture, ZIP, profile or AppImage")
+        environment = identity
+        log = (folder / "run.log").read_text(errors="replace")
+        require(all(log.splitlines().count(marker) == 1 for marker in ("VOCAB_REVIEW_PASSAGE_OK", "KINDLE_UI_TEST_OK"))
+                and "Patching failed:" not in log, f"{folder}: incomplete Vocabulary scenario")
+        results = grading(folder, log) if case == "write-and-grade" else passages(folder)
+        runs[side] = {"source": metadata["source"], "distribution_sha256": distribution, "results": results}
+    require(runs["base"]["results"] == runs["candidate"]["results"],
+            f"{case}/{profile}: underlying Vocabulary observations differ between the ZIPs")
+    return {"oracle": ORACLE, "case": case, "profile": profile, "fixture_sha256": fixture,
+            "environment": environment, "runs": runs}
+
+
+def evidence_files(folder: Path, case: str) -> list[Path]:
+    files = [folder / "runner.json", folder / "profile.json", folder / SCENARIO]
+    if case == "write-and-grade":
+        files += [folder / "test-book.txt", *(folder / (label + ".sqlite3") for label in WRITES)]
+    else:
+        for format in SELECTIONS:
+            files += [folder / "books" / f"selection.{format}", folder / f"{format}-saved.sqlite3"]
+            files += [folder / f"{format}-{suffix}.png" for suffix in PNG_SUFFIXES]
+    return files
+
+
+def build_row(
+    directory: Path, profile: str, root: Path, archives: dict[str, Path], case: str, *, write: bool = False,
+) -> dict[str, Any]:
+    data = measure(directory, profile, archives, case)
+    comparison = directory / (case + ".json")
+    if write:
+        comparison.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+    require(load_json(comparison) == data, "Stale Vocabulary comparison")
+    root = root.resolve(strict=True)
+    env = data["environment"]
+
+    def evidence(side: str) -> dict[str, Any]:
+        folder = directory / side
+        return {"status": "pass", "command_or_steps": f"tools/ui/check_vocab_review_passage.py {case} {profile}",
+                "log": describe(folder / "run.log", root),
+                "observables": [describe(p, root) for p in evidence_files(folder, case)],
+                "distribution_sha256": data["runs"][side]["distribution_sha256"],
+                "environment": f"Linux {env['arch']} SDL {profile}",
+                "appimage_sha256": env["appimage_sha256"], "koreader_version": env["core"]}
+
+    return {"contract": CONTRACTS[case], "case": case, "profile": profile, "mode": "parity",
+            "input": {"fixture_sha256": data["fixture_sha256"]}, "base": evidence("base"),
+            "candidate": evidence("candidate"), "comparison": describe(comparison, root),
+            "oracle_version": ORACLE, "normalization": NORMALIZATION, "allowed_deltas": []}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--case", choices=CONTRACTS, required=True)
+    parser.add_argument("--profile", choices=PROFILES, required=True)
+    parser.add_argument("--evidence-root", type=Path, required=True)
+    parser.add_argument("--appimage", type=Path)
+    output_mode = parser.add_mutually_exclusive_group()
+    output_mode.add_argument("--run-only", action="store_true", help="run SDL and retain raw observations")
+    output_mode.add_argument("--record", action="store_true", help="record comparison from existing observations")
+    for side in SIDES:
+        parser.add_argument("--" + side, required=True)
+        parser.add_argument("--" + side + "-zip", required=True, type=Path)
+    args = parser.parse_args()
+    if args.run_only and not args.appimage:
+        parser.error("--run-only requires --appimage")
+    if args.record and args.appimage:
+        parser.error("--record compares existing observations")
+    archives = {side: getattr(args, side + "_zip") for side in SIDES}
+    try:
+        refs = {side: ui_test.git("rev-parse", "--verify", "--end-of-options",
+                                getattr(args, side) + "^{commit}").decode().strip() for side in SIDES}
+        if args.appimage:
+            for side in SIDES:
+                exercise(args.directory / side, args.case, args.profile, refs[side], archives[side], args.appimage)
+        if args.run_only:
+            return
+        write = args.appimage is not None or args.record
+        row = build_row(args.directory, args.profile, args.evidence_root, archives, args.case, write=write)
+        measured = load_json(args.directory / (args.case + ".json"))
+        require(all(measured["runs"][side]["source"] == refs[side] for side in SIDES), "Wrong source revision")
+        row_path = args.directory / "row.json"
+        if write:
+            row_path.write_text(json.dumps(row, ensure_ascii=False, indent=2) + "\n")
+        else:
+            require(load_json(row_path) == row, "Stale Vocabulary evidence row")
+    except (OSError, KeyError, ValueError, TypeError, sqlite3.Error, subprocess.SubprocessError) as error:
+        parser.exit(1, f"Vocabulary evidence failed: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

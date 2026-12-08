@@ -849,6 +849,38 @@ jobs:
             --profile "$PROFILE" --base "$base" --candidate "$GITHUB_SHA" --evidence-root "$root" \
             --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --appimage "$RUNNER_TEMP/KOReader.AppImage"
+      - name: Verify Vocabulary grades and source identity against the ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          for case in write-and-grade source-identity
+          do
+            pair="$root/vocabulary-review/$PROFILE/$case"
+            /usr/bin/python3 tools/ui/check_vocab_review_passage.py "$pair" \
+              --case "$case" --profile "$PROFILE" --base "$base" --candidate "$GITHUB_SHA" --evidence-root "$root" \
+              --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --appimage "$RUNNER_TEMP/KOReader.AppImage"
+          done
+      - name: Verify that an early Reader close releases the assistant and its actions
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/ui-state-evidence
+          pair="$root/assistant-startup/$PROFILE"
+          base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          image="$RUNNER_TEMP/KOReader.AppImage"
+          mkdir -p "$pair"
+          /usr/bin/python3 tools/ui/check_assistant_startup.py run --ref "$base" --distribution-zip "$base_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$pair/base"
+          /usr/bin/python3 tools/ui/check_assistant_startup.py run --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$pair/candidate"
+          /usr/bin/python3 tools/ui/check_assistant_startup.py compare "$pair" --profile "$PROFILE" \
+            --evidence-root "$root" --base-ref "$base" --base-zip "$base_zip" \
+            --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" > "$pair/row.json"
       - name: Save window, library and standalone assistant observations
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1033,6 +1065,7 @@ jobs:
             evidence-ui-state/reader-variants/*/*/row.json evidence-ui-state/assistant-flows/*/*/row.json \
             evidence-ui-state/platform-reader/*/row-*.json \
             evidence-ui-state/data-overrides/*/row-*.json evidence-ui-state/native-primitives/*/row-*.json \
+            evidence-ui-state/assistant-startup/*/row.json evidence-ui-state/vocabulary-review/*/source-identity/row.json \
             --base "$base" --phase local > evidence-ui-state/ui-state.json
           mkdir -p evidence-ui-inventory
           /usr/bin/python3 tools/check_ui_inventory.py evidence-ui-inventory --evidence-root . \
@@ -1054,6 +1087,7 @@ jobs:
             evidence-vocabulary-reset/row.json evidence-statistics-sync/row.json evidence-patch-hooks/*/row.json \
             evidence-vocabulary-compatibility/*/row.json evidence-ui-row-allocations/row.json \
             evidence-vocabulary-reads/row.json evidence-ui-inventory/row.json \
+            evidence-ui-state/vocabulary-review/*/write-and-grade/row.json \
             --group evidence-first-book/first-book.json \
             --group evidence-window-ownership/ai-note.json \
             --group evidence-window-budget/window-budget.json \
