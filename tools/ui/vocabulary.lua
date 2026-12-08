@@ -1821,7 +1821,7 @@ local function checkLocalizedToolbar(reader, output, finish)
     end, restore)
 end
 
-local function checkDictionaryXrayRelease(reader)
+local function checkDictionaryXrayRelease(reader, nextStep, finish)
     local browser = require("koassistant_xray_browser")
     local cache = require("koassistant_action_cache")
     local file = reader.document.file
@@ -1872,30 +1872,41 @@ local function checkDictionaryXrayRelease(reader)
         assert(not UIManager:isWidgetShown(dictionary) and not reader.dictionary.dict_window)
     end
 
-    local function collectClosedWindows()
-        UIManager:forceRePaint()
-        collectgarbage("collect")
-        collectgarbage("collect")
+    local function afterClose(step)
+        -- Check reachability after gesture dispatch and the repaint have returned.
+        UIManager:tickAfterNext(function()
+            local ok, err = xpcall(function()
+                UIManager:forceRePaint()
+                collectgarbage("collect")
+                collectgarbage("collect")
+                step()
+            end, debug.traceback)
+            if not ok then finish(false, err) end
+        end)
     end
 
     lookup("Missing", false)
-    collectClosedWindows()
-    local missing_released = windows.Missing == nil
-    lookup("Reader", true)
-    collectClosedWindows()
-    local source_released = windows.Reader == nil
-    UIManager:close(browser._detail_viewer)
-    UIManager:close(browser.menu)
-    collectClosedWindows()
-    if previous_actions then
-        settings:saveSetting("dictionary_popup_actions", previous_actions)
-    else
-        settings:delSetting("dictionary_popup_actions")
-    end
-    assert(cache.clearXrayCache(file))
-    assert(missing_released and source_released and not windows.detail,
-        ("X-Ray retained closed widgets (no results: %s, Dictionary with results: %s, details: %s)"):format(
-            tostring(not missing_released), tostring(not source_released), tostring(windows.detail ~= nil)))
+    afterClose(function()
+        local missing_released = windows.Missing == nil
+        lookup("Reader", true)
+        afterClose(function()
+            local source_released = windows.Reader == nil
+            UIManager:close(browser._detail_viewer)
+            UIManager:close(browser.menu)
+            afterClose(function()
+                if previous_actions then
+                    settings:saveSetting("dictionary_popup_actions", previous_actions)
+                else
+                    settings:delSetting("dictionary_popup_actions")
+                end
+                assert(cache.clearXrayCache(file))
+                assert(missing_released and source_released and not windows.detail,
+                    ("X-Ray retained closed widgets (no results: %s, Dictionary with results: %s, details: %s)"):format(
+                        tostring(not missing_released), tostring(not source_released), tostring(windows.detail ~= nil)))
+                nextStep()
+            end)
+        end)
+    end)
 end
 
 local function checkConfiguredActions(reader, output, finish)
@@ -2708,15 +2719,16 @@ return function(reader, point, output, finish)
             assert(cleared == 1 and #DictQuickLookup.window_list == 1 and UIManager:isWidgetShown(popup))
             popup:onClose()
             assert(#DictQuickLookup.window_list == 0, "Closed dictionaries retained in window_list")
-            checkDictionaryXrayRelease(reader)
-            if mode == "manual-legacy" then
-                checkVocabularyMenu(reader, output, exact_boundary)
-                checkAiDictionary(reader, output, finish, original_selection, function()
-                    checkConfiguredActions(reader, output, finish)
-                end)
-            else
-                checkSecondBookTitle(reader, finish, row[3], output)
-            end
+            checkDictionaryXrayRelease(reader, function()
+                if mode == "manual-legacy" then
+                    checkVocabularyMenu(reader, output, exact_boundary)
+                    checkAiDictionary(reader, output, finish, original_selection, function()
+                        checkConfiguredActions(reader, output, finish)
+                    end)
+                else
+                    checkSecondBookTitle(reader, finish, row[3], output)
+                end
+            end, finish)
         end, finish)
     end
 
