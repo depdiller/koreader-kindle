@@ -174,21 +174,27 @@ local function checkPaint(output, log, scene, variant, cells, lines, inset, prob
     return table.concat(failures, ",")
 end
 
-local function checkTaps(log, cells, device_dpi)
+local function checkInput(log, cells, device_dpi, probe)
     local calls = {}
-    local function tapAt(x, y, expected)
-        calls = {}
+    local function trigger(kind, x, y)
         UIManager:sendEvent(Event:new("Gesture", {
-            ges = "tap", pos = Geom:new{ x = x, y = y }, time = time.now(),
+            ges = kind, pos = Geom:new{ x = x, y = y }, time = time.now(),
         }))
+    end
+    local function sample(kind, x, y, expected, variant, mutation)
+        calls = {}
+        trigger(kind, x, y)
         local actual = table.concat(calls, ",")
-        log:write(("tap\t%d\t%d\t%s\t%s\n"):format(x, y, expected, actual))
-        assert(actual == expected, ("Action row tap at (%d,%d) expected [%s], received [%s]"):format(
-            x, y, expected, actual))
+        if kind == "hold" then trigger("hold_release", x, y) end
+        log:write(("%s\t%s\t%d\t%d\t%s\t%s\n"):format(variant, kind, x, y, expected, actual))
+        assert(actual == (mutation or expected), ("Action row %s at (%d,%d) expected [%s], received [%s]"):format(
+            kind, x, y, mutation or expected, actual))
     end
     withReplacements(function(replace)
         for _, cell in ipairs(cells) do
-            replace(cell.button, "callback", function() calls[#calls + 1] = cell.id end)
+            local record = function() calls[#calls + 1] = cell.id end
+            replace(cell.button, "callback", record)
+            replace(cell.button, "hold_callback", record)
         end
         local minimum = math.ceil(9.6 * device_dpi / 25.4)
         for i, cell in ipairs(cells) do
@@ -197,19 +203,43 @@ local function checkTaps(log, cells, device_dpi)
             local middle_x = box.x + math.floor(box.w / 2)
             local middle_y = box.y + math.floor(box.h / 2)
             assert(box.w >= minimum and box.h >= minimum, "Action target too small: " .. cell.id)
-            tapAt(middle_x, middle_y, expected)
-            tapAt(box.x, middle_y, expected)
-            tapAt(box.x + box.w - 1, middle_y, expected)
-            tapAt(middle_x, box.y, expected)
-            tapAt(middle_x, box.y + box.h - 1, expected)
+            for _, kind in ipairs({ "tap", "hold" }) do
+                for _, point in ipairs({
+                    { middle_x, middle_y }, { box.x, middle_y }, { box.x + box.w - 1, middle_y },
+                    { middle_x, box.y }, { middle_x, box.y + box.h - 1 },
+                }) do
+                    sample(kind, point[1], point[2], expected, "input")
+                end
+            end
             if cells[i + 1] then
                 local separator = box.x + box.w
                 -- KOReader's GestureRange includes the right edge of a Geom.
-                tapAt(separator, middle_y, expected)
+                sample("tap", separator, middle_y, expected, "input")
                 if cells[i + 1].button.dimen.x > separator + 1 then
-                    tapAt(separator + 1, middle_y, "")
+                    sample("tap", separator + 1, middle_y, "", "input")
                 end
             end
+        end
+        if probe then
+            local first, neighbor = cells[1], cells[2]
+            local box, next_box = first.button.dimen, neighbor.button.dimen
+            local x, y = box.x + box.w, box.y + math.floor(box.h / 2)
+            withReplacements(function(change)
+                local left = box:copy()
+                left.w = left.w - 1
+                local right = next_box:copy()
+                right.x, right.w = x, next_box.w + next_box.x - x
+                change(first.button.ges_events.TapSelectButton[1], "range", left)
+                change(neighbor.button.ges_events.TapSelectButton[1], "range", right)
+                sample("tap", x, y, first.id, "input-shift", neighbor.id)
+            end)
+            sample("tap", x, y, first.id, "input-restored")
+            withReplacements(function(change)
+                change(first.button, "enabled", false)
+                change(first.button, "allow_hold_when_disabled", false)
+                sample("tap", x - 1, y, "", "input-disabled")
+                sample("hold", x - 1, y, "", "input-disabled")
+            end)
         end
     end)
 end
@@ -239,7 +269,7 @@ function Geometry.check(output, scene, row, ids, inset, probe)
             local restored = checkPaint(output, log, scene, "restored", cells, lines, inset)
             assert(restored == "", scene .. " after restoring mutations: " .. restored)
         end
-        checkTaps(log, cells, dpi)
+        checkInput(log, cells, dpi, probe)
     end, debug.traceback)
     log:close()
     assert(ok, err)
