@@ -1,7 +1,7 @@
 -- Run with the assembled koreader directory and an empty fixture directory.
 local install, scratch = arg[1], arg[2]
 assert(install and scratch, "Usage: luajit tools/test-vocab-sync.lua KOREADER_DIR FIXTURE_DIR")
-package.path = install .. "/common/?.lua;" .. package.path
+package.path = install .. "/?.lua;" .. install .. "/common/?.lua;" .. package.path
 
 local function noop() end
 local ffi = require("ffi")
@@ -271,11 +271,12 @@ preload("apps/cloudstorage/webdavapi", api)
 local SyncService = dofile(install .. "/frontend/apps/cloudstorage/syncservice.lua")
 local server = { type = "webdav", address = "https://fixture.invalid", url = "books", username = "reader", password = "secret" }
 
-local function transport(local_file, attempts)
+local function transport(local_file, attempts, target)
     local gets, puts = 0, 0
-    local expected_url = "https://fixture.invalid/books/" .. basename(local_file)
+    target = target or server
+    local expected_url = target.address .. "/" .. target.url .. "/" .. basename(local_file)
     function api:downloadFile(url, user, pass, path)
-        assert(url == expected_url and user == "reader" and pass == "secret")
+        assert(url == expected_url and user == target.username and pass == target.password)
         gets = gets + 1
         local attempt = assert(attempts[gets], "unexpected GET")
         writeFile(path, attempt.remote and readFile(attempt.remote) or "an HTTP error response")
@@ -283,7 +284,7 @@ local function transport(local_file, attempts)
         return attempt.download_status or 200, '"version-' .. gets .. '"'
     end
     function api:uploadFile(url, user, pass, path, etag, create_only)
-        assert(url == expected_url and user == "reader" and pass == "secret")
+        assert(url == expected_url and user == target.username and pass == target.password)
         assert(basename(path) == basename(local_file))
         if attempts[gets].download_status == 404 then
             assert(etag == nil and create_only)
@@ -294,28 +295,158 @@ local function transport(local_file, attempts)
         local attempt = attempts[gets]
         assert(attempt.upload_status, "unexpected PUT")
         if attempt.expected then expect(path, attempt.expected) end
-        if attempt.on_upload then attempt.on_upload() end
+        if attempt.on_upload then attempt.on_upload(path) end
         return attempt.upload_status
     end
     return function() return gets, puts end
 end
 
-local function withCache(name, local_words, base_words)
-    local path = fixture(name, local_words)
-    local base = fixture(name .. "-cache", base_words)
-    assert(os.rename(base, path .. ".sync"))
-    return path
-end
-
 local function run(local_file, merge, target)
     local synced
     local staging_before = active_staging
-    SyncService.sync(target or server, local_file, merge or DB.onSync, false, function(path, sync_files, merge_db)
-        synced = DB.withSyncFiles(path, sync_files, merge_db)
+    SyncService.sync(target or server, local_file, merge or DB.onSync, false, function(path, sync_files, merge_db, confirmed_target)
+        synced = DB.withSyncFiles(path, sync_files, merge_db, confirmed_target)
     end)
     assert(active_staging == staging_before, "scope did not remove temporary databases")
     return synced
 end
+
+local function seedCache(path, base, target)
+    local current = readFile(path)
+    writeFile(path, readFile(base))
+    transport(path, { { download_status = 404, upload_status = 201 } }, target)
+    assert(run(path, nil, target), "Could not establish a common ancestor fixture")
+    writeFile(path, current)
+end
+
+local function withCache(name, local_words, base_words)
+    local path = fixture(name, local_words)
+    seedCache(path, fixture(name .. "-cache", base_words))
+    return path
+end
+
+local function hasTargetMarker(path)
+    return withDatabase(path, function(conn)
+        return conn:rowexec("SELECT name FROM sqlite_master WHERE name = 'kindlehf_sync_target'") ~= nil
+    end)
+end
+
+local function expectSchedule(path, expected, message)
+    withDatabase(path, function(conn)
+        local due, reviews, streak, review_time = conn:rowexec([[
+            SELECT due_time, review_count, streak_count, review_time FROM vocabulary WHERE word = 'word'
+        ]])
+        assert(tonumber(due) == expected[1] and tonumber(reviews) == expected[2]
+            and tonumber(streak) == expected[3] and tonumber(review_time) == expected[4],
+            message or "Sync did not preserve the complete review schedule")
+    end)
+end
+
+local function setSchedule(path, due, reviews, streak, review_time)
+    withDatabase(path, function(conn)
+        local stmt = conn:prepare([[
+            UPDATE vocabulary SET due_time = ?, review_count = ?, streak_count = ?, review_time = ? WHERE word = 'word'
+        ]])
+        stmt:bind(due, reviews, streak, review_time):step()
+        stmt:close()
+    end)
+end
+
+local before_reset = { 3000, 4, 3, 500 }
+local after_reset = { 1000, 0, 0, 500 }
+for _, first in ipairs({ "reset device", "unchanged device" }) do
+    local suffix = first:gsub(" ", "-")
+    local remote = fixture("reset-remote-" .. suffix, { word = "base" })
+    setSchedule(remote, unpack(before_reset))
+
+    local function newDevice(name)
+        local directory = scratch .. "/reset-" .. name .. "-" .. suffix
+        assert(ffi.C.mkdir(directory, 0x1C0) == 0)
+        local path = directory .. "/vocabulary_builder.sqlite3"
+        writeFile(path, readFile(remote))
+        seedCache(path, remote)
+        return path
+    end
+
+    local device_a, device_b = newDevice("a"), newDevice("b")
+    setSchedule(device_a, unpack(after_reset))
+
+    local function syncSchedule(path, expected)
+        local snapshot = transport(path, { {
+            remote = remote, upload_status = 204, expected = { word = "base" },
+            on_upload = function(staged)
+                expectSchedule(staged, expected, "SYNC_RESET_RESTORED_REMOTE_SCHEDULE")
+                writeFile(remote, readFile(staged))
+            end,
+        } })
+        assert(run(path), warnings[#warnings] or "Review schedule sync failed")
+        local downloads, uploads = snapshot()
+        assert(downloads == 1 and uploads == 1)
+        expectSchedule(path, expected)
+        expectSchedule(path .. ".sync", expected)
+        assert(hasTargetMarker(path .. ".sync") and not hasTargetMarker(remote) and not hasTargetMarker(path))
+    end
+
+    if first == "unchanged device" then syncSchedule(device_b, before_reset) end
+    syncSchedule(device_a, after_reset)
+    syncSchedule(device_b, after_reset)
+    syncSchedule(device_a, after_reset)
+    expectSchedule(device_b, after_reset)
+end
+
+-- A foreign or pre-upgrade cache must never justify a delete on a different target.
+do
+    local target = { type = "webdav", address = server.address, url = server.url, username = "other", password = server.password }
+    for _, legacy in ipairs({ true, false }) do
+        local name = legacy and "legacy-unbound" or "different-account"
+        local profile = fixture(name, {})
+        local shared = fixture(name .. "-shared", { word = "unrelated" })
+        if legacy then
+            writeFile(profile .. ".sync", readFile(shared))
+        else
+            seedCache(profile, shared, server)
+        end
+        local previous_cache = readFile(profile .. ".sync")
+        local sync_to_target = transport(profile, { { remote = shared, upload_status = 200, expected = { word = "unrelated" },
+            on_upload = function(staged)
+                assert(readFile(profile .. ".sync") == previous_cache)
+                assert(not hasTargetMarker(staged))
+                writeFile(shared, readFile(staged))
+            end,
+        } }, target)
+        assert(run(profile, nil, target))
+        local target_gets, target_puts = sync_to_target()
+        assert(target_gets == 1 and target_puts == 1)
+        expect(profile, { word = "unrelated" })
+        expect(profile .. ".sync", { word = "unrelated" })
+        assert(hasTargetMarker(profile .. ".sync") and not hasTargetMarker(profile) and not hasTargetMarker(shared))
+
+        -- This is a genuine deletion from the new confirmed ancestor.
+        withDatabase(profile, function(conn) conn:exec("DELETE FROM vocabulary") end)
+        transport(profile, { { remote = shared, upload_status = 200, expected = {} } }, target)
+        assert(run(profile, nil, target))
+        expect(profile, {})
+        expect(profile .. ".sync", {})
+    end
+end
+
+local concurrent = withCache("schedule-diverged", { word = "base" }, { word = "base" })
+local concurrent_remote = fixture("schedule-diverged-remote", { word = "base" })
+setSchedule(concurrent .. ".sync", unpack(before_reset))
+setSchedule(concurrent, unpack(after_reset))
+setSchedule(concurrent_remote, 4000, 5, 4, 700)
+local concurrent_before, concurrent_cache, remote_before = readFile(concurrent), readFile(concurrent .. ".sync"), readFile(concurrent_remote)
+local concurrent_requests = transport(concurrent, { { remote = concurrent_remote } })
+local sync_conflict
+assert(not run(concurrent, function(...)
+    local merged, word, kind = DB.onSync(...)
+    sync_conflict = not merged and word == "word" and kind == "schedule"
+    return merged
+end))
+local concurrent_gets, concurrent_puts = concurrent_requests()
+assert(sync_conflict and concurrent_gets == 1 and concurrent_puts == 0)
+assert(readFile(concurrent) == concurrent_before and readFile(concurrent .. ".sync") == concurrent_cache
+    and readFile(concurrent_remote) == remote_before, "Schedule conflict changed a shared copy")
 
 local retry = withCache("http-retry", { word = "base" }, { word = "base" })
 local retry_local_before = readFile(retry)
@@ -360,12 +491,13 @@ for _, attempt in ipairs({
     { download_status = 500 },
     { download_status = 200 }, -- corrupt remote content
     { remote = http_second, upload_status = 500 },
+    { remote = http_second, upload_status = 202 },
     { remote = http_second, upload_status = 200, on_upload = function() error("transport aborted") end },
 }) do
-    counts = transport(fail, { attempt })
+    counts = transport(fail, { attempt, { download_status = 500 } })
     assert(not run(fail))
     gets, puts = counts()
-    assert(gets == 1 and puts == (attempt.upload_status and 1 or 0))
+    assert(gets == (attempt.upload_status and 2 or 1) and puts == (attempt.upload_status and 1 or 0))
     assert(readFile(fail) == fail_before and readFile(fail .. ".sync") == fail_cache)
 end
 
@@ -410,26 +542,45 @@ writer:close()
 expect(wal_path, { word = "only in WAL" })
 expect(wal_path .. ".sync", { word = "only in WAL" })
 
--- A PUT may commit on the server before the connection drops. Retrying with the
--- previous .sync must preserve any word recreated by another reader in between.
+-- A lost PUT response can be confirmed only by downloading the same bytes.
+local accepted = withCache("http-accepted-without-reply", { word = "local" }, { word = "base" })
+local accepted_remote = fixture("http-accepted-shared", { word = "base" })
+local accepted_cache = readFile(accepted .. ".sync")
+local accepted_requests = transport(accepted, {
+    { remote = accepted_remote, upload_status = 503, expected = { word = "local" }, on_upload = function(staged)
+        writeFile(accepted_remote, readFile(staged))
+        assert(readFile(accepted .. ".sync") == accepted_cache)
+        error("response lost after server accepted the staged database")
+    end },
+    { remote = accepted_remote },
+})
+assert(run(accepted))
+local accepted_gets, accepted_puts = accepted_requests()
+assert(accepted_gets == 2 and accepted_puts == 1)
+expect(accepted, { word = "local" })
+expect(accepted .. ".sync", { word = "local" })
+assert(hasTargetMarker(accepted .. ".sync") and not hasTargetMarker(accepted_remote))
+
+-- If another writer recreates a deleted word before the confirmation GET,
+-- keep the previous common base. The next merge must preserve the newer word.
 local after_crash = withCache("http-after-crash", {}, { word = "old definition" })
 local remote_recreated = fixture("remote-recreated", { word = "old definition" })
 local old_cache = readFile(after_crash .. ".sync")
-transport(after_crash, { {
-    remote = remote_recreated,
-    upload_status = 200,
-    expected = {},
-    on_upload = function()
-        withDatabase(remote_recreated, function(conn) conn:exec("DELETE FROM vocabulary") end)
-        error("response lost after server accepted the staged database")
-    end,
-} })
+local crash_requests = transport(after_crash, {
+    { remote = remote_recreated, upload_status = 503, expected = {}, on_upload = function(staged)
+        writeFile(remote_recreated, readFile(staged))
+        withDatabase(remote_recreated, function(conn)
+            conn:exec("INSERT INTO vocabulary (word, title_id, create_time, due_time, note) VALUES ('word',1,10,50,'new definition')")
+        end)
+    end },
+    { remote = remote_recreated },
+})
 assert(not run(after_crash))
-expect(remote_recreated, {})
+local crash_gets, crash_puts = crash_requests()
+assert(crash_gets == 2 and crash_puts == 1)
+expect(after_crash, {})
+expect(remote_recreated, { word = "new definition" })
 assert(readFile(after_crash .. ".sync") == old_cache)
-withDatabase(remote_recreated, function(conn)
-    conn:exec("INSERT INTO vocabulary (word, title_id, create_time, due_time, note) VALUES ('word',1,10,50,'new definition')")
-end)
 transport(after_crash, { {
     remote = remote_recreated, upload_status = 200, expected = { word = "new definition" },
 } })
@@ -459,14 +610,14 @@ if child == 0 then
         writeFile(upload .. "-mj1234ABCD", "SQLite super-journal from interrupted sync")
         assert(ffi.C.write(ready[1], "s", 1) == 1)
         while true do ffi.C.pause() end
-    end, DB.onSync)
+    end, DB.onSync, "test-target")
     ffi.C._exit(1)
 end
 ffi.C.close(ready[1])
 local staged = ffi.C.read(ready[0], ffi.new("char[1]"), 1)
 ffi.C.close(ready[0])
 local entered = false
-local competing = pcall(DB.withSyncFiles, abandoned, function() entered = true end, DB.onSync)
+local competing = pcall(DB.withSyncFiles, abandoned, function() entered = true end, DB.onSync, "test-target")
 assert(ffi.C.kill(child, 9) == 0 or staged == 0)
 assert(ffi.C.waitpid(child, nil, 0) == child)
 assert(staged == 1 and not competing and not entered)
@@ -494,6 +645,79 @@ end, false)
 assert(readFile(unscoped) == readFile(http_second))
 assert(readFile(unscoped .. ".sync") == readFile(http_second))
 assert(not io.open(unscoped .. ".temp", "rb"))
+
+-- Use the shipped Statistics entry point and schema with the shared SyncService.
+-- A stale validator must trigger a new download and keep new pages from both devices.
+do
+    local stats_path = scratch .. "/statistics.sqlite3"
+    local statistics = readFile(install .. "/plugins/statistics.koplugin/main.lua")
+    local schema = assert(statistics:match("(local STATISTICS_DB_PAGE_STAT_DATA_SCHEMA.-)\nfunction ReaderStatistics:upgradeDB"))
+    local sync = assert(statistics:match("(function ReaderStatistics:canSync%(%).-)%s+return ReaderStatistics%s*$"))
+    local loadStatistics = assert(loadstring([[
+        local SQ3, Device, SyncService, UIManager, InfoMessage, _, db_location, logger = ...
+        local ReaderStatistics = {}
+        local DB_SCHEMA_VERSION = 0
+    ]] .. schema .. "\n" .. sync .. "\nreturn ReaderStatistics", "@assembled-statistics-sync"))
+    local stats = loadStatistics(SQ3, require("device"), {
+        sync = function(...)
+            assert(select("#", ...) == 3, "Statistics changed its SyncService call")
+            return SyncService.sync(...)
+        end,
+    }, { show = noop, nextTick = function(_, callback) callback() end },
+        require("ui/widget/infomessage"), require("gettext"), stats_path, require("logger"))
+
+    local function statsFixture(path, new_page, duration)
+        withDatabase(path, function(conn)
+            stats:createDB(conn)
+            conn:exec([[
+                INSERT INTO book (id, title, authors, md5, pages, last_open)
+                    VALUES (1, 'Fixture Book', 'Reader', 'fixture-md5', 100, 1);
+                INSERT INTO page_stat_data VALUES (1, 1, 100, 5, 100);
+            ]])
+            if new_page then
+                local stmt = conn:prepare("INSERT INTO page_stat_data VALUES (1, ?, 200, ?, 100)")
+                stmt:bind(new_page, duration)
+                stmt:step()
+                stmt:close()
+            end
+        end)
+        return path
+    end
+
+    local function expectStats(path, pages, duration)
+        withDatabase(path, function(conn)
+            local read, time = conn:rowexec("SELECT total_read_pages, total_read_time FROM book")
+            assert(tonumber(read) == pages and tonumber(time) == duration, "Unexpected synced Statistics totals")
+        end)
+    end
+
+    statsFixture(stats_path, 2, 10)
+    statsFixture(stats_path .. ".sync")
+    local first = statsFixture(scratch .. "/stats-first-download.sqlite3", 3, 20)
+    local second = statsFixture(scratch .. "/stats-second-download.sqlite3", 3, 25)
+    local original_base = readFile(stats_path .. ".sync")
+    local statistics_requests = transport(stats_path, {
+        { remote = first, upload_status = 412, on_upload = function(path)
+            assert(path == stats_path and readFile(path .. ".sync") == original_base)
+            expectStats(path, 3, 35)
+        end },
+        { remote = second, upload_status = 204, on_upload = function(path)
+            assert(path == stats_path and readFile(path .. ".sync") == original_base)
+            expectStats(path, 3, 40)
+        end },
+    })
+    local reader = setmetatable({ settings = { sync_server = server, is_enabled = true } }, { __index = stats })
+    reader:onSyncBookStats()
+    local stats_gets, stats_puts = statistics_requests()
+    assert(stats_gets == 2 and stats_puts == 2 and messages[#messages] == "Successfully synchronized.")
+    expectStats(stats_path, 3, 40)
+    expectStats(stats_path .. ".sync", 3, 40)
+    local lfs = require("libs/libkoreader-lfs")
+    assert(not lfs.symlinkattributes(stats_path .. ".temp", "mode"))
+    assert(not lfs.symlinkattributes(stats_path .. ".sync-stage", "mode"))
+end
+
+local exhausted = withCache("http-exhausted", { word = "base" }, { word = "base" })
 
 -- Exercise both assembled transports, with the HTTP server interleaving two first syncs.
 local JSON = require("json")
@@ -529,23 +753,33 @@ local function requestBody(request)
 end
 
 local dropbox = { type = "dropbox", url = "/книги", password = "fixture-token" }
+local refresh_dropbox = { type = "dropbox", url = dropbox.url, address = "fixture-app:fixture-secret", password = "fixture-refresh" }
 local not_found = '{"error":{".tag":"path","path":{".tag":"not_found"}}}'
 local path_conflict = '{"error":{".tag":"path","path":{".tag":"conflict","conflict":{".tag":"file"}}}}'
 
-for _, target in ipairs({ server, dropbox }) do
+for _, target in ipairs({ server, refresh_dropbox }) do
     local is_dropbox = target.type == "dropbox"
     local device_a = fixture(target.type .. "-device-a", { apple = "A" })
     local device_b = fixture(target.type .. "-device-b", { banana = "B" })
     local remote_file = scratch .. "/" .. target.type .. "-server.db"
     local revision, reads, writes = 0, 0, {}
     local uploading_device = "A"
+    local oauth_requests, access_tokens = 0, {}
     local function rev()
         return ("%09x"):format(revision)
     end
     http.request = function(request)
         local args
         if is_dropbox then
-            assert(request.headers["Authorization"] == "Bearer fixture-token")
+            if request.url == "https://api.dropbox.com/oauth2/token" then
+                assert(request.method == "POST")
+                assert(request.headers["Authorization"] == "Basic " .. require("ffi/sha2").bin_to_base64(target.address))
+                assert(requestBody(request) == "grant_type=refresh_token&refresh_token=fixture-refresh")
+                oauth_requests = oauth_requests + 1
+                access_tokens[uploading_device] = "fixture-access-" .. oauth_requests
+                return response(request, 200, nil, JSON.encode{ access_token = access_tokens[uploading_device] })
+            end
+            assert(request.headers["Authorization"] == "Bearer " .. access_tokens[uploading_device])
             assert(not request.headers["Dropbox-API-Arg"], "non-ASCII Dropbox path was passed in a header")
             local encoded_args = assert(request.url:match("%?arg=(.+)$"))
             assert(not encoded_args:find("[^%z\1-\127]"))
@@ -609,6 +843,24 @@ for _, target in ipairs({ server, dropbox }) do
     expect(device_a, { apple = "A", banana = "B" })
     expect(device_a .. ".sync", { apple = "A", banana = "B" })
     expect(device_b, { banana = "B" })
+    if is_dropbox then
+        local function cacheIdentity()
+            return withDatabase(device_a .. ".sync", function(conn)
+                return conn:rowexec("SELECT target FROM kindlehf_sync_target")
+            end)
+        end
+        local identity, previous_access_token = cacheIdentity(), access_tokens.A
+        withDatabase(device_a, function(conn)
+            conn:exec("UPDATE vocabulary SET due_time = 75, note = 'A revised' WHERE word = 'apple'")
+        end)
+        assert(run(device_a, nil, target), "Dropbox refresh lost the common ancestor")
+        assert(oauth_requests == 3 and access_tokens.A ~= previous_access_token and cacheIdentity() == identity)
+        assert(target.password == "fixture-refresh")
+        expect(remote_file, { apple = "A revised", banana = "B" })
+        withDatabase(remote_file, function(conn)
+            assert(tonumber(conn:rowexec("SELECT due_time FROM vocabulary WHERE word = 'apple'")) == 75)
+        end)
+    end
 end
 
 local unscoped_dropbox = { type = "dropbox", url = "/books", password = "fixture-token" }
@@ -632,7 +884,8 @@ end, false)
 assert(legacy_upload and readFile(unscoped .. ".sync") == readFile(http_second))
 
 local function rejectsUnverified(target, code, headers, body)
-    local path = withCache(target.type .. "-unverified", { word = "local" }, { word = "base" })
+    local path = fixture(target.type .. "-unverified", { word = "local" })
+    writeFile(path .. ".sync", readFile(http_second))
     local before, cache_before = readFile(path), readFile(path .. ".sync")
     local requests, merged = 0, false
     http.request = function(request)
@@ -656,7 +909,6 @@ for _, metadata in ipairs({ "{}", '{"rev":"not-hexadecimal"}', "invalid JSON" })
 end
 rejectsUnverified(dropbox, 409, nil, '{"error":{".tag":"path","path":{".tag":"not_file"}}}')
 
-local exhausted = withCache("http-exhausted", { word = "base" }, { word = "base" })
 local exhausted_before, exhausted_cache = readFile(exhausted), readFile(exhausted .. ".sync")
 local reads, writes = 0, 0
 http.request = function(request)
