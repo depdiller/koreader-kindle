@@ -38,6 +38,7 @@ DISTRIBUTION_CASES = {
     ("selection.menus", "refresh-and-clear"),
     ("notes.pdf-partial-write", "fail-then-cancel"),
     ("notes.pdf-partial-write", "fail-then-retry"),
+    ("release.input-overrides", "apply-order-and-composition"),
     ("release.input-overrides", "launcher-and-ota"),
     ("vocab.window-recovery", "footer-error-then-retry"),
     ("vocab.words-touch", "first-text-pixel"),
@@ -506,6 +507,30 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                     expected["source"] = evidence[side]["commit"]
                 if measured["revisions"][side] != expected:
                     raise ValueError(f"Wrong {side} revision or ZIP for window ownership")
+        elif key[0] == "release.input-overrides":
+            import check_release_inputs
+
+            case = key[1]
+            normalization = [check_release_inputs.PID_NORMALIZATION] if case == check_release_inputs.LAUNCHER else []
+            if (row["oracle_version"] != check_release_inputs.ORACLE
+                    or row["normalization"] != normalization or row["allowed_deltas"]):
+                raise ValueError(f"Unexpected release input oracle for {'/'.join(key)}")
+            verify_fixture(row, evidence, check_release_inputs.CASES[case])
+            archives, revisions = {}, {}
+            for side in ("base", "candidate"):
+                log, files = check_release_inputs.evidence_paths(comparison.parent, case, side)
+                recorded = {artifacts.check(item) for item in row[side]["observables"]}
+                archive, = recorded - set(files)
+                if log != artifacts.check(row[side]["log"]) or recorded != set(files) | {archive}:
+                    raise ValueError(f"Missing measured release input artifacts for {side}")
+                archives[side], revisions[side] = archive, evidence[side]["commit"]
+            measured = check_release_inputs.measure(comparison.parent, case, archives, revisions, replay=True)
+            if measured != read_json(comparison):
+                raise ValueError(f"Release input result differs from the measured data for {'/'.join(key)}")
+            for side in ("base", "candidate"):
+                for field in ("distribution_sha256", "koreader_version"):
+                    if measured["archives"][side][field] != row[side][field]:
+                        raise ValueError(f"Wrong {field} for {side} release inputs")
         elif key[:2] == ("runtime.resource-budget", "cycles-after-warmup"):
             from ui import check_window_budget
 

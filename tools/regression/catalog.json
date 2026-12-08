@@ -968,8 +968,8 @@
           "fixture": "Чистый runtime, закреплённые версии, полный ZIP, addons-only и distribution",
           "exercise": "Снять точный порядок применения diffs. Сверить общий ffi/util.lua, действующий и старый ref с fallback reader.patch.",
           "oracle": "Точные целевые bytes, права и пути всех слоёв совпадают за пределами разрешённых изменений. Порядок патчей над общей целью проверен. Манифест проверен на фактическом ZIP.",
-          "currentEvidence": "ci-partial",
-          "entry": "bash tools/check.sh и предлагаемый протокол наложения"
+          "currentEvidence": "measured",
+          "entry": "tools/check_build_composition.py + повторная сборка в валидаторе отчёта"
         },
         {
           "id": "launcher-and-ota",
@@ -979,8 +979,8 @@
           "fixture": "Релизный ZIP с SHA-256, распакованные KUAL menu и shell-скрипты, чистый и прежний профили, записывающие заглушки служб Kindle.",
           "exercise": "Выполнить оба режима Start, exit, отказ и повторный запуск. Проверить OTA, обновление и восстановление на копии состояния.",
           "oracle": "Меню передаёт ожидаемые argv. Оба режима сохраняют ожидаемую последовательность команд запуска и восстановления framework. Тест проверяет блокировку, проектный канал обновления и неизменность пользовательских данных.",
-          "currentEvidence": "ci-partial",
-          "entry": "tools/test-kual-update.py на финальном ZIP + предлагаемый стенд для полного shell launcher"
+          "currentEvidence": "measured",
+          "entry": "tools/test-kindle-launch.py и tools/test-kual-update.py на обоих точных ZIP"
         }
       ]
     },

@@ -135,8 +135,8 @@ def install_archive(archive, checksum_file):
     return digest
 
 
-def verify_menu():
-    menu = json.loads((STORAGE / MENU).read_text())["items"][0]
+def verify_menu(document):
+    menu = document["items"][0]
     assert menu["name"] == "KOReader"
     stock, voyage, no_framework, update = menu["items"]
     assert stock["name"] == voyage["name"] == "Start KOReader"
@@ -229,9 +229,11 @@ class Fixture:
             assert (STORAGE / name).read_bytes() == name.encode(), name
 
 
-def verify_trace(events, halted, expected_readers=1):
-    relevant = {"iptables", "lipc-set-prop", "killall", "start", "stop", "reader", "gnutar", "curl", "wget"}
-    actual = [[name, *args] for name, _, _, *args in events if name in relevant]
+FRAMEWORK_COMMANDS = {"iptables", "lipc-set-prop", "killall", "start", "stop", "reader", "gnutar", "curl", "wget"}
+
+
+def verify_framework_commands(commands, halted, expected_readers=1):
+    actual = [command for command in commands if command[0] in FRAMEWORK_COMMANDS]
     reader = ["reader", "yes" if halted else "no", "book with spaces.epub"]
     if halted:
         prepare = [["stop", "lab126_gui"]]
@@ -254,15 +256,19 @@ def verify_trace(events, halted, expected_readers=1):
         *[reader] * expected_readers,
         ["killall", "-CONT", "volumd"], *restore, ["iptables", "-D", *FIREWALL_ARGS],
     ], actual
-    pids = [event for event in events if event[0] in relevant]
+    if halted:
+        assert commands.index(["stop", "lab126_gui"]) < commands.index(["usleep", "1250000"]) < commands.index(reader)
+
+
+
+def verify_trace(events, halted, expected_readers=1):
+    verify_framework_commands([[name, *args] for name, _, _, *args in events], halted, expected_readers)
+    pids = [event for event in events if event[0] in FRAMEWORK_COMMANDS]
     launcher_pid, = {int(event[2]) for event in pids}
     reader_pids = [int(event[1]) for event in pids if event[0] == "reader"]
     assert launcher_pid > 1 and len(set(reader_pids)) == expected_readers
     assert launcher_pid not in reader_pids
     assert all(not Path(f"/proc/{pid}").exists() for pid in [launcher_pid, *reader_pids])
-    if halted:
-        commands = [[name, *args] for name, _, _, *args in events]
-        assert commands.index(["stop", "lab126_gui"]) < commands.index(["usleep", "1250000"]) < commands.index(reader)
 
 
 def expect_reader(fixture, process):
@@ -354,7 +360,7 @@ def main():
     if not lua:
         parser.error("provide a Linux LuaJIT executable with --luajit")
     digest = install_archive(args.archive, args.sha256_file)
-    menu = verify_menu()
+    menu = verify_menu(json.loads((STORAGE / MENU).read_text()))
     with tempfile.TemporaryDirectory(prefix="kindle-launch-") as work:
         fixture = Fixture(Path(work))
         cases = verify_launches(fixture, menu)

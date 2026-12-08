@@ -106,6 +106,23 @@ jobs:
           python3 tools/test-kual-update.py "$RUNNER_TEMP/checked-baseline/kindle.zip" > "$reports/base-upgrade.log"
           python3 tools/test-kual-update.py "$RUNNER_TEMP/checked-package/kindle.zip" > "$reports/candidate-upgrade.log"
           python3 tools/check_package_evidence.py "$RUNNER_TEMP"
+      - name: Record applied override order and offline launcher behavior on both ZIPs
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root="$RUNNER_TEMP/checked-package/release-inputs"
+          mkdir "$root"
+          cp "$RUNNER_TEMP/checked-package/launcher.json" "$root/candidate-launcher.json"
+          cp "$RUNNER_TEMP/checked-package/package-evidence/"*-upgrade.log "$root/"
+          docker run --rm --network none \
+            -v "$PWD/tools/test-kindle-launch.py:/test-kindle-launch.py:ro" \
+            -v "$RUNNER_TEMP/checked-baseline:/package:ro" \
+            kindlehf-verify python3 /test-kindle-launch.py /package/kindle.zip \
+            --sha256-file /package/SHA256SUMS > "$root/base-launcher.json"
+          python3 tools/check_build_composition.py --base "$baseline" --candidate "$GITHUB_SHA" --output "$root"
+          python3 tools/check_release_inputs.py "$root" --evidence-root "$RUNNER_TEMP" \
+            --base "$baseline" --candidate "$GITHUB_SHA" \
+            --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip"
       - name: Save the reviewed baseline for upgrade replay
         id: baseline-artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -725,6 +742,7 @@ jobs:
             --candidate-zip checked-package/kindle.zip > evidence-vocabulary-reset/row.json
           /usr/bin/python3 tools/regression_evidence.py assemble --root . \
             checked-package/package-evidence/*-row.json evidence-window-ownership/host/row.json \
+            checked-package/release-inputs/*-row.json \
             evidence-vocabulary-reset/row.json \
             --group evidence-first-book/first-book.json \
             --group evidence-window-ownership/ai-note.json \
@@ -755,6 +773,7 @@ jobs:
             combined-regression-evidence.json
             checked-package/inventory/
             checked-package/package-evidence/
+            checked-package/release-inputs/
             evidence-first-book/
             evidence-rendered-geometry/
             evidence/
