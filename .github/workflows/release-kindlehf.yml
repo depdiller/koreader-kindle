@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish to GitHub Releases (leave unchecked to build and verify a preview)
+        description: Publish the verified ZIP to GitHub Releases
         type: boolean
         default: false
 
@@ -23,7 +23,7 @@ jobs:
   checks:
     uses: ./.github/workflows/check-kindlehf.yml
     with:
-      require_full_evidence: ${{ inputs.publish }}
+      require_full_evidence: true
 
   prepare:
     name: Prepare release files
@@ -61,8 +61,18 @@ jobs:
           path: checked
       - name: Verify and name the checked ZIP
         id: stage
+        env:
+          INSTALLABLE_SHA256: ${{ needs.checks.outputs.installable_sha256 }}
         run: |
-          (cd checked && sha256sum --strict -c SHA256SUMS)
+          if [[ ! "$INSTALLABLE_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Missing SHA-256 from the full archive regression check." >&2
+            exit 1
+          fi
+          (
+            cd checked
+            sha256sum --strict -c SHA256SUMS
+            printf '%s  kindle.zip\n' "$INSTALLABLE_SHA256" | sha256sum --strict -c -
+          )
           version=$(python3 -c 'import json; print(json.load(open("runtime/dependencies.json"))["kindlehf"]["version"])')
           if [[ ! "$version" =~ ^v[0-9]+(\.[0-9]+)+$ ]]; then
             echo "Unsupported KindleHF release version: $version" >&2
