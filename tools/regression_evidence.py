@@ -760,15 +760,17 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
                        *(f"tools/ui/{asset}" for asset in check_reader_variants.SHARED_ASSETS))
             verify_fixture(row, evidence, fixture)
             if (row["oracle_version"] != check_reader_variants.ORACLE
-                    or row["normalization"] != check_reader_variants.NORMALIZATION or row["allowed_deltas"]):
+                    or row["normalization"] != check_reader_variants.normalization(case) or row["allowed_deltas"]):
                 raise ValueError(f"Unexpected reader variants oracle for {'/'.join(key)}")
-            expected = read_json(comparison)
+            observed = {}
             for side in ("base", "candidate"):
-                run, observed = check_reader_variants.measure(
+                run, observed[side] = check_reader_variants.measure(
                     case, comparison.parent / side, key[2], artifacts.root, archive_paths[side], evidence[side]["commit"])
-                rebuilt = json.loads(json.dumps({"oracle": check_reader_variants.ORACLE, **observed}))
-                if run != row[side] or rebuilt != expected:
-                    raise ValueError(f"Reader variant evidence differs from independently measured {side} results")
+                if run != row[side]:
+                    raise ValueError(f"Reader variant artifacts differ from independently measured {side} results")
+            measured = check_reader_variants.compare_observations(case, observed["base"], observed["candidate"])
+            if json.loads(json.dumps(measured)) != read_json(comparison):
+                raise ValueError("Reader variant comparison differs from independently measured results")
         elif key[0] == "platform.reader":
             from ui import check_platform_reader
 

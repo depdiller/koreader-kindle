@@ -38,6 +38,7 @@ NORMALIZATION = [
     "Compare X-Ray layout, actual Dictionary text and Reader position after closed Details are collected",
     "Check the live PDF Dictionary frame is on-screen, and compare the dispatched and painted anchor coordinates independently of header height",
 ]
+XRAY_NORMALIZATION = "Allow the bounded native corner pixels to change only when the fullscreen viewer covers both prior backgrounds"
 Fields = tuple[str, ...]
 
 
@@ -141,6 +142,38 @@ def check_geometry(path: Path, width: int, height: int, dpi: int) -> list[Fields
     return rows
 
 
+def measure_xray_corners(directory: Path, stages: list[Fields], width: int, height: int, dpi: int):
+    from PIL import Image, ImageChops
+
+    require([parts[0] for parts in stages] == ["before", "after"], "Missing X-Ray corner bounds")
+    observations, digests, files = {}, {}, []
+    for stage, recorded_limit in stages:
+        w, h = (width, height) if stage == "before" else (height, width)
+        limit = int(recorded_limit)
+        require(0 < limit <= math.ceil(10 * max(min(w, h) / 600, dpi / 160)), "Invalid native X-Ray corner radius")
+        paths = [directory / f"xray-{kind}-{stage}.png" for kind in ("rotation", "gray", "framebuffer")]
+        images = []
+        for path in paths:
+            png_digest(path, (w, h))
+            with Image.open(path) as source:
+                images.append(source.convert("L"))
+        canonical, gray, actual = images
+        background = ImageChops.difference(canonical, gray)
+        framebuffer = ImageChops.difference(canonical, actual)
+        corners = [(x, y, x + limit, y + limit) for x in (0, w - limit) for y in (0, h - limit)]
+        changed = []
+        for box in corners:
+            changed.append(sum(background.crop(box).histogram()[1:]))
+            background.paste(0, box)
+            canonical.paste(0, box)
+        require(background.getbbox() is None, "X-Ray Details exposed the previous background outside its native corners")
+        observations[stage] = {"corner_pixels_by_quadrant": changed,
+                               "framebuffer_difference": sum(framebuffer.histogram()[1:]), "corner_limit": limit}
+        digests[f"xray-rotation-{stage}"] = hashlib.sha256(canonical.tobytes()).hexdigest()
+        files.extend(paths[1:])
+    return observations, digests, files
+
+
 def check_trace(case: str, directory: Path, width: int, height: int, dpi: int) -> tuple[dict[str, object], list[Path]]:
     path = directory / "reader-variants.tsv"
     trace = read_trace(path)
@@ -176,6 +209,13 @@ def check_trace(case: str, directory: Path, width: int, height: int, dpi: int) -
 
     measured: dict[str, object] = {"frames": frames, "refresh": refreshes}
     if case == "xray-details":
+        repaint_log = directory / "xray-repaint.tsv"
+        repaint = read_trace(repaint_log)
+        require(set(repaint) == {"xray-corner"}, "Unexpected X-Ray repaint observations")
+        corners, digests, corner_files = measure_xray_corners(directory, repaint["xray-corner"], width, height, dpi)
+        measured["corners"] = corners
+        frames.update(digests)
+        files.extend([repaint_log, *corner_files])
         count, retained, before, after, on_top = single("xray-closed")
         require(int(count) >= 4 and retained == "0" and bool(before) and before == after and on_top == "true",
                 f"X-Ray retained closed Details or changed reading position: {(count, retained, before, after, on_top)}")
@@ -322,19 +362,37 @@ def measure(case: str, directory: Path, profile: str, root: Path, archive: Path,
     return evidence, {"engine": (meta["core"], meta["arch"], meta["appimage_sha256"]), **observations}
 
 
+def normalization(case: str) -> list[str]:
+    return [*NORMALIZATION, XRAY_NORMALIZATION] if case == "xray-details" else NORMALIZATION
+
+
+def compare_observations(case: str, before: dict, after: dict) -> dict:
+    changed = [key for key, value in before.items() if after[key] != value and key != "corners"]
+    require(not changed, f"{case} observations changed in {', '.join(changed)}")
+    result = {"oracle": ORACLE, **after}
+    if case == "xray-details":
+        for stage, found in before["corners"].items():
+            candidate = after["corners"][stage]
+            require(found["corner_limit"] == candidate["corner_limit"], "X-Ray native corner radius changed")
+            require(all(found["corner_pixels_by_quadrant"]), "The baseline must show the X-Ray corner defect")
+            require(not any(candidate["corner_pixels_by_quadrant"]) and candidate["framebuffer_difference"] == 0,
+                    "The X-Ray viewer must fully repaint its screen before and after rotation")
+        result["baseline_corners"] = before["corners"]
+    return result
+
+
 def build_row(case: str, directory: Path, profile: str, root: Path, base_zip: Path, base_ref: str,
               candidate_zip: Path, candidate_ref: str) -> Result:
     base, before = measure(case, directory / "base", profile, root, base_zip, base_ref)
     candidate, after = measure(case, directory / "candidate", profile, root, candidate_zip, candidate_ref)
     require(base["distribution_sha256"] != candidate["distribution_sha256"], "Expected distinct KindleHF archives")
-    changed = [key for key, value in before.items() if after[key] != value]
-    require(not changed, f"{directory}: {case} observations changed in {', '.join(changed)}")
+    measured = compare_observations(case, before, after)
     comparison = directory / "reader-variants.json"
-    comparison.write_text(json.dumps({"oracle": ORACLE, **after}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    comparison.write_text(json.dumps(measured, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return {"contract": CONTRACT, "case": case, "profile": profile, "mode": "parity",
             "input": {"fixture_sha256": fixture_digest(case)}, "base": base, "candidate": candidate,
             "comparison": artifact(comparison, root), "oracle_version": ORACLE,
-            "normalization": NORMALIZATION, "allowed_deltas": []}
+            "normalization": normalization(case), "allowed_deltas": []}
 
 
 def main(argv: Sequence[str] | None = None) -> None:

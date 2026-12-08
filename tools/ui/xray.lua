@@ -458,6 +458,11 @@ local function captureRotation(viewer, screen, output, stage)
     screen:shot(filename)
     if os.getenv("KINDLE_VARIANT_CASE") ~= "xray-details" then return end
 
+    local size = require("ui/size")
+    local radius = size.radius.window + size.border.window
+    local trace = assert(io.open(output .. "/xray-repaint.tsv", stage == "before" and "w" or "a"))
+    trace:write("xray-corner\t", stage, "\t", radius, "\n")
+    trace:close()
     local Blitbuffer = require("ffi/blitbuffer")
     local canvas = Blitbuffer.new(screen:getWidth(), screen:getHeight(), Blitbuffer.TYPE_BB8)
     local function draw(color, path)
