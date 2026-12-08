@@ -164,10 +164,27 @@ function ActionMenu.showTextPrompt(owner, spec, draft, parent)
     return dialog
 end
 
--- Native PathChooser child windows participate in the same ownership as Chat menus.
+local function closePathWindow(chooser)
+    local child = chooser._assistant_path_window
+    if child then UIManager:close(child) end
+end
+
+-- Use the project ownership API when available. A stock PathChooser still owns
+-- the one active export child so rotation can capture it before teardown.
 local function trackPathWindow(chooser, window)
     local ownership = package.loaded.kindle_dialog_ownership
-    if ownership then ownership.track(chooser, window, "_assistant_path_window") end
+    if ownership then
+        ownership.track(chooser, window, "_assistant_path_window")
+        return
+    end
+    if chooser._assistant_path_window == window then return end
+    closePathWindow(chooser)
+    chooser._assistant_path_window = window
+    local on_close = window.onCloseWidget
+    function window:onCloseWidget()
+        if chooser._assistant_path_window == self then chooser._assistant_path_window = nil end
+        if on_close then on_close(self) end
+    end
 end
 
 local function showFolderShortcuts(chooser)
@@ -253,6 +270,13 @@ function ActionMenu.showPathChooser(owner, options)
             return handled
         end,
     }
+    if not package.loaded.kindle_dialog_ownership then
+        local on_close = chooser.onCloseWidget
+        function chooser:onCloseWidget()
+            closePathWindow(self)
+            if on_close then on_close(self) end
+        end
+    end
     function chooser:_assistant_capture_reopen()
         local state = {
             title = options.title,

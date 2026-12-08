@@ -1397,6 +1397,9 @@ function ChatHistoryDialog:continueChat(ui, document_path, chat, chat_history_ma
             original_history = history,
             original_highlighted_text = chat_highlighted_text,
             session_web_search_override = session_web_search,  -- Preserve session override
+            reply_draft = state and state.reply_draft,
+            reply_cursor = state and state.reply_cursor,
+            include_reply_nearby = state and state.include_reply_nearby,
             _plugin = ui and ui.koassistant,  -- For text selection dictionary lookup
             _ui = ui,  -- For text selection dictionary lookup
             settings_callback = function(path, value)
@@ -1573,7 +1576,11 @@ function ChatHistoryDialog:continueChat(ui, document_path, chat, chat_history_ma
 
         self_ref.current_chat_viewer = viewer
         UIManager:show(viewer)
-        if state and state.reopen_owned_window then state.reopen_owned_window(viewer) end
+        if state and state.reply_open then
+            viewer:restoreReply(state)
+        elseif state and state.reopen_owned_window then
+            state.reopen_owned_window(viewer)
+        end
     end
 
     showChatViewer()

@@ -1081,11 +1081,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
         if failure then
             new_viewer:showRequestFailure(failure)
         elseif state.reply_open then
-            new_viewer._restore_reply_keyboard = state.reply_keyboard
-            new_viewer:askAnotherQuestion()
-            if state.reply_overlay and new_viewer._reply_dialog then
-                state.reply_overlay._assistant_reopen(new_viewer._reply_dialog)
-            end
+            new_viewer:restoreReply(state)
         elseif state.reopen_owned_window then
             state.reopen_owned_window(new_viewer)
         end

@@ -5508,6 +5508,14 @@ function ChatGPTViewer:captureState()
   }
 end
 
+function ChatGPTViewer:restoreReply(state)
+  self._restore_reply_keyboard = state.reply_keyboard
+  self:askAnotherQuestion()
+  if state.reply_overlay and self._reply_dialog then
+    state.reply_overlay._assistant_reopen(self._reply_dialog)
+  end
+end
+
 -- Restore scroll position after recreation
 function ChatGPTViewer:restoreScrollPosition(scroll_ratio)
   if self.scroll_text_w and scroll_ratio and scroll_ratio > 0 then
