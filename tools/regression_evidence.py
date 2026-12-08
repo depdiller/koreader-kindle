@@ -25,6 +25,7 @@ DISTRIBUTION_CASES = {
     ("release.package", "manual-overlay"),
     ("runtime.module-install", "failed-bootstrap"),
     ("runtime.resource-budget", "cycles-after-warmup"),
+    ("windows.page-preview", "notes-and-card-preview"),
     ("notes.pdf-annotation", "pdf-save-delete"),
     ("vocab.sync-reset", "unilateral-reset"),
     ("windows.close-error", "ai-note-owner"),
@@ -523,6 +524,24 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                 if measured["revisions"][side] != {"source": evidence[side]["commit"],
                                                    "distribution_sha256": row[side]["distribution_sha256"]}:
                     raise ValueError(f"Wrong {side} revision or ZIP for window budget")
+        elif key[:2] == ("windows.page-preview", "notes-and-card-preview"):
+            from ui import check_page_preview
+
+            if (row["oracle_version"] != check_page_preview.ORACLE
+                    or row["normalization"] or row["allowed_deltas"]):
+                raise ValueError(f"Unexpected page preview oracle for {'/'.join(key)}")
+            verify_fixture(row, evidence, check_page_preview.FIXTURES)
+            measured = check_page_preview.measure(comparison.parent, key[2])
+            if measured != read_json(comparison):
+                raise ValueError(f"Page preview evidence differs from its measured results for {'/'.join(key)}")
+            for side in ("base", "candidate"):
+                log, files = check_page_preview.evidence_files(comparison.parent, side)
+                recorded = {artifacts.check(item) for item in row[side]["observables"]}
+                if log != artifacts.check(row[side]["log"]) or recorded != set(files):
+                    raise ValueError(f"Missing measured page preview artifacts for {side}")
+                if measured["revisions"][side] != {"source": evidence[side]["commit"],
+                                                   "distribution_sha256": row[side]["distribution_sha256"]}:
+                    raise ValueError(f"Wrong {side} revision or ZIP for page preview")
         elif key[:2] == ("vocab.sync-reset", "unilateral-reset"):
             import check_vocab_reset_evidence
 

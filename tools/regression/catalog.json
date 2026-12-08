@@ -1078,8 +1078,8 @@
           "fixture": "Заметка, карточка с источником и штатный PageBrowser",
           "exercise": "Открыть все три маршрута, повернуть, закрыть, сменить книгу при незавершённой плитке.",
           "oracle": "У каждой просьбы свой владелец, поздняя плитка не обновляет закрытый экран, освобождены ресурсы. Обычный PageBrowser и позиция основного чтения сохранены.",
-          "currentEvidence": "ci-partial",
-          "entry": "tools/ui_test.py --notes, --vocabulary definition и отдельный контроль PageBrowser"
+          "currentEvidence": "measured",
+          "entry": "tools/ui/check_page_preview.py сравнивает PNG, геометрию, смену книги и освобождение запросов на двух ZIP"
         }
       ]
     },

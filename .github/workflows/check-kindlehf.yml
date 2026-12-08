@@ -14,6 +14,8 @@ on:
     outputs:
       package_artifact_id:
         value: ${{ jobs.package.outputs.artifact_id }}
+      installable_sha256:
+        value: ${{ jobs.measured-repair-evidence.outputs.installable_sha256 }}
 
 permissions:
   contents: read
@@ -436,6 +438,43 @@ jobs:
           path: builds/window-budget-evidence/
           if-no-files-found: warn
           retention-days: 7
+      - name: Compare Book note, Vocabulary and stock page previews
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/page-preview-evidence
+          pair="$root/$PROFILE"
+          mkdir -p "$pair"/{base,candidate}
+          cp -R builds/ui-ci/notes "$pair/candidate/notes"
+          cp -R builds/ui-ci/vocabulary-definition "$pair/candidate/vocabulary"
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --profile "$PROFILE" --notes --output "$pair/base/notes"
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --profile "$PROFILE" --vocabulary definition --output "$pair/base/vocabulary"
+          if [[ "$PROFILE" == compact ]]; then
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+              --profile "$PROFILE" --lifecycle 110 --lifecycle-budget --timeout 360 --output "$pair/base/lifecycle"
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --profile "$PROFILE" --lifecycle 110 --lifecycle-budget --timeout 360 --output "$pair/candidate/lifecycle"
+          else
+            cp -R "builds/window-budget-evidence/$PROFILE/base-1" "$pair/base/lifecycle"
+            cp -R "builds/window-budget-evidence/$PROFILE/candidate-1" "$pair/candidate/lifecycle"
+          fi
+          /usr/bin/python3 tools/ui/check_page_preview.py "$pair" \
+            --profile "$PROFILE" --evidence-root "$root" > "$pair/row.json"
+      - name: Save page preview measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page-preview-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/page-preview-evidence/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Verify Simple UI and protected PDF entry
         env:
           PROFILE: ${{ matrix.profile }}
@@ -558,8 +597,10 @@ jobs:
           retention-days: 30
 
   measured-repair-evidence:
-    name: Verify measured repairs and selection parity
+    name: Verify archive regression evidence
     needs: [package, ui]
+    outputs:
+      installable_sha256: ${{ steps.verify-archive.outputs.installable_sha256 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -614,6 +655,11 @@ jobs:
           path: evidence-window-ownership
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: page-preview-evidence-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-page-preview
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           artifact-ids: ${{ needs.package.outputs.artifact_id }}
           merge-multiple: true
           path: checked-package
@@ -648,6 +694,7 @@ jobs:
             --root evidence-selection --phase local --base "$base" \
             --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
       - name: Verify the combined archive evidence and packaging inventories
+        id: verify-archive
         env:
           REQUIRE_FULL_EVIDENCE: ${{ inputs.require_full_evidence }}
         run: |
@@ -666,6 +713,8 @@ jobs:
             --base "$base" --phase local > evidence-window-ownership/ai-note.json
           /usr/bin/python3 tools/regression_evidence.py assemble evidence-pdf-persistence/*/row.json \
             --base "$base" --phase local > evidence-pdf-persistence/pdf-persistence.json
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-page-preview/*/row.json \
+            --base "$base" --phase local > evidence-page-preview/page-preview.json
           mkdir -p evidence-window-ownership/host
           /usr/bin/python3 tools/ui/check_ownership_repair.py evidence-window-ownership/host child-close-throws \
             --profile host --evidence-root . --base-zip checked-baseline/kindle.zip \
@@ -680,6 +729,7 @@ jobs:
             --group evidence-first-book/first-book.json \
             --group evidence-window-ownership/ai-note.json \
             --group evidence-window-budget/window-budget.json \
+            --group evidence-page-preview/page-preview.json \
             --group evidence-rendered-geometry/geometry.json \
             --group evidence/pencil-repair.json \
             --group evidence-pdf/pdf-repair.json \
@@ -693,6 +743,10 @@ jobs:
           /usr/bin/python3 tools/regression_evidence.py verify combined-regression-evidence.json \
             --root . --phase "$phase" --base "$base" \
             --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
+          if [[ "$phase" == release ]]; then
+            sha=$(sha256sum checked-package/kindle.zip | cut -d ' ' -f 1)
+            printf 'installable_sha256=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -707,6 +761,7 @@ jobs:
             evidence-pdf/
             evidence-pdf-persistence/
             evidence-window-budget/
+            evidence-page-preview/
             evidence-window-ownership/
             evidence-vocabulary/
             evidence-vocabulary-reset/
