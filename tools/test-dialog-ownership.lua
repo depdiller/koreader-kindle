@@ -1,6 +1,8 @@
 -- Run from the repository root with luajit tools/test-dialog-ownership.lua.
-local core = "runtime/kindlehf-v2025.10/koreader/frontend/"
-local plugin = "addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua"
+local packaged = arg[2]
+local core = (packaged or "runtime/kindlehf-v2025.10/koreader") .. "/frontend/"
+local addons = packaged or "addons"
+local plugin = addons .. "/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua"
 
 local function loadMethod(file, class, method, env)
     local stream = assert(io.open(file))
@@ -42,10 +44,11 @@ local function assertStack(...)
 end
 
 package.loaded["ui/uimanager"] = UIManager
-dofile("addons/patches/2-dialog-ownership.lua")
+dofile(addons .. "/patches/2-dialog-ownership.lua")
 local Windows = require("kindle_dialog_ownership")
 
 local function testLifecycle()
+    local repaired = true
     for _, event in ipairs({ "onFlushSettings", "onCloseWidget" }) do
         local unrelated, owner, sibling, faulty = widget(), widget(), widget(), widget()
         local original_error = {}
@@ -62,24 +65,35 @@ local function testLifecycle()
 
         local ok, err = pcall(UIManager.close, UIManager, owner)
         assert(not ok and err == original_error, "close must propagate the original error")
-        assert(owner.faulty == faulty and faulty._kindle_dialog_owner == owner, "open child lost ownership")
-        assert(owner.sibling == nil and sibling._kindle_dialog_owner == nil, "sibling did not close")
-        assertStack(unrelated, owner, faulty)
-        assert(not Windows.isClosing(owner) and not Windows.isClosing(faulty), "close flag stuck")
+        local keeps_owner = owner.faulty == faulty and faulty._kindle_dialog_owner == owner
+        local closes_sibling = owner.sibling == nil and sibling._kindle_dialog_owner == nil
+        local clears_flags = not Windows.isClosing(owner) and not Windows.isClosing(faulty)
         assert(owner_closes == 0, "owner tore down while a child is still open")
+        assert(UIManager._window_stack[1].widget == unrelated and UIManager:isWidgetShown(faulty),
+            "First attempt changed the unrelated window or removed the failed one")
 
         fail = false
         UIManager:close(owner)
         Windows.close(owner)
         UIManager:close(owner)
-        assertStack(unrelated)
-        assert(not owner.faulty and not Windows.lastChild(owner) and not faulty._kindle_dialog_owner)
-        assert(owner_closes == 1, "repeated close ran the close handler again")
-        UIManager:show(owner)
-        UIManager:close(owner)
-        assert(owner_closes == 2, "reopened owner did not handle close")
+        local retry_closes = #UIManager._window_stack == 1 and UIManager._window_stack[1].widget == unrelated
+            and not owner.faulty and not Windows.lastChild(owner) and not faulty._kindle_dialog_owner
+            and owner_closes == 1
+        print(("window_close	%s	%s	%s	%s	%s"):format(event, tostring(keeps_owner),
+            tostring(closes_sibling), tostring(clears_flags), tostring(retry_closes)))
+        if keeps_owner and closes_sibling and clears_flags and retry_closes then
+            UIManager:show(owner)
+            UIManager:close(owner)
+            assert(owner_closes == 2, "reopened owner did not handle close")
+        else
+            repaired = false
+            UIManager:close(faulty)
+            UIManager:close(sibling)
+        end
         UIManager:close(unrelated)
+        assertStack()
     end
+    assert(repaired, "WINDOW_CLOSE_RETRY_ORPHANS")
 
     local parent, owner, replacement = widget(), widget(), widget()
     local fail = true
@@ -164,8 +178,8 @@ local function testNotes()
     for _, method in ipairs({ "saveToNote", "onCloseWidget", "_handleScreenChange", "onScreenResize" }) do
         loadMethod(plugin, "ChatGPTViewer", method, chat_env)
     end
-    dofile("addons/patches/25-editnote-margins.lua")
-    dofile("addons/patches/23-koa-popup.lua")
+    dofile(addons .. "/patches/25-editnote-margins.lua")
+    dofile(addons .. "/patches/23-koa-popup.lua")
 
     local function openBook()
         local annotations = {}

@@ -24,6 +24,9 @@ DISTRIBUTION_CASES = {
     ("release.package", "upgrade-rollback"),
     ("release.package", "manual-overlay"),
     ("runtime.module-install", "failed-bootstrap"),
+    ("runtime.resource-budget", "cycles-after-warmup"),
+    ("windows.close-error", "ai-note-owner"),
+    ("windows.close-error", "child-close-throws"),
     ("ui.rendered-geometry", "divider-and-content"),
     ("ui.rendered-geometry", "input-edges"),
     ("ui.rendered-geometry", "stock-control"),
@@ -471,6 +474,53 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                 if measured["revisions"][side] != {"source": evidence[side]["commit"],
                                                    "distribution_sha256": row[side]["distribution_sha256"]}:
                     raise ValueError(f"Wrong {side} revision or ZIP for rendered geometry")
+        elif key[0] == "windows.close-error":
+            from ui import check_ownership_repair
+
+            spec = check_ownership_repair.CASES[key[1]]
+            if (row["oracle_version"] != check_ownership_repair.ORACLE
+                    or row["normalization"] or row["allowed_deltas"] != spec["delta"]):
+                raise ValueError(f"Unexpected window ownership oracle for {'/'.join(key)}")
+            verify_fixture(row, evidence, spec["fixture"])
+            archives = {} if key[2] == "host" else None
+            for side in ("base", "candidate"):
+                log, files = check_ownership_repair.file_paths(comparison.parent, key[1], side)
+                recorded = {artifacts.check(item) for item in row[side]["observables"]}
+                if archives is not None:
+                    if len(recorded) != 1:
+                        raise ValueError(f"Host ownership evidence requires the {side} archive")
+                    archives[side] = next(iter(recorded))
+                elif recorded != set(files):
+                    raise ValueError(f"Missing measured window ownership artifacts for {side}")
+                if log != artifacts.check(row[side]["log"]):
+                    raise ValueError(f"Wrong window ownership log for {side}")
+            measured = check_ownership_repair.measure(comparison.parent, key[1], key[2], archives, dependencies.ROOT)
+            if measured != read_json(comparison):
+                raise ValueError(f"Window ownership comparison differs from its measured results for {'/'.join(key)}")
+            for side in ("base", "candidate"):
+                expected = {"distribution_sha256": row[side]["distribution_sha256"]}
+                if archives is None:
+                    expected["source"] = evidence[side]["commit"]
+                if measured["revisions"][side] != expected:
+                    raise ValueError(f"Wrong {side} revision or ZIP for window ownership")
+        elif key[:2] == ("runtime.resource-budget", "cycles-after-warmup"):
+            from ui import check_window_budget
+
+            if (row["oracle_version"] != check_window_budget.ORACLE
+                    or row["normalization"] or row["allowed_deltas"]):
+                raise ValueError(f"Unexpected window budget oracle for {'/'.join(key)}")
+            verify_fixture(row, evidence, check_window_budget.FIXTURES)
+            measured = check_window_budget.measure(comparison.parent, key[2])
+            if measured != read_json(comparison):
+                raise ValueError(f"Window budget comparison differs from its measured results for {'/'.join(key)}")
+            for side in ("base", "candidate"):
+                log, files = check_window_budget.evidence_files(comparison.parent, side)
+                recorded = {artifacts.check(item) for item in row[side]["observables"]}
+                if log != artifacts.check(row[side]["log"]) or recorded != set(files):
+                    raise ValueError(f"Missing measured window budget artifacts for {side}")
+                if measured["revisions"][side] != {"source": evidence[side]["commit"],
+                                                   "distribution_sha256": row[side]["distribution_sha256"]}:
+                    raise ValueError(f"Wrong {side} revision or ZIP for window budget")
         elif key[0] == "selection.menus":
             from ui import check_selection_parity
 

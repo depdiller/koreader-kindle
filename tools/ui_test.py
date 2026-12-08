@@ -214,6 +214,8 @@ def exercise(args, output, core, source, digest, distribution_digest):
         "first_book_open": args.first_book_open,
         "legacy_russian_ui": legacy_russian_ui,
     }
+    if args.lifecycle_budget:
+        metadata["lifecycle_budget"] = True
     if args.pdf_write_failure:
         metadata["pdf_write_failure"] = args.pdf_write_failure
     if distribution_digest:
@@ -469,6 +471,8 @@ def exercise(args, output, core, source, digest, distribution_digest):
         if args.lifecycle:
             env["KINDLE_LIFECYCLE_SCENARIO"] = str(ASSETS / "lifecycle.lua")
             env["KINDLE_LIFECYCLE_CYCLES"] = str(args.lifecycle)
+            if args.lifecycle_budget:
+                env["KINDLE_LIFECYCLE_BUDGET"] = "1"
         if args.notes:
             env["KINDLE_NOTES_SCENARIO"] = str(ASSETS / "notes.lua")
         if args.translation:
@@ -625,6 +629,8 @@ def argument_parser():
     scenario.add_argument("--first-book-open", choices=("epub", "pdf"),
                           help="open a book from the library and resume it after restarting")
     scenario.add_argument("--vocabulary", choices=("manual", "manual-legacy", "definition", "bootstrap", "words-boundary"), help="follow the highlight test with a Vocabulary Builder scenario")
+    parser.add_argument("--lifecycle-budget", action="store_true",
+                        help="measure 10 warmup and 100 shared window cycles on an archived distribution")
     parser.add_argument("--pdf-write-failure", choices=("before-cancel", "after-cancel", "before-retry", "after-retry"),
                         help="simulate an error around the second PDF annotation update")
     parser.add_argument("--library-layout", choices=("simpleui", "projecttitle", "standard", "fallback", "switch", "legacy-manual"),
@@ -643,6 +649,8 @@ def main():
         parser.error("--cycles and --timeout must be positive")
     if args.lifecycle is not None and args.lifecycle < 1:
         parser.error("--lifecycle must be positive")
+    if args.lifecycle_budget and (args.lifecycle != 110 or not args.distribution_zip):
+        parser.error("--lifecycle-budget requires --lifecycle 110 and --distribution-zip")
     if any((args.upgrade_from, args.upgrade_zip)) and not all(
             (args.upgrade_from, args.upgrade_zip, args.distribution_zip, args.first_book_open)):
         parser.error("upgrade requires --upgrade-from, --upgrade-zip, --distribution-zip and --first-book-open")

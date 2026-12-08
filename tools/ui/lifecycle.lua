@@ -37,6 +37,7 @@ end
 return function(reader, point, output, finish)
     local highlight = reader.highlight
     local max_rounds = assert(tonumber(os.getenv("KINDLE_LIFECYCLE_CYCLES")))
+    local budget = os.getenv("KINDLE_LIFECYCLE_BUDGET") == "1"
     local passage = string.rep("The boat passed the lighthouse at dawn. ", 35)
     local translation = string.rep("Le bateau a passé le phare à l'aube. ", 25)
     local answer = "The lighthouse marks the entrance to the harbour.\n"
@@ -44,7 +45,17 @@ return function(reader, point, output, finish)
     local windows = setmetatable({}, { __mode = "v" })
     local query = Trapper.dismissableRunInSubprocess
     local report = assert(io.open(output .. "/dialog-memory.tsv", "w"))
-    report:write("round\trss_kib\tlua_kib\topen_fds\tretained_widgets\n")
+    report:write("round\trss_kib\tlua_kib\topen_fds\tretained_widgets")
+    if budget then report:write("\tchild_processes\tcycle_ms") end
+    report:write("\n")
+    local cycle_ms = 0
+
+    local function childCount()
+        local children = assert(io.open("/proc/thread-self/children"))
+        local _, count = children:read("*a"):gsub("%d+", "")
+        children:close()
+        return count
+    end
     local round, expected_fds, note_index = 0
     local observed, first_in_round = 0, 1
     local word_saved = false
@@ -269,18 +280,40 @@ return function(reader, point, output, finish)
         return showResult()
     end
 
-    local function checkAIEditor(book, viewer, count)
+    local function auditAI(event, ...)
+        local metrics = assert(io.open(output .. "/ai-note-ownership.tsv", "a"))
+        metrics:write(event)
+        for index = 1, select("#", ...) do
+            metrics:write("\t", tostring(select(index, ...)))
+        end
+        metrics:write("\n")
+        metrics:close()
+    end
+
+    local function checkAIEditor(book, viewer, count, event)
         local editor = assert(findEditor(), "AI result did not open a Book note editor")
-        assert(editor._kindle_dialog_owner == viewer and viewer._kindle_dialog_owner == book,
-            "AI Book note lost its result or document owner")
-        assert(#book.annotation.annotations == count + 1 and editor:getInputText() ~= "",
-            "AI Book note did not create its draft")
+        local owns_editor = editor._kindle_dialog_owner == viewer
+        local owns_result = viewer._kindle_dialog_owner == book
+        local draft = #book.annotation.annotations - count
         local keyboard = assert(editor._input_widget.keyboard)
-        assert(editor:isKeyboardVisible() and UIManager:isWidgetShown(keyboard), "AI Book note keyboard did not open")
+        local keyboard_visible = editor:isKeyboardVisible() and UIManager:isWidgetShown(keyboard)
+        auditAI(event .. "-open", owns_editor, owns_result, draft, keyboard_visible)
+        assert(draft == 1 and editor:getInputText() ~= "", "AI Book note did not create its draft")
+        assert(keyboard_visible, "AI Book note keyboard did not open")
+        if not (owns_editor and owns_result) then
+            viewer:onClose()
+            local editor_open = UIManager:isWidgetShown(editor)
+            auditAI(event .. "-orphan", UIManager:isWidgetShown(viewer), editor_open,
+                #book.annotation.annotations - count, UIManager:isWidgetShown(keyboard))
+            assert(not editor_open, "AI_NOTE_OUTLIVES_RESULT")
+            error("AI Book note lost its explicit result or document owner")
+        end
         return editor, keyboard
     end
 
-    local function checkAIClosed(book, result, editor, keyboard, count)
+    local function checkAIClosed(book, result, editor, keyboard, count, event)
+        auditAI(event .. "-close", UIManager:isWidgetShown(result), UIManager:isWidgetShown(editor),
+            #book.annotation.annotations - count, UIManager:isWidgetShown(keyboard))
         checkClosed(result, "AI result")
         checkClosed(editor, "AI Book note editor")
         checkClosed(keyboard, "AI Book note keyboard")
@@ -295,23 +328,23 @@ return function(reader, point, output, finish)
         click(quick_define._actions_menu, "save_destinations")
         UIManager:forceRePaint()
         if not findEditor() then click(quick_define._actions_menu, "book_note") end
-        local editor, keyboard = checkAIEditor(reader, quick_define, count)
+        local editor, keyboard = checkAIEditor(reader, quick_define, count, "quick-define")
         quick_define:onClose()
-        checkAIClosed(reader, quick_define, editor, keyboard, count)
+        checkAIClosed(reader, quick_define, editor, keyboard, count, "quick-define")
         assert(top() == reader, "Closing a Quick Define draft did not return to the book")
 
         local viewer = openAIResult(reader, false)
         selectText(viewer.scroll_text_w.text_widget)
         local menu = assert(viewer._text_selection_popup)
         assert(menu:getButtonById("book_note")).callback()
-        editor, keyboard = checkAIEditor(reader, viewer, count)
+        editor, keyboard = checkAIEditor(reader, viewer, count, "rotation")
         checkClosed(menu, "AI selection menu")
         local screen = Device.screen
         local original_mode = screen:getRotationMode()
         local rotated_mode = (original_mode + 1) % 4
         UIManager:broadcastEvent(Event:new("SetRotationMode", rotated_mode))
         assert(screen:getRotationMode() == rotated_mode, "Open AI editor prevented rotation")
-        checkAIClosed(reader, viewer, editor, keyboard, count)
+        checkAIClosed(reader, viewer, editor, keyboard, count, "rotation")
         UIManager:scheduleIn(0.3, function()
             local ok, err = xpcall(function()
                 local recreated = assert(_G.ActiveChatViewer)
@@ -346,9 +379,9 @@ return function(reader, point, output, finish)
                     local count = #new_reader.annotation.annotations
                     local result = openAIResult(new_reader, false)
                     result:saveToNote()
-                    local editor, keyboard = checkAIEditor(new_reader, result, count)
+                    local editor, keyboard = checkAIEditor(new_reader, result, count, "reader-close")
                     new_reader:onClose()
-                    checkAIClosed(new_reader, result, editor, keyboard, count)
+                    checkAIClosed(new_reader, result, editor, keyboard, count, "reader-close")
                     assert(not _G.ActiveChatViewer and not ReaderUI.instance)
                     print("AI Book note owner, keyboard, rotation and document close passed")
                 end, debug.traceback)
@@ -451,9 +484,29 @@ return function(reader, point, output, finish)
                 UIManager:broadcastEvent(Event:new("SetRotationMode", mode))
                 assert(top() == reader and screen:getRotationMode() == mode)
                 print("Page preview retry, obsolete result and rotation passed")
+                -- The simulated worker stores callbacks that would already have
+                -- returned in the reader. Release the fixture's own references.
+                note, preview, callbacks = nil, nil, nil
                 return nextStep()
             end, debug.traceback)
             if not rotated then complete(rotated, err) end
+        end)
+    end
+
+    local function finishBudget()
+        UIManager:tickAfterNext(function()
+            local ok, err = xpcall(function()
+                UIManager:forceRePaint()
+                local rss, lua_kib, fd = measure()
+                local children = childCount()
+                local retained = next(windows) and 1 or 0
+                report:write(("final\t%s\t%.1f\t%d\t%d\t%d\t0\n"):format(
+                    rss, lua_kib, fd, retained, children))
+                assert(fd == expected_fds and retained == 0 and children == 0,
+                    "Window lifecycle left a descriptor, widget or child process after final cleanup")
+                print("Measured 10 warmup and 100 window lifecycle cycles")
+            end, debug.traceback)
+            complete(ok, err)
         end)
     end
 
@@ -467,21 +520,28 @@ return function(reader, point, output, finish)
                 retained = retained + 1
                 assert(index >= first_in_round, "Closed widget retained from an earlier round")
             end
-            report:write(("%d\t%s\t%.1f\t%d\t%d\n"):format(round, rss, lua_kib, fd, retained))
+            report:write(("%d\t%s\t%.1f\t%d\t%d"):format(round, rss, lua_kib, fd, retained))
+            if budget then report:write(("\t%d\t%.3f"):format(childCount(), cycle_ms)) end
+            report:write("\n")
             report:flush()
             if round == 10 then expected_fds = fd end
             if expected_fds then assert(fd == expected_fds, "Open descriptor count changed after warm-up") end
             if finished then
                 return checkPreviewRequests(function()
-                    checkPageBrowser(function() aiNoteCycle(reloadBook) end)
+                    checkPageBrowser(budget and finishBudget or function() aiNoteCycle(reloadBook) end)
                 end)
             end
             first_in_round = observed + 1
             round = round + 1
+            local started = budget and time.now()
             bookNoteCycle()
             translationCycle()
             dictionaryCycle()
             resultSelectionCycle()
+            if started then
+                UIManager:forceRePaint()
+                cycle_ms = time.to_ms(time.now() - started)
+            end
         end, debug.traceback)
         if not ok then
             complete(ok, err)
