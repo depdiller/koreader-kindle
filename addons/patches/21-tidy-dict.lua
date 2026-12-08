@@ -29,8 +29,8 @@ local REMOVE_BUTTON_IDS = {
 function DictQuickLookup:adjustLookupEditButtonSpec(spec)
     if self.is_wiki or self.is_wiki_fullpage or not Device:isTouchDevice() then return end
     local target = Layout.target()
-    -- Put the extra touch width on the outside so the glyph sits close to the count.
-    spec.padding_left = math.max(spec.padding, Size.padding.default - 1)
+    -- Balance the visible gap to the count with the inset from the dialog border.
+    spec.padding_left = math.max(spec.padding, Size.padding.large - Size.padding.tiny)
     spec.padding_right = math.max(spec.padding, target - spec.width - spec.padding_left)
     spec.padding_bottom = math.max(spec.padding, target - spec.height)
     local close = self.dict_title.right_button

@@ -466,7 +466,8 @@ local function checkDictionaryPencil(popup, output)
     local target_gap = mirrored and count.x - (rect.x + rect.w) or rect.x - (count.x + count.w)
     assert(target_gap == 1, "The result count must leave one pixel outside the inclusive pencil target")
     local glyph_gap = mirrored and count.x - (glyph.x + glyph.w) or glyph.x - (count.x + count.w)
-    assert(glyph_gap == Size.padding.default, "The pencil glyph is too far from the result count")
+    assert(glyph_gap == Size.padding.large - Size.padding.tiny + 1,
+        "Unexpected spacing between the result count and pencil glyph")
     assert(popup.dict_frame.dimen:contains(rect), "The pencil target extends past the dictionary frame")
     local close = popup.dict_title.right_button.ges_events.TapIconButton[1].range
     assert(rect.y > close.y + close.h, "TitleBar Close overlaps the pencil's top edge")
