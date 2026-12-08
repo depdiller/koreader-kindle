@@ -23,6 +23,8 @@ DISTRIBUTION_CASES = {
     ("notes.pdf-partial-write", "fail-then-cancel"),
     ("notes.pdf-partial-write", "fail-then-retry"),
     ("release.input-overrides", "launcher-and-ota"),
+    ("vocab.window-recovery", "footer-error-then-retry"),
+    ("vocab.words-touch", "first-text-pixel"),
 }
 INVENTORY_VARIANTS = {"distribution", "addons-only", "full"}
 
@@ -337,6 +339,28 @@ def verify_rows(evidence, catalog, artifacts, zip_digests):
                 if (measured[side]["source"] != evidence[side]["commit"] or
                         measured[side]["distribution_sha256"] != row[side]["distribution_sha256"]):
                     raise ValueError(f"Wrong {side} revision or ZIP for PDF note")
+        elif key[0] in {"vocab.window-recovery", "vocab.words-touch"}:
+            from ui import check_vocabulary_repairs
+
+            scenario = "bootstrap" if key[0] == "vocab.window-recovery" else "words-boundary"
+            case = check_vocabulary_repairs.CASES[scenario]
+            if ((row["contract"], row["case"]) != (case["contract"], case["case"])
+                    or row["oracle_version"] != case["oracle"] or row["allowed_deltas"] != case["delta"]
+                    or row["normalization"]):
+                raise ValueError(f"Unexpected Vocabulary repair oracle for {'/'.join(key)}")
+            expected_fixture = hashlib.sha256()
+            for path in check_vocabulary_repairs.FIXTURES:
+                expected_fixture.update(hashlib.sha256(git("show", f"{evidence['harness_commit']}:{path}")).digest())
+            if row["input"]["fixture_sha256"] != expected_fixture.hexdigest():
+                raise ValueError("Wrong hash for the Vocabulary replay fixture")
+            directories = [artifacts.check(row[side]["log"]).parent for side in ("base", "candidate")]
+            measured = check_vocabulary_repairs.compare(*directories, scenario)
+            if measured != read_json(comparison) or measured["profile"] != key[2]:
+                raise ValueError(f"Wrong measured Vocabulary result for {'/'.join(key)}")
+            for side in ("base", "candidate"):
+                if (measured[side]["source"] != evidence[side]["commit"] or
+                        measured[side]["distribution_sha256"] != row[side]["distribution_sha256"]):
+                    raise ValueError(f"Wrong {side} revision or ZIP for {'/'.join(key)}")
         else:
             raise ValueError(f"No verified oracle for {'/'.join(key)}")
 

@@ -102,7 +102,7 @@ jobs:
     name: Interface (${{ matrix.profile }})
     needs: package
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -207,6 +207,54 @@ jobs:
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile paperwhite12 --vocabulary manual-legacy --legacy-russian-ui \
             --output builds/ui-ci/vocabulary-manual-legacy
+      - name: Measure Vocabulary window repair and row input for both ZIPs
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          root=builds/vocabulary-repair-evidence
+          for scenario in bootstrap words-boundary
+          do
+            pair="$root/$PROFILE/$scenario"
+            results="builds/ui-ci/vocabulary-repair-$scenario"
+            mkdir -p "$pair"/{base,candidate}
+            if KINDLE_DESIGN_BASELINE=1 python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+                --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+                --profile "$PROFILE" --vocabulary "$scenario" --output "$results/base"
+            then
+              echo "Baseline should reproduce the Vocabulary failure for $scenario." >&2
+              exit 1
+            fi
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --profile "$PROFILE" --vocabulary "$scenario" --output "$results/candidate"
+            files=(vocabulary-bootstrap.tsv)
+            images=(vocabulary-bootstrap-native.png vocabulary-bootstrap-retry.png)
+            if [[ "$scenario" == words-boundary ]]; then
+              files=(vocabulary-list-input.tsv)
+              images=(vocabulary-list-first.png vocabulary-list-last.png vocabulary-list-selected.png)
+            fi
+            for side in base candidate
+            do
+              for file in run.log profile.json "${files[@]}"
+              do
+                cp "$results/$side/$file" "$pair/$side/"
+              done
+            done
+            for file in "${images[@]}"
+            do
+              cp "$results/candidate/$file" "$pair/candidate/"
+            done
+            python3 tools/ui/check_vocabulary_repairs.py "$scenario" "$pair/base" "$pair/candidate" \
+              --evidence-root "$root" --comparison "$pair/comparison.json" > "$pair/row.json"
+          done
+      - name: Save Vocabulary repair evidence in this profile
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vocabulary-repair-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/vocabulary-repair-evidence/
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify the first definition and compare Review with the checked baseline
         env:
           PROFILE: ${{ matrix.profile }}
@@ -360,7 +408,7 @@ jobs:
           retention-days: 30
 
   measured-repair-evidence:
-    name: Verify measured Dictionary and PDF repairs across all profiles
+    name: Verify measured Dictionary, PDF and Vocabulary repairs
     needs: [package, ui]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -379,6 +427,11 @@ jobs:
           pattern: pdf-repair-*-${{ github.run_attempt }}
           merge-multiple: true
           path: evidence-pdf
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: vocabulary-repair-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: evidence-vocabulary
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.package.outputs.artifact_id }}
@@ -404,11 +457,17 @@ jobs:
           /usr/bin/python3 tools/regression_evidence.py verify evidence-pdf/pdf-repair.json \
             --root evidence-pdf --phase local --base "$base" \
             --base-zip evidence-input/base/kindle.zip --candidate-zip evidence-input/candidate/kindle.zip
+          /usr/bin/python3 tools/regression_evidence.py assemble evidence-vocabulary/*/*/row.json \
+            --base "$base" --phase local > evidence-vocabulary/vocabulary-repairs.json
+          /usr/bin/python3 tools/regression_evidence.py verify evidence-vocabulary/vocabulary-repairs.json \
+            --root evidence-vocabulary --phase local --base "$base" \
+            --base-zip evidence-input/base/kindle.zip --candidate-zip evidence-input/candidate/kindle.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: measured-repair-evidence-${{ github.run_attempt }}
           path: |
             evidence/
             evidence-pdf/
+            evidence-vocabulary/
           if-no-files-found: error
           retention-days: 30

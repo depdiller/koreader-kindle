@@ -57,6 +57,10 @@
       "args": ["--vocabulary", "manual-legacy", "--legacy-russian-ui"],
       "source": "tools/ui/vocabulary.lua"
     },
+    "vocabulary-words-boundary": {
+      "args": ["--vocabulary", "words-boundary"],
+      "source": "tools/ui/vocabulary.lua"
+    },
     "vocabulary-bootstrap": {
       "args": ["--vocabulary", "bootstrap"],
       "source": "tools/ui/vocabulary.lua"
@@ -442,7 +446,7 @@
       "id": "vocabulary.words",
       "owner": "vocabulary",
       "sources": ["addons/patches/27-vocab-anki.lua", "addons/overrides/vocabbuilder.patch", "addons/modules/kindlehf/vocabulary/queries.lua", "addons/modules/kindlehf/vocabulary/sqlite.lua", "addons/modules/kindlehf/vocabulary/writes.lua", "addons/modules/kindlehf/vocabulary/words-row.lua"],
-      "contracts": ["vocab.storage-and-review", "ui.rendered-geometry"],
+      "contracts": ["vocab.storage-and-review", "ui.rendered-geometry", "vocab.window-recovery", "vocab.words-touch"],
       "states": [
         {
           "id": "initialization-and-retry",
@@ -464,6 +468,12 @@
               "checks": ["geometry", "input", "semantic"],
               "assertion": "Проверяет пустой вид, страницы, крайние действия и точную границу между флажком и текстом при касании и удержании.",
               "artifacts": ["vocabulary-empty.png", "vocabulary-pagination.tsv", "vocabulary-word-actions.tsv", "vocabulary-list-input.tsv"]
+            },
+            {
+              "route": "vocabulary-words-boundary",
+              "checks": ["input", "geometry"],
+              "assertion": "Касание первого пикселя текста открывает карточку, последний пиксель флажка меняет выбор. Два удержания меняют выбор с обеих сторон границы.",
+              "artifacts": ["vocabulary-list-input.tsv", "vocabulary-list-selected.png"]
             }
           ],
           "gaps": ["Нет пиксельной проверки всех комбинаций состояния стрелок и всех длинных ярлыков."]

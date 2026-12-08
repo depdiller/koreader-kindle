@@ -31,6 +31,8 @@ load("datastorage", {
     getDataDir = function() return data end,
     getSettingsDir = function() return data end,
 })
+load("ui/font", {getFace = function() return {} end})
+load("ui/widget/textviewer", {extend = function(_, class) return class end})
 load("ui/uimanager", {show = function(_, msg) table.insert(notices, msg.text) end})
 load("ui/widget/infomessage", {new = function(_, msg) return msg end})
 local loader = {createPluginInstance = function(_, plugin) return true, plugin end}

@@ -134,6 +134,63 @@
       ]
     },
     {
+      "id": "vocab.window-recovery",
+      "owner": "vocabulary",
+      "mode": "repair",
+      "surfaces": [
+        "words",
+        "load"
+      ],
+      "sources": [
+        "addons/patches/27-vocab-anki.lua"
+      ],
+      "cases": [
+        {
+          "id": "footer-error-then-retry",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "expectedBaseFailure": "WORD_WINDOW_LEFT_PARTIALLY_PATCHED",
+          "fixture": "Исходный и исправленный ZIP, существующее окно Words.",
+          "exercise": "Вызвать исключение после штатного обновления футера и показать то же окно повторно.",
+          "oracle": "Исходные поля, контейнеры и события восстановлены. После второго вызова виден Words. Третий показ не устанавливает хуки повторно.",
+          "currentEvidence": "measured",
+          "entry": "tools/ui/check_vocabulary_repairs.py bootstrap"
+        }
+      ]
+    },
+    {
+      "id": "vocab.words-touch",
+      "owner": "vocabulary",
+      "mode": "repair",
+      "surfaces": [
+        "words",
+        "touch"
+      ],
+      "sources": [
+        "addons/patches/27-vocab-anki.lua",
+        "addons/modules/kindlehf/vocabulary/words-row.lua"
+      ],
+      "cases": [
+        {
+          "id": "first-text-pixel",
+          "profiles": [
+            "compact",
+            "paperwhite12",
+            "paperwhite12-landscape"
+          ],
+          "expectedBaseFailure": "WORDS_BOUNDARY_TAP_SELECTED_CHECKBOX",
+          "fixture": "Исходный и исправленный ZIP со списком Words на второй странице.",
+          "exercise": "Касаться и удерживать по обе стороны пиксельной границы текста и флажка.",
+          "oracle": "Первый пиксель текста открывает карточку. Последний пиксель флажка отмечает слово. Удержание меняет выбор, открытая карточка закрывается в исходный список.",
+          "currentEvidence": "measured",
+          "entry": "tools/ui/check_vocabulary_repairs.py words-boundary"
+        }
+      ]
+    },
+    {
       "id": "selection.menus",
       "owner": "reader_ui",
       "mode": "parity",
