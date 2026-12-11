@@ -6,6 +6,37 @@
 +        bgcolor = self.bgcolor,
          width = self.width - self.scroll_bar_width - self.text_scroll_span,
          height = self.height,
+@@ -158,5 +159,5 @@
+ end
+
+-function ScrollTextWidget:updateScrollBar(is_partial)
++function ScrollTextWidget:updateScrollBar(is_partial, refresh_mode)
+     local low, high = self.text_widget:getVisibleHeightRatios()
+     if low ~= self.prev_low or high ~= self.prev_high then
+@@ -167,8 +168,5 @@
+         -- Don't even try to refresh dummy widgets used for text height computations...
+         if not self.for_measurement_only then
+-            local refreshfunc = "ui"
+-            if is_partial then
+-                refreshfunc = "partial"
+-            end
++            local refreshfunc = refresh_mode or (is_partial and "partial" or "ui")
+             -- Reset transparency if the dialog's MovableContainer is currently translucent...
+             if is_partial and self.dialog.movable and self.dialog.movable.alpha then
+@@ -278,5 +276,5 @@
+ end
+
+-function ScrollTextWidget:scrollToRatio(ratio, force_to_page)
++function ScrollTextWidget:scrollToRatio(ratio, force_to_page, refresh_mode)
+     if force_to_page == nil then
+         -- default to force to page, for consistency with
+@@ -286,5 +284,5 @@
+     end
+     self.text_widget:scrollToRatio(ratio, force_to_page)
+-    self:updateScrollBar(true)
++    self:updateScrollBar(true, refresh_mode)
+ end
+
 --- a/koreader/frontend/ui/widget/textviewer.lua
 +++ b/koreader/frontend/ui/widget/textviewer.lua
 @@ -287,4 +287,5 @@
@@ -20,3 +51,53 @@
 +        background = self.text_bgcolor,
          bordersize = 0,
          self.scroll_text_w
+@@ -356,5 +358,5 @@
+ function TextViewer:onCloseWidget()
+     UIManager:setDirty(nil, function()
+-        return "partial", self.frame.dimen
++        return self.frame_refresh_mode or "partial", self.frame.dimen
+     end)
+ end
+@@ -362,5 +364,5 @@
+ function TextViewer:onShow()
+     UIManager:setDirty(self, function()
+-        return "partial", self.frame.dimen
++        return self.frame_refresh_mode or "partial", self.frame.dimen
+     end)
+     return true
+@@ -579,6 +581,12 @@
+     local ratio = low == 0 and 0 or (low + high) / 2 -- if we are at the beginning, keep the first line visible
+     self:init(true) -- do not add default buttons once more
+-    UIManager:setDirty("all", "partial", self.frame.dimen)
+-    self.scroll_text_w:scrollToRatio(ratio, ratio == 0)
++    if self.frame_refresh_mode then
++        UIManager:setDirty("all", function()
++            return self.frame_refresh_mode, self.frame.dimen
++        end)
++    else
++        UIManager:setDirty("all", "partial", self.frame.dimen)
++    end
++    self.scroll_text_w:scrollToRatio(ratio, ratio == 0, self.frame_refresh_mode)
+ end
+
+--- a/koreader/frontend/ui/widget/scrollhtmlwidget.lua
++++ b/koreader/frontend/ui/widget/scrollhtmlwidget.lua
+@@ -109,5 +109,5 @@
+ end
+
+-function ScrollHtmlWidget:scrollToRatio(ratio)
++function ScrollHtmlWidget:scrollToRatio(ratio, _, refresh_mode)
+     ratio = math.max(0, math.min(1, ratio)) -- ensure ratio is between 0 and 1 (100%)
+     local page_num = 1 + math.floor((self.htmlbox_widget.page_count) * ratio)
+@@ -130,9 +130,9 @@
+         self.dialog.movable.alpha = nil
+         UIManager:setDirty(self.dialog, function()
+-            return "partial", self.dialog.movable.dimen
++            return refresh_mode or "partial", self.dialog.movable.dimen
+         end)
+     else
+         UIManager:setDirty(self.dialog, function()
+-            return "partial", self.dimen
++            return refresh_mode or "partial", self.dimen
+         end)
+     end

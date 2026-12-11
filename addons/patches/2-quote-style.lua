@@ -180,6 +180,7 @@ function Quote.body(text, width, height, owner)
 end
 
 local QuoteViewer = TextViewer:extend{
+    frame_refresh_mode = "ui",
     fgcolor = Quote.ink,
     text_bgcolor = Quote.background,
     auto_para_direction = true,

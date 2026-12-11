@@ -334,41 +334,69 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     assert(not UIManager:isWidgetShown(selection), "KOAssistant left its selection menu open")
 
     local compact = Viewer:new{
-        title = "Quick Define", text = "A third definition.", _ui = reader, _plugin = plugin,
+        title = "Quick Define", text = ("A third definition.\n\n"):rep(180),
+        render_markdown = true, _ui = reader, _plugin = plugin,
         original_highlighted_text = "AI fixture",
         configuration = { features = { compact_view = true, minimal_buttons = true } },
     }
-    local function afterExpansion(check)
-        UIManager:scheduleIn(0.15, function()
-            local expanded, problem = xpcall(check, debug.traceback)
-            if not expanded then finish(false, problem) end
+    local function expand(button, previous, action_id)
+        local trigger = button.dimen:copy()
+        local log, previous_count = dbg.v, UIManager.refresh_count
+        local updates = {}
+        dbg.v = function(self, message, update, ...)
+            if message == "triggering refresh" then updates[#updates + 1] = update end
+            return log(self, message, update, ...)
+        end
+        UIManager.refresh_count = math.max(0, UIManager.FULL_REFRESH_COUNT - 2)
+        local ok, err = pcall(function()
+            tapBox(trigger)
+            UIManager:forceRePaint()
         end)
+        dbg.v, UIManager.refresh_count = log, previous_count
+        assert(ok, err)
+        local metrics = assert(io.open(output .. "/ai-dictionary-" .. action_id .. "-refresh.tsv", "w"))
+        metrics:write("mode\tx\ty\tw\th\n")
+        for _, update in ipairs(updates) do
+            local region = update.region
+            metrics:write(("%s\t%d\t%d\t%d\t%d\n"):format(update.mode, region.x, region.y, region.w, region.h))
+        end
+        metrics:close()
+        local next_view = UIManager:getTopmostVisibleWidget()
+        assert(next_view == _G.ActiveChatViewer and next_view ~= previous
+            and not UIManager:isWidgetShown(previous), "Expanding AI Dictionary exposed the book between viewers")
+        local feedback = updates[1]
+        if feedback and feedback.mode == "fast" and trigger:contains(feedback.region) then
+            table.remove(updates, 1)
+        end
+        assert(#updates == 1 and updates[1].mode == "ui"
+            and updates[1].region:contains(next_view.frame.dimen) and updates[1].region:contains(previous.frame.dimen),
+            "Expanding AI Dictionary must refresh both window areas once without flashing")
+        return next_view
     end
     UIManager:show(compact)
     UIManager:forceRePaint()
+    compact.scroll_text_w:scrollToRatio(0.55)
+    UIManager:forceRePaint()
+    assert(compact.scroll_text_w.v_scroll_bar.low > 0, "The compact answer must be scrolled before expanding")
     tapBox(compact.button_table:getButtonById("dictionary_actions").dimen)
-    tapBox(assert(compact._actions_menu:getButtonById("expand_view")).dimen)
-    afterExpansion(function()
-        local dictionary = UIManager:getTopmostVisibleWidget()
-        assert(dictionary.dictionary_view and not dictionary.compact_view and dictionary._ui == reader
-            and dictionary._plugin == plugin and dictionary.button_table:getButtonById("vocab_add").text == "View card",
-            "Expanding AI Dictionary lost its reader, plugin or saved word")
-        UIManager:forceRePaint()
-        tapBox(dictionary.button_table:getButtonById("open_in_chat").dimen)
-        afterExpansion(function()
-            local chat = UIManager:getTopmostVisibleWidget()
-            assert(not chat.dictionary_view and not chat.minimal_buttons and chat._ui == reader
-                and chat.button_table:getButtonById("chat_actions"), "AI Dictionary did not expand to the full chat")
-            UIManager:forceRePaint()
-            tapBox(chat.button_table:getButtonById("chat_actions").dimen)
-            assert(chat._actions_menu and chat._actions_menu:getButtonById("export_chat"),
-                "Full chat lost export after expanding from the AI Dictionary")
-            chat._actions_menu:onClose()
-            shot("-full-chat")
-            chat:onClose()
-            on_ready()
-        end)
-    end)
+    UIManager:forceRePaint()
+    local dictionary = expand(assert(compact._actions_menu:getButtonById("expand_view")), compact, "expand")
+    assert(dictionary.dictionary_view and not dictionary.compact_view and dictionary._ui == reader
+        and dictionary._plugin == plugin and dictionary.button_table:getButtonById("vocab_add").text == "View card",
+        "Expanding AI Dictionary lost its reader, plugin or saved word")
+    local scroll = dictionary.scroll_text_w.v_scroll_bar
+    assert(scroll.low > 0 and scroll.low <= 0.6 and scroll.high >= 0.5,
+        "Expanding AI Dictionary lost the position in the answer")
+    local chat = expand(dictionary.button_table:getButtonById("open_in_chat"), dictionary, "open-in-chat")
+    assert(not chat.dictionary_view and not chat.minimal_buttons and chat._ui == reader
+        and chat.button_table:getButtonById("chat_actions"), "AI Dictionary did not expand to the full chat")
+    tapBox(chat.button_table:getButtonById("chat_actions").dimen)
+    assert(chat._actions_menu and chat._actions_menu:getButtonById("export_chat"),
+        "Full chat lost export after expanding from the AI Dictionary")
+    chat._actions_menu:onClose()
+    shot("-full-chat")
+    chat:onClose()
+    on_ready()
 end
 
 local function widgetAction(widget, text)
@@ -2420,14 +2448,16 @@ return function(reader, point, output, finish)
                     "A swipe on the excerpt left the Review front")
             end
             if not baseline then
-                local checkQuote = dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO")).check
-                checkQuote(words, quote)
+                local quoteScenario = dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO"))
+                quoteScenario.check(words, quote)
                 assert(require("vocab_card")("Reader", words, reader))
                 local source_card = UIManager:getTopmostVisibleWidget()
-                viewerAction(source_card, "Source details").callback()
+                local open_source = viewerAction(source_card, "Source details").callback
+                quoteScenario.checkWindow(open_source, source_card, output .. "/vocabulary-source-refresh")
+                open_source()
                 local source_details = UIManager:getTopmostVisibleWidget()
                 assert(source_details.title == "Source details")
-                checkQuote(source_details, source_details.scroll_text_w)
+                quoteScenario.check(source_details, source_details.scroll_text_w)
                 source_details:onClose()
                 source_card:onClose()
                 assert(UIManager:getTopmostVisibleWidget() == words)
@@ -2632,6 +2662,10 @@ return function(reader, point, output, finish)
         Device.screen:shot(output .. "/dictionary-saved.png")
         checkDictionaryToolbar(popup, output, "saved", true)
         assert(button.dimen.w == vocab_width and ai.dimen.x == ai_x, "Saving moved the Dictionary actions")
+        if not baseline then
+            local refresh = dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO"))
+            refresh.checkWindow(button.callback, popup, output .. "/dictionary-card-refresh")
+        end
         button.callback()
         local card = UIManager:getTopmostVisibleWidget()
         assert(card.title == "Reader" and vocabularyRow("Reader"), "View card should open the saved word")

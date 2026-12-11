@@ -358,12 +358,17 @@ return function(reader, point, output, finish)
         assert(UIManager:getTopmostVisibleWidget() == nav)
         local source = assert(nav.passage_button_table:getButtonById("full_book_passage"))
         assert(source.dimen.w >= threshold and source.dimen.h >= threshold)
+        local quoteScenario = os.getenv("KINDLE_DESIGN_BASELINE") ~= "1"
+            and dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO"))
+        if quoteScenario then
+            quoteScenario.checkWindow(function() tap(source) end, nav,
+                output .. "/note-full-passage-refresh", source.dimen)
+        end
         tap(source)
         local full = UIManager:getTopmostVisibleWidget()
         assert(full.text == original and UIManager:isWidgetShown(nav))
         stage("note-viewer-full-passage")
-        local checkQuote = os.getenv("KINDLE_DESIGN_BASELINE") ~= "1"
-            and dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO")).check
+        local checkQuote = quoteScenario and quoteScenario.check
         if checkQuote then checkQuote(full, full.scroll_text_w) end
         full:onClose()
         assert(UIManager:getTopmostVisibleWidget() == nav)

@@ -45,14 +45,6 @@ local function closeMenuForAction(highlight)
     Windows.close(dialog)
 end
 
-local function closeMenuWidget(highlight, dialog)
-    if highlight.highlight_dialog == dialog then
-        highlight.highlight_dialog = nil
-        highlight:clear()
-    end
-    return ButtonDialog.onCloseWidget(dialog)
-end
-
 function ReaderHighlight:onClose(keep_highlight)
     closeMenuForAction(self)
     return orig_onClose(self, keep_highlight)
@@ -205,6 +197,11 @@ local function newHighlightDialog(rows, width)
                 return "[ui]", shown:getContentSize()
             end)
         end,
+        onCloseWidget = function(closing)
+            UIManager:setDirty(nil, function()
+                return "ui", closing:getContentSize()
+            end)
+        end,
     }
     Layout.installWrappedLabels(dialog)
     return dialog
@@ -239,7 +236,14 @@ local function showHighlightDialog(highlight, index, rows, width)
         end
     end
     dialog.movable.anchor = function() return highlight:_getHighlightAnchor(dialog, index) end
-    dialog.onCloseWidget = function(closing) return closeMenuWidget(highlight, closing) end
+    local close = dialog.onCloseWidget
+    function dialog:onCloseWidget()
+        if highlight.highlight_dialog == self then
+            highlight.highlight_dialog = nil
+            highlight:clear()
+        end
+        close(self)
+    end
     highlight.highlight_dialog = dialog
     allowNewSelection(highlight, dialog)
     Layout.dismissOnViewportChange(dialog)
