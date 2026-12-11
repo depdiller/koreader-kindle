@@ -190,5 +190,18 @@ function QuoteViewer:init(reinit)
     enableTextPan(self.scroll_text_w, self.textw)
 end
 
+function QuoteViewer:onShow()
+    UIManager:setDirty(self, function()
+        return "ui", self.frame.dimen
+    end)
+    return true
+end
+
+function QuoteViewer:onCloseWidget()
+    UIManager:setDirty(nil, function()
+        return "ui", self.frame.dimen
+    end)
+end
+
 Quote.viewer = QuoteViewer
 package.loaded.kindle_quote_style = Quote

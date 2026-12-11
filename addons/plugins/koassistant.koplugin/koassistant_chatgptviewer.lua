@@ -1045,6 +1045,9 @@ function ChatGPTViewer:showActionsMenu(trigger, actions, menu_width, title, pref
     buttons = rows,
     rows_per_page = rows_per_page or not trigger and 6 or nil,
   }
+  function menu:onCloseWidget()
+    UIManager:setDirty(nil, function() return "ui", self.movable.dimen end)
+  end
   local protected = {}
   if trigger and not parent then
     -- Keep the complete row of title-bar or toolbar controls visible.
@@ -3789,7 +3792,7 @@ function ChatGPTViewer:onCloseWidget()
   end
   ActionMenu.close(self)
   UIManager:setDirty(nil, function()
-    return "partial", self.frame.dimen
+    return "ui", self.frame.dimen
   end)
 end
 
@@ -3898,7 +3901,7 @@ end
 
 function ChatGPTViewer:onShow()
   UIManager:setDirty(self, function()
-    return "partial", self.frame.dimen
+    return "ui", self.frame.dimen
   end)
 
   -- Schedule scroll after widget renders
@@ -4053,29 +4056,11 @@ function ChatGPTViewer:expandToFullView()
     minimal_buttons = false,
   }
 
-  -- Close current viewer
+  local full_viewer = ChatGPTViewer:new(current_state)
+  -- Close and show in the same repaint so the book never appears between viewers.
   UIManager:close(self)
-
-  -- Schedule creation of full viewer to ensure proper cleanup
-  UIManager:scheduleIn(0.1, function()
-    -- Create close callback that properly clears global reference for THIS viewer
-    local original_close_callback = current_state.close_callback
-    current_state.close_callback = function()
-      if _G.ActiveChatViewer then
-        _G.ActiveChatViewer = nil
-      end
-      if original_close_callback then
-        original_close_callback()
-      end
-    end
-
-    local full_viewer = ChatGPTViewer:new(current_state)
-
-    -- CRITICAL: Set global reference so reply callbacks can find this viewer
-    -- Without this, updateViewer() checks fail and replies don't show
-    _G.ActiveChatViewer = full_viewer
-    UIManager:show(full_viewer)
-  end)
+  _G.ActiveChatViewer = full_viewer
+  UIManager:show(full_viewer)
 end
 
 function ChatGPTViewer:expandToDictionaryView()
@@ -4144,24 +4129,11 @@ function ChatGPTViewer:expandToDictionaryView()
   }
 
   local scroll_ratio = self:captureState().scroll_ratio
+  local dict_viewer = ChatGPTViewer:new(current_state)
   UIManager:close(self)
-
-  UIManager:scheduleIn(0.1, function()
-    local original_close_callback = current_state.close_callback
-    current_state.close_callback = function()
-      if _G.ActiveChatViewer then
-        _G.ActiveChatViewer = nil
-      end
-      if original_close_callback then
-        original_close_callback()
-      end
-    end
-
-    local dict_viewer = ChatGPTViewer:new(current_state)
-    _G.ActiveChatViewer = dict_viewer
-    UIManager:show(dict_viewer)
-    dict_viewer:restoreScrollPosition(scroll_ratio)
-  end)
+  _G.ActiveChatViewer = dict_viewer
+  UIManager:show(dict_viewer)
+  dict_viewer:restoreScrollPosition(scroll_ratio)
 end
 
 function ChatGPTViewer:onClose()

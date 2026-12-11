@@ -103,17 +103,6 @@ function OriginalViewer:init(reinit)
     Layout.fitTitleMenuTarget(self.titlebar)
 end
 
-function OriginalViewer:onShow()
-    UIManager:setDirty(self, function()
-        return "ui", self.frame.dimen
-    end)
-    return true
-end
-
-function OriginalViewer:onCloseWidget()
-    UIManager:setDirty(nil, "ui", self.frame.dimen)
-end
-
 function OriginalViewer:onShowMenu()
     TextMenus.showTextMenu(self, nil, "text_menu")
 end
