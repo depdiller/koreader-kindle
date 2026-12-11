@@ -334,7 +334,8 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     assert(not UIManager:isWidgetShown(selection), "KOAssistant left its selection menu open")
 
     local compact = Viewer:new{
-        title = "Quick Define", text = "A third definition.", _ui = reader, _plugin = plugin,
+        title = "Quick Define", text = ("A third definition.\n\n"):rep(180),
+        render_markdown = true, _ui = reader, _plugin = plugin,
         original_highlighted_text = "AI fixture",
         configuration = { features = { compact_view = true, minimal_buttons = true } },
     }
@@ -374,12 +375,18 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     end
     UIManager:show(compact)
     UIManager:forceRePaint()
+    compact.scroll_text_w:scrollToRatio(0.55)
+    UIManager:forceRePaint()
+    assert(compact.scroll_text_w.v_scroll_bar.low > 0, "The compact answer must be scrolled before expanding")
     tapBox(compact.button_table:getButtonById("dictionary_actions").dimen)
     UIManager:forceRePaint()
     local dictionary = expand(assert(compact._actions_menu:getButtonById("expand_view")), compact, "expand")
     assert(dictionary.dictionary_view and not dictionary.compact_view and dictionary._ui == reader
         and dictionary._plugin == plugin and dictionary.button_table:getButtonById("vocab_add").text == "View card",
         "Expanding AI Dictionary lost its reader, plugin or saved word")
+    local scroll = dictionary.scroll_text_w.v_scroll_bar
+    assert(scroll.low > 0 and scroll.low <= 0.6 and scroll.high >= 0.5,
+        "Expanding AI Dictionary lost the position in the answer")
     local chat = expand(dictionary.button_table:getButtonById("open_in_chat"), dictionary, "open-in-chat")
     assert(not chat.dictionary_view and not chat.minimal_buttons and chat._ui == reader
         and chat.button_table:getButtonById("chat_actions"), "AI Dictionary did not expand to the full chat")

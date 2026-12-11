@@ -4133,7 +4133,7 @@ function ChatGPTViewer:expandToDictionaryView()
   UIManager:close(self)
   _G.ActiveChatViewer = dict_viewer
   UIManager:show(dict_viewer)
-  dict_viewer:restoreScrollPosition(scroll_ratio)
+  dict_viewer:restoreScrollPosition(scroll_ratio, "ui")
 end
 
 function ChatGPTViewer:onClose()
@@ -5487,10 +5487,10 @@ function ChatGPTViewer:restoreReply(state)
 end
 
 -- Restore scroll position after recreation
-function ChatGPTViewer:restoreScrollPosition(scroll_ratio)
+function ChatGPTViewer:restoreScrollPosition(scroll_ratio, refresh_mode)
   if self.scroll_text_w and scroll_ratio and scroll_ratio > 0 then
     -- The ratio identifies the middle of the visible content in both modes.
-    self.scroll_text_w:scrollToRatio(scroll_ratio, false)
+    self.scroll_text_w:scrollToRatio(scroll_ratio, false, refresh_mode)
   end
 end
 
