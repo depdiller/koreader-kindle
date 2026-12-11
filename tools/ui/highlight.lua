@@ -17,7 +17,7 @@ local expected_labels = { "Quick Define", "Explain", "Ask AI… →" }
 
 local cycle = 0
 local reader, point, metrics, refresh_log
-local refresh_phase, refresh_count, started_at
+local refresh_phase, refresh_count, started_at, flashing_update
 local original_verbose_log = dbg.v
 
 -- UIManager emits this just before submitting a merged update to the framebuffer.
@@ -35,16 +35,20 @@ function dbg:v(message, update, ...)
         refresh_log:write(string.format("%d\t%.3f\t%s\t%s\t%d\t%d\t%d\t%d\t%s\n",
             cycle, time.to_ms(time.now() - started_at), refresh_phase, update.mode, r.x, r.y, r.w, r.h, tostring(update.dither == true)))
         refresh_log:flush()
+        if update.mode == "flashui" or update.mode == "flashpartial" or update.mode == "full" then
+            flashing_update = update.mode
+        end
     end
     return original_verbose_log(self, message, update, ...)
 end
 
-local function repaint(phase, action)
-    refresh_phase, refresh_count = phase, 0
+local function repaint(phase, action, no_flash)
+    refresh_phase, refresh_count, flashing_update = phase, 0, nil
     if action then action() end
     UIManager:forceRePaint()
     refresh_phase = nil
     assert(refresh_count > 0, "No screen refresh when " .. phase)
+    assert(not no_flash or not flashing_update, "Flashing " .. phase .. ": " .. tostring(flashing_update))
 end
 
 local function find_word(label, top, bottom, optional)
@@ -257,7 +261,7 @@ local function checkAnchorEdges(highlight)
         if #rects == 1 then
             assert(coveredSelection(main, rects) == 0, name .. " panel covers the selected text")
         end
-        repaint(name .. "-dismiss", function() tapButton(ai) end)
+        repaint(name .. "-dismiss", function() tapButton(ai) end, true)
         assert(UIManager:getTopmostVisibleWidget() == panel and highlight.selected_text == selection)
         UIManager:close(panel)
     end
@@ -870,7 +874,7 @@ local function checkOutsideCascade()
         end
     end
     assert(outside, "No common outside tap for the selection and AI panels")
-    repaint("cascade-outside", function() tap(outside.x, outside.y) end)
+    repaint("cascade-outside", function() tap(outside.x, outside.y) end, true)
     assert(not UIManager:isWidgetShown(ai) and not UIManager:isWidgetShown(root),
         "An outside tap left the selection actions visible")
     checkClear()

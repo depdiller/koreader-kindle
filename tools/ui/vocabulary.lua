@@ -2655,6 +2655,10 @@ return function(reader, point, output, finish)
         Device.screen:shot(output .. "/dictionary-saved.png")
         checkDictionaryToolbar(popup, output, "saved", true)
         assert(button.dimen.w == vocab_width and ai.dimen.x == ai_x, "Saving moved the Dictionary actions")
+        if not baseline then
+            local refresh = dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO"))
+            refresh.checkWindow(button.callback, popup, output .. "/dictionary-card-refresh")
+        end
         button.callback()
         local card = UIManager:getTopmostVisibleWidget()
         assert(card.title == "Reader" and vocabularyRow("Reader"), "View card should open the saved word")

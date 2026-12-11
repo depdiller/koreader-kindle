@@ -180,6 +180,7 @@ function Quote.body(text, width, height, owner)
 end
 
 local QuoteViewer = TextViewer:extend{
+    frame_refresh_mode = "ui",
     fgcolor = Quote.ink,
     text_bgcolor = Quote.background,
     auto_para_direction = true,
@@ -188,19 +189,6 @@ local QuoteViewer = TextViewer:extend{
 function QuoteViewer:init(reinit)
     TextViewer.init(self, reinit)
     enableTextPan(self.scroll_text_w, self.textw)
-end
-
-function QuoteViewer:onShow()
-    UIManager:setDirty(self, function()
-        return "ui", self.frame.dimen
-    end)
-    return true
-end
-
-function QuoteViewer:onCloseWidget()
-    UIManager:setDirty(nil, function()
-        return "ui", self.frame.dimen
-    end)
 end
 
 Quote.viewer = QuoteViewer

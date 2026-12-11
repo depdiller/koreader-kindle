@@ -20,3 +20,30 @@
 +        background = self.text_bgcolor,
          bordersize = 0,
          self.scroll_text_w
+@@ -356,5 +358,5 @@
+ function TextViewer:onCloseWidget()
+     UIManager:setDirty(nil, function()
+-        return "partial", self.frame.dimen
++        return self.frame_refresh_mode or "partial", self.frame.dimen
+     end)
+ end
+@@ -362,5 +364,5 @@
+ function TextViewer:onShow()
+     UIManager:setDirty(self, function()
+-        return "partial", self.frame.dimen
++        return self.frame_refresh_mode or "partial", self.frame.dimen
+     end)
+     return true
+@@ -579,5 +581,11 @@
+     local ratio = low == 0 and 0 or (low + high) / 2 -- if we are at the beginning, keep the first line visible
+     self:init(true) -- do not add default buttons once more
+-    UIManager:setDirty("all", "partial", self.frame.dimen)
++    if self.frame_refresh_mode then
++        UIManager:setDirty("all", function()
++            return self.frame_refresh_mode, self.frame.dimen
++        end)
++    else
++        UIManager:setDirty("all", "partial", self.frame.dimen)
++    end
+     self.scroll_text_w:scrollToRatio(ratio, ratio == 0)
+ end

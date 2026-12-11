@@ -147,6 +147,11 @@ return function(reader, point, output, finish)
         assert(not highlight.highlight_dialog and not highlight.selected_text and not highlight.hold_pos,
             "Interrupted translation retained the book selection")
         interrupted, standalone = false, true
+        if not baseline then
+            local refresh = dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO"))
+            refresh.checkWindow(function() open(original) end, UIManager:getTopmostVisibleWidget(),
+                output .. "/translation-overlay-refresh")
+        end
 
         local viewer = open(original)
         stage("translation")

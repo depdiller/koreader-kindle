@@ -75,7 +75,7 @@ local function copyButton(id, label, callback)
     return Layout.selectionIcon({ id = id, text = label, callback = callback }, "copy_selection")
 end
 
-local TranslationView = TextViewer:extend{ note_editor_owner = true }
+local TranslationView = TextViewer:extend{ note_editor_owner = true, frame_refresh_mode = "ui" }
 
 function TranslationView:closeChild()
     Windows.close(self.child)
@@ -317,7 +317,7 @@ function TranslationView:updateDock()
     local dock_height = buttons:getSize().h
     if dock_height ~= dock.dimen.h and not self.selected_translation then
         buttons:free()
-        UIManager:setDirty("all", "partial", self.frame.dimen)
+        UIManager:setDirty("all", self.frame_refresh_mode, self.frame.dimen)
         return TextViewer.reinit(self)
     end
     self.button_table:free()

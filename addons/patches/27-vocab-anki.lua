@@ -518,7 +518,7 @@ local function editDefinition(owner, item, on_saved)
     dialog:onShowKeyboard()
 end
 
-local CardView = TextViewer:extend{}
+local CardView = TextViewer:extend{ frame_refresh_mode = "ui" }
 
 function CardView:init(reinit)
     local inset = self.text_padding + self.text_margin
@@ -560,7 +560,7 @@ function CardView:init(reinit)
             y = offset(owner.y, owner.h, size.h, Screen:getHeight()),
         })
     end
-    if previous_frame then UIManager:setDirty("all", "partial", previous_frame) end
+    if previous_frame then UIManager:setDirty("all", self.frame_refresh_mode, previous_frame) end
 end
 
 local function openCard(word, owner, reader, words)

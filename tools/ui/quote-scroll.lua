@@ -63,11 +63,11 @@ end
 function QuoteScroll.checkWindow(open, owner, output, trigger)
     local open_updates = captureRefresh(open)
     local viewer = UIManager:getTopmostVisibleWidget()
-    assert(viewer ~= owner and UIManager:isWidgetShown(owner), "The quote window did not open")
+    assert(viewer ~= owner and UIManager:isWidgetShown(owner), "The window did not open")
     local area = viewer.frame.dimen:copy()
     Device.screen:shot(output .. "-open.png")
     local close_updates = captureRefresh(function() viewer:onClose() end)
-    assert(UIManager:getTopmostVisibleWidget() == owner, "Closing the quote did not restore its owner")
+    assert(UIManager:getTopmostVisibleWidget() == owner, "Closing the window did not restore its owner")
     Device.screen:shot(output .. "-close.png")
     local metrics = assert(io.open(output .. ".tsv", "w"))
     metrics:write("phase\tmode\tx\ty\tw\th\n")
@@ -87,7 +87,7 @@ function QuoteScroll.checkWindow(open, owner, output, trigger)
     for _, phase in ipairs({ { "opening", open_updates }, { "closing", close_updates } }) do
         local updates = phase[2]
         assert(#updates == 1 and updates[1].mode == "ui" and updates[1].region == area,
-            phase[1] .. " the quote must refresh its frame once without flashing")
+            phase[1] .. " the window must refresh its frame once without flashing")
     end
 end
 
