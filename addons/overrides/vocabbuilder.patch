@@ -1985,3 +1985,41 @@
      end
      return code
  end
+--- a/koreader/frontend/ui/widget/button.lua
++++ b/koreader/frontend/ui/widget/button.lua
+@@ -38,6 +38,7 @@
+     text = nil, -- mandatory (unless icon is provided)
+     text_func = nil,
+     checked_func = nil, -- checkmark appended to text
++    close_on_tap = nil, -- callback dismisses this button before feedback can be redrawn
+     checkmark = "  \u{2713}",
+     lang = nil,
+     icon = nil,
+@@ -439,7 +440,7 @@
+ function Button:onTapSelectButton()
+     if self.enabled or self.allow_tap_when_disabled then
+         if self.callback then
+-            if G_reader_settings:isFalse("flash_ui") then
++            if self.close_on_tap or G_reader_settings:isFalse("flash_ui") then
+                 self.callback()
+             else
+                 -- NOTE: We have a few tricks up our sleeve in case our parent is inside a translucent MovableContainer...
+@@ -500,7 +501,7 @@
+                     UIManager:forceRePaint()
+                 end
+             end
+-            if self.checked_func then
++            if self.checked_func and not self.close_on_tap then
+                 local text = self:getDisplayText()
+                 self.label_widget:setText(text)
+                 self:refresh()
+--- a/koreader/frontend/ui/widget/buttontable.lua
++++ b/koreader/frontend/ui/widget/buttontable.lua
+@@ -67,6 +67,7 @@
+                 text = btn_entry.text,
+                 text_func = btn_entry.text_func,
+                 checked_func = btn_entry.checked_func,
++                close_on_tap = btn_entry.close_on_tap,
+                 lang = btn_entry.lang,
+                 icon = btn_entry.icon,
+                 icon_width = btn_entry.icon_width,

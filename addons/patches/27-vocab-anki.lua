@@ -1599,6 +1599,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 }
                 inner_width = math.max(inner_width, label:getSize().w + 2 * Size.padding.large)
                 label:free()
+                button.close_on_tap = true
                 button.align = "left"
                 button.font_size = 18
                 button.font_bold = false
@@ -1613,7 +1614,9 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 dismissable = true,
                 onCloseWidget = function(closing)
                     if self._actions_menu == closing then self._actions_menu = nil end
-                    return ButtonDialog.onCloseWidget(closing)
+                    UIManager:setDirty(nil, function()
+                        return "ui", closing.movable.dimen
+                    end)
                 end,
             }
             local layout = package.loaded.kindle_action_layout

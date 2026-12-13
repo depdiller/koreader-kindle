@@ -26,6 +26,8 @@ VOCAB_BUILDER_FILES = (
     Path("koreader/frontend/apps/cloudstorage/syncservice.lua"),
     Path("koreader/frontend/apps/cloudstorage/webdavapi.lua"),
     Path("koreader/frontend/apps/cloudstorage/dropboxapi.lua"),
+    Path("koreader/frontend/ui/widget/button.lua"),
+    Path("koreader/frontend/ui/widget/buttontable.lua"),
 )
 RUNTIME_OVERRIDES = {
     "vocabbuilder.patch": VOCAB_BUILDER_FILES,

@@ -447,6 +447,59 @@ local function tapCenter(box)
     tap(box.x + math.floor(box.w / 2), box.y + math.floor(box.h / 2))
 end
 
+local function tapVocabularyMenuAction(output, phase, button, max_regions)
+    UIManager:forceRePaint()
+    local updates = {}
+    local log, previous_count = dbg.v, UIManager.refresh_count
+    UIManager.refresh_count = 0
+    dbg.v = function(self, message, update, ...)
+        if message == "triggering refresh" then updates[#updates + 1] = update end
+        return log(self, message, update, ...)
+    end
+    local ok, err = pcall(function()
+        tapCenter(button.dimen)
+        UIManager:forceRePaint()
+    end)
+    dbg.v, UIManager.refresh_count = log, previous_count
+    assert(ok, err)
+    local metrics = assert(io.open(output .. "/vocabulary-actions-" .. phase .. ".tsv", "w"))
+    metrics:write("mode\tx\ty\tw\th\n")
+    local modes = {}
+    for _, update in ipairs(updates) do
+        local region = update.region
+        metrics:write(("%s\t%d\t%d\t%d\t%d\n"):format(update.mode, region.x, region.y, region.w, region.h))
+        modes[#modes + 1] = update.mode
+    end
+    metrics:close()
+    local expected = phase .. " should repaint only the final state. Updates: " .. table.concat(modes, ", ")
+    assert(#modes > 0 and #modes <= (max_regions or 1), expected)
+    for _, mode in ipairs(modes) do assert(mode == "ui", expected) end
+end
+
+local function turnOffVocabularyContext(reader, output)
+    reader:handleEvent(Event:new("ShowVocabBuilder"))
+    local words = UIManager:getTopmostVisibleWidget()
+    UIManager:forceRePaint()
+    local hamburger = words.title_bar.left_button
+    for _, enabled in ipairs({ true, false }) do
+        tap(hamburger.dimen.x + hamburger.padding_left + math.floor(hamburger.width / 2),
+            hamburger.dimen.y + hamburger.padding_top + math.floor(hamburger.height / 2))
+        local menu = UIManager:getTopmostVisibleWidget()
+        local context = menu.buttontable.buttons_layout[1][1]
+        assert(context.text == "Save context")
+        assert(context.checked_func() == enabled, "Save context menu shows the wrong setting")
+        if enabled then
+            tapVocabularyMenuAction(output, "context-off", context)
+            assert(UIManager:getTopmostVisibleWidget() == words and not words._actions_menu
+                and G_reader_settings:readSetting("vocabulary_builder").with_context == false,
+                "Tapping Save context did not turn off capture of surrounding text")
+        else
+            menu:onClose()
+        end
+    end
+    UIManager:close(words)
+end
+
 local function checkLongCard(source_card, long_answer, expected_excerpt, artifact)
     local quoteScenario = dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO"))
     local definition = source_card.scroll_text_w
@@ -1344,10 +1397,13 @@ local function checkVocabularyMenu(reader, output)
     assert(trigger.w >= minimum and trigger.h >= minimum, "Vocabulary menu trigger is smaller than 9.6 mm")
     local close = widget.title_bar.right_button.dimen
     assert(close.w >= minimum and close.h >= minimum, "Vocabulary close trigger is smaller than 9.6 mm")
-    tap(trigger.x + hamburger.padding_left + math.floor(hamburger.width / 2),
-        trigger.y + hamburger.padding_top + math.floor(hamburger.height / 2))
-    UIManager:forceRePaint()
-    local menu = UIManager:getTopmostVisibleWidget()
+    local function openMenu()
+        tap(trigger.x + hamburger.padding_left + math.floor(hamburger.width / 2),
+            trigger.y + hamburger.padding_top + math.floor(hamburger.height / 2))
+        UIManager:forceRePaint()
+        return assert(widget._actions_menu)
+    end
+    local menu = openMenu()
     local area = menu.movable.dimen
     local button = assert(menu.buttontable:getButtonById("cloud_sync"), "Vocabulary List has no Cloud sync action")
     assertOnScreen(area)
@@ -1369,16 +1425,27 @@ local function checkVocabularyMenu(reader, output)
     tap(close.x + math.floor(close.w / 2), close.y + math.floor(close.h / 2))
     assert(not UIManager:isWidgetShown(menu) and UIManager:getTopmostVisibleWidget() == widget,
         "An outside tap passed through to the Vocabulary close button")
-    tap(trigger.x + hamburger.padding_left + math.floor(hamburger.width / 2),
-        trigger.y + hamburger.padding_top + math.floor(hamburger.height / 2))
-    menu = UIManager:getTopmostVisibleWidget()
+    menu = openMenu()
     button = assert(menu:getButtonById("cloud_sync"))
-    button.callback()
+    tapVocabularyMenuAction(output, "cloud-settings", button)
     local cloud = UIManager:getTopmostVisibleWidget()
     assert(not UIManager:isWidgetShown(menu) and not widget._actions_menu and cloud.title == "Cloud sync settings",
         "Cloud sync settings did not replace the Vocabulary menu")
     cloud:onClose()
     UIManager:forceRePaint()
+    local select_all = openMenu().buttontable.buttons_layout[3][1]
+    assert(select_all.text == "Select all")
+    tapVocabularyMenuAction(output, "select-all", select_all)
+    assert(not widget._actions_menu and widget._list_selected.Reader)
+    tapCenter(widgetAction(widget, "Clear selection").dimen)
+
+    local reset = openMenu().buttontable.buttons_layout[4][1]
+    assert(reset.text == "Reset all progress")
+    -- On a compact screen the menu and confirmation can occupy separate regions.
+    tapVocabularyMenuAction(output, "reset-progress", reset, 2)
+    local confirm = UIManager:getTopmostVisibleWidget()
+    assert(not widget._actions_menu and confirm.text == "Reset progress of all words?")
+    confirm:onClose()
     local start = widgetAction(widget, "Start review")
     assert(start.dimen.w == widget.item_width and start.dimen.h >= minimum
         and start.frame.bordersize == 0 and start.frame.background == Blitbuffer.COLOR_WHITE and start.text_font_bold
@@ -2281,7 +2348,6 @@ return function(reader, point, output, finish)
                 "A failed manual add left a row or changed the retry button")
         end
         if mode == "definition" then
-            G_reader_settings:saveSetting("vocabulary_builder", { with_context = false })
             local annotations = #reader.annotation.annotations
             local notes = assert(package.loaded.vocab_notes)
             local menu = selectDefinition(popup)
@@ -2874,6 +2940,7 @@ return function(reader, point, output, finish)
     local ok, err = xpcall(function()
         reader.doc_props.title = "Test book"
         reader.doc_props.authors = "Test author"
+        if mode == "definition" then turnOffVocabularyContext(reader, output) end
         local highlight = reader.highlight
         highlight:onHold(nil, { pos = point })
         highlight:onHoldRelease()
