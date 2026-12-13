@@ -650,6 +650,41 @@ local function checkLongActionLabels(highlight)
     targets:close()
 end
 
+local function checkScrollingSelectionPanel(highlight)
+    local wide_id = "07_test_scroll_name"
+    highlight:addToHighlightDialog(wide_id, function()
+        return { id = wide_id, text = ("A long name for a plugin action. "):rep(30), callback = function() end }
+    end)
+    local ids, called = {}, nil
+    for i = 1, 60 do
+        local id = string.format("zz_test_scroll_%03d", i)
+        ids[i] = id
+        highlight:addToHighlightDialog(id, function()
+            return { id = id, text = "Plugin action " .. i, callback = function()
+                called = id
+                highlight:onClose()
+            end }
+        end)
+    end
+    highlight.selected_text = {
+        text = "Reader",
+        sboxes = { Geom:new{ x = screen:getWidth() - 61, y = 10, w = 54, h = 27 } },
+    }
+    repaint("scrolling-panel", function() highlight:onShowHighlightMenu() end)
+    local panel = assert(highlight.highlight_dialog)
+    local crop = assert(panel.cropping_widget, "The selection panel should scroll")
+    checkBounds(panel:getContentSize(), "Scrolling selection panel")
+
+    repaint("scrolling-panel-end", function() crop:scrollToRatio(nil, 1) end)
+    local last = assert(panel:getButtonById(ids[#ids]))
+    repaint("scrolling-panel-tap", function() tapButton(last.dimen) end)
+    assert(called == ids[#ids], "The last plugin action did not run after scrolling")
+    checkClear()
+
+    highlight._highlight_buttons[wide_id] = nil
+    for _, id in ipairs(ids) do highlight._highlight_buttons[id] = nil end
+end
+
 local function checkSavedHighlight()
     local highlight = reader.highlight
     local dialog = select_word()
@@ -846,6 +881,7 @@ local function run_cycle()
             checkRightWord(highlight)
             checkLongSubmenu(highlight)
             checkLongActionLabels(highlight)
+            checkScrollingSelectionPanel(highlight)
         end
     end
 
