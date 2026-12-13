@@ -1038,4 +1038,28 @@ assert(not DB.onSync(legacy_source_local, legacy_source_base, legacy_source_remo
 assert(readFile(legacy_source_local) == local_before and readFile(legacy_source_base) == cache_before
     and readFile(legacy_source_remote) == remote_before, "Failed source merge changed an input")
 
+-- Native SQL can already be hot before Words registers its first Lua scalar.
+do
+    local conn = SQ3.open(":memory:")
+    conn:exec([[
+        CREATE TABLE vocabulary (id INTEGER, note TEXT, source TEXT);
+        WITH RECURSIVE cards(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM cards WHERE i<300)
+        INSERT INTO vocabulary SELECT i, 'Definition', NULL FROM cards;
+    ]])
+    local set_source = conn:prepare("UPDATE vocabulary SET source = ? WHERE id % 2 = 1")
+    set_source:bind(original.source):step()
+    set_source:close()
+    local function selectCards(condition)
+        return conn:exec("SELECT id FROM vocabulary WHERE " .. condition .. " ORDER BY id").id
+    end
+
+    jit.opt.start("hotloop=1", "hotexit=1")
+    for _ = 1, 200 do assert(#selectCards("id > 0") == 300) end
+    local condition = notes.completeCardCondition(conn)
+    local cards = selectCards(condition)
+    assert(#cards == 150 and cards[1] == 1 and cards[150] == 299,
+        "Vocabulary must filter complete cards after SQLite's query loop has been compiled")
+    conn:close()
+end
+
 print("Vocabulary saves and sync verified on local SQLite, WAL, and scripted WebDAV and Dropbox fixtures")

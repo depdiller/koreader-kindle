@@ -114,9 +114,15 @@ local function hasWord(word)
     return card ~= false
 end
 
+local source_validator_registered = false
 local function completeCardCondition(conn)
     -- KindleHF SQLite is built without JSON functions.
     conn:setscalar("vocab_has_source", function(source) return readSource(source) and 1 or 0 end)
+    if not source_validator_registered then
+        -- setscalar disables JIT on sqlite3_step's wrapper. Discard older traces that inlined it.
+        jit.flush()
+        source_validator_registered = true
+    end
     return "length(trim(vocabulary.note, char(9,10,11,12,13,32,160))) > 0 AND vocab_has_source(vocabulary.source) = 1"
 end
 
