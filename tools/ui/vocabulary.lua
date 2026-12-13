@@ -625,6 +625,51 @@ local function checkFilterRecovery(words, output)
     local second_id = assert(tonumber(db:rowexec("SELECT last_insert_rowid()")))
     db:exec("UPDATE vocabulary SET title_id = " .. second_id .. " WHERE word = 'Next Review fixture'")
     words:reloadItems()
+    local function traceLabel(widget)
+        if not widget then return end
+        local box = widget:getSize():copy()
+        local paint = widget.paintTo
+        widget.paintTo = function(self, bb, x, y)
+            box.x, box.y = x, y
+            self.paintTo = paint
+            return paint(self, bb, x, y)
+        end
+        return box
+    end
+    local labels = {}
+    for index, item in ipairs(words._list_items) do
+        local row = words.main_content[2 * index][1][1]
+        local text = row[2][1][1]
+        local word, details = text[1], text[3]
+        local book, due = details[1], details[3]
+        labels[index] = {
+            book = book, due = due, word_box = traceLabel(word),
+            book_box = traceLabel(book), due_box = traceLabel(due),
+        }
+    end
+    UIManager:setDirty(words, "ui")
+    UIManager:forceRePaint()
+    local due_edge
+    for index, item in ipairs(words._list_items) do
+        local label = labels[index]
+        local word, book, due = label.word_box, label.book_box, label.due_box
+        local expected_title = item.word == "Next Review fixture" and second_title or first_title
+        local fitted, clipped = label.book:getFittedText()
+        assert(label.book.text == expected_title and fitted ~= expected_title and clipped
+            and book.x == word.x and book.y > word.y,
+            "Words did not fit the source title below the word")
+        if item.due_time <= os.time() then
+            local edge = due.x + due.w
+            assert(label.due.text == _("Due") and due.x > book.x + book.w
+                and math.abs(due.y - book.y) <= 1 and (not due_edge or edge == due_edge),
+                "Due did not align in its own column")
+            due_edge = edge
+        else
+            assert(not due, "Words marked a future card as due")
+        end
+    end
+    assert(due_edge, "Fixture has no due cards")
+    Device.screen:shot(output .. "/vocabulary-list-book-due.png")
 
     local function openFilter()
         widgetAction(words, "Filter books").callback()
@@ -716,7 +761,8 @@ local function checkFilterRecovery(words, output)
     tapCenter(books.title_bar.right_button.dimen)
     assert(not UIManager:isWidgetShown(books) and #words._list_items == 4)
     for _, item in ipairs(words._list_items) do
-        assert(not item.book_title and not item.due_time, "Words exposed book or review metadata")
+        local expected_title = item.word == "Next Review fixture" and second_title or new_title
+        assert(item.book_title == expected_title, "Words did not reflect the renamed source")
     end
     db:exec("UPDATE vocabulary SET title_id = " .. source_id .. " WHERE word = 'Next Review fixture'")
     assert(db:rowexec("SELECT name FROM title WHERE id = " .. second_id) == second_title,
@@ -1467,7 +1513,8 @@ local function checkVocabularyMenu(reader, output)
     local first_row = widget.main_content[2][1][1]
     local check = first_row[1].dimen
     local row_text = first_row[2][1][1]
-    assert(row_text.text == "Reader", "Words should show the headword without the book title or Due")
+    assert(row_text[1].text == "Reader" and row_text[3][1].text == widget._list_items[1].book_title,
+        "Words should show the book below its headword")
     local x = check.x + widget.item_width - Size.padding.default - 1
     local y = check.y + math.floor(check.h / 2)
     tap(x, y)

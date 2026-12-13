@@ -85,15 +85,18 @@ end
 local function getWords(query)
     return readVocabulary(function(conn)
         local results = conn:exec([[
-            SELECT word FROM vocabulary LEFT JOIN title ON title_id = title.id
+            SELECT word, COALESCE(title.name, '') AS book_title, due_time
+            FROM vocabulary LEFT JOIN title ON title_id = title.id
             WHERE COALESCE(filter, 1) = 1 AND ]] .. completeCards(conn) .. [[
             ORDER BY create_time DESC, word
         ]])
         local items = {}
         local needle = query and Utf8Proc.lowercase(query, true) or ""
-        for _, word in ipairs(results and results.word or {}) do
+        for i, word in ipairs(results and results.word or {}) do
             if needle == "" or Utf8Proc.lowercase(word, true):find(needle, 1, true) then
-                table.insert(items, { word = word })
+                table.insert(items, {
+                    word = word, book_title = results.book_title[i], due_time = tonumber(results.due_time[i]),
+                })
             end
         end
         return items
@@ -1113,8 +1116,30 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 max_width = word_max_w,
             }
 
-            local text_h = word_widget:getSize().h
-            local text_y = math.floor((row_h - text_h) / 2)
+            local due_widget
+            local book_max_w = word_max_w
+            if item.due_time and item.due_time <= os.time() then
+                due_widget = TextWidget:new{
+                    text = _("Due"), face = list_info_face, bold = true,
+                    max_width = math.floor(word_max_w / 2),
+                }
+                book_max_w = book_max_w - due_widget:getWidth() - pad
+            end
+            local book_widget = TextWidget:new{
+                text = item.book_title:gsub("[\r\n]+", " "),
+                face = list_info_face, fgcolor = subtitle_color, max_width = book_max_w,
+            }
+            local details = HorizontalGroup:new{ align = "center", book_widget }
+            if due_widget then
+                table.insert(details, HorizontalSpan:new{
+                    width = word_max_w - book_widget:getWidth() - due_widget:getWidth(),
+                })
+                table.insert(details, due_widget)
+            end
+            local text_group = VerticalGroup:new{
+                align = "left", word_widget, VerticalSpan:new{ width = Screen:scaleBySize(2) }, details,
+            }
+            local text_y = math.floor((row_h - text_group:getSize().h) / 2)
 
             -- Checkbox zone: separate InputContainer for reliable tap handling
             local cm_container = InputContainer:new{
@@ -1155,7 +1180,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     padding_left = pad,
                     padding_top = math.max(text_y, 0),
                     bordersize = 0,
-                    word_widget,
+                    text_group,
                 },
             }
             local text_range = rowTouchRange(text_container)
