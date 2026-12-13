@@ -374,7 +374,7 @@ local function reviewSourceAction(self, item)
     return button
 end
 
-local function renderReviewContent(self, item)
+local function renderReviewContent(self, item, quote_line)
     local quote = citation(item)
     local revealed = self.review_revealed
     local padding = Size.padding.default
@@ -388,35 +388,36 @@ local function renderReviewContent(self, item)
         height = math.floor(card_word_face.size * 2.6 + 0.5), height_adjust = true,
         height_overflow_show_ellipsis = true,
     }
-    local answer = revealed and item.note
-    if revealed and word.line_with_ellipsis then
-        answer = TextBoxWidget.PTF_HEADER .. TextBoxWidget.PTF_BOLD_START
-            .. item.word .. TextBoxWidget.PTF_BOLD_END .. "\n\n" .. answer
-        word:free()
-    else
-        table.insert(stack, word)
-        table.insert(stack, VerticalSpan:new{ width = padding })
-        stack:resetLayout()
-    end
+    table.insert(stack, word)
+    table.insert(stack, VerticalSpan:new{ width = padding })
+    stack:resetLayout()
+
     local available = body_h - stack:getSize().h - padding
-    local quote_panel
+    local quote_h = revealed and math.max(touchTarget(), math.floor(available / 3)) or available
+    local quote_panel = Quote.body(quote, quote_w, quote_h, self)
+    local excerpt = quote_panel[1]
+    if quote_line and quote_line > 1 and excerpt.text_widget then
+        excerpt.text_widget:scrollLines(quote_line - excerpt.text_widget.virtual_line_num)
+        excerpt:updateScrollBar()
+    end
+    local link = linkedQuote(quote_panel, source_button)
+    table.insert(stack, link)
+    self.review_quote_widget = quote_panel
+
+    self.review_answer_widget = nil
     if revealed then
-        quote_panel = Quote.panel(Quote.preview(quote, quote_w - 2 * padding, 1), padding)
-        local link = linkedQuote(quote_panel, source_button)
-        local answer_widget = ScrollTextWidget:new{
+        local answer = item.note
+        if word.line_with_ellipsis then
+            answer = TextBoxWidget.PTF_HEADER .. TextBoxWidget.PTF_BOLD_START
+                .. item.word .. TextBoxWidget.PTF_BOLD_END .. "\n\n" .. answer
+        end
+        self.review_answer_widget = ScrollTextWidget:new{
             text = answer, face = card_note_face, width = width, height = available - link:getSize().h - padding,
             auto_para_direction = true, dialog = self,
         }
-        self.review_answer_widget = answer_widget
-        table.insert(stack, answer_widget)
         table.insert(stack, VerticalSpan:new{ width = padding })
-        table.insert(stack, link)
-    else
-        self.review_answer_widget = nil
-        quote_panel = Quote.body(quote, quote_w, available, self)
-        table.insert(stack, linkedQuote(quote_panel, source_button))
+        table.insert(stack, self.review_answer_widget)
     end
-    self.review_quote_widget = quote_panel
     stack:resetLayout()
     local spare_height = body_h - stack:getSize().h
     if spare_height > 0 then
@@ -906,7 +907,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             self:_showState(title, text, commands)
         end
 
-        function vbw:_renderCurrentCard()
+        function vbw:_renderCurrentCard(quote_line)
             local queue = self.review_queue
             local item = self.review_item
             while not item and queue and queue[self.review_index] do
@@ -942,8 +943,9 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             local actions
             if not self.review_revealed then
                 actions = {{ _("Show answer"), function()
+                    local excerpt = self.review_quote_widget[1].text_widget
                     self.review_revealed = true
-                    self:_renderCurrentCard()
+                    self:_renderCurrentCard(excerpt and excerpt.virtual_line_num)
                 end, true }}
             else
                 local again = reviewInterval(DB, item, false)
@@ -954,7 +956,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 }
             end
 
-            local source_button = renderReviewContent(self, item)
+            local source_button = renderReviewContent(self, item, quote_line)
             if source_button then table.insert(self.layout, { source_button }) end
             table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
             self:_appendButtons(actions, touchTarget())

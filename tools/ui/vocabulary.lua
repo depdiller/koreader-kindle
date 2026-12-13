@@ -1481,6 +1481,12 @@ local function checkVocabularyMenu(reader, output)
     widgetAction(widget, "Show answer").callback()
     assert(widget.review_revealed and widgetAction(widget, "Again") and widgetAction(widget, "Remembered")
         and not pcall(widgetAction, widget, "Skip") and not pcall(widgetAction, widget, "Add definition"))
+    UIManager:forceRePaint()
+    quote = widget.review_quote_widget
+    assert(quote[1].text:find("【Reader】", 1, true) and not quote[1].line_with_ellipsis
+        and quote.dimen.y + quote.dimen.h <= widget.review_answer_widget.dimen.y,
+        "The complete short quote should stay above the revealed definition")
+    Device.screen:shot(output .. "/vocabulary-review-short-answer.png")
     widget:handleEvent(Event:new("Back"))
     local notes = require("vocab_notes")
     assert(vocabularyRow("Incomplete definition") and vocabularyRow("Incomplete source")
@@ -2638,15 +2644,16 @@ return function(reader, point, output, finish)
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-long-excerpt.png")
             local quote_area = quote.dimen
-            local function swipeQuote(direction)
+            local function swipeReviewArea(area, direction, revealed)
                 UIManager:sendEvent(Event:new("Gesture", {
                     ges = "swipe", direction = direction,
-                    pos = Geom:new{ x = quote_area.x + math.floor(quote_area.w / 2),
-                        y = quote_area.y + math.floor(quote_area.h / 2) },
+                    pos = Geom:new{ x = area.x + math.floor(area.w / 2),
+                        y = area.y + math.floor(area.h / 2) },
                     time = time.now(),
                 }))
-                assert(words._view_mode == "card" and words.review_item == current and not words.review_revealed,
-                    "A swipe on the excerpt left the Review front")
+                assert(words._view_mode == "card" and words.review_item == current
+                    and words.review_revealed == revealed and words.review_stats.total == 0,
+                    "A swipe changed the Review card, answer state or grade")
             end
             if not baseline then
                 local quoteScenario = dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO"))
@@ -2662,7 +2669,7 @@ return function(reader, point, output, finish)
                 source_card:onClose()
                 assert(UIManager:getTopmostVisibleWidget() == words)
             end
-            swipeQuote("south")
+            swipeReviewArea(quote_area, "south", false)
             UIManager:forceRePaint()
             local refreshes = {}
             local log = dbg.v
@@ -2671,7 +2678,7 @@ return function(reader, point, output, finish)
                 return log(self, message, update, ...)
             end
             local scrolled, scroll_error = pcall(function()
-                swipeQuote("north")
+                swipeReviewArea(quote_area, "north", false)
                 UIManager:forceRePaint()
             end)
             dbg.v = log
@@ -2691,23 +2698,38 @@ return function(reader, point, output, finish)
             assert(end_ratio == 1, "The final line of the original excerpt cannot be reached")
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-excerpt-end.png")
+            local position_before_reveal = quote.text_widget.virtual_line_num
+            local quote_text = quote.text
+            local quote_top = words.review_quote_widget.dimen.y
             widgetAction(words, "Show answer").callback()
             assert(words.review_item == current, "Showing the answer discarded the current card")
             local review = words.review_answer_widget
             assert(review.text == long_answer, "The answer scroll area must start with the definition and keep the full text")
             UIManager:forceRePaint()
+            local revealed_panel = words.review_quote_widget
+            local revealed_quote = revealed_panel[1]
+            assert(revealed_panel.dimen.y == quote_top and revealed_quote.text == quote_text
+                and revealed_quote.text_widget and revealed_quote.text_widget:getVisLineCount() > 1,
+                "Revealing the answer should keep the full, multiline excerpt in place")
+            assert(revealed_quote.text_widget.virtual_line_num == position_before_reveal,
+                "Revealing the answer reset the excerpt scroll position")
             local start_line = review.text_widget.virtual_line_num
+            swipeReviewArea(revealed_quote.dimen, "north", true)
+            assert(revealed_quote.text_widget.virtual_line_num > position_before_reveal
+                and review.text_widget.virtual_line_num == start_line,
+                "Swiping the excerpt should scroll only the excerpt")
+            revealed_quote:scrollToRatio(1, false)
+            local _, revealed_end = revealed_quote.text_widget:getVisibleHeightRatios()
+            assert(revealed_end == 1, "The end of the revealed excerpt must be reachable")
+            revealed_quote:scrollToRatio(0, false)
+            local first_quote_line = revealed_quote.text_widget.virtual_line_num
             for _, direction in ipairs({ "north", "west", "east" }) do
-                local area = review.dimen
-                UIManager:sendEvent(Event:new("Gesture", {
-                    ges = "swipe", direction = direction,
-                    pos = Geom:new{ x = area.x + math.floor(area.w / 2), y = area.y + math.floor(area.h / 2) },
-                    time = time.now(),
-                }))
-                assert(words.review_item == current and words.review_revealed and words.review_stats.total == 0
-                    and vocabularyRow("Reader")[9] == updated[9], "Review body swipe recorded a grade: " .. direction)
+                swipeReviewArea(review.dimen, direction, true)
             end
-            assert(review.text_widget.virtual_line_num > start_line, "The long answer did not scroll vertically")
+            assert(review.text_widget.virtual_line_num > start_line
+                and revealed_quote.text_widget.virtual_line_num == first_quote_line
+                and vocabularyRow("Reader")[9] == updated[9],
+                "The definition should scroll independently without recording a grade")
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-scroll.png")
             review:scrollToRatio(0)
@@ -2716,9 +2738,16 @@ return function(reader, point, output, finish)
             local source_button = widgetAction(words, "View in book")
             local grades = words.layout[#words.layout]
             assert(#words.layout == 2 and #grades == 2
-                and source_button.dimen.y >= review.dimen.y + review.dimen.h
-                and grades[1].dimen.y > source_button.dimen.y,
-                "The original quote and grades must stay below the answer")
+                and source_button.dimen.x == revealed_panel.dimen.x + revealed_panel.dimen.w
+                and source_button.dimen.y < revealed_panel.dimen.y + revealed_panel.dimen.h
+                and revealed_panel.dimen.y + revealed_panel.dimen.h <= review.dimen.y
+                and grades[1].dimen.y >= review.dimen.y + review.dimen.h,
+                "The source arrow must stay beside the quote, with the definition above the grade buttons")
+            tapCenter(revealed_quote.dimen)
+            local review_passage = assert(words._book_passage, "The revealed quote should open the book")
+            review_passage:onClose()
+            assert(words.review_item == current and words.review_revealed and not words._book_passage,
+                "Closing the book passage changed the revealed card")
             local metrics = assert(io.open(output .. "/vocabulary-review-controls.tsv", "w"))
             metrics:write("label\tx\ty\tw\th\n")
             for _, row in ipairs(words.layout) do
