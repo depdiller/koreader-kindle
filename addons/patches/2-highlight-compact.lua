@@ -180,12 +180,12 @@ local function getAssistantRole(id)
 end
 
 local ICON_ACTIONS = {
-    { "05_dict", "lookup_selection" },
     { "03_translate", "translate_selection" },
     { "02_highlight", "save_book_highlight" },
     { "04_note", "book_note" },
     { "06_search", "search_selection" },
     { "80_copy", "copy_selection" },
+    { "05_dict", "lookup_selection" },
 }
 
 local function newHighlightDialog(rows, width)
@@ -279,6 +279,7 @@ local function showFullActionName(owner, text, run)
     local viewer
     viewer = TextViewer:new{
         title = _("Action"),
+        width = Screen:getWidth() - 2 * (Layout.selectionSideMargin() + Size.border.window),
         text = text,
         justified = false,
         show_menu = false,
@@ -301,7 +302,8 @@ function ReaderHighlight:onShowHighlightMenu(index)
     if index then self.selected_link = nil end
     local target = Layout.target()
     local frame = 2 * (Size.border.window + Size.padding.button)
-    local max_inner = math.floor(Screen:getWidth() * 0.94) - frame
+    local max_width = Screen:getWidth() - 2 * Layout.selectionSideMargin()
+    local max_inner = max_width - frame
     local primary, tools, ai, extra_ai, controls = {}, {}, {}, {}, {}
     local mirrored = Bidi.mirroredUILayout()
     local forward = mirrored and " ←" or " →"
@@ -532,7 +534,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
             return
         end
     end
-    local rows, width = Layout.selectionRows(primary, tools, max_inner + frame, function(action)
+    local rows, width = Layout.selectionRows(primary, tools, max_width, function(action)
         local run = action.callback
         action.callback = function() showFullActionName(self.highlight_dialog, action.text, run) end
     end)
@@ -630,6 +632,7 @@ function ReaderHighlight:_getSubmenuAnchor(index, box, trigger)
         frames = parents,
         selection = getSelectionBoxes(self, index),
         prefer_down = true,
+        side_margin = Layout.selectionSideMargin(),
     })
 end
 
