@@ -2518,10 +2518,16 @@ return function(reader, point, output, finish)
             UIManager:forceRePaint()
             checkDictionaryCardFrame(card)
             Device.screen:shot(output .. "/vocabulary-dictionary-card.png")
-            assert(card.book_label:find("Test author", 1, true)
-                and card.quote:find("【Reader】", 1, true)
-                and card.source_quote.background ~= card.frame.background)
-            viewerAction(card, "View in book")
+            assert(not card.quote and not card.source_quote and not card.source_action,
+                "The card must omit its quote with Save context off")
+            tapCenter(card.titlebar.left_button.dimen)
+            local card_menu = UIManager:getTopmostVisibleWidget()
+            UIManager:forceRePaint()
+            tapCenter(assert(card_menu:getButtonById("view_in_book")).dimen)
+            local passage = assert(card._book_passage, "The card menu should open the saved book position")
+            assert(UIManager:getTopmostVisibleWidget() == passage)
+            passage:handleEvent(Event:new("Back"))
+            assert(UIManager:getTopmostVisibleWidget() == card)
             assert(reader:handleEvent(Event:new("OpenVocabularyCard", "Reader", popup)))
             local reopened_card = UIManager:getTopmostVisibleWidget()
             assert(reopened_card ~= card and reopened_card.title == "Reader"
@@ -2557,7 +2563,28 @@ return function(reader, point, output, finish)
             assert(not UIManager:isWidgetShown(confirmation) and vocabularyRow("Reader"),
                 "Closing a card left its confirmation or deleted the card")
             assert(UIManager:getTopmostVisibleWidget() == popup)
-            local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
+            local db_path = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
+            local db = SQ3.open(db_path)
+            db:exec("UPDATE vocabulary SET due_time=0 WHERE word='Reader'")
+            db:close()
+            assert(reader:handleEvent(Event:new("ShowVocabBuilder")))
+            local contextless_review = UIManager:getTopmostVisibleWidget()
+            widgetAction(contextless_review, "Start review").callback()
+            assert(contextless_review.review_item.word == "Reader"
+                and not contextless_review.review_quote_widget and #contextless_review.layout == 1,
+                "Review should show only the word and Show answer when there is no quote")
+            UIManager:forceRePaint()
+            Device.screen:shot(output .. "/vocabulary-review-no-context-front.png")
+            widgetAction(contextless_review, "Show answer").callback()
+            assert(not contextless_review.review_quote_widget and #contextless_review.layout == 1
+                and contextless_review.review_answer_widget.text == "Replacement",
+                "Revealing the answer must show the definition without a quote")
+            UIManager:forceRePaint()
+            Device.screen:shot(output .. "/vocabulary-review-no-context-answer.png")
+            contextless_review:onClose()
+            assert(UIManager:getTopmostVisibleWidget() == popup)
+
+            db = SQ3.open(db_path)
             local stmt = db:prepare("UPDATE vocabulary SET due_time=0, note=?, prev_context=?, next_context=? WHERE word='Reader'")
             local long_answer = ("Definition with extended notes.\n"):rep(60) .. "Definition end."
             local before = "Another Reader reads nearby. "
@@ -2592,6 +2619,7 @@ return function(reader, point, output, finish)
             stmt:clearbind():reset()
             stmt:bind("Next Review fixture", 2):step()
             stmt:close()
+            db:exec("UPDATE vocabulary SET prev_context='', next_context=char(32, 9, 10) WHERE word='Next Review fixture'")
             local long_word = ("Сверхдлинноеслово"):rep(15)
             stmt = db:prepare([[
                 INSERT INTO vocabulary (word, title_id, create_time, due_time, note, source)
@@ -2852,6 +2880,7 @@ return function(reader, point, output, finish)
                 "Retry or repeat changed the native grading result")
             assert(words.review_index == 3 and words.review_item.word == "Next Review fixture" and not words.review_revealed,
                 "A card postponed during Review entered the session or the next card was revealed")
+            assert(not words.review_quote_widget, "Whitespace-only context must not render a quote")
             widgetAction(words, "Show answer").callback()
             grade.callback()
             assert(words.review_stats.total == 1, "The previous card's callback graded the next card")
@@ -2875,7 +2904,6 @@ return function(reader, point, output, finish)
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-no-due.png")
             widgetAction(words, "Back to Words").callback()
-            local db_path = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
             db = SQ3.open(db_path)
             stmt = db:prepare("UPDATE vocabulary SET due_time=0 WHERE word=?")
             stmt:bind(long_word):step()
@@ -2917,7 +2945,10 @@ return function(reader, point, output, finish)
                 assert(not vocabularyRow("person") and child_button.text == "Add to Vocabulary",
                     "Nested Dictionary saved a word with no selection in the book")
                 local seeded = notes.capture("person", "A related definition", reader, original)
-                assert(seeded.source and notes.addWord(seeded))
+                assert(seeded.source)
+                seeded.prev_context = "A "
+                seeded.next_context = " opens a book to check how the highlight menu looks."
+                assert(notes.addWord(seeded))
                 local saved = assert(vocabularyRow("person"))
                 assert(saved[2] == "Renamed source",
                     "Adding from the same book after renaming used source group " .. tostring(saved[2]))
