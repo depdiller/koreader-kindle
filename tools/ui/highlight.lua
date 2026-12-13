@@ -12,7 +12,7 @@ local output = assert(os.getenv("KINDLE_TEST_OUTPUT"))
 local cycles = assert(tonumber(os.getenv("KINDLE_TEST_CYCLES")))
 local screen = Device.screen
 local menu = assert(os.getenv("KINDLE_TEST_MENU"))
-local expected_icons = { "hl.translate", "hl.lighten", "hl.note", "hl.search", "hl.copy", "hl.dict" }
+local expected_icons = { "hl.search", "hl.lighten", "hl.note", "hl.copy", "hl.translate", "hl.dict" }
 local expected_labels = { "Quick Define", "Explain", "Ask AI… →" }
 
 local cycle = 0
@@ -679,10 +679,12 @@ local function checkSavedHighlight()
     assert(first.id == "extend_book_selection" and second.id == "highlight_ai" and not first.no_vertical_sep,
         "The text commands need a visible divider")
     local icons = actions.buttontable.buttons_layout[1]
-    assert(icons[#icons].icon == "hl.dict", "Dictionary should be the rightmost book action")
     assert(#icons == #expected_icons and icons[1].dimen.x == extend.dimen.x
         and icons[#icons].dimen.x + icons[#icons].dimen.w == ai.dimen.x + ai.dimen.w,
         "The icon and label rows do not span the same width")
+    for index, icon in ipairs(expected_icons) do
+        assert(icons[index].icon == icon, "Saved highlight actions are out of order")
+    end
 
     repaint("saved-highlight-ai", function() tapButton(ai.dimen) end)
     local child = checkSubmenu(actions, selection, "Saved highlight AI submenu")

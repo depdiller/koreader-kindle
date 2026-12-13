@@ -180,11 +180,11 @@ local function getAssistantRole(id)
 end
 
 local ICON_ACTIONS = {
-    { "03_translate", "translate_selection" },
+    { "06_search", "search_selection" },
     { "02_highlight", "save_book_highlight" },
     { "04_note", "book_note" },
-    { "06_search", "search_selection" },
     { "80_copy", "copy_selection" },
+    { "03_translate", "translate_selection" },
     { "05_dict", "lookup_selection" },
 }
 
