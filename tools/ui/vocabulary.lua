@@ -2519,7 +2519,11 @@ return function(reader, point, output, finish)
                 local definition = source_card.scroll_text_w
                 local excerpt = source_card.source_quote[1]
                 UIManager:forceRePaint()
-                assertOnScreen(source_card.frame.dimen)
+                local outer, inner = words._vocab_frame.dimen, source_card.frame.dimen
+                local gap = math.ceil(2.5 * (Device.display_dpi or Device.screen:getDPI()) / 25.4)
+                assert(inner.x >= outer.x + gap and inner.x + inner.w <= outer.x + outer.w - gap
+                    and inner.y >= outer.y + gap and inner.y + inner.h <= outer.y + outer.h - gap,
+                    "The Vocabulary preview frame crowds the Words or Review frame")
                 assertOnScreen(definition.dimen)
                 assertOnScreen(excerpt.dimen)
                 assert(definition.text == long_answer and excerpt.text == quote.text,
