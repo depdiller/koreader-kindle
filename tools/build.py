@@ -23,6 +23,7 @@ LEGACY_OPTIONAL_PLUGINS = ("projecttitle.koplugin", "simpleui.koplugin")
 VOCAB_BUILDER_FILES = (
     Path("koreader/plugins/vocabbuilder.koplugin/main.lua"),
     Path("koreader/plugins/vocabbuilder.koplugin/db.lua"),
+    Path("koreader/frontend/apps/cloudstorage/cloudstorage.lua"),
     Path("koreader/frontend/apps/cloudstorage/syncservice.lua"),
     Path("koreader/frontend/apps/cloudstorage/webdavapi.lua"),
     Path("koreader/frontend/apps/cloudstorage/dropboxapi.lua"),

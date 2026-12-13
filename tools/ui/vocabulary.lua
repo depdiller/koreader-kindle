@@ -1431,7 +1431,57 @@ local function checkVocabularyMenu(reader, output)
     local cloud = UIManager:getTopmostVisibleWidget()
     assert(not UIManager:isWidgetShown(menu) and not widget._actions_menu and cloud.title == "Cloud sync settings",
         "Cloud sync settings did not replace the Vocabulary menu")
-    cloud:onClose()
+    local sync = require("apps/cloudstorage/syncservice")
+    local base_sync = sync.sync
+    sync.sync = function() error("Opening or cancelling cloud setup must not synchronize") end
+    local ok, err = pcall(function()
+        local before = assert(vocabularyRow("Reader"))
+        assert(#cloud.item_table == 1 and cloud.item_table[1].text == "Add service")
+        UIManager:forceRePaint()
+        Device.screen:shot(output .. "/vocabulary-cloud-settings.png")
+        tapCenter(cloud.item_group[1].dimen)
+        local storage = UIManager:getTopmostVisibleWidget()
+        assert(storage ~= cloud and storage.title == "Cloud storage")
+        UIManager:forceRePaint()
+        Device.screen:shot(output .. "/vocabulary-cloud-add-service.png")
+        local providers = {
+            { name = "Dropbox", title = "Dropbox cloud storage", module = "apps/cloudstorage/dropbox" },
+            { name = "WebDAV", title = "Add WebDAV account", module = "apps/cloudstorage/webdav" },
+        }
+        for index, provider in ipairs(providers) do
+            tapCenter(storage.title_bar.left_button.dimen)
+            local picker = UIManager:getTopmostVisibleWidget()
+            local rows = picker.buttontable.buttons_layout
+            assert(picker.title == "Add new cloud storage" and #rows == #providers
+                and #rows[index] == 1 and rows[index][1].text == provider.name,
+                "Vocabulary sync offered an unsupported provider")
+            UIManager:forceRePaint()
+            if index == 1 then Device.screen:shot(output .. "/vocabulary-cloud-providers.png") end
+            assertOnScreen(rows[index][1].dimen)
+            tapCenter(rows[index][1].dimen)
+            local account = assert(require(provider.module).settings_dialog)
+            assert(account.title == provider.title and UIManager:isWidgetShown(account))
+            UIManager:forceRePaint()
+            local cancel = assert(account.button_table:getButtonById("close"))
+            assertOnScreen(cancel.dimen)
+            tapCenter(cancel.dimen)
+            assert(UIManager:getTopmostVisibleWidget() == storage and #storage.item_table == 0,
+                "Cancelling the account form should leave cloud storage unconfigured")
+            UIManager:forceRePaint()
+        end
+        tapCenter(storage.title_bar.right_button.dimen)
+        assert(not UIManager:isWidgetShown(storage) and UIManager:getTopmostVisibleWidget() == cloud
+            and #cloud.item_table == 1 and cloud.item_table[1].text == "Add service",
+            "Leaving the service list should return to the same unconfigured Cloud sync settings")
+        UIManager:forceRePaint()
+        tapCenter(cloud.title_bar.right_button.dimen)
+        assert(UIManager:getTopmostVisibleWidget() == widget
+            and not G_reader_settings:readSetting("vocabulary_builder", {}).server
+            and vocabularyRow("Reader")[9] == before[9],
+            "Cancelling cloud setup changed the account or the saved card")
+    end)
+    sync.sync = base_sync
+    assert(ok, err)
     UIManager:forceRePaint()
     local select_all = openMenu().buttontable.buttons_layout[3][1]
     assert(select_all.text == "Select all")

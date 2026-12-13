@@ -1602,6 +1602,15 @@
  VocabularyBuilder:init()
 --- a/koreader/frontend/apps/cloudstorage/syncservice.lua
 +++ b/koreader/frontend/apps/cloudstorage/syncservice.lua
+@@ -72,7 +72,7 @@
+         text = _("Add service"),
+         bold = true,
+         callback = function()
+-            local cloud_storage = require("apps/cloudstorage/cloudstorage"):new{}
++            local cloud_storage = require("apps/cloudstorage/cloudstorage"):new{ allowed_service_types = server_types }
+             local onClose = cloud_storage.onClose
+             cloud_storage.onClose = function(this)
+                 onClose(this)
 @@ -121,21 +121,24 @@
  -- After merging, the income file is no longer needed and is deleted. The local file is uploaded and then a copy of it is saved
  -- and renamed to replace the old cached file (thus the naming). The cached file stays (in the same folder) till being replaced
@@ -2023,3 +2032,68 @@
                  lang = btn_entry.lang,
                  icon = btn_entry.icon,
                  icon_width = btn_entry.icon_width,
+--- a/koreader/frontend/apps/cloudstorage/cloudstorage.lua
++++ b/koreader/frontend/apps/cloudstorage/cloudstorage.lua
+@@ -60,25 +60,27 @@
+     local item_table = {}
+     local added_servers = self.cs_settings:readSetting("cs_servers") or {}
+     for _, server in ipairs(added_servers) do
+-        table.insert(item_table, {
+-            text = server.name,
+-            mandatory = server_types[server.type],
+-            address = server.address,
+-            username = server.username,
+-            password = server.password,
+-            type = server.type,
+-            editable = true,
+-            url = server.url,
+-            sync_source_folder = server.sync_source_folder,
+-            sync_dest_folder = server.sync_dest_folder,
+-            callback = function()
+-                self.type = server.type
+-                self.password = server.password
+-                self.address = server.address
+-                self.username = server.username
+-                self:openCloudServer(server.url)
+-            end,
+-        })
++        if not self.allowed_service_types or self.allowed_service_types[server.type] then
++            table.insert(item_table, {
++                text = server.name,
++                mandatory = server_types[server.type],
++                address = server.address,
++                username = server.username,
++                password = server.password,
++                type = server.type,
++                editable = true,
++                url = server.url,
++                sync_source_folder = server.sync_source_folder,
++                sync_dest_folder = server.sync_dest_folder,
++                callback = function()
++                    self.type = server.type
++                    self.password = server.password
++                    self.address = server.address
++                    self.username = server.username
++                    self:openCloudServer(server.url)
++                end,
++            })
++        end
+     end
+     return item_table
+ end
+@@ -111,6 +113,6 @@
+ function CloudStorage:selectCloudType()
+     local buttons = {}
+-    for server_type, name in FFIUtil.orderedPairs(server_types) do
++    for server_type, name in FFIUtil.orderedPairs(self.allowed_service_types or server_types) do
+         table.insert(buttons, {
+             {
+                 text = name,
+@@ -879,6 +881,6 @@
+ function CloudStorage:onClose()
+     local download_dir = self.cs_settings:readSetting("download_dir") or G_reader_settings:readSetting("lastdir")
+-    local fc = self.ui.file_chooser
++    local fc = self.ui and self.ui.file_chooser
+     if fc and fc.path == download_dir then
+         fc:refreshPath()
+     end
