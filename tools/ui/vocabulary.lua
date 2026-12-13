@@ -1462,11 +1462,21 @@ local function checkVocabularyMenu(reader, output)
             local account = assert(require(provider.module).settings_dialog)
             assert(account.title == provider.title and UIManager:isWidgetShown(account))
             UIManager:forceRePaint()
+            if Device.screen:getWidth() > Device.screen:getHeight() then
+                assert(not account:isKeyboardVisible(), "The keyboard hides account actions in landscape")
+                tapCenter(account.input_fields[1].dimen)
+                assert(account:isKeyboardVisible(), "Tapping a field must still open the keyboard")
+                UIManager:forceRePaint()
+                tapCenter(account.title_bar.dimen)
+                assert(not account:isKeyboardVisible(), "Tapping the title should hide the keyboard")
+                UIManager:forceRePaint()
+            end
             local cancel = assert(account.button_table:getButtonById("close"))
             assertOnScreen(cancel.dimen)
+            Device.screen:shot(output .. "/vocabulary-cloud-account-" .. index .. ".png")
             tapCenter(cancel.dimen)
             assert(UIManager:getTopmostVisibleWidget() == storage and #storage.item_table == 0,
-                "Cancelling the account form should leave cloud storage unconfigured")
+                "Cancelling " .. provider.name .. " should leave cloud storage unconfigured")
             UIManager:forceRePaint()
         end
         tapCenter(storage.title_bar.right_button.dimen)

@@ -2089,7 +2089,25 @@
          table.insert(buttons, {
              {
                  text = name,
-@@ -879,6 +881,6 @@
+@@ -748,12 +750,15 @@
+         self:init()
+     end
++    -- Keep the form actions visible until the user focuses a field in landscape.
++    local screen = require("device").screen
++    local defer_keyboard = self.allowed_service_types and screen:getWidth() > screen:getHeight()
+     if type == "dropbox" then
+-        DropBox:config(nil, callbackAdd)
++        DropBox:config(nil, callbackAdd, defer_keyboard)
+     end
+     if type == "ftp" then
+         Ftp:config(nil, callbackAdd)
+     end
+     if type == "webdav" then
+-        WebDav:config(nil, callbackAdd)
++        WebDav:config(nil, callbackAdd, defer_keyboard)
+     end
+ end
+@@ -879,6 +884,6 @@
  function CloudStorage:onClose()
      local download_dir = self.cs_settings:readSetting("download_dir") or G_reader_settings:readSetting("lastdir")
 -    local fc = self.ui.file_chooser
@@ -2097,3 +2115,41 @@
      if fc and fc.path == download_dir then
          fc:refreshPath()
      end
+--- a/koreader/frontend/apps/cloudstorage/dropbox.lua
++++ b/koreader/frontend/apps/cloudstorage/dropbox.lua
+@@ -92,5 +92,5 @@
+ end
+
+-function DropBox:config(item, callback)
++function DropBox:config(item, callback, defer_keyboard)
+     local text_info = _([[
+ Dropbox access tokens are short-lived (4 hours).
+@@ -158,6 +158,8 @@
+     }
+     UIManager:show(self.settings_dialog)
+-    self.settings_dialog:onShowKeyboard()
++    if not defer_keyboard then
++        self.settings_dialog:onShowKeyboard()
++    end
+ end
+
+ function DropBox:info(token)
+--- a/koreader/frontend/apps/cloudstorage/webdav.lua
++++ b/koreader/frontend/apps/cloudstorage/webdav.lua
+@@ -87,5 +87,5 @@
+ end
+
+-function WebDav:config(item, callback)
++function WebDav:config(item, callback, defer_keyboard)
+     local text_info = _([[Server address must be of the form http(s)://domain.name/path
+ This can point to a sub-directory of the WebDAV server.
+@@ -176,6 +176,8 @@
+     }
+     UIManager:show(self.settings_dialog)
+-    self.settings_dialog:onShowKeyboard()
++    if not defer_keyboard then
++        self.settings_dialog:onShowKeyboard()
++    end
+ end
+
+ function WebDav:info(item)
