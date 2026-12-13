@@ -399,7 +399,9 @@ function SourceView:init(reinit)
     if action then
         contents[3][1] = tappableQuote(self.textw, action)
         table.insert(contents, 4, action)
-        table.insert(self.button_table.layout, Device:hasDPad() and 2 or 1, { action })
+        if self.button_table.layout then
+            table.insert(self.button_table.layout, 2, { action })
+        end
     end
     contents:resetLayout()
     self.book_heading = book[1]
@@ -603,7 +605,9 @@ function CardView:init(reinit)
     local group = self.frame[1]
     table.insert(group, 2, schedule)
     table.insert(group, #group, source)
-    table.insert(self.button_table.layout, Device:hasDPad() and 2 or 1, { source_action })
+    if self.button_table.layout then
+        table.insert(self.button_table.layout, 2, { source_action })
+    end
     group:resetLayout()
     self.schedule_widget = schedule[1]
     self.source_action = source_action

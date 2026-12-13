@@ -1530,10 +1530,34 @@ local function checkVocabularyMenu(reader, output)
         "Words should show the book below its headword")
     local x = check.x + widget.item_width - Size.padding.default - 1
     local y = check.y + math.floor(check.h / 2)
+    -- The SDL profile has a D-pad. Paperwhite only uses the touch actions.
+    local has_dpad = Device.hasDPad
+    Device.hasDPad = function() return false end
+    local touch_ok, touch_err = xpcall(function()
+        tap(x, y)
+        local touch_card = UIManager:getTopmostVisibleWidget()
+        assert(touch_card.title == "Reader" and touch_card.text:find(answer, 1, true))
+        assert(touch_card.button_table.layout == nil)
+        UIManager:forceRePaint()
+        tapCenter(touch_card.source_action.dimen)
+        local touch_source = UIManager:getTopmostVisibleWidget()
+        assert(touch_source.title == "Source details" and touch_source.source_action.enabled)
+        assert(touch_source.button_table.layout == nil)
+        UIManager:close(touch_source)
+        UIManager:close(touch_card)
+        assert(UIManager:getTopmostVisibleWidget() == widget)
+    end, debug.traceback)
+    Device.hasDPad = has_dpad
+    assert(touch_ok, touch_err)
+
+    UIManager:forceRePaint()
     tap(x, y)
     local card = UIManager:getTopmostVisibleWidget()
     assert(card.title == "Reader" and card.text:find(answer, 1, true),
         "The far edge of the Words row did not open the complete definition")
+    if Device:hasDPad() then
+        assert(card.button_table.layout[2][1] == card.source_action, "The quote lost its D-pad focus")
+    end
     UIManager:forceRePaint()
     Device.screen:shot(output .. "/vocabulary-card-details.png")
     local details_actions = {}
