@@ -943,8 +943,6 @@ local function checkReviewLookupOwner(reader, output, finish)
             assert(child.lookupword == "person" and action.text == "View card")
             action.callback()
             local nested_card = UIManager:getTopmostVisibleWidget()
-            viewerAction(nested_card, "Source details").callback()
-            local source = UIManager:getTopmostVisibleWidget()
             local notes = require("vocab_notes")
             local source_data = notes.decodeSource(notes.getCard("person"))
             local document = reader.document
@@ -969,13 +967,13 @@ local function checkReviewLookupOwner(reader, output, finish)
                 if message == "triggering refresh" then opening_updates[#opening_updates + 1] = update end
                 return original_log(self, message, update, ...)
             end
-            viewerAction(source, "View in book").callback()
+            viewerAction(nested_card, "View in book").callback()
             UIManager:forceRePaint()
             dbg.v = original_log
             local passage = assert(nested_card._book_passage)
             assert(#opening_updates == 1 and opening_updates[1].region == passage.dimen,
                 "The first frame must refresh over every pixel of the previously visible screen")
-            assert(UIManager:getTopmostVisibleWidget() == passage and not UIManager:isWidgetShown(source)
+            assert(UIManager:getTopmostVisibleWidget() == passage and UIManager:isWidgetShown(nested_card)
                 and UIManager:isWidgetShown(child) and UIManager:isWidgetShown(lookup)
                 and UIManager:isWidgetShown(words), "Preview lost its owners")
             waitForPassage(passage, function()
@@ -1390,11 +1388,8 @@ local function checkVocabularyMenu(reader, output)
     withUnavailableSource(reader, function()
         assert(require("vocab_card")("Reader", widget, reader))
         local card = UIManager:getTopmostVisibleWidget()
-        viewerAction(card, "Source details").callback()
-        local details = UIManager:getTopmostVisibleWidget()
-        assert(not details.source_action and details.text:find("【Reader】", 1, true),
+        assert(not card.source_action and card.quote:find("【Reader】", 1, true),
             "An absent book should retain its saved quote and omit View in book")
-        details:onClose()
         card:onClose()
         widgetAction(widget, "Start review").callback()
         assert(#widget.layout == 1 and widget.review_quote_widget[1].text:find("【Reader】", 1, true),
@@ -1404,22 +1399,19 @@ local function checkVocabularyMenu(reader, output)
 
     assert(require("vocab_card")("Reader", widget, reader))
     local card = UIManager:getTopmostVisibleWidget()
-    viewerAction(card, "Source details").callback()
-    local details = UIManager:getTopmostVisibleWidget()
-    local view = viewerAction(details, "View in book")
+    local view = viewerAction(card, "View in book")
     UIManager:forceRePaint()
-    details.movable:_moveBy(0, 20, true)
+    card.movable:_moveBy(0, 20, true)
     UIManager:forceRePaint()
-    local details_y = details.movable.dimen.y
+    local card_y = card.movable.dimen.y
     withUnavailableSource(reader, function()
         view.callback()
         dismissNotification("This passage is no longer available.")
         UIManager:forceRePaint()
-        assert(UIManager:getTopmostVisibleWidget() == details and not details.source_action
-            and details.movable.dimen.y == details_y and details.text:find("【Reader】", 1, true),
+        assert(UIManager:getTopmostVisibleWidget() == card and not view.enabled and view.hidden
+            and card.movable.dimen.y == card_y and card.quote:find("【Reader】", 1, true),
             "A replacement at the saved path should hide the action and leave the quote in place")
     end, true)
-    details:onClose()
     card:onClose()
 
     widgetAction(widget, "Start review").callback()
@@ -1539,11 +1531,11 @@ local function checkVocabularyMenu(reader, output)
         assert(touch_card.title == "Reader" and touch_card.text:find(answer, 1, true))
         assert(touch_card.button_table.layout == nil)
         UIManager:forceRePaint()
-        tapCenter(touch_card.source_action.dimen)
-        local touch_source = UIManager:getTopmostVisibleWidget()
-        assert(touch_source.title == "Source details" and touch_source.source_action.enabled)
-        assert(touch_source.button_table.layout == nil)
-        UIManager:close(touch_source)
+        tapCenter(touch_card.source_quote.dimen)
+        local passage = assert(touch_card._book_passage, "The quote should open the book directly on a touch device")
+        assert(UIManager:getTopmostVisibleWidget() == passage)
+        passage:handleEvent(Event:new("Back"))
+        assert(UIManager:getTopmostVisibleWidget() == touch_card)
         UIManager:close(touch_card)
         assert(UIManager:getTopmostVisibleWidget() == widget)
     end, debug.traceback)
@@ -1607,12 +1599,11 @@ local function checkVocabularyMenu(reader, output)
     assert(not UIManager:isWidgetShown(font_editor), "Font size editor outlived its text viewer")
     tap(x, y)
     card = UIManager:getTopmostVisibleWidget()
-    viewerAction(card, "Source details").callback()
-    local source = UIManager:getTopmostVisibleWidget()
-    assert(source.title == "Source details")
+    viewerAction(card, "View in book").callback()
+    local passage = assert(card._book_passage)
     UIManager:close(widget)
-    assert(not UIManager:isWidgetShown(card) and not UIManager:isWidgetShown(source),
-        "Vocabulary closed while its long card or source window stayed open")
+    assert(not UIManager:isWidgetShown(card) and not UIManager:isWidgetShown(passage),
+        "Vocabulary closed while its card or book preview stayed open")
     reader:handleEvent(Event:new("ShowVocabBuilder"))
     widget = UIManager:getTopmostVisibleWidget()
     assert(widget._view_mode == "list")
@@ -2338,23 +2329,15 @@ return function(reader, point, output, finish)
                 and inner.x + inner.w <= outer.x + outer.w - Size.padding.large,
                 "The dictionary and card frames share a side")
             Device.screen:shot(output .. "/vocabulary-dictionary-card.png")
-            viewerAction(card, "Source details").callback()
-            local source = UIManager:getTopmostVisibleWidget()
-            assert(source.title == "Source details" and source.book_metadata:find("Test author", 1, true)
-                and source.book_heading.bold and source.text:find("【Reader】", 1, true)
-                and source.textw.background ~= source.frame.background)
-            viewerAction(source, "View in book")
-            UIManager:forceRePaint()
-            Device.screen:shot(output .. "/vocabulary-source.png")
-            viewerAction(source, "Back").callback()
-            assert(UIManager:getTopmostVisibleWidget() == card, "Closing Source details did not return to its card")
-            viewerAction(card, "Source details").callback()
-            source = UIManager:getTopmostVisibleWidget()
+            assert(card.book_label:find("Test author", 1, true)
+                and card.quote:find("【Reader】", 1, true)
+                and card.source_quote.background ~= card.frame.background)
+            viewerAction(card, "View in book")
             assert(reader:handleEvent(Event:new("OpenVocabularyCard", "Reader", popup)))
             local reopened_card = UIManager:getTopmostVisibleWidget()
             assert(reopened_card ~= card and reopened_card.title == "Reader"
-                and not UIManager:isWidgetShown(card) and not UIManager:isWidgetShown(source),
-                "Opening the card again left the previous card or its source on screen")
+                and not UIManager:isWidgetShown(card),
+                "Opening the card again left the previous card on screen")
 
             viewerAction(reopened_card, "Edit definition").callback()
             local editor
@@ -2533,13 +2516,51 @@ return function(reader, point, output, finish)
                 quoteScenario.check(words, quote)
                 assert(require("vocab_card")("Reader", words, reader))
                 local source_card = UIManager:getTopmostVisibleWidget()
-                local open_source = viewerAction(source_card, "Source details").callback
-                quoteScenario.checkWindow(open_source, source_card, output .. "/vocabulary-source-refresh")
-                open_source()
-                local source_details = UIManager:getTopmostVisibleWidget()
-                assert(source_details.title == "Source details")
-                quoteScenario.check(source_details, source_details.scroll_text_w)
-                source_details:onClose()
+                local definition = source_card.scroll_text_w
+                local excerpt = source_card.source_quote[1]
+                UIManager:forceRePaint()
+                assertOnScreen(source_card.frame.dimen)
+                assertOnScreen(definition.dimen)
+                assertOnScreen(excerpt.dimen)
+                assert(definition.text == long_answer and excerpt.text == quote.text,
+                    "Both full texts must be available from the first card window")
+                assert(definition.text_widget:getVisLineCount() >= 2
+                    and excerpt.text_widget:getVisLineCount() >= 2
+                    and definition.dimen.y + definition.dimen.h <= excerpt.dimen.y,
+                    "The definition and excerpt viewports must both be readable")
+                Device.screen:shot(output .. "/vocabulary-card-long-texts.png")
+                quoteScenario.check(source_card, excerpt)
+                assert(definition.text_widget.virtual_line_num == 1, "The quote drag moved the definition")
+                local area = definition.dimen
+                UIManager:sendEvent(Event:new("Gesture", {
+                    ges = "swipe", direction = "north", time = time.now(),
+                    pos = Geom:new{ x = area.x + math.floor(area.w / 2), y = area.y + math.floor(area.h / 2) },
+                }))
+                assert(definition.text_widget.virtual_line_num > 1 and excerpt.text_widget.virtual_line_num == 1,
+                    "A swipe in the definition did not scroll it independently")
+                definition:scrollToBottom()
+                excerpt:scrollToBottom()
+                UIManager:forceRePaint()
+                local definition_line, excerpt_line = definition.text_widget.virtual_line_num, excerpt.text_widget.virtual_line_num
+                assert(definition_line + definition.text_widget:getVisLineCount() - 1
+                        == definition.text_widget:getAllLineCount()
+                    and excerpt_line + excerpt.text_widget:getVisLineCount() - 1
+                        == excerpt.text_widget:getAllLineCount(), "Both texts must scroll to their final line")
+                Device.screen:shot(output .. "/vocabulary-card-long-texts-end.png")
+                tapCenter(excerpt.dimen)
+                local passage = assert(source_card._book_passage, "A long excerpt should open the book with a tap")
+                passage:handleEvent(Event:new("Back"))
+                assert(UIManager:getTopmostVisibleWidget() == source_card
+                    and definition.text_widget.virtual_line_num == definition_line
+                    and excerpt.text_widget.virtual_line_num == excerpt_line,
+                    "Returning from the book lost the open card or its scroll positions")
+                source_card.text_font_size = 30
+                source_card:reinit()
+                UIManager:forceRePaint()
+                assertOnScreen(source_card.frame.dimen)
+                assert(source_card.scroll_text_w.text_widget:getVisLineCount() >= 2
+                    and source_card.source_quote[1].text_widget:getVisLineCount() >= 2,
+                    "The maximum definition font size hid either of the texts")
                 source_card:onClose()
                 assert(UIManager:getTopmostVisibleWidget() == words)
             end
@@ -2716,12 +2737,10 @@ return function(reader, point, output, finish)
                 child:refreshVocabularyAction()
                 child_button.callback()
                 card = UIManager:getTopmostVisibleWidget()
-                viewerAction(card, "Source details").callback()
-                source = UIManager:getTopmostVisibleWidget()
                 UIManager:forceRePaint()
-                tapCenter(source.textw.dimen)
+                tapCenter(card.source_quote.dimen)
                 local passage = assert(card._book_passage)
-                assert(UIManager:getTopmostVisibleWidget() == passage and not UIManager:isWidgetShown(source))
+                assert(UIManager:getTopmostVisibleWidget() == passage and UIManager:isWidgetShown(card))
                 passage:handleEvent(Event:new("Back"))
                 assert(UIManager:getTopmostVisibleWidget() == card and UIManager:isWidgetShown(child)
                     and UIManager:isWidgetShown(popup), "Preview lost the nested Dictionary chain")

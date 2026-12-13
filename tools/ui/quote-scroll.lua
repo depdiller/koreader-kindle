@@ -143,10 +143,14 @@ function QuoteScroll.check(viewer, scroll)
             assert(message ~= "triggering refresh", "A short diagonal flashed the screen")
             return log(self, message, ...)
         end
-        local half = math.floor(distance / 2)
-        local diagonal = math.floor(distance * 0.8)
-        local angled = drag(area, { { x, y }, { x + math.floor(diagonal / 2), y - half },
-            { x + diagonal, y - distance } }, 300)
+        local pan_threshold = Device.screen:scaleByDPI(35)
+        -- Cross the detector threshold before lifting, even in a short text viewport.
+        local diagonal_y = math.max(distance, Device.screen:scaleByDPI(70))
+        local diagonal_x = math.floor(diagonal_y * 0.8)
+        local angled = drag(area, {
+            { x, y }, { x + math.floor(diagonal_x * 0.65), y - math.floor(diagonal_y * 0.65) },
+            { x + diagonal_x, y - diagonal_y },
+        }, 300)
         assert(angled.swipe and position() == first, "A short diagonal unexpectedly scrolled the quote")
         dbg.v = log
 
@@ -155,8 +159,9 @@ function QuoteScroll.check(viewer, scroll)
         local bar = assert(scroll.v_scroll_bar.touch_dimen)
         local bar_x = bar.x - area.x + math.floor(bar.w / 2)
         local start_x = bar_x + (bar_x < x and 1 or -1) * math.floor(area.w * 0.1)
-        local events = drag(area, { { start_x, y }, { start_x, math.floor(y * 0.75) },
-            { bar_x, math.floor(y * 0.45) }, { bar_x, -5 } }, 1100)
+        local first_y = y - pan_threshold
+        local events = drag(area, { { start_x, y }, { start_x, first_y },
+            { bar_x, math.floor(first_y / 2) }, { bar_x, -5 } }, 1100)
         assert(events.pan and events.pan_release and position() == first + displacement(y + 5),
             "A drag that left the quote was lost or taken over by the scrollbar")
         assert(UIManager:isWidgetShown(viewer), "Dragging dismissed the quote window")
@@ -176,7 +181,9 @@ function QuoteScroll.check(viewer, scroll)
         end
         toTop()
         UIManager:setIgnoreTouchInput(true)
-        local dragged, err = pcall(drag, area, { { x, y }, { x, y - half }, { x, y - distance } }, 1100)
+        local dragged, err = pcall(drag, area, {
+            { x, y }, { x, y - pan_threshold }, { x, y - math.max(distance, pan_threshold + 1) },
+        }, 1100)
         UIManager:setIgnoreTouchInput(false)
         assert(dragged, err)
         assert(position() == first, "A quote scrolled while touch input was disabled")

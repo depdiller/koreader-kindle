@@ -457,9 +457,10 @@ return function(reader, point, output, finish)
             and inner.y >= outer.y + inset and inner.y + inner.h <= outer.y + outer.h - inset,
             "The card and translation frames touch")
         local reader_position = reader.rolling.xpointer
-        assert(card.source_action or findButton(card.button_table, "Source details")).callback()
-        local source = UIManager:getTopmostVisibleWidget()
-        assert(source.source_action or findButton(source.button_table, "View in book")).callback()
+        local quote = assert(card.source_quote)[1].dimen
+        UIManager:sendEvent(Event:new("Gesture", { ges = "tap", time = time.now(), pos = Geom:new{
+            x = quote.x + math.floor(quote.w / 2), y = quote.y + math.floor(quote.h / 2),
+        } }))
         local passage = assert(card._book_passage)
         assert(UIManager:getTopmostVisibleWidget() == passage and UIManager:isWidgetShown(viewer))
         UIManager:forceRePaint()
@@ -467,7 +468,7 @@ return function(reader, point, output, finish)
         UIManager:sendEvent(Event:new("Gesture", { ges = "tap", time = time.now(), pos = Geom:new{
             x = close_page.x + math.floor(close_page.w / 2), y = close_page.y + math.floor(close_page.h / 2),
         } }))
-        assert(UIManager:getTopmostVisibleWidget() == card and not UIManager:isWidgetShown(source)
+        assert(UIManager:getTopmostVisibleWidget() == card and not UIManager:isWidgetShown(passage)
             and reader.rolling.xpointer == reader_position,
             "Closing the passage did not return to the same Translate card")
         local close = card.titlebar.right_button.dimen

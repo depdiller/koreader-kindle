@@ -458,13 +458,15 @@ local function checkDefinitionVocabulary(reader, point, output)
         assert(details.title == word,
             "View card did not open the saved word")
         screen:shot(output .. "/ai-vocab-card.png")
-        tapLabel(details, "Source details")
-        local source_view = UIManager:getTopmostVisibleWidget()
-        assert(source_view.title == "Source details" and not source_view.text:find("Renamed after the request", 1, true))
+        assert(details.book_label:find(card.book_title, 1, true)
+            and not details.book_label:find("Renamed after the request", 1, true)
+            and details.quote:find("【" .. word .. "】", 1, true),
+            "View card did not display the captured source")
         local reading_position = reader.rolling.xpointer
-        tapLabel(source_view, "View in book")
+        local quote = assert(details.source_quote)[1].dimen
+        tap(quote.x + math.floor(quote.w / 2), quote.y + math.floor(quote.h / 2))
         local passage = assert(details._book_passage)
-        assert(UIManager:getTopmostVisibleWidget() == passage and not UIManager:isWidgetShown(source_view))
+        assert(UIManager:getTopmostVisibleWidget() == passage and UIManager:isWidgetShown(details))
         passage:handleEvent(Event:new("Back"))
         assert(UIManager:getTopmostVisibleWidget() == details and not details._book_passage
             and reader.rolling.xpointer == reading_position)
