@@ -581,10 +581,11 @@ local function openCard(word, owner, reader, words)
     local width = math.min(Screen:getWidth() - Screen:scaleBySize(44), Screen:scaleBySize(620))
     local max_frame_height = Screen:getHeight() - Screen:scaleBySize(48)
     local vocab_frame = owner and owner._vocab_frame
-    local owner_frame = vocab_frame and vocab_frame.dimen or owner and (owner.dict_frame and owner.dict_frame.dimen
-        or owner.getContentSize and owner:getContentSize())
+    local parent_frame = vocab_frame or (owner and owner.dict_frame)
+    local owner_frame = parent_frame and parent_frame.dimen
+        or owner and owner.getContentSize and owner:getContentSize()
     if owner_frame and owner_frame.w > 0 and owner_frame.h > 0 then
-        local gap = vocab_frame and Screen:scaleBySize(18) or Size.padding.large
+        local gap = parent_frame and Screen:scaleBySize(18) or Size.padding.large
         width = math.min(width, owner_frame.w - 2 * (gap + Size.border.window))
         if vocab_frame then max_frame_height = math.min(max_frame_height, owner_frame.h - 2 * gap) end
     else

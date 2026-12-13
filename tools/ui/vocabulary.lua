@@ -447,6 +447,55 @@ local function tapCenter(box)
     tap(box.x + math.floor(box.w / 2), box.y + math.floor(box.h / 2))
 end
 
+local function checkLongCard(source_card, long_answer, expected_excerpt, artifact)
+    local quoteScenario = dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO"))
+    local definition = source_card.scroll_text_w
+    local excerpt = source_card.source_quote[1]
+    UIManager:forceRePaint()
+    assertOnScreen(source_card.frame.dimen)
+    assertOnScreen(definition.dimen)
+    assertOnScreen(excerpt.dimen)
+    assert(definition.text == long_answer and excerpt.text == expected_excerpt,
+        "Both full texts must be available from the first card window")
+    assert(definition.text_widget:getVisLineCount() >= 2
+        and excerpt.text_widget:getVisLineCount() >= 2
+        and definition.dimen.y + definition.dimen.h <= excerpt.dimen.y,
+        "The definition and excerpt viewports must both be readable")
+    Device.screen:shot(artifact .. ".png")
+    quoteScenario.check(source_card, excerpt)
+    assert(definition.text_widget.virtual_line_num == 1, "The quote drag moved the definition")
+    local area = definition.dimen
+    UIManager:sendEvent(Event:new("Gesture", {
+        ges = "swipe", direction = "north", time = time.now(),
+        pos = Geom:new{ x = area.x + math.floor(area.w / 2), y = area.y + math.floor(area.h / 2) },
+    }))
+    assert(definition.text_widget.virtual_line_num > 1 and excerpt.text_widget.virtual_line_num == 1,
+        "A swipe in the definition did not scroll it independently")
+    definition:scrollToBottom()
+    excerpt:scrollToBottom()
+    UIManager:forceRePaint()
+    local definition_line, excerpt_line = definition.text_widget.virtual_line_num, excerpt.text_widget.virtual_line_num
+    assert(definition_line + definition.text_widget:getVisLineCount() - 1
+            == definition.text_widget:getAllLineCount()
+        and excerpt_line + excerpt.text_widget:getVisLineCount() - 1
+            == excerpt.text_widget:getAllLineCount(), "Both texts must scroll to their final line")
+    Device.screen:shot(artifact .. "-end.png")
+    tapCenter(excerpt.dimen)
+    local passage = assert(source_card._book_passage, "A long excerpt should open the book with a tap")
+    passage:handleEvent(Event:new("Back"))
+    assert(UIManager:getTopmostVisibleWidget() == source_card
+        and definition.text_widget.virtual_line_num == definition_line
+        and excerpt.text_widget.virtual_line_num == excerpt_line,
+        "Returning from the book lost the open card or its scroll positions")
+    source_card.text_font_size = 30
+    source_card:reinit()
+    UIManager:forceRePaint()
+    assertOnScreen(source_card.frame.dimen)
+    assert(source_card.scroll_text_w.text_widget:getVisLineCount() >= 2
+        and source_card.source_quote[1].text_widget:getVisLineCount() >= 2,
+        "The maximum definition font size hid either of the texts")
+end
+
 local function checkDictionaryPencil(popup, output)
     local mirrored = BD.mirroredUILayout()
     local artifact = output .. "/dictionary-pencil" .. (mirrored and "-rtl" or "")
@@ -2320,14 +2369,19 @@ return function(reader, point, output, finish)
             local updated = vocabularyRow("Reader")
             assert(updated[3] == "Replacement" and updated[7] == row[7] and updated[8] == row[8] and updated[9] == row[9])
 
-            button.callback()
+            local gap = math.ceil(2.5 * (Device.display_dpi or Device.screen:getDPI()) / 25.4)
+            local function checkDictionaryCardFrame(card)
+                local outer, inner = popup.dict_frame.dimen, card.frame.dimen
+                local min_gap = baseline and Size.padding.large or gap
+                assert(inner.x >= outer.x + min_gap and inner.x + inner.w <= outer.x + outer.w - min_gap,
+                    "The Dictionary and card frames crowd each other")
+            end
+            UIManager:forceRePaint()
+            tapCenter(button.dimen)
             local card = UIManager:getTopmostVisibleWidget()
             assert(card.title == "Reader" and card.text:find("Replacement", 1, true))
             UIManager:forceRePaint()
-            local outer, inner = popup.dict_frame.dimen, card.frame.dimen
-            assert(inner.x >= outer.x + Size.padding.large
-                and inner.x + inner.w <= outer.x + outer.w - Size.padding.large,
-                "The dictionary and card frames share a side")
+            checkDictionaryCardFrame(card)
             Device.screen:shot(output .. "/vocabulary-dictionary-card.png")
             assert(card.book_label:find("Test author", 1, true)
                 and card.quote:find("【Reader】", 1, true)
@@ -2368,12 +2422,6 @@ return function(reader, point, output, finish)
             assert(not UIManager:isWidgetShown(confirmation) and vocabularyRow("Reader"),
                 "Closing a card left its confirmation or deleted the card")
             assert(UIManager:getTopmostVisibleWidget() == popup)
-            assert(reader:handleEvent(Event:new("ShowVocabBuilder")))
-            local words = UIManager:getTopmostVisibleWidget()
-            assert(words._view_mode == "list" and words._list_items[1].word == "Reader")
-            UIManager:forceRePaint()
-            checkVocabularyBackdrop(words, output)
-            widgetAction(words, "Search words")
             local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
             local stmt = db:prepare("UPDATE vocabulary SET due_time=0, note=?, prev_context=?, next_context=? WHERE word='Reader'")
             local long_answer = ("Definition with extended notes.\n"):rep(60) .. "Definition end."
@@ -2381,6 +2429,26 @@ return function(reader, point, output, finish)
             local after = (" More context from the selected passage.\n"):rep(55) .. "Final line of the saved excerpt."
             stmt:bind(long_answer, before, after):step()
             stmt:close()
+            db:close()
+            if not baseline then
+                UIManager:forceRePaint()
+                tapCenter(button.dimen)
+                local long_dictionary_card = UIManager:getTopmostVisibleWidget()
+                assert(long_dictionary_card.title == "Reader", "View card did not open the long saved definition")
+                UIManager:forceRePaint()
+                checkDictionaryCardFrame(long_dictionary_card)
+                checkLongCard(long_dictionary_card, long_answer, before .. "【Reader】" .. after,
+                    output .. "/vocabulary-dictionary-card-long")
+                long_dictionary_card:onClose()
+                assert(UIManager:getTopmostVisibleWidget() == popup, "Closing the long card did not return to Dictionary")
+            end
+            assert(reader:handleEvent(Event:new("ShowVocabBuilder")))
+            local words = UIManager:getTopmostVisibleWidget()
+            assert(words._view_mode == "list" and words._list_items[1].word == "Reader")
+            UIManager:forceRePaint()
+            checkVocabularyBackdrop(words, output)
+            widgetAction(words, "Search words")
+            db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
             stmt = db:prepare([[
                 INSERT INTO vocabulary (word, title_id, create_time, due_time, note, source)
                 SELECT ?, title_id, create_time, ?, note, source FROM vocabulary WHERE word = 'Reader'
@@ -2516,55 +2584,12 @@ return function(reader, point, output, finish)
                 quoteScenario.check(words, quote)
                 assert(require("vocab_card")("Reader", words, reader))
                 local source_card = UIManager:getTopmostVisibleWidget()
-                local definition = source_card.scroll_text_w
-                local excerpt = source_card.source_quote[1]
                 UIManager:forceRePaint()
                 local outer, inner = words._vocab_frame.dimen, source_card.frame.dimen
-                local gap = math.ceil(2.5 * (Device.display_dpi or Device.screen:getDPI()) / 25.4)
                 assert(inner.x >= outer.x + gap and inner.x + inner.w <= outer.x + outer.w - gap
                     and inner.y >= outer.y + gap and inner.y + inner.h <= outer.y + outer.h - gap,
                     "The Vocabulary preview frame crowds the Words or Review frame")
-                assertOnScreen(definition.dimen)
-                assertOnScreen(excerpt.dimen)
-                assert(definition.text == long_answer and excerpt.text == quote.text,
-                    "Both full texts must be available from the first card window")
-                assert(definition.text_widget:getVisLineCount() >= 2
-                    and excerpt.text_widget:getVisLineCount() >= 2
-                    and definition.dimen.y + definition.dimen.h <= excerpt.dimen.y,
-                    "The definition and excerpt viewports must both be readable")
-                Device.screen:shot(output .. "/vocabulary-card-long-texts.png")
-                quoteScenario.check(source_card, excerpt)
-                assert(definition.text_widget.virtual_line_num == 1, "The quote drag moved the definition")
-                local area = definition.dimen
-                UIManager:sendEvent(Event:new("Gesture", {
-                    ges = "swipe", direction = "north", time = time.now(),
-                    pos = Geom:new{ x = area.x + math.floor(area.w / 2), y = area.y + math.floor(area.h / 2) },
-                }))
-                assert(definition.text_widget.virtual_line_num > 1 and excerpt.text_widget.virtual_line_num == 1,
-                    "A swipe in the definition did not scroll it independently")
-                definition:scrollToBottom()
-                excerpt:scrollToBottom()
-                UIManager:forceRePaint()
-                local definition_line, excerpt_line = definition.text_widget.virtual_line_num, excerpt.text_widget.virtual_line_num
-                assert(definition_line + definition.text_widget:getVisLineCount() - 1
-                        == definition.text_widget:getAllLineCount()
-                    and excerpt_line + excerpt.text_widget:getVisLineCount() - 1
-                        == excerpt.text_widget:getAllLineCount(), "Both texts must scroll to their final line")
-                Device.screen:shot(output .. "/vocabulary-card-long-texts-end.png")
-                tapCenter(excerpt.dimen)
-                local passage = assert(source_card._book_passage, "A long excerpt should open the book with a tap")
-                passage:handleEvent(Event:new("Back"))
-                assert(UIManager:getTopmostVisibleWidget() == source_card
-                    and definition.text_widget.virtual_line_num == definition_line
-                    and excerpt.text_widget.virtual_line_num == excerpt_line,
-                    "Returning from the book lost the open card or its scroll positions")
-                source_card.text_font_size = 30
-                source_card:reinit()
-                UIManager:forceRePaint()
-                assertOnScreen(source_card.frame.dimen)
-                assert(source_card.scroll_text_w.text_widget:getVisLineCount() >= 2
-                    and source_card.source_quote[1].text_widget:getVisLineCount() >= 2,
-                    "The maximum definition font size hid either of the texts")
+                checkLongCard(source_card, long_answer, quote.text, output .. "/vocabulary-card-long-texts")
                 source_card:onClose()
                 assert(UIManager:getTopmostVisibleWidget() == words)
             end
