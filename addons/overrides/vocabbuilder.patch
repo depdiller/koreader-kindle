@@ -714,7 +714,7 @@
      dialog:onShowKeyboard()
  end
 
-@@ -2046,44 +1987,71 @@
+@@ -2046,44 +1987,75 @@
  end
 
  function VocabBuilder:onDictButtonsReady(dict_popup, buttons)
@@ -791,7 +791,7 @@
 -                })
 +                -- Use the active article, without the lookup hint appended by Dictionary.
 +                local result = dict_popup.results[dict_popup.dict_index]
-+                local definition = result and not result.no_result and result.definition
++                local definition = result and not result.no_result and result.dict ~= "" and result.definition
 +                if definition and result.is_html then definition = util.htmlToPlainText(definition) end
 +                definition = definition and util.trim(definition)
 +                if not definition or definition == "" then
@@ -805,6 +805,10 @@
 +                    return
 +                end
 +                local ok, detail = notes.addWord(entry)
++                if detail == "missing_source" then
++                    UIManager:show(Notification:new{ text = _("Select text in a book to save its source."), timeout = 2 })
++                    return
++                end
 +                if not ok then
 +                    vocabularyError(_("Unable to add to Vocabulary."), detail)
 +                    return
@@ -816,7 +820,7 @@
      }})
  end
 
-@@ -2093,57 +2061,44 @@
+@@ -2093,57 +2065,20 @@
  end
 
  function VocabBuilder:onShowVocabBuilder()
@@ -844,13 +848,7 @@
 -        if self.ui.highlight.selected_text and self.ui.highlight.selected_text.text then
 -            highlight = util.cleanupSelectedText(self.ui.highlight.selected_text.text)
 -        end
-+function VocabBuilder:onOpenVocabularyCard(word, owner)
-+    local openCard = package.loaded.vocab_card
-+    if not openCard then return end
-+    local words
-+    if self.widget and self.widget.ownsLookup and UIManager:isWidgetShown(self.widget) and self.widget:ownsLookup(owner) then
-+        words = self.widget
-     end
+-    end
 -
 -    local update = function() DB:insertOrUpdate({
 -        book_title = title,
@@ -878,29 +876,13 @@
 -        UIManager:show(dialog)
 -    else
 -        update()
-+    return openCard(word, owner, self.ui, words)
-+end
-+
-+-- Preserve the manual WordLookedUp event for integrations.
-+function VocabBuilder:onWordLookedUp(word, title, is_manual, origin)
-+    if not is_manual or not word or word == "" then return end
-+    local notes = package.loaded.vocab_notes
-+    if not notes then return end
-+    local reader = self.ui
-+    local document = reader and reader.document
-+    local selection = type(origin) == "table" and origin.selection
-+    local source_reader = selection and document and document.file == origin.document_path and reader
-+    local captured, entry = pcall(notes.capture, word, nil, source_reader, source_reader and selection)
-+    if not captured then
-+        vocabularyError(_("Unable to read the Vocabulary source."), entry)
-+        return
-     end
+-    end
 -
 -    return true
-+    entry.book_title = entry.book_title or title
-+    local ok, err = notes.addWord(entry)
-+    if not ok then vocabularyError(_("Error adding to vocabulary."), err) end
-+    return ok
++function VocabBuilder:onOpenVocabularyCard(word, owner)
++    local openCard = package.loaded.vocab_card
++    if not openCard then return end
++    return openCard(word, owner, self.ui)
  end
 
  return VocabBuilder
@@ -1071,7 +1053,7 @@
  end
 
  function VocabularyBuilder:updateBookIdOfWord(word, id)
-@@ -355,20 +335,22 @@
+@@ -355,20 +335,30 @@
      return tonumber(result[1])
  end
 
@@ -1097,15 +1079,22 @@
 -    local sql = string.format("SELECT * FROM title")
 -
 -    local results = conn:exec(sql)
--    conn:close()
 +    local conn = SQ3.open(db_location, "ro")
-+    local ok, results = pcall(conn.exec, conn, "SELECT id, name, filter FROM title")
-+    conn:close()
++    local ok, results = pcall(function()
++        local notes = package.loaded.vocab_notes
++        local sql = "SELECT id, name, filter FROM title"
++        if notes then
++            sql = sql .. " WHERE EXISTS (SELECT 1 FROM vocabulary WHERE title_id = title.id AND "
++                .. notes.completeCardCondition(conn) .. ")"
++        end
++        return conn:exec(sql)
++    end)
+     conn:close()
 +    if not ok then error(results) end
 
      local items = {}
      if not results then return items end
-@@ -391,13 +373,11 @@
+@@ -391,13 +381,11 @@
  end
 
  function VocabularyBuilder:remove(item)
@@ -1124,7 +1113,7 @@
  end
 
  function VocabularyBuilder:resetProgress()
-@@ -414,105 +394,390 @@
+@@ -414,105 +402,390 @@
  end
 
 

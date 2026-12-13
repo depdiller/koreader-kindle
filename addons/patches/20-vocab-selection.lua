@@ -89,7 +89,7 @@ end
 -- Selection and reader, when supplied, belong to the result's originating book.
 local function saveVocabularySelection(word, text, reader, selection, options)
     local notes = package.loaded.vocab_notes
-    if not word or word == "" or not text or text == "" then
+    if not word or not word:find("%S") or not text or not text:find("%S") then
         notify(_("Select a word and its definition first."))
         return
     end
@@ -139,6 +139,8 @@ local function saveVocabularySelection(word, text, reader, selection, options)
         elseif saved == false then
             if dialog then UIManager:close(dialog) end
             compare(result)
+        elseif result == "missing_source" then
+            notify(_("Select text in a book to save its source."))
         else
             logger.warn("Vocabulary selection could not be saved:", result)
             notify(_("Unable to save the definition."))
