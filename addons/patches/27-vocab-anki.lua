@@ -277,9 +277,11 @@ end
 local function citation(item)
     local source = package.loaded.vocab_notes.decodeSource(item)
     local title = (source and nonempty(source[5])) or nonempty(item.book_title)
+    local before, after = item.prev_context, item.next_context
+    if before and not before:find("%S") then before = nil end
+    if after and not after:find("%S") then after = nil end
+    if not (before or after) then return nil, title, source end
     local selected = (source and nonempty(source[4])) or nonempty(item.highlight)
-    local before, after = nonempty(item.prev_context), nonempty(item.next_context)
-    if not (selected or before or after) then return nil, title, source end
     local quote = Quote.mark(selected or item.word)
     -- Capture includes its own boundary whitespace, but older rows can lack it.
     if before then quote = before .. (before:match("%s$") and "" or " ") .. quote end
@@ -380,8 +382,6 @@ local function renderReviewContent(self, item, quote_line)
     local padding = Size.padding.default
     local width = self.item_width
     local body_h = self._float_h - self._title_height - touchTarget() - action_rule_height - 2 * padding
-    local source_button = reviewSourceAction(self, item)
-    local quote_w = width - (source_button and source_button:getSize().w or 0)
     local stack = VerticalGroup:new{ align = "left", VerticalSpan:new{ width = padding } }
     local word = TextBoxWidget:new{
         text = item.word, face = card_word_face, width = width, auto_para_direction = true,
@@ -393,16 +393,23 @@ local function renderReviewContent(self, item, quote_line)
     stack:resetLayout()
 
     local available = body_h - stack:getSize().h - padding
-    local quote_h = revealed and math.max(touchTarget(), math.floor(available / 3)) or available
-    local quote_panel = Quote.body(quote, quote_w, quote_h, self)
-    local excerpt = quote_panel[1]
-    if quote_line and quote_line > 1 and excerpt.text_widget then
-        excerpt.text_widget:scrollLines(quote_line - excerpt.text_widget.virtual_line_num)
-        excerpt:updateScrollBar()
+    local source_button
+    self.review_quote_widget = nil
+    if quote then
+        source_button = reviewSourceAction(self, item)
+        local quote_w = width - (source_button and source_button:getSize().w or 0)
+        local quote_h = revealed and math.max(touchTarget(), math.floor(available / 3)) or available
+        local quote_panel = Quote.body(quote, quote_w, quote_h, self)
+        local excerpt = quote_panel[1]
+        if quote_line and quote_line > 1 and excerpt.text_widget then
+            excerpt.text_widget:scrollLines(quote_line - excerpt.text_widget.virtual_line_num)
+            excerpt:updateScrollBar()
+        end
+        local link = linkedQuote(quote_panel, source_button)
+        table.insert(stack, link)
+        self.review_quote_widget = quote_panel
+        available = available - link:getSize().h
     end
-    local link = linkedQuote(quote_panel, source_button)
-    table.insert(stack, link)
-    self.review_quote_widget = quote_panel
 
     self.review_answer_widget = nil
     if revealed then
@@ -412,7 +419,7 @@ local function renderReviewContent(self, item, quote_line)
                 .. item.word .. TextBoxWidget.PTF_BOLD_END .. "\n\n" .. answer
         end
         self.review_answer_widget = ScrollTextWidget:new{
-            text = answer, face = card_note_face, width = width, height = available - link:getSize().h - padding,
+            text = answer, face = card_note_face, width = width, height = available - padding,
             auto_para_direction = true, dialog = self,
         }
         table.insert(stack, VerticalSpan:new{ width = padding })
@@ -470,39 +477,41 @@ function CardView:init(reinit)
             width = self.width - 2 * inset, auto_para_direction = true,
         },
     }
-    local source_action = self.open_source and quoteArrow(_("View in book"), self.open_source)
     local padding = Size.padding.default
-    local quote_width = self.width - 2 * inset - (source_action and source_action:getSize().w or 0)
-    local book = FrameContainer:new{
-        padding = 0, padding_left = padding, padding_right = padding, padding_top = padding,
-        bordersize = 0,
-        TextWidget:new{
-            text = self.book_label, face = list_info_face, bold = true, fgcolor = Quote.ink,
-            max_width = quote_width - 2 * padding,
-        },
-    }
     local dock = ButtonTable:new{
         width = self.width - 2 * self.button_padding, buttons = self.buttons_table, zero_sep = true,
     }
     local fixed_height = self.title_height + dock:getSize().h
     dock:free()
-    local available = self.max_frame_height - 2 * Size.border.window - fixed_height
-        - schedule:getSize().h - book:getSize().h - padding
+    local available = self.max_frame_height - 2 * Size.border.window - fixed_height - schedule:getSize().h
     local desired_definition, min_definition = definitionHeight(self, inset)
-    -- Fit short content to its text and share the viewport when both sections overflow.
-    local quote_height = math.min(
-        math.max(available - desired_definition, math.floor(available * 0.45)),
-        available - math.min(desired_definition, min_definition))
-    local quote = Quote.body(self.quote, quote_width, quote_height, self)
-    if source_action and quote[1].v_scroll_bar then
-        -- Swipes and the scrollbar navigate the quote. A tap opens the book.
-        quote[1].ges_events.TapScrollText = nil
+    local source, quote, source_action
+    if self.quote then
+        source_action = self.open_source and quoteArrow(_("View in book"), self.open_source)
+        local quote_width = self.width - 2 * inset - (source_action and source_action:getSize().w or 0)
+        local book = FrameContainer:new{
+            padding = 0, padding_left = padding, padding_right = padding, padding_top = padding,
+            bordersize = 0,
+            TextWidget:new{
+                text = self.book_label, face = list_info_face, bold = true, fgcolor = Quote.ink,
+                max_width = quote_width - 2 * padding,
+            },
+        }
+        local remaining = available - book:getSize().h - padding
+        -- Fit short content to its text and share the viewport when both sections overflow.
+        local quote_height = math.min(
+            math.max(remaining - desired_definition, math.floor(remaining * 0.45)),
+            remaining - math.min(desired_definition, min_definition))
+        quote = Quote.body(self.quote, quote_width, quote_height, self)
+        if source_action and quote[1].v_scroll_bar then
+            -- Swipes and the scrollbar navigate the quote. A tap opens the book.
+            quote[1].ges_events.TapScrollText = nil
+        end
+        source = linkedQuote(Quote.panel(VerticalGroup:new{ align = "left", book, quote }, 0),
+            source_action, "top")
+        available = available - source:getSize().h - padding
     end
-    local source = linkedQuote(Quote.panel(VerticalGroup:new{ align = "left", book, quote }, 0),
-        source_action, "top")
-    self.height = fixed_height + math.min(desired_definition,
-        self.max_frame_height - 2 * Size.border.window - fixed_height
-            - schedule:getSize().h - source:getSize().h - padding)
+    self.height = fixed_height + math.min(desired_definition, available)
     local previous_frame = reinit and self.frame.dimen
     if reinit then self.frame:free() end
     TextViewer.init(self, reinit)
@@ -516,10 +525,12 @@ function CardView:init(reinit)
     end
     local group = self.frame[1]
     table.insert(group, 2, schedule)
-    table.insert(group, #group, CenterContainer:new{
-        dimen = Geom:new{ w = self.width, h = source:getSize().h }, source,
-    })
-    table.insert(group, #group, VerticalSpan:new{ width = padding })
+    if source then
+        table.insert(group, #group, CenterContainer:new{
+            dimen = Geom:new{ w = self.width, h = source:getSize().h }, source,
+        })
+        table.insert(group, #group, VerticalSpan:new{ width = padding })
+    end
     if source_action and self.button_table.layout then
         table.insert(self.button_table.layout, 2, { source_action })
     end
@@ -648,7 +659,14 @@ local function openCard(word, owner, reader, words)
         open_source = passagePage(item, reader) and openPassage or nil,
         max_frame_height = max_frame_height, owner_frame = owner_frame,
     }
-    Windows.attachTextMenu(viewer, { text = _("Delete"), align = "left", callback = confirmDelete })
+    function viewer:onShowMenu()
+        local actions = {}
+        if not self.quote and self.open_source then
+            table.insert(actions, { id = "view_in_book", text = _("View in book"), callback = self.open_source })
+        end
+        table.insert(actions, { text = _("Delete"), callback = confirmDelete })
+        Windows.showTextMenu(self, actions)
+    end
     Windows.show(owner, viewer, "_vocab_card")
     return true
 end
@@ -943,7 +961,8 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             local actions
             if not self.review_revealed then
                 actions = {{ _("Show answer"), function()
-                    local excerpt = self.review_quote_widget[1].text_widget
+                    local quote = self.review_quote_widget
+                    local excerpt = quote and quote[1].text_widget
                     self.review_revealed = true
                     self:_renderCurrentCard(excerpt and excerpt.virtual_line_num)
                 end, true }}
