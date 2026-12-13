@@ -1121,6 +1121,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             if item.due_time and item.due_time <= os.time() then
                 due_widget = TextWidget:new{
                     text = _("Due"), face = list_info_face, bold = true,
+                    fgcolor = Blitbuffer.COLOR_GRAY_3,
                     max_width = math.floor(word_max_w / 2),
                 }
                 book_max_w = book_max_w - due_widget:getWidth() - pad

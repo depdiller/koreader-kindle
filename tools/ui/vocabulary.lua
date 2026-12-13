@@ -660,7 +660,8 @@ local function checkFilterRecovery(words, output)
             "Words did not fit the source title below the word")
         if item.due_time <= os.time() then
             local edge = due.x + due.w
-            assert(label.due.text == _("Due") and due.x > book.x + book.w
+            assert(label.due.text == _("Due") and label.due.fgcolor == Blitbuffer.COLOR_GRAY_3
+                and due.x > book.x + book.w
                 and math.abs(due.y - book.y) <= 1 and (not due_edge or edge == due_edge),
                 "Due did not align in its own column")
             due_edge = edge
@@ -1265,6 +1266,16 @@ local function checkVocabularyMenu(reader, output)
             SELECT 'Incomplete source', id, 11, 0, 'Has a definition', NULL
             FROM title WHERE name = 'Incomplete book';
     ]])
+    local source_without_position = require("json").decode(assert(vocabularyRow("Reader")[7]))
+    source_without_position[3] = 0
+    local encoded = require("json").encode(source_without_position)
+    local insert = db:prepare([[
+        INSERT INTO vocabulary (word, title_id, create_time, due_time, note, source)
+        SELECT 'Invalid source position', id, 12, 0, 'Has a definition', ?
+        FROM title WHERE name = 'Incomplete book'
+    ]])
+    insert:bind(encoded):step()
+    insert:close()
     db:close()
     reader:handleEvent(Event:new("ShowVocabBuilder"))
     local widget = UIManager:getTopmostVisibleWidget()
@@ -1363,6 +1374,8 @@ local function checkVocabularyMenu(reader, output)
     assert(not notes.addWord({ word = "Incomplete definition", note = "Lost source" }))
     assert(not notes.addWord({ word = "New incomplete", note = "Definition", source = "{broken source" }))
     assert(not notes.addWord({ word = "New incomplete", note = "   ", source = current.source }))
+    assert(not notes.hasWord("Invalid source position"))
+    assert(not notes.addWord({ word = "New incomplete", note = "Definition", source = encoded }))
     assert(not vocabularyRow("New incomplete"))
     assert(notes.addWord({ word = "incomplete definition", note = "Recovered definition",
         source = current.source, book_title = current.book_title }))

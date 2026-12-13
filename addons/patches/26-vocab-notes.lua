@@ -87,8 +87,12 @@ end
 local function readSource(encoded)
     if not nonblank(encoded) then return end
     local ok, source = pcall(JSON.decode, encoded)
-    if ok and type(source) == "table" and nonblank(source[1]) and nonblank(source[2])
-            and nonblank(source[4]) and type(source[5]) == "string" and type(source[6]) == "string" then
+    if not ok or type(source) ~= "table" then return end
+    local position = source[3]
+    local has_position = nonblank(position)
+        or (type(position) == "number" and position >= 1 and position % 1 == 0)
+    if nonblank(source[1]) and nonblank(source[2]) and has_position and nonblank(source[4])
+            and type(source[5]) == "string" and type(source[6]) == "string" then
         return source
     end
 end
