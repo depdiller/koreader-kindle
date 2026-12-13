@@ -180,12 +180,12 @@ local function getAssistantRole(id)
 end
 
 local ICON_ACTIONS = {
-    { "05_dict", "lookup_selection" },
-    { "03_translate", "translate_selection" },
+    { "06_search", "search_selection" },
     { "02_highlight", "save_book_highlight" },
     { "04_note", "book_note" },
-    { "06_search", "search_selection" },
     { "80_copy", "copy_selection" },
+    { "03_translate", "translate_selection" },
+    { "05_dict", "lookup_selection" },
 }
 
 local function newHighlightDialog(rows, width)
@@ -221,8 +221,8 @@ local function allowNewSelection(highlight, dialog)
     end
 end
 
-local function showHighlightDialog(highlight, index, rows, width)
-    local dialog = newHighlightDialog(rows, width)
+local function showHighlightDialog(highlight, index, dialog)
+    local rows = dialog.buttons
     if #rows > 1 and dialog:getButtonById("highlight_ai") then
         local size = dialog.movable[1]:getSize()
         local anchor = highlight:_getHighlightAnchor(dialog, index, size)
@@ -231,6 +231,7 @@ local function showHighlightDialog(highlight, index, rows, width)
         if below < 2 * Layout.target() + 2 * Size.padding.small and y > below then
             -- Keep the AI trigger on the outside edge when the submenu must open above.
             table.insert(rows, 1, table.remove(rows))
+            local width = dialog.width
             dialog:free()
             dialog = newHighlightDialog(rows, width)
         end
@@ -279,6 +280,7 @@ local function showFullActionName(owner, text, run)
     local viewer
     viewer = TextViewer:new{
         title = _("Action"),
+        width = Screen:getWidth() - 2 * (Layout.selectionSideMargin() + Size.border.window),
         text = text,
         justified = false,
         show_menu = false,
@@ -301,7 +303,8 @@ function ReaderHighlight:onShowHighlightMenu(index)
     if index then self.selected_link = nil end
     local target = Layout.target()
     local frame = 2 * (Size.border.window + Size.padding.button)
-    local max_inner = math.floor(Screen:getWidth() * 0.94) - frame
+    local max_width = Screen:getWidth() - 2 * Layout.selectionSideMargin()
+    local max_inner = max_width - frame
     local primary, tools, ai, extra_ai, controls = {}, {}, {}, {}, {}
     local mirrored = Bidi.mirroredUILayout()
     local forward = mirrored and " ←" or " →"
@@ -528,15 +531,34 @@ function ReaderHighlight:onShowHighlightMenu(index)
             ai_button.width, ai_button.height = width, rows[1][1].height
             rows[1][#primary + 1] = ai_button
             Layout.styleToolbar(rows[1])
-            showHighlightDialog(self, index, rows, toolbar_width + frame)
+            showHighlightDialog(self, index, newHighlightDialog(rows, toolbar_width + frame))
             return
         end
     end
-    local rows, width = Layout.selectionRows(primary, tools, max_inner + frame, function(action)
-        local run = action.callback
-        action.callback = function() showFullActionName(self.highlight_dialog, action.text, run) end
-    end)
-    showHighlightDialog(self, index, rows, width)
+    local function buildDialog(width)
+        -- Layout adds measurements and callback wrappers specific to this width.
+        local copies = { {}, {} }
+        for group, actions in ipairs{ primary, tools } do
+            for i, action in ipairs(actions) do
+                local copy = {}
+                for key, value in pairs(action) do copy[key] = value end
+                copies[group][i] = copy
+            end
+        end
+        local rows, dialog_width = Layout.selectionRows(copies[1], copies[2], width, function(action)
+            local run = action.callback
+            action.callback = function() showFullActionName(self.highlight_dialog, action.text, run) end
+        end)
+        return newHighlightDialog(rows, dialog_width)
+    end
+    local dialog = buildDialog(max_width)
+    if dialog.cropping_widget and dialog.movable[1]:getSize().w > max_width then
+        -- ButtonDialog adds the scrollbar outside the button table's requested width.
+        local scrollbar_width = dialog.cropping_widget:getScrollbarWidth()
+        dialog:free()
+        dialog = buildDialog(max_width - scrollbar_width)
+    end
+    showHighlightDialog(self, index, dialog)
 end
 
 function ReaderHighlight:saveBookNote(selection, extend_to_sentence)
@@ -630,6 +652,7 @@ function ReaderHighlight:_getSubmenuAnchor(index, box, trigger)
         frames = parents,
         selection = getSelectionBoxes(self, index),
         prefer_down = true,
+        side_margin = Layout.selectionSideMargin(),
     })
 end
 

@@ -359,10 +359,15 @@ function Layout.overlapArea(x, y, box, rectangles)
     return area
 end
 
+function Layout.selectionSideMargin()
+    return math.ceil(Screen:getWidth() * 0.03)
+end
+
 function Layout.selectionAnchor(box, boxes, position)
     local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
     local padding = Size.padding.small
-    local x_min, x_max = padding, screen_w - padding - box.w
+    local side_margin = Layout.selectionSideMargin()
+    local x_min, x_max = side_margin, screen_w - side_margin - box.w
     local y_min, y_max = padding, screen_h - padding - box.h
     local center = math.floor((screen_w - box.w) / 2)
     local function at(x, y)
@@ -416,12 +421,13 @@ function Layout.anchor(box, trigger, options)
     options = options or {}
     local viewport = options.viewport or { x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
     local gap = Size.padding.small
+    local side_margin = options.side_margin or gap
     local parents, selection = options.parents or {}, options.selection or {}
     local protected = options.protected or {}
     local borders = frameBands(options.frames or {})
     local parent = parents[#parents] or trigger
-    local xmin, ymin = viewport.x + gap, viewport.y + gap
-    local xmax = math.max(xmin, viewport.x + viewport.w - box.w - gap)
+    local xmin, ymin = viewport.x + side_margin, viewport.y + gap
+    local xmax = math.max(xmin, viewport.x + viewport.w - box.w - side_margin)
     local ymax = math.max(ymin, viewport.y + viewport.h - box.h - gap)
     local xc = math.floor(trigger.x + (trigger.w - box.w) / 2)
     local yc = math.floor(trigger.y + (trigger.h - box.h) / 2)

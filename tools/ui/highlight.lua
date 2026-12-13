@@ -12,7 +12,7 @@ local output = assert(os.getenv("KINDLE_TEST_OUTPUT"))
 local cycles = assert(tonumber(os.getenv("KINDLE_TEST_CYCLES")))
 local screen = Device.screen
 local menu = assert(os.getenv("KINDLE_TEST_MENU"))
-local expected_icons = { "hl.dict", "hl.translate", "hl.lighten", "hl.note", "hl.search", "hl.copy" }
+local expected_icons = { "hl.search", "hl.lighten", "hl.note", "hl.copy", "hl.translate", "hl.dict" }
 local expected_labels = { "Quick Define", "Explain", "Ask AI… →" }
 
 local cycle = 0
@@ -84,10 +84,17 @@ local function select_word()
     return assert(highlight.highlight_dialog, "Highlight dialog did not open")
 end
 
+local function selectionSideMargin()
+    return math.ceil(screen:getWidth() * 0.03)
+end
+
 local function checkBounds(box, label)
-    assert(box.x >= 0 and box.y >= 0 and box.w > 0 and box.h > 0
-        and box.x + box.w <= screen:getWidth() and box.y + box.h <= screen:getHeight(),
+    assert(box.y >= 0 and box.w > 0 and box.h > 0 and box.y + box.h <= screen:getHeight(),
         label .. " is off screen: " .. tostring(box))
+    local margin = selectionSideMargin()
+    local right = screen:getWidth() - box.x - box.w
+    assert(box.x >= margin and right >= margin,
+        string.format("%s needs at least %d px on both sides (left %d, right %d)", label, margin, box.x, right))
 end
 
 local function checkNextTo(box, trigger, label)
@@ -146,7 +153,7 @@ end
 local function measureSelection(selection, dialog, filename, trigger)
     local box = dialog:getContentSize()
     local bounds = Geom.boundingBox(selection.sboxes)
-    checkBounds(box, "Highlight menu")
+    checkBounds(box, filename)
     screen:shot(output .. "/" .. filename .. ".png")
     local report = assert(io.open(output .. "/" .. filename .. "-anchor.tsv", "w"))
     report:write("part\tx\ty\tw\th\n")
@@ -250,6 +257,12 @@ local function checkAnchorEdges(highlight)
         local panel = assert(highlight.highlight_dialog)
         local main = panel:getContentSize():copy()
         checkBounds(main, name .. " panel")
+        local margin = selectionSideMargin()
+        if name == "left" then
+            assert(main.x == margin, "Selection near the left should use the left margin")
+        elseif name == "right" then
+            assert(w - main.x - main.w == margin, "Selection near the right should use the right margin")
+        end
         local ai = panel:getButtonById("highlight_ai").dimen:copy()
         repaint(name .. "-ai", function() tapButton(ai) end)
         local popup = checkSubmenu(panel, selection, name .. " submenu")
@@ -424,7 +437,7 @@ local function checkLongSelection()
             "The three short AI actions fit without covering the long selection")
     end
     local edge = menu_box:copy()
-    local margin = Size.padding.small
+    local margin = selectionSideMargin()
     edge.x = trigger.x + trigger.w / 2 > screen:getWidth() / 2 and screen:getWidth() - edge.w - margin or margin
     local shared = math.min(edge.x + edge.w, trigger.x + trigger.w) - math.max(edge.x, trigger.x)
     if edge:notIntersectWith(box) and shared >= math.ceil(math.min(edge.w, trigger.w) / 2) then
@@ -605,6 +618,7 @@ local function checkLongActionLabels(highlight)
     repaint("long-label-full", function() tapButton(button.dimen) end)
     local viewer = UIManager:getTopmostVisibleWidget()
     assert(viewer ~= actions and viewer.text == labels[1] and not called, "The full title was not shown before running")
+    checkBounds(viewer:getContentSize(), "Full action name")
     local inner = viewer.scroll_text_w.text_widget
     assert(inner:getAllLineCount() > inner:getVisLineCount(), "The full action title cannot be scrolled")
     screen:shot(output .. "/long-actions-full.png")
@@ -636,6 +650,41 @@ local function checkLongActionLabels(highlight)
     targets:close()
 end
 
+local function checkScrollingSelectionPanel(highlight)
+    local wide_id = "07_test_scroll_name"
+    highlight:addToHighlightDialog(wide_id, function()
+        return { id = wide_id, text = ("A long name for a plugin action. "):rep(30), callback = function() end }
+    end)
+    local ids, called = {}, nil
+    for i = 1, 60 do
+        local id = string.format("zz_test_scroll_%03d", i)
+        ids[i] = id
+        highlight:addToHighlightDialog(id, function()
+            return { id = id, text = "Plugin action " .. i, callback = function()
+                called = id
+                highlight:onClose()
+            end }
+        end)
+    end
+    highlight.selected_text = {
+        text = "Reader",
+        sboxes = { Geom:new{ x = screen:getWidth() - 61, y = 10, w = 54, h = 27 } },
+    }
+    repaint("scrolling-panel", function() highlight:onShowHighlightMenu() end)
+    local panel = assert(highlight.highlight_dialog)
+    local crop = assert(panel.cropping_widget, "The selection panel should scroll")
+    checkBounds(panel:getContentSize(), "Scrolling selection panel")
+
+    repaint("scrolling-panel-end", function() crop:scrollToRatio(nil, 1) end)
+    local last = assert(panel:getButtonById(ids[#ids]))
+    repaint("scrolling-panel-tap", function() tapButton(last.dimen) end)
+    assert(called == ids[#ids], "The last plugin action did not run after scrolling")
+    checkClear()
+
+    highlight._highlight_buttons[wide_id] = nil
+    for _, id in ipairs(ids) do highlight._highlight_buttons[id] = nil end
+end
+
 local function checkSavedHighlight()
     local highlight = reader.highlight
     local dialog = select_word()
@@ -656,6 +705,7 @@ local function checkSavedHighlight()
     geometry:write("action\tx\ty\tw\th\n")
     checkTargets(actions, geometry)
     geometry:close()
+    checkBounds(actions:getContentSize(), "Saved highlight actions")
     screen:shot(output .. "/saved-highlight.png")
 
     assert(ai.dimen.y == extend.dimen.y and math.abs(ai.dimen.w - extend.dimen.w) <= 1,
@@ -667,6 +717,9 @@ local function checkSavedHighlight()
     assert(#icons == #expected_icons and icons[1].dimen.x == extend.dimen.x
         and icons[#icons].dimen.x + icons[#icons].dimen.w == ai.dimen.x + ai.dimen.w,
         "The icon and label rows do not span the same width")
+    for index, icon in ipairs(expected_icons) do
+        assert(icons[index].icon == icon, "Saved highlight actions are out of order")
+    end
 
     repaint("saved-highlight-ai", function() tapButton(ai.dimen) end)
     local child = checkSubmenu(actions, selection, "Saved highlight AI submenu")
@@ -788,6 +841,8 @@ local function run_cycle()
         assert(#grid == 1 and #grid[1] == #expected_icons + 1 and ai_box.y == first.y
             and ai_box.h == first.h and ai_box.w == first.w,
             "The toolbar should show only the six book actions and AI in one row")
+        assert(grid[1][#grid[1] - 1].icon == "hl.dict" and grid[1][#grid[1]] == ai,
+            "Dictionary should sit immediately left of AI")
         repaint("ai-menu", function() tapButton(ai_box) end)
         local submenu = checkSubmenu(shown, selection, "AI submenu")
         local menu_box = submenu:getContentSize()
@@ -826,6 +881,7 @@ local function run_cycle()
             checkRightWord(highlight)
             checkLongSubmenu(highlight)
             checkLongActionLabels(highlight)
+            checkScrollingSelectionPanel(highlight)
         end
     end
 
