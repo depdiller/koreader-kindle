@@ -457,9 +457,9 @@ return function(reader, point, output, finish)
             and inner.y >= outer.y + inset and inner.y + inner.h <= outer.y + outer.h - inset,
             "The card and translation frames touch")
         local reader_position = reader.rolling.xpointer
-        assert(findButton(card.button_table, "Source details")).callback()
+        assert(card.source_action or findButton(card.button_table, "Source details")).callback()
         local source = UIManager:getTopmostVisibleWidget()
-        assert(findButton(source.button_table, "View in book")).callback()
+        assert(source.source_action or findButton(source.button_table, "View in book")).callback()
         local passage = assert(card._book_passage)
         assert(UIManager:getTopmostVisibleWidget() == passage and UIManager:isWidgetShown(viewer))
         UIManager:forceRePaint()

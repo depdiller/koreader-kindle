@@ -80,24 +80,40 @@ local function readCard(conn, word)
     }
 end
 
-local function getCard(word)
-    return withDatabase("ro", function(conn) return readCard(conn, word) end)
-end
-
-local function hasWord(word)
-    return withDatabase("ro", function(conn)
-        return findWord(conn, word) ~= nil
-    end)
+local function nonblank(value)
+    return type(value) == "string" and value:gsub("\194\160", ""):find("%S") ~= nil
 end
 
 local function readSource(encoded)
-    if not encoded then return end
+    if not nonblank(encoded) then return end
     local ok, source = pcall(JSON.decode, encoded)
-    if ok and type(source) == "table" and type(source[1]) == "string"
-            and type(source[2]) == "string" and type(source[4]) == "string"
-            and type(source[5]) == "string" and type(source[6]) == "string" then
+    if ok and type(source) == "table" and nonblank(source[1]) and nonblank(source[2])
+            and nonblank(source[4]) and type(source[5]) == "string" and type(source[6]) == "string" then
         return source
     end
+end
+
+local function isComplete(card)
+    return card and nonblank(card.note) and readSource(card.source) ~= nil
+end
+
+local function getCard(word)
+    return withDatabase("ro", function(conn)
+        local card = readCard(conn, word)
+        return isComplete(card) and card or false
+    end)
+end
+
+local function hasWord(word)
+    local card, err = getCard(word)
+    if card == nil then return nil, err end
+    return card ~= false
+end
+
+local function completeCardCondition(conn)
+    -- KindleHF SQLite is built without JSON functions.
+    conn:setscalar("vocab_has_source", function(source) return readSource(source) and 1 or 0 end)
+    return "length(trim(vocabulary.note, char(9,10,11,12,13,32,160))) > 0 AND vocab_has_source(vocabulary.source) = 1"
 end
 
 local function getBookId(conn, entry)
@@ -130,6 +146,7 @@ local function getBookId(conn, entry)
 end
 
 local function saveDefinition(entry, expected, word_only)
+    if not nonblank(entry.word) or not nonblank(entry.note) then return nil, "missing_definition" end
     return withDatabase("rw", function(conn)
         conn:exec("BEGIN IMMEDIATE")
         local current = readCard(conn, entry.word)
@@ -137,15 +154,20 @@ local function saveDefinition(entry, expected, word_only)
             conn:exec("ROLLBACK")
             return nil, "Vocabulary card was removed"
         end
+        local current_complete = isComplete(current)
+        local source = entry.source or (current and current.source)
+        if not readSource(source) or (not current_complete and not entry.source) then
+            conn:exec("ROLLBACK")
+            return nil, "missing_source"
+        end
         local outcome = "saved"
         if current then
-            local source = entry.source or current.source
-            if word_only or (current.note == entry.note and current.source == source) then
+            if (word_only and current_complete) or (current.note == entry.note and current.source == source) then
                 outcome = "unchanged"
             elseif (expected and (current.note ~= expected.note or current.source ~= expected.source
                     or current.book_title ~= expected.book_title or current.prev_context ~= expected.prev_context
                     or current.next_context ~= expected.next_context or current.highlight ~= expected.highlight))
-                    or (not expected and current.note and current.note ~= "") then
+                    or (not expected and current_complete) then
                 conn:exec("ROLLBACK")
                 return false, current
             elseif entry.source then
@@ -326,6 +348,7 @@ package.loaded.vocab_notes = {
     getBookTitle = getBookTitle,
     capture = capture,
     decodeSource = function(card) return readSource(card.source) end,
+    completeCardCondition = completeCardCondition,
     resolveSource = resolveSource,
 }
 

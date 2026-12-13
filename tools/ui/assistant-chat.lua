@@ -394,6 +394,8 @@ local function checkDefinitionVocabulary(reader, point, output)
         return viewer, button
     end
     local function tapLabel(viewer, text)
+        local source = viewer.source_action
+        if source and (source.action_label or source.text) == text then return tapButton(source) end
         local buttons = viewer.button_table or viewer.buttontable
         for _, row in ipairs(buttons.buttons_layout) do
             for _, button in ipairs(row) do
@@ -522,6 +524,9 @@ local function checkReplacementRequests(reader, point, output)
     local original_actions = rawget(service, "getDictionaryPopupActionObjects")
     local original_languages = rawget(plugin, "getCombinedLanguages")
     local quote, nearby = "Unique reading term", "Distinct sentence surrounding the term."
+    reader.highlight:onHold(nil, { pos = point })
+    local book_selection = assert(reader.highlight.selected_text)
+    reader.highlight:onClose()
     local request, complete
     local restore = replaceQuery(function(messages, config, callback)
         assert(not complete, "Multiple replacement requests are in progress")
@@ -575,7 +580,7 @@ local function checkReplacementRequests(reader, point, output)
         local notes = assert(package.loaded.vocab_notes)
         local headword = "Break new ground"
         Dialogs.executeDirectAction(reader, Actions.special.dictionary, headword, { features = {
-            dictionary_text_mode = true, auto_save_all_chats = false,
+            dictionary_text_mode = true, auto_save_all_chats = false, selection_data = book_selection,
         } }, plugin)
         respond(true, "Make an original discovery in a particular field.")
         local dictionary = current("Make an original discovery")
@@ -590,7 +595,7 @@ local function checkReplacementRequests(reader, point, output)
 
         local expression = "A reading expression"
         Dialogs.executeDirectAction(reader, Actions.highlight.explain, expression, { features = {
-            auto_save_all_chats = false,
+            auto_save_all_chats = false, selection_data = book_selection,
         } }, plugin)
         respond(true, "A shorter explanation appears here.")
         local explanation = current("A shorter explanation")
@@ -644,6 +649,7 @@ local function checkReplacementRequests(reader, point, output)
 
         Dialogs.executeDirectAction(reader, translate, quote, { features = {
             translation_language = "English", translation_use_primary = false, auto_save_all_chats = false,
+            selection_data = book_selection,
         } }, plugin)
         respond(true, "Previous translation")
         local previous_translation = current("Previous translation")
@@ -687,7 +693,7 @@ local function checkReplacementRequests(reader, point, output)
         assert(translated.translate_view and translated.configuration.features.translation_language == "Russian"
             and not UIManager:isWidgetShown(previous_translation))
         local toolbar = translated.button_table
-        assert(#toolbar.buttons_layout == 1 and #toolbar.buttons_layout[1] == 2,
+        assert(#toolbar.buttons_layout == 1 and #toolbar.buttons_layout[1] == 3,
             "AI Translate should display only available actions in one toolbar row")
         local copy_button = assert(toolbar:getButtonById("copy_chat"))
         local save_card = assert(toolbar:getButtonById("vocab_add"))

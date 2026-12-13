@@ -1262,6 +1262,8 @@ function ChatGPTViewer:activateVocabularyCard()
     if ok then
       self:refreshVocabularyAction()
       message = T(_("Added '%1' to vocabulary"), word)
+    elseif detail == "missing_source" then
+      message = _("Select text in a book to save its source.")
     else
       logger.warn("KOAssistant: failed to add Vocabulary word", detail)
       message = _("Error adding to vocabulary.")
