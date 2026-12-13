@@ -447,6 +447,59 @@ local function tapCenter(box)
     tap(box.x + math.floor(box.w / 2), box.y + math.floor(box.h / 2))
 end
 
+local function tapVocabularyMenuAction(output, phase, button, max_regions)
+    UIManager:forceRePaint()
+    local updates = {}
+    local log, previous_count = dbg.v, UIManager.refresh_count
+    UIManager.refresh_count = 0
+    dbg.v = function(self, message, update, ...)
+        if message == "triggering refresh" then updates[#updates + 1] = update end
+        return log(self, message, update, ...)
+    end
+    local ok, err = pcall(function()
+        tapCenter(button.dimen)
+        UIManager:forceRePaint()
+    end)
+    dbg.v, UIManager.refresh_count = log, previous_count
+    assert(ok, err)
+    local metrics = assert(io.open(output .. "/vocabulary-actions-" .. phase .. ".tsv", "w"))
+    metrics:write("mode\tx\ty\tw\th\n")
+    local modes = {}
+    for _, update in ipairs(updates) do
+        local region = update.region
+        metrics:write(("%s\t%d\t%d\t%d\t%d\n"):format(update.mode, region.x, region.y, region.w, region.h))
+        modes[#modes + 1] = update.mode
+    end
+    metrics:close()
+    local expected = phase .. " should repaint only the final state. Updates: " .. table.concat(modes, ", ")
+    assert(#modes > 0 and #modes <= (max_regions or 1), expected)
+    for _, mode in ipairs(modes) do assert(mode == "ui", expected) end
+end
+
+local function turnOffVocabularyContext(reader, output)
+    reader:handleEvent(Event:new("ShowVocabBuilder"))
+    local words = UIManager:getTopmostVisibleWidget()
+    UIManager:forceRePaint()
+    local hamburger = words.title_bar.left_button
+    for _, enabled in ipairs({ true, false }) do
+        tap(hamburger.dimen.x + hamburger.padding_left + math.floor(hamburger.width / 2),
+            hamburger.dimen.y + hamburger.padding_top + math.floor(hamburger.height / 2))
+        local menu = UIManager:getTopmostVisibleWidget()
+        local context = menu.buttontable.buttons_layout[1][1]
+        assert(context.text == "Save context")
+        assert(context.checked_func() == enabled, "Save context menu shows the wrong setting")
+        if enabled then
+            tapVocabularyMenuAction(output, "context-off", context)
+            assert(UIManager:getTopmostVisibleWidget() == words and not words._actions_menu
+                and G_reader_settings:readSetting("vocabulary_builder").with_context == false,
+                "Tapping Save context did not turn off capture of surrounding text")
+        else
+            menu:onClose()
+        end
+    end
+    UIManager:close(words)
+end
+
 local function checkLongCard(source_card, long_answer, expected_excerpt, artifact)
     local quoteScenario = dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO"))
     local definition = source_card.scroll_text_w
@@ -1344,10 +1397,13 @@ local function checkVocabularyMenu(reader, output)
     assert(trigger.w >= minimum and trigger.h >= minimum, "Vocabulary menu trigger is smaller than 9.6 mm")
     local close = widget.title_bar.right_button.dimen
     assert(close.w >= minimum and close.h >= minimum, "Vocabulary close trigger is smaller than 9.6 mm")
-    tap(trigger.x + hamburger.padding_left + math.floor(hamburger.width / 2),
-        trigger.y + hamburger.padding_top + math.floor(hamburger.height / 2))
-    UIManager:forceRePaint()
-    local menu = UIManager:getTopmostVisibleWidget()
+    local function openMenu()
+        tap(trigger.x + hamburger.padding_left + math.floor(hamburger.width / 2),
+            trigger.y + hamburger.padding_top + math.floor(hamburger.height / 2))
+        UIManager:forceRePaint()
+        return assert(widget._actions_menu)
+    end
+    local menu = openMenu()
     local area = menu.movable.dimen
     local button = assert(menu.buttontable:getButtonById("cloud_sync"), "Vocabulary List has no Cloud sync action")
     assertOnScreen(area)
@@ -1369,16 +1425,87 @@ local function checkVocabularyMenu(reader, output)
     tap(close.x + math.floor(close.w / 2), close.y + math.floor(close.h / 2))
     assert(not UIManager:isWidgetShown(menu) and UIManager:getTopmostVisibleWidget() == widget,
         "An outside tap passed through to the Vocabulary close button")
-    tap(trigger.x + hamburger.padding_left + math.floor(hamburger.width / 2),
-        trigger.y + hamburger.padding_top + math.floor(hamburger.height / 2))
-    menu = UIManager:getTopmostVisibleWidget()
+    menu = openMenu()
     button = assert(menu:getButtonById("cloud_sync"))
-    button.callback()
+    tapVocabularyMenuAction(output, "cloud-settings", button)
     local cloud = UIManager:getTopmostVisibleWidget()
     assert(not UIManager:isWidgetShown(menu) and not widget._actions_menu and cloud.title == "Cloud sync settings",
         "Cloud sync settings did not replace the Vocabulary menu")
-    cloud:onClose()
+    local sync = require("apps/cloudstorage/syncservice")
+    local base_sync = sync.sync
+    sync.sync = function() error("Opening or cancelling cloud setup must not synchronize") end
+    local ok, err = pcall(function()
+        local before = assert(vocabularyRow("Reader"))
+        assert(#cloud.item_table == 1 and cloud.item_table[1].text == "Add service")
+        UIManager:forceRePaint()
+        Device.screen:shot(output .. "/vocabulary-cloud-settings.png")
+        tapCenter(cloud.item_group[1].dimen)
+        local storage = UIManager:getTopmostVisibleWidget()
+        assert(storage ~= cloud and storage.title == "Cloud storage")
+        UIManager:forceRePaint()
+        Device.screen:shot(output .. "/vocabulary-cloud-add-service.png")
+        local providers = {
+            { name = "Dropbox", title = "Dropbox cloud storage", module = "apps/cloudstorage/dropbox" },
+            { name = "WebDAV", title = "Add WebDAV account", module = "apps/cloudstorage/webdav" },
+        }
+        for index, provider in ipairs(providers) do
+            tapCenter(storage.title_bar.left_button.dimen)
+            local picker = UIManager:getTopmostVisibleWidget()
+            local rows = picker.buttontable.buttons_layout
+            assert(picker.title == "Add new cloud storage" and #rows == #providers
+                and #rows[index] == 1 and rows[index][1].text == provider.name,
+                "Vocabulary sync offered an unsupported provider")
+            UIManager:forceRePaint()
+            if index == 1 then Device.screen:shot(output .. "/vocabulary-cloud-providers.png") end
+            assertOnScreen(rows[index][1].dimen)
+            tapCenter(rows[index][1].dimen)
+            local account = assert(require(provider.module).settings_dialog)
+            assert(account.title == provider.title and UIManager:isWidgetShown(account))
+            UIManager:forceRePaint()
+            if Device.screen:getWidth() > Device.screen:getHeight() then
+                assert(not account:isKeyboardVisible(), "The keyboard hides account actions in landscape")
+                tapCenter(account.input_fields[1].dimen)
+                assert(account:isKeyboardVisible(), "Tapping a field must still open the keyboard")
+                UIManager:forceRePaint()
+                tapCenter(account.title_bar.dimen)
+                assert(not account:isKeyboardVisible(), "Tapping the title should hide the keyboard")
+                UIManager:forceRePaint()
+            end
+            local cancel = assert(account.button_table:getButtonById("close"))
+            assertOnScreen(cancel.dimen)
+            Device.screen:shot(output .. "/vocabulary-cloud-account-" .. index .. ".png")
+            tapCenter(cancel.dimen)
+            assert(UIManager:getTopmostVisibleWidget() == storage and #storage.item_table == 0,
+                "Cancelling " .. provider.name .. " should leave cloud storage unconfigured")
+            UIManager:forceRePaint()
+        end
+        tapCenter(storage.title_bar.right_button.dimen)
+        assert(not UIManager:isWidgetShown(storage) and UIManager:getTopmostVisibleWidget() == cloud
+            and #cloud.item_table == 1 and cloud.item_table[1].text == "Add service",
+            "Leaving the service list should return to the same unconfigured Cloud sync settings")
+        UIManager:forceRePaint()
+        tapCenter(cloud.title_bar.right_button.dimen)
+        assert(UIManager:getTopmostVisibleWidget() == widget
+            and not G_reader_settings:readSetting("vocabulary_builder", {}).server
+            and vocabularyRow("Reader")[9] == before[9],
+            "Cancelling cloud setup changed the account or the saved card")
+    end)
+    sync.sync = base_sync
+    assert(ok, err)
     UIManager:forceRePaint()
+    local select_all = openMenu().buttontable.buttons_layout[3][1]
+    assert(select_all.text == "Select all")
+    tapVocabularyMenuAction(output, "select-all", select_all)
+    assert(not widget._actions_menu and widget._list_selected.Reader)
+    tapCenter(widgetAction(widget, "Clear selection").dimen)
+
+    local reset = openMenu().buttontable.buttons_layout[4][1]
+    assert(reset.text == "Reset all progress")
+    -- On a compact screen the menu and confirmation can occupy separate regions.
+    tapVocabularyMenuAction(output, "reset-progress", reset, 2)
+    local confirm = UIManager:getTopmostVisibleWidget()
+    assert(not widget._actions_menu and confirm.text == "Reset progress of all words?")
+    confirm:onClose()
     local start = widgetAction(widget, "Start review")
     assert(start.dimen.w == widget.item_width and start.dimen.h >= minimum
         and start.frame.bordersize == 0 and start.frame.background == Blitbuffer.COLOR_WHITE and start.text_font_bold
@@ -1414,6 +1541,12 @@ local function checkVocabularyMenu(reader, output)
     widgetAction(widget, "Show answer").callback()
     assert(widget.review_revealed and widgetAction(widget, "Again") and widgetAction(widget, "Remembered")
         and not pcall(widgetAction, widget, "Skip") and not pcall(widgetAction, widget, "Add definition"))
+    UIManager:forceRePaint()
+    quote = widget.review_quote_widget
+    assert(quote[1].text:find("【Reader】", 1, true) and not quote[1].line_with_ellipsis
+        and quote.dimen.y + quote.dimen.h <= widget.review_answer_widget.dimen.y,
+        "The complete short quote should stay above the revealed definition")
+    Device.screen:shot(output .. "/vocabulary-review-short-answer.png")
     widget:handleEvent(Event:new("Back"))
     local notes = require("vocab_notes")
     assert(vocabularyRow("Incomplete definition") and vocabularyRow("Incomplete source")
@@ -2281,7 +2414,6 @@ return function(reader, point, output, finish)
                 "A failed manual add left a row or changed the retry button")
         end
         if mode == "definition" then
-            G_reader_settings:saveSetting("vocabulary_builder", { with_context = false })
             local annotations = #reader.annotation.annotations
             local notes = assert(package.loaded.vocab_notes)
             local menu = selectDefinition(popup)
@@ -2572,15 +2704,16 @@ return function(reader, point, output, finish)
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-long-excerpt.png")
             local quote_area = quote.dimen
-            local function swipeQuote(direction)
+            local function swipeReviewArea(area, direction, revealed)
                 UIManager:sendEvent(Event:new("Gesture", {
                     ges = "swipe", direction = direction,
-                    pos = Geom:new{ x = quote_area.x + math.floor(quote_area.w / 2),
-                        y = quote_area.y + math.floor(quote_area.h / 2) },
+                    pos = Geom:new{ x = area.x + math.floor(area.w / 2),
+                        y = area.y + math.floor(area.h / 2) },
                     time = time.now(),
                 }))
-                assert(words._view_mode == "card" and words.review_item == current and not words.review_revealed,
-                    "A swipe on the excerpt left the Review front")
+                assert(words._view_mode == "card" and words.review_item == current
+                    and words.review_revealed == revealed and words.review_stats.total == 0,
+                    "A swipe changed the Review card, answer state or grade")
             end
             if not baseline then
                 local quoteScenario = dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO"))
@@ -2596,7 +2729,7 @@ return function(reader, point, output, finish)
                 source_card:onClose()
                 assert(UIManager:getTopmostVisibleWidget() == words)
             end
-            swipeQuote("south")
+            swipeReviewArea(quote_area, "south", false)
             UIManager:forceRePaint()
             local refreshes = {}
             local log = dbg.v
@@ -2605,7 +2738,7 @@ return function(reader, point, output, finish)
                 return log(self, message, update, ...)
             end
             local scrolled, scroll_error = pcall(function()
-                swipeQuote("north")
+                swipeReviewArea(quote_area, "north", false)
                 UIManager:forceRePaint()
             end)
             dbg.v = log
@@ -2625,23 +2758,38 @@ return function(reader, point, output, finish)
             assert(end_ratio == 1, "The final line of the original excerpt cannot be reached")
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-excerpt-end.png")
+            local position_before_reveal = quote.text_widget.virtual_line_num
+            local quote_text = quote.text
+            local quote_top = words.review_quote_widget.dimen.y
             widgetAction(words, "Show answer").callback()
             assert(words.review_item == current, "Showing the answer discarded the current card")
             local review = words.review_answer_widget
             assert(review.text == long_answer, "The answer scroll area must start with the definition and keep the full text")
             UIManager:forceRePaint()
+            local revealed_panel = words.review_quote_widget
+            local revealed_quote = revealed_panel[1]
+            assert(revealed_panel.dimen.y == quote_top and revealed_quote.text == quote_text
+                and revealed_quote.text_widget and revealed_quote.text_widget:getVisLineCount() > 1,
+                "Revealing the answer should keep the full, multiline excerpt in place")
+            assert(revealed_quote.text_widget.virtual_line_num == position_before_reveal,
+                "Revealing the answer reset the excerpt scroll position")
             local start_line = review.text_widget.virtual_line_num
+            swipeReviewArea(revealed_quote.dimen, "north", true)
+            assert(revealed_quote.text_widget.virtual_line_num > position_before_reveal
+                and review.text_widget.virtual_line_num == start_line,
+                "Swiping the excerpt should scroll only the excerpt")
+            revealed_quote:scrollToRatio(1, false)
+            local _, revealed_end = revealed_quote.text_widget:getVisibleHeightRatios()
+            assert(revealed_end == 1, "The end of the revealed excerpt must be reachable")
+            revealed_quote:scrollToRatio(0, false)
+            local first_quote_line = revealed_quote.text_widget.virtual_line_num
             for _, direction in ipairs({ "north", "west", "east" }) do
-                local area = review.dimen
-                UIManager:sendEvent(Event:new("Gesture", {
-                    ges = "swipe", direction = direction,
-                    pos = Geom:new{ x = area.x + math.floor(area.w / 2), y = area.y + math.floor(area.h / 2) },
-                    time = time.now(),
-                }))
-                assert(words.review_item == current and words.review_revealed and words.review_stats.total == 0
-                    and vocabularyRow("Reader")[9] == updated[9], "Review body swipe recorded a grade: " .. direction)
+                swipeReviewArea(review.dimen, direction, true)
             end
-            assert(review.text_widget.virtual_line_num > start_line, "The long answer did not scroll vertically")
+            assert(review.text_widget.virtual_line_num > start_line
+                and revealed_quote.text_widget.virtual_line_num == first_quote_line
+                and vocabularyRow("Reader")[9] == updated[9],
+                "The definition should scroll independently without recording a grade")
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-scroll.png")
             review:scrollToRatio(0)
@@ -2650,9 +2798,16 @@ return function(reader, point, output, finish)
             local source_button = widgetAction(words, "View in book")
             local grades = words.layout[#words.layout]
             assert(#words.layout == 2 and #grades == 2
-                and source_button.dimen.y >= review.dimen.y + review.dimen.h
-                and grades[1].dimen.y > source_button.dimen.y,
-                "The original quote and grades must stay below the answer")
+                and source_button.dimen.x == revealed_panel.dimen.x + revealed_panel.dimen.w
+                and source_button.dimen.y < revealed_panel.dimen.y + revealed_panel.dimen.h
+                and revealed_panel.dimen.y + revealed_panel.dimen.h <= review.dimen.y
+                and grades[1].dimen.y >= review.dimen.y + review.dimen.h,
+                "The source arrow must stay beside the quote, with the definition above the grade buttons")
+            tapCenter(revealed_quote.dimen)
+            local review_passage = assert(words._book_passage, "The revealed quote should open the book")
+            review_passage:onClose()
+            assert(words.review_item == current and words.review_revealed and not words._book_passage,
+                "Closing the book passage changed the revealed card")
             local metrics = assert(io.open(output .. "/vocabulary-review-controls.tsv", "w"))
             metrics:write("label\tx\ty\tw\th\n")
             for _, row in ipairs(words.layout) do
@@ -2874,6 +3029,7 @@ return function(reader, point, output, finish)
     local ok, err = xpcall(function()
         reader.doc_props.title = "Test book"
         reader.doc_props.authors = "Test author"
+        if mode == "definition" then turnOffVocabularyContext(reader, output) end
         local highlight = reader.highlight
         highlight:onHold(nil, { pos = point })
         highlight:onHoldRelease()

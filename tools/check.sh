@@ -31,7 +31,7 @@ find "$temp/install/koreader/patches" "$temp/install/koreader/plugins/koassistan
 for name in main.lua db.lua; do
     luajit -b "$temp/install/koreader/plugins/vocabbuilder.koplugin/$name" "$temp/compiled"
 done
-for name in syncservice.lua webdavapi.lua dropboxapi.lua; do
+for name in cloudstorage.lua dropbox.lua webdav.lua syncservice.lua webdavapi.lua dropboxapi.lua; do
     luajit -b "$temp/install/koreader/frontend/apps/cloudstorage/$name" "$temp/compiled"
 done
 luajit -b "$temp/install/koreader/frontend/ui/otamanager.lua" "$temp/compiled"
