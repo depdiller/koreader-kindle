@@ -16,9 +16,7 @@ local CenterContainer = require("ui/widget/container/centercontainer")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
-local LeftContainer = require("ui/widget/container/leftcontainer")
 local IconWidget = require("ui/widget/iconwidget")
-local RightContainer = require("ui/widget/container/rightcontainer")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local LineWidget = require("ui/widget/linewidget")
 local OverlapGroup = require("ui/widget/overlapgroup")
@@ -289,23 +287,21 @@ local function citation(item)
     return quote, title, source
 end
 
-local function fitViewerHeight(self, maximum, inset, min_lines)
-    if #self.text > 2048 then return maximum end
+local function definitionHeight(self, inset)
     local settings = G_reader_settings:readSetting("textviewer_text_types", {})
     local lookup = settings[self.text_type] or self.text_types[self.text_type]
-    local face = Font:getFace(lookup.monospace_font and "smallinfont" or "x_smallinfofont", lookup.font_size)
+    local face = Font:getFace(lookup.monospace_font and "smallinfont" or "x_smallinfofont",
+        self.text_font_size or lookup.font_size)
+    local long = #self.text > 2048
     local measure = TextBoxWidget:new{
-        text = self.text, face = face, auto_para_direction = true, for_measurement_only = true,
+        text = long and "Ag" or self.text, face = face,
+        auto_para_direction = true, for_measurement_only = true,
         width = self.width - 2 * inset - ScrollTextWidget.scroll_bar_width - ScrollTextWidget.text_scroll_span,
     }
-    local body_h = math.max(min_lines, measure:getAllLineCount()) * measure:getLineHeight() + 2 * inset
+    local line_height = measure:getLineHeight()
+    local height = long and math.huge or measure:getAllLineCount() * line_height + 2 * inset
     measure:free()
-    local dock = ButtonTable:new{
-        width = self.width - 2 * self.button_padding, buttons = self.buttons_table, zero_sep = true,
-    }
-    local height = self.title_height + body_h + dock:getSize().h
-    dock:free()
-    return math.min(maximum, height)
+    return height, 2 * line_height + 2 * inset
 end
 
 local function passagePage(item, reader)
@@ -320,39 +316,11 @@ local function passageUnavailable()
     UIManager:show(Notification:new{ text = _("This passage is no longer available.") })
 end
 
-local function viewInBook(item, reader, owner, source, on_source_lost)
+local function viewInBook(item, reader, owner, on_source_lost)
     local page, page_count, source_matches, range = passagePage(item, reader)
     if not page then return false end
-    if source then source:onClose() end
     Passage.show(owner, reader, page, page_count, source_matches, { range = range, on_lost = on_source_lost })
     return true
-end
-
-local QuoteAction = Button:extend{}
-
-function QuoteAction:init()
-    Button.init(self)
-    local box = self.label_container.dimen
-    local size = Quote.heading(self.text)
-    local icon_size = size:getSize().h
-    size:free()
-    self.label_widget:setMaxWidth(box.w - icon_size - Size.padding.small)
-    local arrow = RightContainer:new{
-        dimen = box:copy(),
-        IconWidget:new{
-            icon = BD.mirroredUILayout() and "chevron.left" or "chevron.right",
-            width = icon_size, height = icon_size, alpha = true,
-        },
-    }
-    self.label_container[1] = OverlapGroup:new{ LeftContainer:new{ dimen = box:copy(), self.label_widget }, arrow }
-end
-
-local function quoteAction(text, width, callback)
-    return QuoteAction:new{
-        text = text, callback = callback, width = width, height = touchTarget(),
-        align = "left", padding_h = Size.padding.default, padding_v = 0, bordersize = 0,
-        text_font_size = 16, text_font_bold = false, background = Quote.background,
-    }
 end
 
 local function tappableQuote(panel, action)
@@ -365,87 +333,6 @@ local function tappableQuote(panel, action)
         return true
     end
     return container
-end
-
-local SourceView = Quote.viewer:extend{}
-
-function SourceView:init(reinit)
-    local inset = self.text_padding + self.text_margin
-    local max_height = Screen:getHeight() - Screen:scaleBySize(30)
-    self.width = self.width or Screen:getWidth() - Screen:scaleBySize(30)
-    local width = self.width - 2 * inset
-    local face = Font:getFace("x_smallinfofont", 20)
-    local book = VerticalGroup:new{ align = "left",
-        TextBoxWidget:new{
-            text = self.book_title, width = width, face = face, bold = true, auto_para_direction = true,
-            height = math.floor(face.size * 2.6 + 0.5), height_adjust = true,
-            height_overflow_show_ellipsis = true,
-        },
-    }
-    if self.book_metadata ~= "" then
-        table.insert(book, TextWidget:new{
-            text = self.book_metadata, face = list_info_face, fgcolor = subtitle_color, max_width = width,
-        })
-    end
-    local header = FrameContainer:new{ padding = inset, bordersize = 0, book }
-    local action = self.source_callback and quoteAction(_("View in book"), self.width, self.source_callback)
-    self.source_action = action
-    local extra_height = header:getSize().h + (action and action:getSize().h or 0)
-    self.height = fitViewerHeight(self, max_height - extra_height, inset, 1)
-    if reinit then self.frame:free() end
-    Quote.viewer.init(self, reinit)
-    local contents = self.frame[1]
-    table.insert(contents, 2, header)
-    if action then
-        contents[3][1] = tappableQuote(self.textw, action)
-        table.insert(contents, 4, action)
-        if self.button_table.layout then
-            table.insert(self.button_table.layout, 2, { action })
-        end
-    end
-    contents:resetLayout()
-    self.book_heading = book[1]
-end
-
-local function showSource(owner, item, reader)
-    local quote, title, source = citation(item)
-    local metadata = {}
-    if source and nonempty(source[6]) then table.insert(metadata, source[6]) end
-    if source and type(source[3]) == "number" then table.insert(metadata, T(_("Page %1"), source[3])) end
-    local viewer
-    local commands = {{
-        text = _("Back"), height = Layout.buttonHeight(), font_bold = false,
-        callback = function() viewer:onClose() end,
-    }}
-    local function openPassage()
-        if viewInBook(item, reader, owner, viewer) then return end
-        viewer.source_callback = nil
-        local previous = viewer.movable
-        local old_region = previous.dimen:copy()
-        viewer:reinit()
-        viewer.movable._moved_offset_x = previous._moved_offset_x
-        local height = viewer.frame:getSize().h
-        local y = math.min(old_region.y, Screen:getHeight() - height)
-        viewer.movable._moved_offset_y = y - math.floor((Screen:getHeight() - height) / 2)
-        UIManager:setDirty("all", function()
-            return "ui", old_region:combine(viewer.movable.dimen)
-        end)
-        passageUnavailable()
-    end
-    local probe = TitleBar:new{
-        title = _("Source details"), width = Screen:getWidth() - Screen:scaleBySize(30),
-        left_icon = "appbar.menu", close_callback = function() end,
-    }
-    local title_height = probe:getHeight()
-    probe:free()
-    viewer = SourceView:new{
-        title = _("Source details"), title_height = title_height, text = quote,
-        text_type = "lookup", buttons_table = { commands },
-        source_callback = passagePage(item, reader) and openPassage or nil,
-        book_title = title or "", book_metadata = table.concat(metadata, " · "),
-    }
-    Windows.attachTextMenu(viewer)
-    Windows.show(owner, viewer)
 end
 
 local function quoteArrow(label, callback)
@@ -463,9 +350,9 @@ local function quoteArrow(label, callback)
     return button
 end
 
-local function linkedQuote(panel, action)
+local function linkedQuote(panel, action, align)
     if not action then return panel end
-    local row = HorizontalGroup:new{ align = "center", panel, action }
+    local row = HorizontalGroup:new{ align = align or "center", panel, action }
     return tappableQuote(Quote.panel(row, 0), action)
 end
 
@@ -479,7 +366,7 @@ local function reviewSourceAction(self, item)
         UIManager:setDirty(self, "ui", button.dimen)
     end
     button = quoteArrow(_("View in book"), function()
-        if self.review_item == item and not viewInBook(item, self.ui, self, nil, hideUnavailableAction) then
+        if self.review_item == item and not viewInBook(item, self.ui, self, hideUnavailableAction) then
             hideUnavailableAction()
             passageUnavailable()
         end
@@ -582,15 +469,39 @@ function CardView:init(reinit)
             width = self.width - 2 * inset, auto_para_direction = true,
         },
     }
-    local source_action = quoteArrow(_("Source details"), self.open_source)
-    local preview_padding = Size.padding.default
-    local preview_width = self.width - 2 * self.button_padding - 2 * preview_padding - source_action:getSize().w
-    local preview = Quote.panel(Quote.preview(self.quote, preview_width, 2), preview_padding)
-    local source = VerticalGroup:new{
-        linkedQuote(preview, source_action), VerticalSpan:new{ width = Size.padding.default },
+    local source_action = self.open_source and quoteArrow(_("View in book"), self.open_source)
+    local padding = Size.padding.default
+    local quote_width = self.width - 2 * inset - (source_action and source_action:getSize().w or 0)
+    local book = FrameContainer:new{
+        padding = 0, padding_left = padding, padding_right = padding, padding_top = padding,
+        bordersize = 0,
+        TextWidget:new{
+            text = self.book_label, face = list_info_face, bold = true, fgcolor = Quote.ink,
+            max_width = quote_width - 2 * padding,
+        },
     }
-    local available_h = self.max_frame_height - 2 * Size.border.window - schedule:getSize().h - source:getSize().h
-    self.height = fitViewerHeight(self, available_h, inset, 1)
+    local dock = ButtonTable:new{
+        width = self.width - 2 * self.button_padding, buttons = self.buttons_table, zero_sep = true,
+    }
+    local fixed_height = self.title_height + dock:getSize().h
+    dock:free()
+    local available = self.max_frame_height - 2 * Size.border.window - fixed_height
+        - schedule:getSize().h - book:getSize().h - padding
+    local desired_definition, min_definition = definitionHeight(self, inset)
+    -- Fit short content to its text and share the viewport when both sections overflow.
+    local quote_height = math.min(
+        math.max(available - desired_definition, math.floor(available * 0.45)),
+        available - math.min(desired_definition, min_definition))
+    local quote = Quote.body(self.quote, quote_width, quote_height, self)
+    if source_action and quote[1].v_scroll_bar then
+        -- Swipes and the scrollbar navigate the quote. A tap opens the book.
+        quote[1].ges_events.TapScrollText = nil
+    end
+    local source = linkedQuote(Quote.panel(VerticalGroup:new{ align = "left", book, quote }, 0),
+        source_action, "top")
+    self.height = fixed_height + math.min(desired_definition,
+        self.max_frame_height - 2 * Size.border.window - fixed_height
+            - schedule:getSize().h - source:getSize().h - padding)
     local previous_frame = reinit and self.frame.dimen
     if reinit then self.frame:free() end
     TextViewer.init(self, reinit)
@@ -604,12 +515,16 @@ function CardView:init(reinit)
     end
     local group = self.frame[1]
     table.insert(group, 2, schedule)
-    table.insert(group, #group, source)
-    if self.button_table.layout then
+    table.insert(group, #group, CenterContainer:new{
+        dimen = Geom:new{ w = self.width, h = source:getSize().h }, source,
+    })
+    table.insert(group, #group, VerticalSpan:new{ width = padding })
+    if source_action and self.button_table.layout then
         table.insert(self.button_table.layout, 2, { source_action })
     end
     group:resetLayout()
     self.schedule_widget = schedule[1]
+    self.source_quote = quote
     self.source_action = source_action
     if self.owner_frame then
         local size = self.frame:getSize()
@@ -663,16 +578,16 @@ local function openCard(word, owner, reader, words)
 
     local title = word:gsub("[\r\n]+", " ")
     local text = item.note
-    local width = math.min(Screen:getWidth() - Screen:scaleBySize(52), Screen:scaleBySize(490))
-    local max_frame_height = Screen:getHeight() - Screen:scaleBySize(30)
-    local owner_frame = owner and (owner.dict_frame and owner.dict_frame.dimen
-        or owner.getContentSize and owner:getContentSize())
+    local width = math.min(Screen:getWidth() - Screen:scaleBySize(44), Screen:scaleBySize(620))
+    local max_frame_height = Screen:getHeight() - Screen:scaleBySize(48)
+    local vocab_frame = owner and owner._vocab_frame
+    local parent_frame = vocab_frame or (owner and owner.dict_frame)
+    local owner_frame = parent_frame and parent_frame.dimen
+        or owner and owner.getContentSize and owner:getContentSize()
     if owner_frame and owner_frame.w > 0 and owner_frame.h > 0 then
-        local inset = Size.padding.large + Size.border.window
-        width = math.min(width, owner_frame.w - 2 * inset)
-        if owner_frame.h >= 5 * touchTarget() then
-            max_frame_height = math.min(max_frame_height, owner_frame.h - 2 * inset)
-        end
+        local gap = parent_frame and Screen:scaleBySize(18) or Size.padding.large
+        width = math.min(width, owner_frame.w - 2 * (gap + Size.border.window))
+        if vocab_frame then max_frame_height = math.min(max_frame_height, owner_frame.h - 2 * gap) end
     else
         owner_frame = nil
     end
@@ -707,10 +622,29 @@ local function openCard(word, owner, reader, words)
     local rows = Layout.toolbarRows(actions, dock_width)
     local schedule = item.due_time and (item.due_time <= os.time() and _("Due now")
         or T(_("Due in %1"), formatTimeUntil(item.due_time))) or _("No review scheduled")
+    local quote, book_title, source = citation(item)
+    local book = { book_title or "" }
+    if source and nonempty(source[6]) then table.insert(book, source[6]) end
+    if source and type(source[3]) == "number" then table.insert(book, T(_("Page %1"), source[3])) end
+    local function hideUnavailableAction()
+        viewer.open_source = nil
+        local action = viewer.source_action
+        if not action or not action.enabled then return end
+        action:disable()
+        action:hide()
+        UIManager:setDirty(viewer, "ui", action.dimen)
+    end
+    local function openPassage()
+        if not viewInBook(item, reader, viewer, hideUnavailableAction) then
+            hideUnavailableAction()
+            passageUnavailable()
+        end
+    end
     viewer = CardView:new{
         title = title, text = text, text_type = "lookup", schedule = schedule,
         width = width, title_height = title_height, buttons_table = rows,
-        quote = citation(item), open_source = function() showSource(viewer, item, reader) end,
+        quote = quote, book_label = table.concat(book, " · "),
+        open_source = passagePage(item, reader) and openPassage or nil,
         max_frame_height = max_frame_height, owner_frame = owner_frame,
     }
     Windows.attachTextMenu(viewer, { text = _("Delete"), align = "left", callback = confirmDelete })
@@ -1713,6 +1647,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             background = Blitbuffer.COLOR_WHITE,
             content_with_footer,
         }
+        vbw._vocab_frame = inner_frame
 
         local screen_dimen = Geom:new{ w = Screen:getWidth(), h = Screen:getHeight() }
 
