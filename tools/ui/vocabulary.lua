@@ -487,8 +487,11 @@ local function checkLongCard(source_card, long_answer, expected_excerpt, artifac
         and definition.text_widget.virtual_line_num == definition_line
         and excerpt.text_widget.virtual_line_num == excerpt_line,
         "Returning from the book lost the open card or its scroll positions")
+    local settings = G_reader_settings:readSetting("textviewer_text_types", {})
+    local saved_settings = settings[source_card.text_type]
     source_card.text_font_size = 30
     source_card:reinit()
+    settings[source_card.text_type] = saved_settings
     UIManager:forceRePaint()
     assertOnScreen(source_card.frame.dimen)
     assert(source_card.scroll_text_w.text_widget:getVisLineCount() >= 2
