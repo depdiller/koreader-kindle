@@ -637,7 +637,7 @@ function CardView:buildHeader(inset)
         padding = 0, max_width = width,
     }
     self.show_full_word = title:isTruncated()
-    if self.show_full_word then title:setText(_("Word details")) end
+    if self.show_full_word then title:setText(_("Details")) end
     self.title = title.text
     local labels = HorizontalGroup:new{ align = "top", title }
     self.schedule_widget = TextWidget:new{ text = self.schedule, face = list_info_face, fgcolor = subtitle_color, padding = 0 }

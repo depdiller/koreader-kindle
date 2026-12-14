@@ -312,7 +312,8 @@ The word can be discussed as an example of compounding even when the law itself 
             })
         end
         local card = openSaved(word, parent)
-        assert(card.title == "Word details" and card.text:find(word, 1, true) and card.scroll_text_w.v_scroll_bar)
+        assert(card.title == "Details" and not card.titlebar.title_widget:isTruncated()
+            and card.text:find(word, 1, true) and card.scroll_text_w.v_scroll_bar)
         shot(output, "header-long-word-and-definition")
         assert(not registerCard(card, "header-long-word-and-definition"))
         local schedule_y = card.schedule_widget.dimen.y
@@ -329,6 +330,7 @@ The word can be discussed as an example of compounding even when the law itself 
                 "Arrow moved as the index or definition length changed")
         end
         assert(not card.next_card.enabled and card.previous_card.enabled)
+        assert(not card.titlebar.title_widget:isTruncated())
         shot(output, "header-last-of-twelve")
         assert(not registerCard(card, "header-last-of-twelve"))
         local close = card.titlebar.right_button.dimen

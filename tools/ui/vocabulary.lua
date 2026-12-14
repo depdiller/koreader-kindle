@@ -2657,7 +2657,8 @@ return function(reader, point, output, finish)
             local word_row = words.main_content[2][1][1][1].dimen
             tap(word_row.x + words.item_width - Size.padding.default - 1, word_row.y + math.floor(word_row.h / 2))
             local long_card = UIManager:getTopmostVisibleWidget()
-            assert(long_card.title == "Word details", "Missing long headword card, got " .. tostring(long_card.title))
+            assert(long_card.title == (baseline and "Word details" or "Details"),
+                "Missing long headword card, got " .. tostring(long_card.title))
             assert(long_card.text:find(long_word, 1, true), "Card hid the full headword")
             assert(long_card.schedule_widget.text:find("^Due in "), "Card hid the future review time")
             UIManager:forceRePaint()
