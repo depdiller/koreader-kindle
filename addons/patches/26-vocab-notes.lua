@@ -175,12 +175,18 @@ local function getBookId(conn, entry)
     return assert(runStatement(conn, "SELECT id FROM title WHERE name = ?", title))[1]
 end
 
+local definition_kinds = {
+    dictionary = true, ai = true, translate = true, ai_translation = true, koassistant = true,
+}
+
 local function definitionOrigin(entry)
     local kind = entry.definition_kind
-    if kind == "dictionary" or kind == "ai" then
+    if definition_kinds[kind] then
         return kind, nonblank(entry.definition_word) and entry.definition_word or nil
     end
 end
+
+local initial_review_delay = 300
 
 local function sameContent(first, second)
     return first.word == second.word and first.note == second.note and first.source == second.source
@@ -210,11 +216,14 @@ local function saveDefinition(entry, expected)
                     return nil, "missing_source"
                 end
                 local book_id = getBookId(conn, entry)
+                -- Replacing the content starts a new review schedule on the same card ID.
+                local timestamp = os.time()
                 runStatement(conn, [[
                     UPDATE vocabulary SET note = ?, source = ?, title_id = ?, prev_context = ?,
-                        next_context = ?, highlight = ?, definition_kind = ?, definition_word = ? WHERE id = ?
+                        next_context = ?, highlight = ?, definition_kind = ?, definition_word = ?,
+                        review_time = ?, due_time = ?, review_count = 0, streak_count = 0 WHERE id = ?
                 ]], entry.note, entry.source, book_id, entry.prev_context, entry.next_context, entry.highlight,
-                    kind, definition_word, current.id)
+                    kind, definition_word, timestamp, timestamp + initial_review_delay, current.id)
             else
                 if not isComplete(current) then
                     conn:exec("ROLLBACK")
@@ -233,7 +242,7 @@ local function saveDefinition(entry, expected)
                 INSERT INTO vocabulary (word, title_id, create_time, due_time, review_time,
                     prev_context, next_context, highlight, note, source, definition_kind, definition_word)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ]], entry.word, book_id, timestamp, timestamp + 300, timestamp,
+            ]], entry.word, book_id, timestamp, timestamp + initial_review_delay, timestamp,
                 entry.prev_context, entry.next_context, entry.highlight, entry.note, entry.source, kind, definition_word)
         end
         conn:exec("COMMIT")

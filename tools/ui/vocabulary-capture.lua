@@ -436,6 +436,11 @@ The word can be discussed as an example of compounding even when the law itself 
             single:onClose()
             assert(top() == popup)
         end
+        if supportsMultipleCards then
+            local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
+            db:exec("UPDATE vocabulary SET due_time = 1, review_count = 8, streak_count = 5 WHERE word = 'run'")
+            db:close()
+        end
         local selection_menu = selectDefinition(popup, 23, 40)
         selection_menu:getButtonById("save_definition").callback()
         if not supportsMultipleCards then
@@ -452,7 +457,10 @@ The word can be discussed as an example of compounding even when the law itself 
         registerCard(comparison, "run-compare-one")
         local comparison_frame = comparison.frame.dimen:copy()
         local saved_id = comparison.item.id
-        local original_due = comparison.item.due_time
+        local owner_frame = popup.dict_frame.dimen
+        local expected_top = math.max(0, math.min(owner_frame.y + math.floor((owner_frame.h - comparison_frame.h) / 2),
+            screen:getHeight() - comparison_frame.h))
+        assert(comparison_frame.y == expected_top, "Comparison should center on the Dictionary")
         local original_note = comparison.item.note
         local proposed = comparison.comparison.entry.note
         comparison.source_action.callback()
@@ -484,13 +492,23 @@ The word can be discussed as an example of compounding even when the law itself 
         local new_note = comparison.comparison.entry.note
         assert(new_note ~= original_note)
         local replace = assert(comparison.button_table:getButtonById("replace_card"))
+        local start = os.time()
         replace.callback()
         dismiss("Definition saved to Vocabulary.")
         local replaced = assert(notes.getCardById(saved_id))
-        assert(replaced.due_time == original_due and replaced.note == new_note
-            and notes.resolveSource(replaced, reader) == selected.pos0)
+        local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
+        local row = db:prepare("SELECT review_time, review_count, streak_count FROM vocabulary WHERE id = ?")
+        local reviewed = row:bind(saved_id):step()
+        row:close()
+        db:close()
+        assert(replaced.note == new_note and notes.resolveSource(replaced, reader) == selected.pos0)
+        assert(tonumber(reviewed[1]) >= start and replaced.due_time == tonumber(reviewed[1]) + 300
+            and tonumber(reviewed[2]) == 0 and tonumber(reviewed[3]) == 0,
+            "Replacing the definition should restart its review schedule")
         local cards = assert(notes.getCards("run"))
         assert(#cards == 2 and cards[1].id ~= cards[2].id and cards[1].note ~= cards[2].note)
+        local neighbor = cards[cards[1].id == saved_id and 2 or 1]
+        assert(neighbor.due_time == neighbor.create_time + 300, "Replacement changed the neighboring card")
         for _, card in ipairs(cards) do
             assert(card.note:find("Operate a business", 1, true) or card.note:find("Move quickly on foot", 1, true))
             assert(card.definition_kind == "dictionary" and card.definition_word == "run"

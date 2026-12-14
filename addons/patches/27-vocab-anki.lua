@@ -294,6 +294,12 @@ local function definitionSource(item)
         provider = _("Dictionary")
     elseif item.definition_kind == "ai" then
         provider = _("Dict AI")
+    elseif item.definition_kind == "translate" then
+        provider = _("Translate")
+    elseif item.definition_kind == "ai_translation" then
+        provider = _("AI translation")
+    elseif item.definition_kind == "koassistant" then
+        provider = "KOAssistant"
     else
         word = nil
     end
@@ -828,7 +834,7 @@ local function showCard(item, owner, reader, words, navigation, comparison)
         anchor = owner._kindle_dialog_owner
     end
     local vocab_frame = anchor and anchor._vocab_frame
-    local parent_frame = vocab_frame or (anchor and anchor.dict_frame)
+    local parent_frame = vocab_frame or (anchor and (anchor.dict_frame or (comparison and anchor.frame)))
     local owner_frame = parent_frame and parent_frame.dimen
         or anchor and anchor.getContentSize and anchor:getContentSize()
     local gap = parent_frame and Screen:scaleBySize(18) or Size.padding.large
@@ -849,7 +855,7 @@ local function showCard(item, owner, reader, words, navigation, comparison)
     if dictionary_preview then
         fixed_top = nil
         max_frame_height = math.min(Screen:getHeight() - 2 * margin, Screen:scaleBySize(420))
-    elseif words then
+    elseif comparison or words then
         fixed_top = nil
         max_frame_height = Screen:getHeight() - 2 * margin
     end
@@ -919,7 +925,7 @@ local function showCard(item, owner, reader, words, navigation, comparison)
         open_source = passagePage(item, reader) and openPassage or nil,
         max_frame_height = max_frame_height, owner_frame = owner_frame,
         navigation = navigation, fixed_top = fixed_top, comparison = comparison,
-        dictionary_preview = dictionary_preview, center_in_owner = words ~= nil,
+        dictionary_preview = dictionary_preview, center_in_owner = comparison ~= nil or words ~= nil,
     }
     function viewer:onShowMenu()
         local actions = {}

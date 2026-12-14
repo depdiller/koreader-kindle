@@ -239,6 +239,7 @@ function TranslationView:makeDockRows()
                         or (sourceAnnotation(context, live_reader) and context.annotation)
                     saveVocabularySelection(context.word, selected, live_reader, source, {
                         owner = self,
+                        definition_kind = "translate",
                         on_saved = function()
                             self.vocabulary_saved = true
                             self:clearTranslationSelection()

@@ -449,6 +449,8 @@ function DictQuickLookup:init()
         local provenance = dict_self.vocabulary_lookup_context
         local entry = provenance and provenance.entry
         local word = entry and entry.word or dict_self.word
+        local article = dict_self.results[dict_self.dict_index]
+        local definition_word = article and article.word or dict_self.lookupword or dict_self.word
         if saveVocabularySelection and word and word ~= "" then
             actions[#actions + 1] = {
                 id = "save_definition",
@@ -457,7 +459,7 @@ function DictQuickLookup:init()
                     saveVocabularySelection(word, text, ui, getBookSource(), {
                         entry = entry,
                         definition_kind = "dictionary",
-                        definition_word = dict_self.lookupword or dict_self.word,
+                        definition_word = definition_word,
                         owner = popup,
                         on_saved = function()
                             UIManager:close(popup)

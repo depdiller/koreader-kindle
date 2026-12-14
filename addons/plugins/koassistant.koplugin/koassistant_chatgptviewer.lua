@@ -1271,10 +1271,8 @@ function ChatGPTViewer:activateVocabularyCard()
   for key, value in pairs(self._vocabulary_entry or {}) do entry[key] = value end
   entry.word = word
   entry.note = response
-  if not self.translate_view then
-    entry.definition_kind = "ai"
-    entry.definition_word = self.original_highlighted_text
-  end
+  entry.definition_kind = self.translate_view and "ai_translation" or "ai"
+  entry.definition_word = self.original_highlighted_text
   local save = package.loaded.vocab_selection
   if save then
     local ReaderUI = require("apps/reader/readerui")
