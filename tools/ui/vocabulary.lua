@@ -1407,7 +1407,8 @@ local function checkVocabularyMenu(reader, output)
         return widget._list_pages == 1 and widget.layout[#widget.layout]
             or widget.main_content[#widget.main_content - 1][1]
     end
-    assert(widget.title_bar.title_widget.text == "Words (1)", "The title should show the list count")
+    assert(widget.title_bar.title_widget.text == "Words (1)" and widget.title_bar.align == "left",
+        "The title should show the list count with Dictionary alignment")
     local initial_footer = listFooter()
     Device.screen:shot(output .. "/vocabulary-list.png")
     local hamburger = widget.title_bar.left_button
@@ -2064,10 +2065,11 @@ local function checkLocalizedToolbar(reader, output, finish, selection)
         local long_word = ("Сверхдлинноеслово"):rep(15)
         local status = popup._vocabulary_status
         local paint_status = status.paintTo
-        local status_left, status_right
+        local status_left, status_right, status_y
         status.paintTo = function(self, bb, x, y)
             status_left = x
             status_right = x + self:getSize().w
+            status_y = y
             return paint_status(self, bb, x, y)
         end
         heading:setText(long_word)
@@ -2078,14 +2080,20 @@ local function checkLocalizedToolbar(reader, output, finish, selection)
         Device.screen:shot(output .. "/dictionary-long-saved-ru.png")
         local metrics = assert(io.open(output .. "/dictionary-long-saved-ru.tsv", "w"))
         local gap = assert(status_left) - word_right
+        local chevron = popup._vocabulary_chevron
+        local badge_right = chevron.dimen.x + chevron.dimen.w
         metrics:write("text_intact\tvisible_bytes\tellipsis\tbadge_right\theading_right\tgap\n")
         metrics:write(string.format("%s\t%d\t%s\t%d\t%d\t%d\n", tostring(heading.text == long_word), #fitted,
-            tostring(ellipsis), status_right, heading_right, gap))
+            tostring(ellipsis), badge_right, heading_right, gap))
         metrics:close()
-        assert(heading.text == long_word and ellipsis and status_right
-            and status_right <= heading_right,
+        assert(heading.text == long_word and ellipsis and badge_right <= heading_right,
             "Long Russian heading hides the saved badge or overruns the dictionary controls")
         assert(gap == Device.screen:scaleByDPI(11), "Saved badge has the wrong gap before the label")
+        local ink = require("ui/rendertext"):sizeUtf8Text(0, nil, status.face, status.text)
+        local ink_center = status_y + status:getBaseline() + (ink.y_bottom - ink.y_top) / 2
+        assert(chevron.dimen.x == status_right + Size.padding.small
+            and math.abs(chevron.dimen.y + chevron.dimen.h / 2 - ink_center) <= 1,
+            "The chevron should be centered next to the badge text")
         popup:onClose()
         restore(true)
     end, restore)

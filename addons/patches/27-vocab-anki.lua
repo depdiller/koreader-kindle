@@ -280,16 +280,7 @@ local function nonempty(value)
 end
 
 local function definitionSource(item)
-    local word = item.definition_word
-    if word then
-        word = word:gsub("%s+", " "):match("^%s*(.-)%s*$")
-        if word == item.word:gsub("%s+", " ") then word = nil end
-    end
-    word = nonempty(word)
-    if word then
-        word = TextBoxWidget.PTF_BOLD_START .. BD.auto(word) .. TextBoxWidget.PTF_BOLD_END
-    end
-    local provider = _("Unknown")
+    local provider
     if item.definition_kind == "dictionary" then
         provider = _("Dictionary")
     elseif item.definition_kind == "ai" then
@@ -301,7 +292,16 @@ local function definitionSource(item)
     elseif item.definition_kind == "koassistant" then
         provider = "KOAssistant"
     else
-        word = nil
+        return nil
+    end
+    local word = item.definition_word
+    if word then
+        word = word:gsub("%s+", " "):match("^%s*(.-)%s*$")
+        if word == item.word:gsub("%s+", " ") then word = nil end
+    end
+    word = nonempty(word)
+    if word then
+        word = TextBoxWidget.PTF_BOLD_START .. BD.auto(word) .. TextBoxWidget.PTF_BOLD_END
     end
     local label = word and T(_("Definition source: %1 · %2"), provider, word)
         or T(_("Definition source: %1"), provider)
@@ -577,7 +577,9 @@ function CardView:buildHeader(inset)
             show_parent = self, callback = callback, allow_flash = allow_flash,
         }
     end
-    local menu = iconButton("appbar.menu", function() self:onShowMenu() end, true)
+    local menu_inset = math.max(0, TitleBar.button_padding - gap)
+    local menu = iconButton("appbar.menu", function() self:onShowMenu() end, true, menu_inset)
+    local title_offset = menu_inset + icon_size + TitleBar.title_h_padding
     local controls = HorizontalGroup:new{ align = "center" }
     local navigation = self.navigation
     local page_label, close_inset
@@ -632,7 +634,7 @@ function CardView:buildHeader(inset)
     local close = iconButton("close", function() self:onClose() end, false, close_inset)
     table.insert(controls, close)
 
-    local width = self.width - 4 * gap - menu:getSize().w - controls:getSize().w
+    local width = self.width - 3 * gap - title_offset - controls:getSize().w
     local title = TextWidget:new{
         text = self.item.word:gsub("[\r\n]+", " "), face = TitleBar.title_face_not_fullscreen,
         padding = 0, max_width = width,
@@ -663,15 +665,23 @@ function CardView:buildHeader(inset)
         }
     end
 
+    -- Use the Dictionary's visual gap while keeping the menu's full touch area.
+    local heading = FrameContainer:new{
+        padding = 0, bordersize = 0, padding_left = title_offset,
+        padding_top = math.max(0, math.floor((target - labels:getSize().h) / 2)),
+        labels,
+    }
+    local leading = OverlapGroup:new{ menu, heading }
     local header = FrameContainer:new{
         padding = 0, bordersize = 0,
         left_button = menu, right_button = close, title_widget = title, labels = labels, page_label = page_label,
+        heading = heading,
         VerticalGroup:new{
             VerticalSpan:new{ width = gap },
             HorizontalGroup:new{
                 align = "center",
-                HorizontalSpan:new{ width = gap }, menu, HorizontalSpan:new{ width = gap }, labels,
-                HorizontalSpan:new{ width = width - labels:getSize().w + gap }, controls,
+                HorizontalSpan:new{ width = gap }, leading,
+                HorizontalSpan:new{ width = self.width - 2 * gap - leading:getSize().w - controls:getSize().w }, controls,
                 HorizontalSpan:new{ width = gap },
             },
             VerticalSpan:new{ width = gap },
@@ -1048,7 +1058,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
         -- Rebuild title bar with new width
         vbw.title_bar = TitleBar:new{
             width = inner_w,
-            align = "center",
+            align = "left",
             title_face = Font:getFace("x_smalltfont"),
             bottom_v_padding = 0,
             left_icon = "appbar.menu",

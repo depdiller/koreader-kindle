@@ -5,6 +5,7 @@ local UIManager = require("ui/uimanager")
 local Size = require("ui/size")
 local BD = require("ui/bidi")
 local RenderText = require("ui/rendertext")
+local TitleBar = require("ui/widget/titlebar")
 local NetworkMgr = require("ui/network/manager")
 local time = require("ui/time")
 local SQ3 = require("lua-ljsqlite3/init")
@@ -78,7 +79,7 @@ return function(reader, _, output, finish)
     local geography = assert(io.open(output .. "/capture-geometry.tsv", "w"))
     geography:write("screen\tx\ty\tw\th\n")
     local headers = assert(io.open(output .. "/card-headers.tsv", "w"))
-    headers:write("screen\tdpi\theader_h\ttarget_w\ttarget_h\tedge_x\tedge_y\tarrow_gap\tclose_gap\tschedule\tbody_h\tbaseline_delta\tspace_above_edit\tprevious_to_count\tcount_to_next\tnext_to_close\n")
+    headers:write("screen\tdpi\theader_h\ttarget_w\ttarget_h\tedge_x\tedge_y\tarrow_gap\tclose_gap\tschedule\tbody_h\tbaseline_delta\tspace_above_edit\tprevious_to_count\tcount_to_next\tnext_to_close\tmenu_to_title\n")
     local refresh = assert(io.open(output .. "/capture-refresh.tsv", "w"))
     refresh:write("stage\tmode\tx\ty\tw\th\n")
     local stage
@@ -168,12 +169,23 @@ return function(reader, _, output, finish)
         return cards[1]
     end
 
+    local function menuToTitle(header)
+        local icon = header.left_button.image.dimen
+        local heading = header.heading
+        if BD.mirroredUILayout() then
+            return icon.x - (heading.dimen.x + heading.dimen.w - heading._padding_right)
+        end
+        return heading.dimen.x + heading._padding_left - (icon.x + icon.w)
+    end
+
     local function registerCard(card, name)
         local area = card.frame.dimen
         assert(area.x >= 0 and area.y >= 0 and area.x + area.w <= screen:getWidth()
             and area.y + area.h <= screen:getHeight(), "Card extends off screen")
         geography:write(("%s\t%d\t%d\t%d\t%d\n"):format(name, area.x, area.y, area.w, area.h))
         local header = card.titlebar
+        local menu_to_title = menuToTitle(header)
+        assert(menu_to_title == TitleBar.title_h_padding, "Card menu-to-title gap must match Dictionary")
         local menu, close = header.left_button.dimen, header.right_button.dimen
         local controls = { menu, close }
         if card.previous_card then
@@ -247,11 +259,11 @@ return function(reader, _, output, finish)
             assert(card.next_card.width == header.right_button.width,
                 "The pagination arrows and Close should use the same icon scale")
         end
-        headers:write(("%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n"):format(
+        headers:write(("%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%d\n"):format(
             name, dpi, header:getSize().h, close.w, close.h, menu.x - area.x - Size.border.window,
             menu.y - top_edge, arrow_gap, close_gap, inline and "inline" or "above_edit", card.scroll_text_w.dimen.h,
             baseline_delta or "", space_above_edit or "", previous_to_count or "", count_to_next or "",
-            next_to_close or ""))
+            next_to_close or "", menu_to_title))
         return inline
     end
 
@@ -272,7 +284,12 @@ return function(reader, _, output, finish)
     local function openCard(popup, file)
         stage = file
         UIManager:forceRePaint()
-        tap(assert(popup._vocabulary_status_hit))
+        local hit = assert(popup._vocabulary_status_hit)
+        local chevron = popup._vocabulary_chevron.dimen
+        assert(chevron.x >= hit.x and chevron.x + chevron.w <= hit.x + hit.w
+            and chevron.y >= hit.y and chevron.y + chevron.h <= hit.y + hit.h,
+            "The entire chevron should be inside the Vocabulary link")
+        tap(chevron)
         local card = top()
         assert(card ~= popup and card.scroll_text_w)
         shot(output, file)
@@ -383,6 +400,8 @@ The word can be discussed as an example of compounding even when the law itself 
         local ok, err = pcall(function()
             local mirrored = openSaved(word, parent)
             shot(output, "header-mirrored-large-font")
+            assert(menuToTitle(mirrored.titlebar) == TitleBar.title_h_padding,
+                "The menu-to-title gap must mirror in RTL")
             local close_box = mirrored.titlebar.right_button.dimen
             local next_box = mirrored.next_card.dimen
             local count_box = mirrored.titlebar.page_label.dimen
@@ -410,14 +429,14 @@ The word can be discussed as an example of compounding even when the law itself 
         UIManager:setDirty("all", "ui")
 
         local sentence = "The market was already closing by the time we reached the square."
+        local note = "We arrived at the square when the market was about to close."
         assert(notes.saveDefinition{
-            word = sentence, note = "We arrived at the square when the market was about to close.",
+            word = sentence, note = note,
             source = seed.source, book_title = seed.book_title, time = timestamp,
         })
         card = openSaved(sentence, parent)
-        assert(card.text:sub(1, #sentence + 2) == sentence .. "\n\n",
-            "The complete selection should appear before its definition")
-        assertCaption(card, "We arrived at the square when the market was about to close.", "Definition source: Unknown")
+        assert(card.text == sentence .. "\n\n" .. note and not card.scroll_text_w.text_widget.definition_source,
+            "A card without provenance should show its definition with no source row")
         shot(output, "header-long-selection")
         registerCard(card, "header-long-selection")
         card:onClose()
