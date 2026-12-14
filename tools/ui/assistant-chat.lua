@@ -18,6 +18,16 @@ local function tapButton(button)
     tap(box.x + math.floor(box.w / 2), box.y + 2)
 end
 
+local function openMatchingCard(note)
+    local card = UIManager:getTopmostVisibleWidget()
+    while assert(card.item, "The Vocabulary card did not open").note ~= note do
+        assert(card.next_card and card.next_card.enabled, "Missing Vocabulary card: " .. note)
+        tapButton(card.next_card)
+        card = UIManager:getTopmostVisibleWidget()
+    end
+    return card
+end
+
 local function selectDefinition(viewer, selected)
     local scroll = viewer.scroll_text_w
     local first, last
@@ -362,7 +372,6 @@ local function checkDefinitionVocabulary(reader, point, output)
     local Dialogs = require("koassistant_dialogs")
     local notes = assert(package.loaded.vocab_notes)
     local action = assert(require("prompts.actions").special.quick_define)
-    local translate = require("koassistant_gettext")
     local screen = Device.screen
     local response = "A Quick Define response from the local fixture."
     UIManager:sendEvent(Event:new("Gesture", { ges = "hold", pos = point, time = time.now() }))
@@ -393,19 +402,26 @@ local function checkDefinitionVocabulary(reader, point, output)
         assert(viewer.title == "Quick Define" and action.text == "Quick Define")
         return viewer, button
     end
-    local function tapLabel(viewer, text)
-        local source = viewer.source_action
-        if source and (source.action_label or source.text) == text then return tapButton(source) end
-        local buttons = viewer.button_table or viewer.buttontable
-        for _, row in ipairs(buttons.buttons_layout) do
-            for _, button in ipairs(row) do
-                if button.text == text then
-                    tapButton(button)
-                    return
-                end
+    local function openSaved(viewer, count, note)
+        tapButton(assert(viewer.button_table:getButtonById("dictionary_actions")))
+        local view = assert(viewer._actions_menu:getButtonById("vocab_view"))
+        assert(view.text == (count == 1 and "View card" or ("View cards (%d)"):format(count)))
+        tapButton(view)
+        if count == 1 then return UIManager:getTopmostVisibleWidget() end
+        return openMatchingCard(note)
+    end
+    local function deleteCard(details)
+        details:onShowMenu()
+        local menu = UIManager:getTopmostVisibleWidget()
+        for _, row in ipairs(menu.buttons_table or menu.buttons) do
+            for _, command in ipairs(row) do
+                if command.text == "Delete" then command.callback() end
             end
         end
-        error("Missing card action " .. text)
+        local confirm = UIManager:getTopmostVisibleWidget()
+        assert(confirm.text == "Delete this Vocabulary card?")
+        confirm.ok_callback()
+        UIManager:forceRePaint()
     end
     local ok, err = xpcall(function()
         local first, add = openDefinition()
@@ -426,10 +442,11 @@ local function checkDefinitionVocabulary(reader, point, output)
         screen:shot(output .. "/ai-vocab-add.png")
         tapButton(add)
         local card = assert(notes.getCard(word), "Quick Define Add did not persist the word")
-        assert(card.note == response, "Quick Define did not store the displayed answer")
-        assert(add.enabled and add.text == "View card" and not add.label_widget:isTruncated()
+        assert(card.note == response and card.definition_kind == "ai" and card.definition_word == word,
+            "Quick Define did not store the displayed answer and its entry")
+        assert(add.enabled and add.text == "Add to Vocabulary" and not add.label_widget:isTruncated()
             and add.dimen.w == width and add.dimen.h == height,
-            "The saved state should keep the same geometry and offer View card")
+            "The saved state should keep the same Add to Vocabulary label and geometry")
         local source = assert(notes.decodeSource(card), "Quick Define Add lost the source")
         assert(source[1] == reader.document.file and source[3] == position and source[4] == word
             and notes.resolveSource(card, reader) == position and card.book_title == notes.getBookTitle(reader),
@@ -440,23 +457,25 @@ local function checkDefinitionVocabulary(reader, point, output)
         local save_selection = selectDefinition(first, selected)
         screen:shot(output .. "/quick-define-selection.png")
         tapButton(save_selection)
-        local compare = UIManager:getTopmostVisibleWidget()
-        assert(compare.title == "Compare definitions")
-        tapLabel(compare, "Replace definition")
-        card = assert(notes.getCard(word))
-        assert(card.note == selected and card.source == first._vocabulary_entry.source,
-            "Quick Define did not store only the selected definition with its source")
+        local cards = assert(notes.getCards(word))
+        assert(#cards == 2, "Quick Define should preserve both definitions")
+        local selected_card = cards[1].id == card.id and cards[2] or cards[1]
+        assert(selected_card.id ~= card.id and selected_card.note == selected
+            and selected_card.source == first._vocabulary_entry.source
+            and selected_card.definition_kind == "ai" and selected_card.definition_word == word
+            and notes.getCardById(card.id).note == response,
+            "Quick Define did not store the fragment as a separate card with the original source")
         notification = UIManager:getTopmostVisibleWidget()
         if notification ~= first then UIManager:close(notification) end
         UIManager:close(first)
 
-        local reopened, view = openDefinition()
-        assert(view.enabled and view.text == "View card" and not view.label_widget:isTruncated(), "Quick Define did not reload the saved card state")
+        local reopened, add_again = openDefinition()
+        assert(add_again.enabled and add_again.text == "Add to Vocabulary" and not add_again.label_widget:isTruncated(),
+            "Quick Define did not keep its independent add action")
         screen:shot(output .. "/ai-vocab-saved.png")
-        tapButton(view)
-        local details = UIManager:getTopmostVisibleWidget()
-        assert(details.title == word,
-            "View card did not open the saved word")
+        local details = openSaved(reopened, 2, selected)
+        assert(details.title == word and details.item.id == selected_card.id,
+            "View cards did not open the chosen card")
         screen:shot(output .. "/ai-vocab-card.png")
         assert(details.book_label:find(card.book_title, 1, true)
             and not details.book_label:find("Renamed after the request", 1, true)
@@ -474,41 +493,35 @@ local function checkDefinitionVocabulary(reader, point, output)
         UIManager:forceRePaint()
         assert(UIManager:getTopmostVisibleWidget() == reopened and _G.ActiveChatViewer == reopened
             and reopened.text:find(response, 1, true), "Closing Vocabulary did not return to the original answer")
-        tapButton(view)
-        local reopened_details = UIManager:getTopmostVisibleWidget()
-        assert(reopened_details.title == word and reopened_details._kindle_dialog_owner == reopened)
+        local reopened_details = openSaved(reopened, 2, response)
+        assert(reopened_details.title == word and reopened_details.item.id == card.id
+            and reopened_details._kindle_dialog_owner == reopened)
         UIManager:close(reopened)
         assert(not UIManager:isWidgetShown(reopened_details),
-            "Closing an answer left its Vocabulary card open")
+            "Closing an answer left its Vocabulary open")
 
         assert(reader:handleEvent(Event:new("ShowVocabBuilder")))
         local existing_words = UIManager:getTopmostVisibleWidget()
-        local another_answer, saved = openDefinition()
-        tapButton(saved)
-        local other_details = UIManager:getTopmostVisibleWidget()
+        local another_answer = openDefinition()
+        local other_details = openSaved(another_answer, 2, selected)
         assert(other_details.title == word and other_details._kindle_dialog_owner == another_answer)
         UIManager:close(another_answer)
-        assert(not UIManager:isWidgetShown(other_details) and UIManager:getTopmostVisibleWidget() == existing_words,
+        assert(not UIManager:isWidgetShown(other_details)
+            and UIManager:getTopmostVisibleWidget() == existing_words,
             "Closing an answer did not restore the already open Vocabulary")
         existing_words:onClose()
 
         local last_answer, saved_button = openDefinition()
-        tapButton(saved_button)
-        local card_to_delete = UIManager:getTopmostVisibleWidget()
-        card_to_delete:onShowMenu()
-        local card_menu = UIManager:getTopmostVisibleWidget()
-        for _, row in ipairs(card_menu.buttons_table or card_menu.buttons) do
-            for _, command in ipairs(row) do
-                if command.text == "Delete" then command.callback() end
-            end
-        end
-        local confirm = UIManager:getTopmostVisibleWidget()
-        assert(confirm.text == "Delete this Vocabulary card?")
-        confirm.ok_callback()
-        UIManager:forceRePaint()
+        local card_to_delete = openSaved(last_answer, 2, selected)
+        deleteCard(card_to_delete)
+        local remaining = UIManager:getTopmostVisibleWidget()
+        assert(not notes.getCardById(selected_card.id) and notes.getCardById(card.id).note == response
+            and remaining.item.id == card.id and not remaining.next_card,
+            "Deleting one card did not show the remaining definition")
+        deleteCard(remaining)
         assert(not notes.hasWord(word) and UIManager:getTopmostVisibleWidget() == last_answer
             and saved_button.text == "Add to Vocabulary" and not saved_button.label_widget:isTruncated(),
-            "Deleting the card did not restore the full Add to Vocabulary label")
+            "Deleting the last card did not retain the full Add to Vocabulary label")
         UIManager:close(last_answer)
     end, debug.traceback)
     restore_query()
@@ -588,9 +601,11 @@ local function checkReplacementRequests(reader, point, output)
         local dictionary = current("Make an original discovery")
         assert(dictionary.title == "Dict AI")
         tapButton(selectDefinition(dictionary, "original discovery"))
-        local definition = assert(notes.getCard(headword:upper()))
-        assert(definition.word == headword and definition.note == "original discovery"
-            and dictionary.button_table:getButtonById("vocab_add").text == "View card",
+        local definition = assert(notes.getCard(book_selection.text))
+        assert(not notes.hasWord(headword) and definition.word == book_selection.text
+            and definition.note == "original discovery"
+            and definition.definition_kind == "ai" and definition.definition_word == headword
+            and dictionary.button_table:getButtonById("vocab_add").text == "Add to Vocabulary",
             "Dict AI did not save the selected fragment to its original expression")
         if UIManager:getTopmostVisibleWidget() ~= dictionary then UIManager:close(UIManager:getTopmostVisibleWidget()) end
         UIManager:close(dictionary)
@@ -651,7 +666,7 @@ local function checkReplacementRequests(reader, point, output)
 
         Dialogs.executeDirectAction(reader, translate, quote, { features = {
             translation_language = "English", translation_use_primary = false, auto_save_all_chats = false,
-            selection_data = book_selection,
+            selection_data = { text = quote, pos0 = book_selection.pos0, pos1 = book_selection.pos1 },
         } }, plugin)
         respond(true, "Previous translation")
         local previous_translation = current("Previous translation")
@@ -714,26 +729,20 @@ local function checkReplacementRequests(reader, point, output)
         local save_selection = selectDefinition(translated, "Completed")
         Device.screen:shot(output .. "/ai-translate-save-definition.png")
         tapButton(save_selection)
-        local compare = UIManager:getTopmostVisibleWidget()
-        assert(compare.title == "Compare definitions")
-        tapLabel(compare, "Keep current")
-        assert(notes.getDefinition(quote) == "Completed translation")
-        tapButton(save_selection)
-        compare = UIManager:getTopmostVisibleWidget()
-        assert(compare.title == "Compare definitions")
-        tapLabel(compare, "Replace definition")
-        assert(notes.getDefinition(quote:upper()) == "Completed" and not translated._text_selection_popup,
-            "AI Translate did not replace the definition with the selected fragment")
+        local cards = assert(notes.getCards(quote:upper()))
+        assert(#cards == 2 and notes.getCardById(saved.id).note == "Completed translation"
+            and not translated._text_selection_popup,
+            "AI Translate did not keep the full answer when saving a fragment")
         notice = UIManager:getTopmostVisibleWidget()
         if notice ~= translated then UIManager:close(notice) end
         local view_card = assert(toolbar:getButtonById("vocab_add"))
         assert(view_card == save_card and view_card.text == "View card")
         tapButton(view_card)
-        local card = UIManager:getTopmostVisibleWidget()
-        assert(card.title == quote and card.text:find("Completed", 1, true)
-            and not card.text:find("Completed translation", 1, true))
+        local card = openMatchingCard("Completed")
+        assert(card.title == quote and card.item.note == "Completed" and card.item.id ~= saved.id)
         Device.screen:shot(output .. "/ai-translate-vocabulary-card.png")
         UIManager:close(card)
+        assert(UIManager:getTopmostVisibleWidget() == translated)
         UIManager:close(translated)
 
         reader.highlight:onHold(nil, { pos = point })

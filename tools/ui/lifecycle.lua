@@ -46,6 +46,7 @@ return function(reader, point, output, finish)
     report:write("round\trss_kib\tlua_kib\topen_fds\tretained_widgets\n")
     local round, expected_fds, note_index = 0
     local observed, first_in_round = 0, 1
+    local vocabulary_entry
     local word_saved = false
 
     local function remember(widget)
@@ -160,14 +161,21 @@ return function(reader, point, output, finish)
     local function dictionaryCycle()
         reader.dictionary:showDict("Reader", {
             { dict = "Fixture", word = "Reader", definition = "One who reads." },
-        })
+        }, nil, nil, nil, { entry = vocabulary_entry })
         local dictionary = remember(top())
         assert(dictionary.lookupword == "Reader")
         if not word_saved then
             click(dictionary.button_table, "vocabulary")
             word_saved = true
         end
-        click(dictionary.button_table, "vocabulary")
+        if dictionary.openVocabularyCards then
+            UIManager:forceRePaint()
+            local badge = assert(dictionary._vocabulary_status_hit)
+            local point = Geom:new{ x = badge.x + math.floor(badge.w / 2), y = badge.y + math.floor(badge.h / 2) }
+            UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = point, time = time.now() }))
+        else
+            click(dictionary.button_table, "vocabulary")
+        end
         local card = remember(top())
         assert(card ~= dictionary and card.title == "Reader")
         UIManager:forceRePaint()
@@ -290,6 +298,11 @@ return function(reader, point, output, finish)
 
     local ok, err = xpcall(function()
         highlight:onHold(nil, { pos = point })
+        if reader.dictionary then
+            local notes = assert(package.loaded.vocab_notes)
+            vocabulary_entry = notes.capture("Reader", nil, reader, assert(highlight.selected_text))
+            assert(vocabulary_entry.source)
+        end
         note_index = assert(highlight:saveHighlightFormatted(false))
         reader.annotation.annotations[note_index].note = "Fixture note kept on a normal highlight."
         highlight:onClose()

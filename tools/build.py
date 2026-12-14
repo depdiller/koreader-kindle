@@ -45,7 +45,10 @@ RUNTIME_OVERRIDES = {
         Path("koreader/frontend/ui/widget/dictquicklookup.lua"),
         Path("koreader/frontend/ui/widget/sortwidget.lua"),
     ),
-    "dictionary-edit-button.patch": (Path("koreader/frontend/ui/widget/dictquicklookup.lua"),),
+    "dictionary-edit-button.patch": (
+        Path("koreader/frontend/ui/widget/dictquicklookup.lua"),
+        Path("koreader/frontend/apps/reader/modules/readerdictionary.lua"),
+    ),
     "quote-background.patch": (
         Path("koreader/frontend/ui/widget/scrollhtmlwidget.lua"),
         Path("koreader/frontend/ui/widget/scrolltextwidget.lua"),

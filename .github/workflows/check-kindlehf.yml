@@ -115,6 +115,12 @@ jobs:
         run: |
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
             --profile "$PROFILE" --vocabulary definition --output builds/ui-ci/vocabulary-definition
+      - name: Verify nested Vocabulary capture and independent cards
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --profile "$PROFILE" --cycles 1 --vocabulary capture --output builds/ui-ci/vocabulary-capture
       - name: Verify the KOAssistant stream with offline responses
         env:
           PROFILE: ${{ matrix.profile }}
