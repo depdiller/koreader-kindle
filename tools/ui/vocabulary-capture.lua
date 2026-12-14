@@ -255,6 +255,15 @@ return function(reader, _, output, finish)
         return inline
     end
 
+    local function checkCardPlacement(card, file, reference)
+        shot(output, file)
+        registerCard(card, file)
+        local frame = card.frame.dimen
+        assert(frame.x == reference.x and frame.y == reference.y and frame.w == reference.w,
+            ("%s should share the top and side edges of the other card (got %d,%d %d; expected %d,%d %d)"):format(
+                file, frame.x, frame.y, frame.w, reference.x, reference.y, reference.w))
+    end
+
     local function openCard(popup, file)
         stage = file
         popup:openVocabularyCards()
@@ -412,6 +421,18 @@ The word can be discussed as an example of compounding even when the law itself 
         shot(output, "run-dictionary")
         selectDefinition(popup, 3, 18):getButtonById("save_definition").callback()
         dismiss("Definition saved to Vocabulary.")
+        local single_frame
+        if supportsMultipleCards then
+            UIManager:forceRePaint()
+            tap(assert(popup._vocabulary_status_hit))
+            local single = top()
+            assert(single.navigation.count == 1 and not single.next_card and single.item.id == onlyCard("run").id)
+            shot(output, "run-single-card")
+            registerCard(single, "run-single-card")
+            single_frame = single.frame.dimen:copy()
+            single:onClose()
+            assert(top() == popup)
+        end
         local selection_menu = selectDefinition(popup, 23, 40)
         selection_menu:getButtonById("save_definition").callback()
         if not supportsMultipleCards then
@@ -425,6 +446,8 @@ The word can be discussed as an example of compounding even when the law itself 
         local comparison_width = comparison.width
         assert(comparison.text:find("Saved definition", 1, true))
         shot(output, "run-compare-one")
+        registerCard(comparison, "run-compare-one")
+        local comparison_frame = comparison.frame.dimen:copy()
         local saved_id = comparison.item.id
         local original_due = comparison.item.due_time
         local original_note = comparison.item.note
@@ -444,7 +467,8 @@ The word can be discussed as an example of compounding even when the law itself 
         selection_menu:getButtonById("save_definition").callback()
         comparison = top()
         assert(comparison.comparison and comparison.navigation.count == 2)
-        shot(output, "run-compare-two")
+        checkCardPlacement(comparison, "run-compare-two", comparison_frame)
+        assert(comparison.frame.dimen.h == comparison_frame.h, "The same amount of content should fit in the same frame")
         if comparison.item.id ~= saved_id then comparison = turnCard(comparison, "next_card") end
         assert(comparison.item.id == saved_id, "Replace did not select the intended card")
         -- Use a different excerpt to verify the replacement and scheduled date by ID.
@@ -483,8 +507,8 @@ The word can be discussed as an example of compounding even when the law itself 
             and opened.navigation.index == 1 and opened.navigation.count == 2)
         assert(not opened.previous_card.enabled and opened.next_card.enabled)
         assertCaption(opened, cards[1].note, "Definition source: Dictionary")
-        shot(output, "run-opened-card")
-        assert(registerCard(opened, "run-opened-card"), "Short words should keep the review time in the header")
+        checkCardPlacement(opened, "run-opened-card", single_frame)
+        assert(opened.titlebar.labels[3], "Short words should keep the review time in the header")
         local count = opened.titlebar.page_label.dimen
         tap(count)
         tap(opened.previous_card.image.dimen)
@@ -549,7 +573,7 @@ The word can be discussed as an example of compounding even when the law itself 
         db:close()
         assert(reader:handleEvent(Event:new("ShowVocabBuilder")))
         local review = top()
-        local found
+        local list_frame
         for index, item in ipairs(review._list_items) do
             if item.word == "run" then
                 review:goToPage(math.ceil(index / review._list_items_per_page))
@@ -562,13 +586,33 @@ The word can be discussed as an example of compounding even when the law itself 
                 tap(row[2].dimen)
                 local card = top()
                 assert(card.item.id == item.id, "Words opened the wrong card for a duplicate")
+                shot(output, "run-word-list-card")
+                registerCard(card, "run-word-list-card")
+                list_frame = card.frame.dimen:copy()
                 card:onClose()
                 assert(top() == review)
-                found = true
                 break
             end
         end
-        assert(found, "Words did not list the saved run cards")
+        assert(list_frame, "Words did not list the saved run cards")
+        local long_id
+        for index, item in ipairs(review._list_items) do
+            if item.word == "went" and item.excerpt:find("A long reference article", 1, true) then
+                review:goToPage(math.ceil(index / review._list_items_per_page))
+                UIManager:forceRePaint()
+                local in_page = (index - 1) % review._list_items_per_page
+                tap(review.main_content[2 + 2 * in_page][1][1][2].dimen)
+                local card = top()
+                long_id = card.item.id
+                assert(long_id == item.id and card.scroll_text_w.v_scroll_bar)
+                checkCardPlacement(card, "went-word-list-card", list_frame)
+                assert(card.frame.dimen.h > list_frame.h, "Words should exercise cards of different heights")
+                card:onClose()
+                assert(top() == review)
+                break
+            end
+        end
+        assert(long_id, "Words did not list the long definition")
         action(review, "Start review").callback()
         assert(review.review_item.id == cards[1].id)
         shot(output, "run-review-front")
@@ -646,7 +690,16 @@ The word can be discussed as an example of compounding even when the law itself 
         assert(ai_card.navigation.count == 3 and ai_card._kindle_dialog_owner == result)
         assertCaption(ai_card, "Example: We go home together.", "Definition source: Dict AI ·", "go")
         shot(output, "went-dict-ai-card")
+        registerCard(ai_card, "went-dict-ai-card")
+        local ai_frame = ai_card.frame.dimen:copy()
         ai_card:onClose()
+        assert(top() == result)
+        result:openVocabularyCards()
+        local long_card = findCard(top(), "A long reference article")
+        assert(long_card.scroll_text_w.v_scroll_bar)
+        checkCardPlacement(long_card, "went-dict-ai-long-card", ai_frame)
+        assert(long_card.frame.dimen.h > ai_frame.h, "Dict AI should exercise cards of different heights")
+        long_card:onClose()
         assert(top() == result)
         local area = result.scroll_text_w.dimen
         local point = Geom:new{ x = area.x + 40, y = area.y + 20 }
