@@ -103,7 +103,9 @@ function QuoteScroll.check(viewer, scroll)
     UIManager:forceRePaint()
     local area = scroll.dimen:copy()
     local x, y = math.floor(area.w / 2), math.floor(area.h * 0.6)
-    local distance = math.floor(area.h / 3)
+    local pan_threshold = Device.screen:scaleByDPI(35)
+    -- The first move must start the pan even when the quote viewport is short.
+    local distance = math.max(math.floor(area.h / 3), 2 * pan_threshold)
     local first = text and 1 or 0
     local function displacement(pixels)
         return text and Math.round(pixels / scroll:getLineHeight()) or pixels
@@ -143,7 +145,6 @@ function QuoteScroll.check(viewer, scroll)
             assert(message ~= "triggering refresh", "A short diagonal flashed the screen")
             return log(self, message, ...)
         end
-        local pan_threshold = Device.screen:scaleByDPI(35)
         -- Cross the detector threshold before lifting, even in a short text viewport.
         local diagonal_y = math.max(distance, Device.screen:scaleByDPI(70))
         local diagonal_x = math.floor(diagonal_y * 0.8)

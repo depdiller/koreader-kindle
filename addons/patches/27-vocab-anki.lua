@@ -367,9 +367,10 @@ local function definitionHeight(self, inset, face)
         width = self.width - 2 * inset - ScrollTextWidget.scroll_bar_width - ScrollTextWidget.text_scroll_span,
     }
     local line_height = measure:getLineHeight()
+    local glyph_overflow = measure.line_glyph_extra_height
     local height = long and math.huge or measure:getAllLineCount() * line_height + 2 * inset
     measure:free()
-    return height, 2 * line_height + 2 * inset
+    return height, 2 * line_height + 2 * inset, glyph_overflow
 end
 
 local function passagePage(item, reader)
@@ -692,7 +693,10 @@ function CardView:init(reinit)
     local definition_source = definitionSource(self.item)
     self.text, self.definition_copy_end = definitionText(self.item, self.show_full_word, false, definition_source,
         self.comparison)
-    local desired_definition, min_definition = definitionHeight(self, inset, face)
+    local desired_definition, min_definition, glyph_overflow = definitionHeight(self, inset, face)
+    if self.dictionary_preview then
+        available = available - glyph_overflow
+    end
     local source, quote, source_action
     if self.comparison or self.quote then
         local preview = self.comparison and function() self.comparison.preview(self) end
@@ -751,6 +755,12 @@ function CardView:init(reinit)
         })
         table.insert(group, dock_index + 1, VerticalSpan:new{ width = padding })
     end
+    if self.dictionary_preview then
+        group:resetLayout()
+        local remaining = self.max_frame_height - self.frame:getSize().h
+            - (schedule_row and schedule_row:getSize().h or 0)
+        if remaining > 0 then table.insert(group, #group, VerticalSpan:new{ width = remaining }) end
+    end
     if schedule_row then table.insert(group, #group, schedule_row) end
     local layout = self.button_table.layout
     if layout then
@@ -769,14 +779,18 @@ function CardView:init(reinit)
     local size = self.frame:getSize()
     local screen_width, screen_height = Screen:getWidth(), Screen:getHeight()
     local center_x = math.floor((screen_width - size.w) / 2)
-    local left = center_x
+    local center_y = math.floor((screen_height - size.h) / 2)
+    local left, top = center_x, self.fixed_top or center_y
     if self.owner_frame then
         local owner = self.owner_frame
         left = math.max(0, math.min(owner.x + math.floor((owner.w - size.w) / 2), screen_width - size.w))
+        if self.center_in_owner then
+            top = math.max(0, math.min(owner.y + math.floor((owner.h - size.h) / 2), screen_height - size.h))
+        end
     end
     self.movable:setMovedOffset(Geom:new{
         x = left - center_x,
-        y = self.fixed_top - math.floor((screen_height - size.h) / 2),
+        y = top - center_y,
     })
     if previous_frame then UIManager:setDirty("all", self.frame_refresh_mode, previous_frame) end
 end
@@ -824,7 +838,7 @@ local function showCard(item, owner, reader, words, navigation, comparison)
         owner_frame = nil
     end
 
-    -- Anchor the top edge to the source before measuring the card's content.
+    local dictionary_preview = navigation and not comparison and owner and owner.dict_frame ~= nil
     local margin = Screen:scaleBySize(24)
     local fixed_top = margin
     if owner_frame then
@@ -832,6 +846,13 @@ local function showCard(item, owner, reader, words, navigation, comparison)
             or math.max(0, math.min(owner_frame.y + margin, 2 * margin))
     end
     local max_frame_height = Screen:getHeight() - fixed_top - margin
+    if dictionary_preview then
+        fixed_top = nil
+        max_frame_height = math.min(Screen:getHeight() - 2 * margin, Screen:scaleBySize(380))
+    elseif words then
+        fixed_top = nil
+        max_frame_height = Screen:getHeight() - 2 * margin
+    end
     if vocab_frame and owner_frame then
         max_frame_height = math.min(max_frame_height, owner_frame.h - 2 * gap)
     end
@@ -898,6 +919,7 @@ local function showCard(item, owner, reader, words, navigation, comparison)
         open_source = passagePage(item, reader) and openPassage or nil,
         max_frame_height = max_frame_height, owner_frame = owner_frame,
         navigation = navigation, fixed_top = fixed_top, comparison = comparison,
+        dictionary_preview = dictionary_preview, center_in_owner = words ~= nil,
     }
     function viewer:onShowMenu()
         local actions = {}

@@ -2523,6 +2523,7 @@ return function(reader, point, output, finish)
             assert(card.title == "Reader" and card.text:find("Replacement", 1, true))
             UIManager:forceRePaint()
             checkDictionaryCardFrame(card)
+            local dictionary_card_frame = card.frame.dimen:copy()
             Device.screen:shot(output .. "/vocabulary-dictionary-card.png")
             assert(not card.quote and not card.source_quote and not card.source_action,
                 "The card must omit its quote with Save context off")
@@ -2606,6 +2607,8 @@ return function(reader, point, output, finish)
                 assert(long_dictionary_card.title == "Reader", "View card did not open the long saved definition")
                 UIManager:forceRePaint()
                 checkDictionaryCardFrame(long_dictionary_card)
+                assert(long_dictionary_card.frame.dimen == dictionary_card_frame,
+                    "The definition and quote length changed the Dictionary preview frame")
                 checkLongCard(long_dictionary_card, long_answer, before .. "【Reader】" .. after,
                     output .. "/vocabulary-dictionary-card-long")
                 long_dictionary_card:onClose()

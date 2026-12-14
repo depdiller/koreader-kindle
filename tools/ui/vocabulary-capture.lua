@@ -255,22 +255,29 @@ return function(reader, _, output, finish)
         return inline
     end
 
-    local function checkCardPlacement(card, file, reference)
-        shot(output, file)
-        registerCard(card, file)
+    local function assertSameFrame(card, reference)
         local frame = card.frame.dimen
-        assert(frame.x == reference.x and frame.y == reference.y and frame.w == reference.w,
-            ("%s should share the top and side edges of the other card (got %d,%d %d; expected %d,%d %d)"):format(
-                file, frame.x, frame.y, frame.w, reference.x, reference.y, reference.w))
+        assert(frame.x == reference.x and frame.y == reference.y and frame.w == reference.w and frame.h == reference.h,
+            ("Expected card at %s, got %s"):format(tostring(reference), tostring(frame)))
+    end
+
+    local function assertVerticallyCentered(card, parent)
+        local frame = card.frame.dimen
+        local y = parent and parent.y or 0
+        local h = parent and parent.h or screen:getHeight()
+        local top_edge = math.max(0, math.min(y + math.floor((h - frame.h) / 2), screen:getHeight() - frame.h))
+        assert(frame.y == top_edge, "Card should open centered")
     end
 
     local function openCard(popup, file)
         stage = file
-        popup:openVocabularyCards()
+        UIManager:forceRePaint()
+        tap(assert(popup._vocabulary_status_hit))
         local card = top()
         assert(card ~= popup and card.scroll_text_w)
         shot(output, file)
         registerCard(card, file)
+        assertVerticallyCentered(card)
         stage = nil
         return card
     end
@@ -423,12 +430,8 @@ The word can be discussed as an example of compounding even when the law itself 
         dismiss("Definition saved to Vocabulary.")
         local single_frame
         if supportsMultipleCards then
-            UIManager:forceRePaint()
-            tap(assert(popup._vocabulary_status_hit))
-            local single = top()
+            local single = openCard(popup, "run-single-card")
             assert(single.navigation.count == 1 and not single.next_card and single.item.id == onlyCard("run").id)
-            shot(output, "run-single-card")
-            registerCard(single, "run-single-card")
             single_frame = single.frame.dimen:copy()
             single:onClose()
             assert(top() == popup)
@@ -467,8 +470,9 @@ The word can be discussed as an example of compounding even when the law itself 
         selection_menu:getButtonById("save_definition").callback()
         comparison = top()
         assert(comparison.comparison and comparison.navigation.count == 2)
-        checkCardPlacement(comparison, "run-compare-two", comparison_frame)
-        assert(comparison.frame.dimen.h == comparison_frame.h, "The same amount of content should fit in the same frame")
+        shot(output, "run-compare-two")
+        registerCard(comparison, "run-compare-two")
+        assertSameFrame(comparison, comparison_frame)
         if comparison.item.id ~= saved_id then comparison = turnCard(comparison, "next_card") end
         assert(comparison.item.id == saved_id, "Replace did not select the intended card")
         -- Use a different excerpt to verify the replacement and scheduled date by ID.
@@ -499,21 +503,17 @@ The word can be discussed as an example of compounding even when the law itself 
         comparison:onClose()
         assert(top() == popup)
         shot(output, "run-saved-count")
-        UIManager:forceRePaint()
-        local hit = assert(popup._vocabulary_status_hit, "No target for the saved-card count")
-        tap(hit)
-        local opened = top()
+        local opened = openCard(popup, "run-opened-card")
         assert(opened._kindle_dialog_owner == popup and opened.scroll_text_w
             and opened.navigation.index == 1 and opened.navigation.count == 2)
         assert(not opened.previous_card.enabled and opened.next_card.enabled)
         assertCaption(opened, cards[1].note, "Definition source: Dictionary")
-        checkCardPlacement(opened, "run-opened-card", single_frame)
+        assertSameFrame(opened, single_frame)
         assert(opened.titlebar.labels[3], "Short words should keep the review time in the header")
         local count = opened.titlebar.page_label.dimen
         tap(count)
         tap(opened.previous_card.image.dimen)
         assert(top() == opened, "The counter and disabled arrow must leave the current card open")
-        local page_top = opened.frame.dimen.y
         local arrow, close = opened.next_card.dimen, opened.titlebar.right_button.dimen
         gesture("tap", Geom:new{ x = math.floor((arrow.x + arrow.w + close.x) / 2), y = arrow.y + 2 })
         assert(top() == opened, "The gap between Next and Close must not trigger either control")
@@ -523,7 +523,7 @@ The word can be discussed as an example of compounding even when the law itself 
         assertCaption(second_card, cards[2].note, "Definition source: Dictionary")
         shot(output, "run-next-card")
         registerCard(second_card, "run-next-card")
-        assert(second_card.frame.dimen.y == page_top, "Vocabulary navigation moved when switching cards")
+        assertSameFrame(second_card, single_frame)
         local returned_card = turnCard(second_card, "previous_card")
         assert(returned_card.item.id == cards[1].id)
         UIManager:forceRePaint()
@@ -588,6 +588,7 @@ The word can be discussed as an example of compounding even when the law itself 
                 assert(card.item.id == item.id, "Words opened the wrong card for a duplicate")
                 shot(output, "run-word-list-card")
                 registerCard(card, "run-word-list-card")
+                assertVerticallyCentered(card, review._vocab_frame.dimen)
                 list_frame = card.frame.dimen:copy()
                 card:onClose()
                 assert(top() == review)
@@ -605,7 +606,9 @@ The word can be discussed as an example of compounding even when the law itself 
                 local card = top()
                 long_id = card.item.id
                 assert(long_id == item.id and card.scroll_text_w.v_scroll_bar)
-                checkCardPlacement(card, "went-word-list-card", list_frame)
+                shot(output, "went-word-list-card")
+                registerCard(card, "went-word-list-card")
+                assertVerticallyCentered(card, review._vocab_frame.dimen)
                 assert(card.frame.dimen.h > list_frame.h, "Words should exercise cards of different heights")
                 card:onClose()
                 assert(top() == review)
@@ -697,7 +700,9 @@ The word can be discussed as an example of compounding even when the law itself 
         result:openVocabularyCards()
         local long_card = findCard(top(), "A long reference article")
         assert(long_card.scroll_text_w.v_scroll_bar)
-        checkCardPlacement(long_card, "went-dict-ai-long-card", ai_frame)
+        shot(output, "went-dict-ai-long-card")
+        registerCard(long_card, "went-dict-ai-long-card")
+        assert(long_card.frame.dimen.y == ai_frame.y, "Dict AI should keep its preview position")
         assert(long_card.frame.dimen.h > ai_frame.h, "Dict AI should exercise cards of different heights")
         long_card:onClose()
         assert(top() == result)
@@ -791,6 +796,7 @@ The word can be discussed as an example of compounding even when the law itself 
             assert(card.title == "went" and card.text:find("To move from one place to another.", 1, true))
             assertCaption(card, "To move from one place to another.", "Definition source: Dictionary ·", "go")
             assert(card.open_source, "The linked article lost View in book")
+            local single_frame = card.frame.dimen:copy()
             card:onClose()
             followLink(child, "glossary", function(long)
                 long.button_table:getButtonById("vocabulary").callback()
@@ -805,24 +811,27 @@ The word can be discussed as an example of compounding even when the law itself 
                 preview:onClose()
                 assert(top() == comparison)
                 acceptNewCard()
-                local long_card = findCard(openSaved("went", long), "A long reference article")
+                local opened = openCard(long, "went-two-card-preview")
+                assert(opened.navigation.count == 2)
+                assertSameFrame(opened, single_frame)
+                local long_card = findCard(opened, "A long reference article")
                 assert(long_card.title == "went" and long_card.scroll_text_w.v_scroll_bar)
                 assertCaption(long_card, "End of the reference article.", "Definition source: Dictionary ·", "glossary")
                 shot(output, "went-long-card-start")
                 registerCard(long_card, "went-long-card-start")
+                assertSameFrame(long_card, single_frame)
                 stage = "went-long-card-scroll"
                 long_card.scroll_text_w:scrollToBottom()
                 shot(output, "went-long-card-end")
                 stage = nil
                 assert(long_card.scroll_text_w.v_scroll_bar.high == 1)
-                local page_top = long_card.frame.dimen.y
                 local direction = long_card.next_card.enabled and "next_card" or "previous_card"
                 local reverse = direction == "next_card" and "previous_card" or "next_card"
                 stage = "went-long-to-short"
                 local short_card = turnCard(long_card, direction)
                 assertCaption(short_card, "To move from one place to another.", "Definition source: Dictionary ·", "go")
                 shot(output, "went-short-after-long")
-                assert(short_card.frame.dimen.y == page_top, "Long and short cards should align at the top")
+                assertSameFrame(short_card, single_frame)
                 stage = "went-short-to-long"
                 local back = turnCard(short_card, reverse)
                 shot(output, "went-long-after-short")
