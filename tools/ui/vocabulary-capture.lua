@@ -204,7 +204,14 @@ return function(reader, _, output, finish)
         local arrow_gap = card.next_card and controls[3].x - controls[2].x - controls[2].w or 0
         local close_gap = card.next_card and close.x - controls[3].x - controls[3].w or 0
         if card.next_card then
-            assert(close_gap >= Size.padding.large, "The next arrow is too close to the close button")
+            assert(close_gap == edge, "The next arrow and Close should have the standard padding between touch targets")
+            local page_label = header.page_label
+            local page_baseline = page_label.dimen.y + page_label.padding_top + page_label[1]:getBaseline()
+            local title_baseline = menu.y + math.floor((menu.h - header.labels:getSize().h) / 2)
+                + header.title_widget:getBaseline()
+            assert(page_baseline == title_baseline, "The page count must align with the title and review time")
+            assert(card.next_card.icon_width == header.right_button.width,
+                "The pagination arrows and Close should use the same icon scale")
         end
         headers:write(("%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%d\t%s\t%s\n"):format(
             name, dpi, header:getSize().h, close.w, close.h, menu.x - area.x - Size.border.window,
@@ -229,13 +236,14 @@ return function(reader, _, output, finish)
         return top()
     end
 
-    local function turnCard(card, arrow)
+    local function turnCard(card, arrow, near_close)
         local button = assert(card[arrow])
         assert(button.enabled)
         UIManager:forceRePaint()
         local owner = card._kindle_dialog_owner
         local box = button.dimen
-        gesture("tap", Geom:new{ x = box.x + math.floor(box.w / 2), y = box.y + 2 })
+        local x = near_close and (box.x + box.w - 2) or (box.x + math.floor(box.w / 2))
+        gesture("tap", Geom:new{ x = x, y = box.y + 2 })
         local next_card = top()
         assert(next_card ~= card and not UIManager:isWidgetShown(card) and next_card.scroll_text_w)
         assert(next_card._kindle_dialog_owner == owner)
@@ -335,7 +343,7 @@ return function(reader, _, output, finish)
         local arrow, close = opened.next_card.dimen, opened.titlebar.right_button.dimen
         gesture("tap", Geom:new{ x = math.floor((arrow.x + arrow.w + close.x) / 2), y = arrow.y + 2 })
         assert(top() == opened, "The gap between Next and Close must not trigger either control")
-        local second_card = turnCard(opened, "next_card")
+        local second_card = turnCard(opened, "next_card", true)
         assert(second_card.item.id == cards[2].id and second_card.navigation.index == 2)
         assert(second_card.previous_card.enabled and not second_card.next_card.enabled)
         assertCaption(second_card, cards[2].note, "Dictionary")
@@ -344,8 +352,10 @@ return function(reader, _, output, finish)
         assert(second_card.frame.dimen.y == page_top, "Vocabulary navigation moved when switching cards")
         local returned_card = turnCard(second_card, "previous_card")
         assert(returned_card.item.id == cards[1].id)
-        returned_card:onClose()
-        assert(top() == popup, "Closing Vocabulary should return to the same definition")
+        UIManager:forceRePaint()
+        close = returned_card.titlebar.right_button.dimen
+        gesture("tap", Geom:new{ x = close.x + 2, y = close.y + 2 })
+        assert(top() == popup, "Tapping the Close edge next to an enabled arrow should return to the same definition")
         selectDefinition(popup, 3, 18):getButtonById("save_definition").callback()
         dismiss("Definition saved to Vocabulary.")
         local with_repeat = notes.getCards("run")

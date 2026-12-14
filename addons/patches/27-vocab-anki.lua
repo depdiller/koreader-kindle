@@ -557,18 +557,19 @@ function CardView:buildHeader(inset)
     local close = iconButton("close", function() self:onClose() end, false)
     local controls = HorizontalGroup:new{ align = "center" }
     local navigation = self.navigation
+    local page_label
     if navigation and navigation.count > 1 then
+        local page_face = Font:getFace("pgfont", 16)
         local function counter(index, count)
             return TextWidget:new{
-                text = T(_("%1 / %2"), index, count), face = list_info_face,
-                fgcolor = subtitle_color, padding = 0,
+                text = T(_("%1 / %2"), index, count), face = page_face, padding = 0,
             }
         end
         local position = counter(navigation.index, navigation.count)
         -- Reserve room for the widest digits so the arrows stay put past card 9.
         local widest_digit, digit_width = "0", 0
         for digit = 0, 9 do
-            local glyph = TextWidget:new{ text = tostring(digit), face = list_info_face, padding = 0 }
+            local glyph = TextWidget:new{ text = tostring(digit), face = page_face, padding = 0 }
             local width = glyph:getWidth()
             glyph:free()
             if width > digit_width then widest_digit, digit_width = tostring(digit), width end
@@ -577,7 +578,7 @@ function CardView:buildHeader(inset)
         local mirrored = BD.mirroredUILayout()
         local function arrow(icon, step, enabled)
             return Button:new{
-                icon = icon, icon_width = list_info_face.size, icon_height = list_info_face.size,
+                icon = icon, icon_width = icon_size, icon_height = icon_size,
                 width = target, height = target, enabled = enabled,
                 padding_h = 0, padding_v = 0, bordersize = 0, radius = 0, margin = 0,
                 callback = function() navigation.show(step) end,
@@ -586,12 +587,18 @@ function CardView:buildHeader(inset)
         self.previous_card = arrow(mirrored and "chevron.right" or "chevron.left", -1, navigation.index > 1)
         self.next_card = arrow(mirrored and "chevron.left" or "chevron.right", 1, navigation.index < navigation.count)
         controls[1] = self.previous_card
+        page_label = FrameContainer:new{ padding = 0, bordersize = 0, position }
         controls[2] = CenterContainer:new{
-            dimen = Geom:new{ w = math.max(position:getWidth(), widest:getWidth()) + 2 * gap, h = target }, position,
+            ignore = "height",
+            dimen = Geom:new{
+                w = math.max(position:getWidth(), widest:getWidth()) + 2 * Size.padding.small,
+                h = target,
+            },
+            page_label,
         }
         widest:free()
         controls[3] = self.next_card
-        controls[4] = HorizontalSpan:new{ width = Size.padding.large }
+        controls[4] = HorizontalSpan:new{ width = gap }
     end
     table.insert(controls, close)
 
@@ -626,9 +633,13 @@ function CardView:buildHeader(inset)
         }
     end
 
+    if page_label then
+        local labels_top = math.floor((target - labels:getSize().h) / 2)
+        page_label.padding_top = labels_top + title:getBaseline() - page_label[1]:getBaseline()
+    end
     local header = FrameContainer:new{
         padding = 0, bordersize = 0,
-        left_button = menu, right_button = close, title_widget = title, labels = labels,
+        left_button = menu, right_button = close, title_widget = title, labels = labels, page_label = page_label,
         VerticalGroup:new{
             VerticalSpan:new{ width = gap },
             HorizontalGroup:new{
