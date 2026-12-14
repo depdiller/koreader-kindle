@@ -539,8 +539,10 @@ return function(reader, point, output, finish, repaint)
             assert(saved.note == response and notes.resolveSource(saved, reader) == highlight.selected_text.pos0,
                 "Dict AI did not keep the complete displayed answer and its book selection")
             if top() ~= answer then UIManager:close(top()) end
-            assert(button.text == "View card")
-            tap(button)
+            assert(button.text == "Add to Vocabulary" and saved.definition_kind == "ai"
+                and saved.definition_word == "Reader")
+            assert(button.hold_callback, "Dict AI lost access to the saved card")()
+            UIManager:forceRePaint()
             local card = top()
             assert(card.title == "Reader" and card.text:find("The reader turned a page.", 1, true))
             UIManager:forceRePaint()

@@ -959,7 +959,9 @@ local function captureVocabularySource(text, ui, features, metadata)
     -- Freeze the source before the response, while the selection still belongs to this book.
     local selection = features.selection_data
     if selection and ui and ui.document and not features._no_context_available then
-        local ok, entry = pcall(notes.capture, text, nil, ui, selection)
+        local selected_word = selection.text and util.trim(selection.text:gsub("%s+", " "))
+        local word = selected_word and selected_word ~= "" and selected_word or text
+        local ok, entry = pcall(notes.capture, word, nil, ui, selection)
         if ok then return entry end
         logger.warn("KOAssistant: failed to capture Vocabulary source", entry)
     end
@@ -967,7 +969,7 @@ local function captureVocabularySource(text, ui, features, metadata)
 end
 
 local function showResponseDialog(title, history, highlightedText, addMessage, temp_config, document_path,
-        plugin, book_metadata, launch_context, ui_instance, vocabulary_entry)
+        plugin, book_metadata, launch_context, ui_instance, vocabulary_entry, vocabulary_parent)
     local result_features = (temp_config or CONFIGURATION).features or {}
     if highlightedText and highlightedText ~= "" and not (result_features.is_book_context
             or result_features.is_multi_book_context or result_features.translate_view
@@ -1032,6 +1034,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
             compact_view = state.compact_view,
             dictionary_view = state.dictionary_view,
             _vocabulary_entry = state._vocabulary_entry,
+            _vocabulary_parent = state._vocabulary_parent,
             render_markdown = state.render_markdown,
             _display_override = state._display_override,
             show_debug_in_chat = state.show_debug_in_chat,
@@ -1156,6 +1159,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
         translate_view = use_translate_view,  -- Use translate view for translations
         translate_hide_quote = translate_hide_quote,  -- Initial hide state for original text
         _vocabulary_entry = vocabulary_entry,
+        _vocabulary_parent = vocabulary_parent,
         selection_data = selection_data,  -- For "Save to Note" feature
         -- Scroll to last question if setting enabled AND this is a follow-up response
         -- First response should always start from top (user needs to read it)
@@ -4669,6 +4673,7 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
     local prior_history = previous_viewer and previous_viewer._message_history
     if prior_history and prior_history._regenerating then return end
     vocabulary_entry = vocabulary_entry or (previous_viewer and previous_viewer._vocabulary_entry)
+    local vocabulary_parent = source_widget or (previous_viewer and previous_viewer._vocabulary_parent)
     local features = configuration and configuration.features or {}
     if not vocabulary_entry and (action.compact_view or action.dictionary_view or action.minimal_buttons
             or features.compact_view or features.dictionary_view or features.minimal_buttons
@@ -4693,14 +4698,14 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
             active:showRequestFailure{
                 err = error_msg, partial = partial, stopped = stopped,
                 retry = function(current)
-                    executeDirectAction(ui, action, highlighted_text, configuration, plugin, current, vocabulary_entry)
+                    executeDirectAction(ui, action, highlighted_text, configuration, plugin, current, vocabulary_entry, vocabulary_parent)
                 end,
             }
         elseif partial then
             ChatGPTViewer.showPartialResponse(partial, {
                 err = error_msg, stopped = stopped,
                 retry = function()
-                    executeDirectAction(ui, action, highlighted_text, configuration, plugin, nil, vocabulary_entry)
+                    executeDirectAction(ui, action, highlighted_text, configuration, plugin, nil, vocabulary_entry, vocabulary_parent)
                 end,
             })
         else
@@ -4894,7 +4899,7 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
                 return nil
             end
             showResponseDialog(action.text, history, highlighted_text, addMessage, temp_config, document_path,
-                plugin, book_metadata, nil, ui, vocabulary_entry)
+                plugin, book_metadata, nil, ui, vocabulary_entry, vocabulary_parent)
         else
             showFailure(active, temp_config_or_error, partial, stopped)
         end

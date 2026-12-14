@@ -3710,6 +3710,8 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
       compact_label = label,
       font_bold = true,
       callback = function()
+        local capture = dict_popup.vocabulary_lookup_context
+        local vocabulary_entry = capture and capture.entry
         local highlight = dict_popup.highlight
         local st = highlight and highlight.selected_text
         local selection_data
@@ -3756,7 +3758,7 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
         if action.local_handler then
           -- Local actions don't need network or dictionary-specific config
           self_ref:updateConfigFromSettings()
-          Dialogs.executeDirectAction(self_ref.ui, action, word, configuration, self_ref, nil, nil, dict_popup)
+          Dialogs.executeDirectAction(self_ref.ui, action, word, configuration, self_ref, nil, vocabulary_entry, dict_popup)
         else
           -- Ensure network is available
           NetworkMgr:runWhenOnline(function()
@@ -3830,7 +3832,8 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
               action,        -- action (from closure)
               word,          -- highlighted_text
               dict_config,   -- local config copy (not global)
-              self_ref       -- plugin
+              self_ref,      -- plugin
+              nil, vocabulary_entry, dict_popup
             )
           end)
         end
@@ -9317,11 +9320,11 @@ function AskGPT:syncDictionaryBypass()
 
     local self_ref = self
     local lookup = dictionary._koassistant_original_onLookupWord
-    dictionary.onLookupWord = function(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback)
+    dictionary.onLookupWord = function(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback, lookup_context)
       -- On this KOReader version only book word gestures pass ReaderHighlight
       -- with unsanitized text. Explicit selections use the native method directly.
-      if not highlight or highlight ~= self_ref.ui.highlight or is_sane then
-        return lookup(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback)
+      if lookup_context or not highlight or highlight ~= self_ref.ui.highlight or is_sane then
+        return lookup(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback, lookup_context)
       end
 
       -- Get the bypass action from settings (default: dictionary)
@@ -9339,7 +9342,7 @@ function AskGPT:syncDictionaryBypass()
       if not bypass_action then
         -- Fallback to original if action not found
         logger.warn("KOAssistant: Dictionary bypass action not found: " .. action_id .. ", using original dictionary")
-        return lookup(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback)
+        return lookup(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback, lookup_context)
       end
 
       -- Check cache requirements before executing
@@ -9348,7 +9351,7 @@ function AskGPT:syncDictionaryBypass()
         local file = self_ref.ui and self_ref.ui.document and self_ref.ui.document.file
         if not file or not ActionCache.hasAnyXray(file) then
           logger.info("KOAssistant: Dictionary bypass - action requires X-Ray cache, falling through to dictionary")
-          return lookup(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback)
+          return lookup(dict_self, word, is_sane, boxes, highlight, link, dict_close_callback, lookup_context)
         end
       end
 
@@ -9382,6 +9385,10 @@ function AskGPT:syncDictionaryBypass()
           color = st.color or "yellow",
         }
       end
+
+      local capture = dict_self.captureVocabularyLookup
+        and dict_self:captureVocabularyLookup(dict_self:cleanSelection(word, is_sane), highlight)
+      local vocabulary_entry = capture and capture.entry
 
       -- NOW clear the selection highlight (after context and selection_data extraction)
       -- KOReader uses highlight:clear() to remove the selection highlight
@@ -9455,7 +9462,7 @@ function AskGPT:syncDictionaryBypass()
             bypass_action,
             word,
             dict_config,
-            self_ref
+            self_ref, nil, vocabulary_entry
           )
         end)
       end

@@ -6,7 +6,6 @@ local SQ3 = require("lua-ljsqlite3/init")
 local JSON = require("json")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
-local userpatch = require("userpatch")
 local util = require("util")
 
 local db_location = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
@@ -20,16 +19,6 @@ local function withDatabase(mode, action)
     if not closed then logger.warn("Vocab notes: failed to close database", close_err) end
     if not ok then return nil, result end
     return result, detail
-end
-
-local function ensureColumns(conn)
-    local columns = conn:exec("PRAGMA table_info(vocabulary)")
-    local present = {}
-    for _, name in ipairs(columns and columns.name or {}) do
-        present[name] = true
-    end
-    if not present.note then conn:exec("ALTER TABLE vocabulary ADD COLUMN note TEXT") end
-    if not present.source then conn:exec("ALTER TABLE vocabulary ADD COLUMN source TEXT") end
 end
 
 local function runStatement(conn, sql, ...)
@@ -46,38 +35,24 @@ local function foldWord(word)
     if util.fixUtf8(word, "") == word then return Utf8Proc.lowercase(word) end
 end
 
-local function findWord(conn, word)
-    if type(word) ~= "string" or word == "" then return end
-    if runStatement(conn, "SELECT 1 FROM vocabulary WHERE word = ?", word) then return word end
+local cardQuery = [[
+    SELECT vocabulary.id, vocabulary.word, vocabulary.note, vocabulary.source, title.name,
+        vocabulary.prev_context, vocabulary.next_context, vocabulary.highlight, vocabulary.due_time,
+        vocabulary.definition_kind, vocabulary.definition_word
+    FROM vocabulary LEFT JOIN title ON title_id = title.id
+]]
 
-    -- Keep existing spellings and prefer an exact row when old databases contain case variants.
-    local folded = foldWord(word)
-    if not folded then return end
-    local stmt = conn:prepare("SELECT word FROM vocabulary ORDER BY word")
-    local found
-    for row in stmt:rows() do
-        if foldWord(row[1]) == folded then
-            found = row[1]
-            break
-        end
-    end
-    stmt:close()
-    return found
-end
-
-local function readCard(conn, word)
-    word = findWord(conn, word)
-    if not word then return false end
-    local row = runStatement(conn, [[
-        SELECT vocabulary.note, vocabulary.source, title.name,
-            vocabulary.prev_context, vocabulary.next_context, vocabulary.highlight, vocabulary.due_time
-        FROM vocabulary LEFT JOIN title ON title_id = title.id WHERE word = ?
-    ]], word)
+local function cardFromRow(row)
     if not row then return false end
     return {
-        word = word, note = row[1], source = row[2], book_title = row[3],
-        prev_context = row[4], next_context = row[5], highlight = row[6], due_time = tonumber(row[7]),
+        id = row[1], word = row[2], note = row[3], source = row[4], book_title = row[5],
+        prev_context = row[6], next_context = row[7], highlight = row[8], due_time = tonumber(row[9]),
+        definition_kind = row[10], definition_word = row[11],
     }
+end
+
+local function readCardById(conn, id)
+    return cardFromRow(runStatement(conn, cardQuery .. " WHERE vocabulary.id = ?", id))
 end
 
 local function nonblank(value)
@@ -101,9 +76,42 @@ local function isComplete(card)
     return card and nonblank(card.note) and readSource(card.source) ~= nil
 end
 
-local function getCard(word)
+local function readCards(conn, condition, argument, accept)
+    local cards = {}
+    local stmt = conn:prepare(cardQuery .. condition .. " ORDER BY create_time DESC, vocabulary.id")
+    if argument then stmt:bind(argument) end
+    for row in stmt:rows() do
+        local card = cardFromRow(row)
+        if (not accept or accept(card)) and isComplete(card) then
+            cards[#cards + 1] = card
+        end
+    end
+    stmt:close()
+    return cards
+end
+
+local function getCards(word)
+    if not nonblank(word) then return {} end
     return withDatabase("ro", function(conn)
-        local card = readCard(conn, word)
+        local cards = readCards(conn, " WHERE vocabulary.word = ?", word)
+        if #cards > 0 then return cards end
+        local folded = foldWord(word)
+        if not folded then return cards end
+        return readCards(conn, " WHERE length(vocabulary.note) > 0 AND vocabulary.source IS NOT NULL", nil,
+            function(card) return foldWord(card.word) == folded end)
+    end)
+end
+
+local function getCard(word)
+    local cards, err = getCards(word)
+    if not cards then return nil, err end
+    return cards[1] or false
+end
+
+local function getCardById(id)
+    if not nonblank(id) then return false end
+    return withDatabase("ro", function(conn)
+        local card = readCardById(conn, id)
         return isComplete(card) and card or false
     end)
 end
@@ -132,8 +140,8 @@ local function getBookId(conn, entry)
         -- A renamed group is reusable only when its saved passages establish a single match.
         local matching, mismatched = {}, {}
         local stmt = conn:prepare([[
-            SELECT id, source FROM vocabulary JOIN title ON title_id = id
-            WHERE source IS NOT NULL AND id IN (
+            SELECT title.id, vocabulary.source FROM vocabulary JOIN title ON title_id = title.id
+            WHERE vocabulary.source IS NOT NULL AND title.id IN (
                 SELECT title_id FROM vocabulary WHERE instr(source, ?) > 0
             )
         ]])
@@ -155,52 +163,69 @@ local function getBookId(conn, entry)
     return assert(runStatement(conn, "SELECT id FROM title WHERE name = ?", title))[1]
 end
 
-local function saveDefinition(entry, expected, word_only)
+local function definitionOrigin(entry)
+    local kind = entry.definition_kind
+    if kind == "dictionary" or kind == "ai" then
+        return kind, nonblank(entry.definition_word) and entry.definition_word or nil
+    end
+end
+
+local function sameContent(first, second)
+    return first.word == second.word and first.note == second.note and first.source == second.source
+        and first.book_title == second.book_title and first.prev_context == second.prev_context
+        and first.next_context == second.next_context and first.highlight == second.highlight
+        and first.definition_kind == second.definition_kind and first.definition_word == second.definition_word
+end
+
+local function saveDefinition(entry, expected)
     if not nonblank(entry.word) or not nonblank(entry.note) then return nil, "missing_definition" end
     return withDatabase("rw", function(conn)
         conn:exec("BEGIN IMMEDIATE")
-        local current = readCard(conn, entry.word)
-        if expected and (not current or current.word ~= expected.word) then
-            conn:exec("ROLLBACK")
-            return nil, "Vocabulary card was removed"
-        end
-        local current_complete = isComplete(current)
-        local source = entry.source or (current and current.source)
-        if not readSource(source) or (not current_complete and not entry.source) then
-            conn:exec("ROLLBACK")
-            return nil, "missing_source"
-        end
-        local outcome = "saved"
-        if current then
-            if (word_only and current_complete) or (current.note == entry.note and current.source == source) then
-                outcome = "unchanged"
-            elseif (expected and (current.note ~= expected.note or current.source ~= expected.source
-                    or current.book_title ~= expected.book_title or current.prev_context ~= expected.prev_context
-                    or current.next_context ~= expected.next_context or current.highlight ~= expected.highlight))
-                    or (not expected and current_complete) then
+        local kind, definition_word = definitionOrigin(entry)
+        if entry.id then
+            local current = readCardById(conn, entry.id)
+            if not current or current.word ~= entry.word then
                 conn:exec("ROLLBACK")
-                return false, current
-            elseif entry.source then
+                return nil, "missing_card"
+            end
+            if expected and (expected.id ~= current.id or not sameContent(current, expected)) then
+                conn:exec("ROLLBACK")
+                return false, "changed_card"
+            end
+            if entry.source then
+                if not readSource(entry.source) then
+                    conn:exec("ROLLBACK")
+                    return nil, "missing_source"
+                end
                 local book_id = getBookId(conn, entry)
                 runStatement(conn, [[
-                    UPDATE vocabulary SET note = ?, source = ?, title_id = ?,
-                        prev_context = ?, next_context = ?, highlight = ? WHERE word = ?
-                ]], entry.note, source, book_id, entry.prev_context, entry.next_context, entry.highlight, current.word)
+                    UPDATE vocabulary SET note = ?, source = ?, title_id = ?, prev_context = ?,
+                        next_context = ?, highlight = ?, definition_kind = ?, definition_word = ? WHERE id = ?
+                ]], entry.note, entry.source, book_id, entry.prev_context, entry.next_context, entry.highlight,
+                    kind, definition_word, current.id)
             else
-                runStatement(conn, "UPDATE vocabulary SET note = ? WHERE word = ?", entry.note, current.word)
+                if not isComplete(current) then
+                    conn:exec("ROLLBACK")
+                    return nil, "missing_source"
+                end
+                runStatement(conn, "UPDATE vocabulary SET note = ? WHERE id = ?", entry.note, current.id)
             end
         else
+            if not readSource(entry.source) then
+                conn:exec("ROLLBACK")
+                return nil, "missing_source"
+            end
             local book_id = getBookId(conn, entry)
             local timestamp = entry.time or os.time()
             runStatement(conn, [[
                 INSERT INTO vocabulary (word, title_id, create_time, due_time, review_time,
-                    prev_context, next_context, highlight, note, source)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    prev_context, next_context, highlight, note, source, definition_kind, definition_word)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ]], entry.word, book_id, timestamp, timestamp + 300, timestamp,
-                entry.prev_context, entry.next_context, entry.highlight, entry.note, entry.source)
+                entry.prev_context, entry.next_context, entry.highlight, entry.note, entry.source, kind, definition_word)
         end
         conn:exec("COMMIT")
-        return true, outcome
+        return true, "saved"
     end)
 end
 
@@ -344,9 +369,11 @@ local function resolveSource(card, reader)
 end
 
 package.loaded.vocab_notes = {
-    addWord = function(entry) return saveDefinition(entry, nil, true) end,
+    addWord = saveDefinition,
     saveDefinition = saveDefinition,
     getCard = getCard,
+    getCards = getCards,
+    getCardById = getCardById,
     hasWord = hasWord,
     openCard = function(word, ui, parent)
         if ui then return ui:handleEvent(Event:new("OpenVocabularyCard", word, parent)) end
@@ -361,14 +388,3 @@ package.loaded.vocab_notes = {
     completeCardCondition = completeCardCondition,
     resolveSource = resolveSource,
 }
-
--- The native plugin creates the database while loading its DB module.
-userpatch.registerPatchPluginFunc("vocabbuilder", function()
-    local ok, err = withDatabase("rw", function(conn)
-        conn:exec("BEGIN IMMEDIATE")
-        ensureColumns(conn)
-        conn:exec("COMMIT")
-        return true
-    end)
-    if not ok then logger.warn("Vocab notes: failed to migrate database", err) end
-end)

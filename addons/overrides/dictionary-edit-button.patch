@@ -1,6 +1,32 @@
 --- a/koreader/frontend/ui/widget/dictquicklookup.lua
 +++ b/koreader/frontend/ui/widget/dictquicklookup.lua
-@@ -302,9 +302,8 @@
+@@ -100,6 +100,16 @@
+     end
+ 
+     return false
++end
++
++function DictQuickLookup:getVocabularyLookupContext()
++    local context = self.vocabulary_lookup_context
++    if context then return { entry = context.entry, parent = self } end
++end
++
++function DictQuickLookup:lookupDictionary(word, is_sane, close_callback)
++    self.ui:handleEvent(Event:new("LookupWord", word, is_sane, nil, nil, nil, close_callback,
++        self:getVocabularyLookupContext()))
+ end
+ 
+ function DictQuickLookup:init()
+@@ -195,7 +205,7 @@
+                     if lookup_wikipedia then
+                         self:lookupWikipedia(false, text, nil, nil, new_dict_close_callback)
+                     else
+-                        self.ui:handleEvent(Event:new("LookupWord", text, nil, nil, nil, nil, new_dict_close_callback))
++                        self:lookupDictionary(text, nil, new_dict_close_callback)
+                     end
+                 end
+             },
+@@ -302,9 +312,8 @@
          word_font_size = math.max(18, self.dict_font_size)
      end
      local icon_size = Screen:scaleBySize(32)
@@ -11,7 +37,7 @@
          icon = "edit",
          width = icon_size,
          height = icon_size,
-@@ -321,7 +320,21 @@
+@@ -321,7 +330,21 @@
          overlap_align = "right",
          show_parent = self,
      }
@@ -34,7 +60,7 @@
      -- Nb of results (if set)
      local lookup_word_nb
      local lookup_word_nb_w = 0
-@@ -337,7 +350,7 @@
+@@ -337,7 +360,7 @@
              bordersize = 0,
              padding = 0,
              padding_left = Size.padding.small,
@@ -43,7 +69,7 @@
              overlap_align = "right",
              self.displaynb_text,
          }
-@@ -348,14 +361,14 @@
+@@ -348,14 +371,14 @@
          text = self.displayword,
          face = Font:getFace(word_font_face, word_font_size),
          bold = true,
@@ -60,7 +86,7 @@
              h = lookup_height,
          },
          self.lookup_word_text,
-@@ -714,11 +727,11 @@
+@@ -714,11 +737,11 @@
              self.dict_title,
              top_to_word_span,
              -- word
@@ -77,3 +103,228 @@
                  lookup_word,
              },
              word_to_definition_span,
+@@ -886,7 +909,7 @@
+             dialog = self,
+             highlight_text_selection = true,
+             html_link_tapped_callback = function(link)
+-                self.html_dictionary_link_tapped_callback(self.dictionary, link)
++                self.html_dictionary_link_tapped_callback(self.dictionary, link, self)
+             end,
+             -- We need to override the widget's paintTo method to draw our indicator
+             paintTo = self.allow_key_text_selection and function(widget, bb, x, y)
+@@ -1028,7 +1051,8 @@
+     if self.is_wiki then
+         self.ui:handleEvent(Event:new("LookupWikipedia", self.word, self.is_sane_word, self.word_boxes, false, self.lang, function() self:onClose(true) end))
+     else
+-        self.ui:handleEvent(Event:new("LookupWord", self.word, true, self.word_boxes, self.highlight, nil, function() self:onClose(true) end))
++        self.ui:handleEvent(Event:new("LookupWord", self.word, true, self.word_boxes, self.highlight, nil,
++            function() self:onClose(true) end, self.vocabulary_lookup_context))
+     end
+     return true
+ end
+@@ -1451,7 +1475,7 @@
+                     if text ~= "" then
+                         UIManager:close(self.input_dialog)
+                         self.is_wiki = false
+-                        self.ui:handleEvent(Event:new("LookupWord", text, true))
++                        self:lookupDictionary(text, true)
+                     end
+                 end,
+             },
+@@ -1476,12 +1500,12 @@
+                                     self.ui.dictionary:loadPreset(self.ui.dictionary.preset_obj.presets[preset_name], true)
+                                     UIManager:close(button_dialog)
+                                     UIManager:close(self.input_dialog)
+-                                    self.ui:handleEvent(Event:new("LookupWord", text, true, nil, nil, nil,
++                                    self:lookupDictionary(text, true,
+                                         function()
+                                             -- Restore original preset _after_ lookup is complete
+                                             self.ui.dictionary:loadPreset(current_dict_state, true)
+                                         end
+-                                    ))
++                                    )
+                                 end
+                             }
+                         })
+@@ -1559,7 +1583,7 @@
+                 end,
+                 hold_callback = function()
+                     -- Allow doing another lookup with this result word
+-                    self.ui:handleEvent(Event:new("LookupWord", result.word))
++                    self:lookupDictionary(result.word)
+                 end,
+             },
+             {
+@@ -1646,7 +1670,7 @@
+             is_single_result = true
+             hold_callback = function()
+                 -- Allow doing another lookup with this result word
+-                self.ui:handleEvent(Event:new("LookupWord", first_result.word))
++                self:lookupDictionary(first_result.word)
+             end
+         else
+             text = T(_("%1 results"), #results)
+@@ -1681,7 +1705,7 @@
+                     end,
+                     hold_callback = function()
+                         -- Allow doing another lookup with this result word
+-                        self.ui:handleEvent(Event:new("LookupWord", self.results[results[res]].word))
++                        self:lookupDictionary(self.results[results[res]].word)
+                     end,
+                 }})
+             end
+@@ -1959,7 +1983,7 @@
+         if lookup_wikipedia then
+             self:lookupWikipedia(false, selected_text, nil, nil, new_dict_close_callback)
+         else
+-            self.ui:handleEvent(Event:new("LookupWord", selected_text, nil, nil, nil, nil, new_dict_close_callback))
++            self:lookupDictionary(selected_text, nil, new_dict_close_callback)
+         end
+     end
+     self:onStopTextSelectorIndicator()
+--- a/koreader/frontend/apps/reader/modules/readerdictionary.lua
++++ b/koreader/frontend/apps/reader/modules/readerdictionary.lua
+@@ -584,13 +584,16 @@
+     UIManager:show(dialog)
+ end
+ 
+-function ReaderDictionary:onLookupWord(word, is_sane, boxes, highlight, link, dict_close_callback)
++function ReaderDictionary:onLookupWord(word, is_sane, boxes, highlight, link, dict_close_callback, lookup_context)
+     logger.dbg("dict lookup word:", word, boxes)
+     -- escape quotes and other funny characters in word
+     word = self:cleanSelection(word, is_sane)
+     logger.dbg("dict stripped word:", word)
+ 
+     self.highlight = highlight
++    if not lookup_context and self.captureVocabularyLookup then
++        lookup_context = self:captureVocabularyLookup(word, highlight)
++    end
+     local disable_fuzzy_search
+     if self.ui.doc_settings then
+         disable_fuzzy_search = self.disable_fuzzy_search
+@@ -600,12 +603,12 @@
+ 
+     -- Wrapped through Trapper, as we may be using Trapper:dismissablePopen() in it
+     Trapper:wrap(function()
+-        self:stardictLookup(word, self.enabled_dict_names, not disable_fuzzy_search, boxes, link, dict_close_callback)
++        self:stardictLookup(word, self.enabled_dict_names, not disable_fuzzy_search, boxes, link, dict_close_callback, lookup_context)
+     end)
+     return true
+ end
+ 
+-function ReaderDictionary:onHtmlDictionaryLinkTapped(dictionary, link)
++function ReaderDictionary:onHtmlDictionaryLinkTapped(dictionary, link, lookup_context)
+     if not link.uri then
+         return
+     end
+@@ -639,7 +642,7 @@
+ 
+     -- Wrapped through Trapper, as we may be using Trapper:dismissablePopen() in it
+     Trapper:wrap(function()
+-        self:stardictLookup(word, {dictionary}, false, {link_box}, nil)
++        self:stardictLookup(word, {dictionary}, false, {link_box}, nil, nil, lookup_context)
+     end)
+ end
+ 
+@@ -940,7 +943,7 @@
+     return true
+ end
+ 
+-function ReaderDictionary:showSearchWithPresetDialog(preset_names, input_dialog, word, boxes, link, dict_close_callback)
++function ReaderDictionary:showSearchWithPresetDialog(preset_names, input_dialog, word, boxes, link, dict_close_callback, lookup_context)
+     if not preset_names then
+         preset_names = Presets.getPresets(self.preset_obj)
+     end
+@@ -959,7 +962,7 @@
+                         function()
+                             self:loadPreset(current_dict_state, true)
+                             if dict_close_callback then dict_close_callback() end
+-                        end
++                        end, lookup_context
+                     )
+                 end,
+             }
+@@ -1165,7 +1168,7 @@
+     return results
+ end
+ 
+-function ReaderDictionary:stardictLookup(word, dict_names, fuzzy_search, boxes, link, dict_close_callback)
++function ReaderDictionary:stardictLookup(word, dict_names, fuzzy_search, boxes, link, dict_close_callback, lookup_context)
+     if word == "" then
+         return
+     end
+@@ -1221,7 +1224,7 @@
+                 lookup_cancelled = false,
+             }
+         }
+-        self:showDict(word, nope, boxes, link, dict_close_callback)
++        self:showDict(word, nope, boxes, link, dict_close_callback, lookup_context)
+         return
+     end
+ 
+@@ -1247,14 +1250,14 @@
+     end
+     -- Intercept "No results" to offer alternative search methods (e.g., fuzzy search to non-fussy people)
+     if results and results[1].no_result then
+-        local handled = self:showNoResultsDialog(word, dict_names, fuzzy_search, boxes, link, dict_close_callback, lookupCancelled)
++        local handled = self:showNoResultsDialog(word, dict_names, fuzzy_search, boxes, link, dict_close_callback, lookupCancelled, lookup_context)
+         if handled then return end
+     end
+ 
+-    self:showDict(word, tidyMarkup(results), boxes, link, dict_close_callback)
+-end
+-
+-function ReaderDictionary:showDict(word, results, boxes, link, dict_close_callback)
++    self:showDict(word, tidyMarkup(results), boxes, link, dict_close_callback, lookup_context)
++end
++
++function ReaderDictionary:showDict(word, results, boxes, link, dict_close_callback, lookup_context)
+     if results and results[1] then
+         logger.dbg("showing quick lookup window", #DictQuickLookup.window_list+1, ":", word, results)
+         self.dict_window = DictQuickLookup:new{
+@@ -1263,6 +1266,7 @@
+             dialog = self.dialog,
+             -- original lookup word
+             word = word,
++            vocabulary_lookup_context = lookup_context,
+             -- selected link, if any
+             selected_link = link,
+             results = results,
+@@ -1276,8 +1280,8 @@
+                     self.view.footer:onUpdateFooter()
+                 end
+             end,
+-            html_dictionary_link_tapped_callback = function(dictionary, html_link)
+-                self:onHtmlDictionaryLinkTapped(dictionary, html_link)
++            html_dictionary_link_tapped_callback = function(dictionary, html_link, lookup_window)
++                self:onHtmlDictionaryLinkTapped(dictionary, html_link, lookup_window:getVocabularyLookupContext())
+             end,
+             dict_close_callback = dict_close_callback,
+         }
+@@ -1309,7 +1313,7 @@
+     end
+ end
+ 
+-function ReaderDictionary:showNoResultsDialog(word, dict_names, fuzzy_search, boxes, link, dict_close_callback, lookupCancelled)
++function ReaderDictionary:showNoResultsDialog(word, dict_names, fuzzy_search, boxes, link, dict_close_callback, lookupCancelled, lookup_context)
+     self:dismissLookupInfo() -- Close the "Searching..." message
+     local preset_names = Presets.getPresets(self.preset_obj)
+     local has_presets = preset_names and #preset_names > 0
+@@ -1320,7 +1324,7 @@
+         callback = function(dialog)
+             local new_word = dialog:getInputText()
+             if new_word == "" or new_word:match("^%s*$") then return end
+-            self:showSearchWithPresetDialog(preset_names, dialog, new_word, boxes, link, dict_close_callback)
++            self:showSearchWithPresetDialog(preset_names, dialog, new_word, boxes, link, dict_close_callback, lookup_context)
+         end,
+     } or nil
+ 
+@@ -1336,7 +1340,7 @@
+                 if new_word == "" then return end
+                 UIManager:close(dialog)
+                 -- Re-run the lookup with the (possibly edited) word and fuzzy enabled.
+-                self:stardictLookup(new_word, dict_names, true, boxes, link, dict_close_callback)
++                self:stardictLookup(new_word, dict_names, true, boxes, link, dict_close_callback, lookup_context)
+             end,
+         }
+     elseif has_presets then

@@ -13,17 +13,17 @@
  local util = require("util")
  local _ = require("gettext")
  local C_ = _.pgettext
-@@ -57,12 +57,42 @@
+@@ -57,10 +57,46 @@
  local subtitle_italic_face = Font:getFace("NotoSans-Italic.ttf", 12)
  local subtitle_color = Blitbuffer.COLOR_DARK_GRAY
  local dim_color = Blitbuffer.COLOR_GRAY_3
 -local settings = G_reader_settings:readSetting("vocabulary_builder", {enabled = false, with_context = true})
 +local settings = G_reader_settings:readSetting("vocabulary_builder", {with_context = true})
-
+ 
  local function saveSettings()
      G_reader_settings:saveSetting("vocabulary_builder", settings)
- end
-
++end
++
 +local function vocabularyError(message, err)
 +    logger.warn("Vocabulary builder:", err)
 +    UIManager:show(Notification:new{ text = message })
@@ -31,7 +31,13 @@
 +
 +local function mergeVocabulary(local_path, cached_path, income_path)
 +    local ok, conflict, kind = DB.onSync(local_path, cached_path, income_path)
-+    if conflict then
++    if kind == "legacy" then
++        UIManager:nextTick(function()
++            UIManager:show(InfoMessage:new{
++                text = _("This cloud copy uses an older Vocabulary format. Update KOReader on the other device before syncing."),
++            })
++        end)
++    elseif conflict then
 +        UIManager:nextTick(function()
 +            UIManager:show(InfoMessage:new{
 +                text = kind == "schedule"
@@ -52,16 +58,13 @@
 +            widget:reloadItems()
 +        end
 +    end)
-+end
-+
+ end
+ 
  --[[--
- Menu dialogue widget
- --]]--
-@@ -104,54 +134,6 @@
- function MenuDialog:setupPluginMenu()
+@@ -105,54 +141,6 @@
      local size = Screen:getSize()
      local width = math.floor(size.w * 0.9)
--
+ 
 -    -- Switch text translations could be long
 -    local temp_text_widget = TextWidget:new{
 -        text = _("Auto add new words"),
@@ -109,13 +112,14 @@
 -    }
 -    self.context_switch:setPosition(settings.with_context and 2 or 1)
 -    self:mergeLayoutInVertical(self.context_switch)
-
+-
      local filter_button = {
          text = _("Filter books"),
-@@ -209,81 +191,10 @@
+         callback = function()
+@@ -209,81 +197,10 @@
          end,
      }
-
+ 
 -    local show_sync_settings = function()
 -        if not settings.server then
 -            local sync_settings = SyncService:new{}
@@ -195,7 +199,7 @@
          end
      }
      local search_button = {
-@@ -297,6 +208,7 @@
+@@ -297,6 +214,7 @@
      local buttons = ButtonTable:new{
          width = width,
          buttons = {
@@ -203,7 +207,7 @@
              {reverse_button},
              {sync_button},
              {search_button},
-@@ -317,65 +229,29 @@
+@@ -317,65 +235,29 @@
              background = Blitbuffer.COLOR_WHITE,
              bordersize = Size.border.window,
              radius = Size.radius.window,
@@ -249,13 +253,13 @@
      }
      self:refocusWidget()
  end
-
+ 
 -function MenuDialog:setupBookMenu(sort_item, onSuccess)
 -    local size = Screen:getSize()
 -    local width = math.floor(size.w * 0.9)
 +local function showBookMenu(sort_widget, sort_item, onSuccess)
 +    local dialog
-
+ 
      local change_title_button = {
 +        id = "change_title",
          text = _("Change book title"),
@@ -278,7 +282,7 @@
                  if item == sort_item then
                      if not item.checked_func() then
                          item.callback() -- toggle checkmark
-@@ -384,68 +260,86 @@
+@@ -384,68 +266,86 @@
                      item.callback()
                  end
              end
@@ -330,9 +334,8 @@
                  end
              end
 -            self.show_parent:onGoToPage(self.show_parent.show_page)
-+            sort_widget:onGoToPage(sort_widget.show_page)
-         end
-     }
+-        end
+-    }
 -    local buttons = ButtonTable:new{
 -        width = width,
 -        buttons = {
@@ -343,6 +346,22 @@
 -            {deselect_page_all_button},
 -        },
 -        show_parent = self
+-    }
+-
+-    self.covers_fullscreen = true
+-    self[1] = CenterContainer:new{
+-        dimen = size,
+-        FrameContainer:new{
+-            padding = Size.padding.default,
+-            background = Blitbuffer.COLOR_WHITE,
+-            bordersize = Size.border.window,
+-            radius = Size.radius.window,
+-            buttons
+-        }
+-    }
++            sort_widget:onGoToPage(sort_widget.show_page)
++        end
++    }
 +    local row
 +    for _, widget in ipairs(sort_widget.main_content) do
 +        if widget.item == sort_item then
@@ -360,18 +379,7 @@
 +        {select_all_button},
 +        {select_page_all_button},
 +        {deselect_page_all_button},
-     }
--
--    self.covers_fullscreen = true
--    self[1] = CenterContainer:new{
--        dimen = size,
--        FrameContainer:new{
--            padding = Size.padding.default,
--            background = Blitbuffer.COLOR_WHITE,
--            bordersize = Size.border.window,
--            radius = Size.radius.window,
--            buttons
--        }
++    }
 +    for _, line in ipairs(buttons) do
 +        local button = line[1]
 +        local text = TextWidget:new{ text = button.text, face = button_face }
@@ -386,7 +394,7 @@
 +        width = math.min(math.floor(Screen:getWidth() * 0.94),
 +            inner_width + 2 * (Size.border.window + Size.padding.button)),
 +        buttons = buttons,
-     }
++    }
 +    if layout and row then
 +        local title = sort_widget.title_bar.dimen
 +        layout.attach(dialog, row, { prefer_down = true, parents = { title, row } })
@@ -394,12 +402,14 @@
 +    local windows = package.loaded.vocab_windows
 +    if windows then windows.show(sort_widget, dialog) else UIManager:show(dialog) end
  end
-
+ 
  function MenuDialog:onShow()
-@@ -476,29 +370,6 @@
+@@ -474,29 +374,6 @@
+         self.tap_close_callback()
+     end
      return true
- end
-
+-end
+-
 -function MenuDialog:onChangeContextStatus(args, position)
 -    settings.with_context = position == 2
 -    saveSettings()
@@ -421,12 +431,10 @@
 -        end
 -        UIManager:setDirty(nil, "ui")
 -    end)
--end
--
+ end
+ 
  --[[--
- Individual word info dialogue widget
- --]]--
-@@ -575,8 +446,7 @@
+@@ -575,8 +452,7 @@
      local update_button = {
          text = _("Overwrite"),
          callback = function()
@@ -435,16 +443,16 @@
 +            if self.update_callback() then UIManager:close(self) end
          end
      }
-
-@@ -632,6 +502,7 @@
+ 
+@@ -632,6 +508,7 @@
      self:mergeLayoutInVertical(focus_button)
-
+ 
      local has_context = self.prev_context or self.next_context
 +    local has_note = self.note and self.note ~= ""
      self[1] = CenterContainer:new{
          dimen = Screen:getSize(),
          MovableContainer:new{
-@@ -667,7 +538,14 @@
+@@ -667,7 +544,14 @@
                                  alignment = self.title_align or "left",
                              }
                              or VerticalSpan:new{ width = Size.padding.default },
@@ -460,23 +468,61 @@
                              TextBoxWidget:new{
                                  text = self.dates,
                                  width = width,
-@@ -1062,6 +940,7 @@
+@@ -1062,6 +946,8 @@
      local date_str = T(_("Added on %1"), os.date("%Y-%m-%d", self.item.create_time))
      -- @translators Used in vocabbuilder: %1 time
      local time_str = T(_("Review scheduled at %1"), os.date("%Y-%m-%d %H:%M", self.item.due_time))
-+    local vocab_notes = package.loaded["vocab_notes"]
++    local vocab_notes = package.loaded.vocab_notes
++    local card = vocab_notes and vocab_notes.getCardById(self.item.id)
      local dialogue = WordInfoDialog:new{
          title = self.item.word,
          highlighted_word = self.item.highlight,
-@@ -1069,6 +948,7 @@
+@@ -1069,6 +955,7 @@
          dates = date_str .. " | " .. time_str,
          prev_context = self.item.prev_context,
          next_context = self.item.next_context,
-+        note = vocab_notes and vocab_notes.getDefinition(self.item.word),
++        note = card and card.note,
          remove_callback = function()
              self:remover()
          end,
-@@ -1502,26 +1382,10 @@
+@@ -1243,7 +1130,7 @@
+         callback = function()
+             if book ~= self.item.book_title then
+                 self.item.book_title = book
+-                DB:updateBookIdOfWord(self.item.word, id)
++                DB:updateBookIdOfCard(self.item.id, id)
+                 self:initItemWidget()
+                 if title_changed_cb then title_changed_cb(book) end
+             end
+@@ -1254,7 +1141,8 @@
+ end
+ 
+ function VocabItemWidget:onDictButtonsReady(dict_popup, buttons)
+-    if not self.item or self.item.word ~= dict_popup.word then
++    if not self.item or self.item.id ~= self.show_parent.current_lookup_card_id
++            or self.item.word ~= dict_popup.word then
+         return false
+     end
+     if self.item.due_time > os.time() then
+@@ -1269,7 +1157,7 @@
+                     id = "got_it",
+                     text = _("Got it"),
+                     callback = function()
+-                        self.show_parent:gotItFromDict(self.item.word)
++                        self.show_parent:gotItFromDict(self.item.id)
+                         dict_popup:onClose()
+                     end
+                 }
+@@ -1283,7 +1171,7 @@
+                     id = "forgot",
+                     text = _("Forgot"),
+                     callback = function()
+-                        self.show_parent:forgotFromDict(self.item.word)
++                        self.show_parent:forgotFromDict(self.item.id)
+                         dict_popup:onClose()
+                     end
+                 }
+@@ -1502,26 +1390,10 @@
          margin = 0,
          show_parent = self,
          callback = function()
@@ -506,7 +552,30 @@
              end
          end
      }
-@@ -1777,6 +1641,82 @@
+@@ -1749,18 +1621,18 @@
+     end)
+ end
+ 
+-function VocabularyBuilderWidget:gotItFromDict(word)
++function VocabularyBuilderWidget:gotItFromDict(id)
+     for vocabItem in self:vocabItemIter() do
+-        if vocabItem.item.word == word then
++        if vocabItem.item.id == id then
+             vocabItem:onGotIt()
+             return
+         end
+     end
+ end
+ 
+-function VocabularyBuilderWidget:forgotFromDict(word)
++function VocabularyBuilderWidget:forgotFromDict(id)
+     for vocabItem in self:vocabItemIter() do
+-        if vocabItem.item.word == word then
++        if vocabItem.item.id == id then
+             vocabItem:onForgot(true)
+             return
+         end
+@@ -1777,6 +1649,82 @@
      end
      self.reload_time = os.time()
      self:_populateItems()
@@ -587,11 +656,11 @@
 +    local windows = package.loaded.vocab_windows
 +    if windows then windows.show(self, dialog) else UIManager:show(dialog) end
  end
-
+ 
  function VocabularyBuilderWidget:onShowMenu()
-@@ -1808,30 +1748,32 @@
-
-
+@@ -1808,30 +1756,32 @@
+ 
+ 
  function VocabularyBuilderWidget:onShowFilter()
 +    local ok, book_data = pcall(DB.selectBooks, DB)
 +    if not ok then
@@ -633,7 +702,7 @@
              end,
          })
      end
-@@ -1840,13 +1782,16 @@
+@@ -1840,13 +1790,16 @@
          title = _("Filter words from books"),
          item_table = sort_items,
          sort_disabled = true,
@@ -655,21 +724,23 @@
          end,
          show_parent = self
      }
-@@ -1861,10 +1806,11 @@
+@@ -1861,10 +1814,11 @@
          end
      end
-
+ 
 -    UIManager:show(sort_widget)
+-end
+-
+-function VocabularyBuilderWidget:showChangeBookTitleDialog(sort_item, onSuccess)
 +    local windows = package.loaded.vocab_windows
 +    if windows then windows.show(self, sort_widget) else UIManager:show(sort_widget) end
- end
-
--function VocabularyBuilderWidget:showChangeBookTitleDialog(sort_item, onSuccess)
++end
++
 +function VocabularyBuilderWidget:showChangeBookTitleDialog(sort_item, onSuccess, owner)
      local dialog
      dialog = InputDialog:new {
          title = _("Change book title to:"),
-@@ -1882,31 +1828,26 @@
+@@ -1882,31 +1836,26 @@
                      text = _("Change title"),
                      is_enter_default = true,
                      callback = function()
@@ -713,50 +784,59 @@
 +    if windows then windows.show(owner, dialog) else UIManager:show(dialog) end
      dialog:onShowKeyboard()
  end
-
-@@ -2046,44 +1987,75 @@
+ 
+@@ -2011,8 +1960,10 @@
+     for _ = 1, DB:selectCount(self) do
+         table.insert(vocab_items, {
+             callback = function(item)
+-                self.current_lookup_word = item.word
+-                self.ui:handleEvent(Event:new("LookupWord", item.word, true, nil, nil, nil))
++                self.current_lookup_card_id = item.id
++                self.ui:handleEvent(Event:new("LookupWord", item.word, true, nil, nil, nil, function()
++                    self.current_lookup_card_id = nil
++                end))
+             end
+         })
+     end
+@@ -2046,44 +1997,65 @@
  end
-
+ 
  function VocabBuilder:onDictButtonsReady(dict_popup, buttons)
 -    if settings.enabled then
 -        -- words are added automatically, no need to add the button
 -        return
+-    end
+-    if dict_popup.is_wiki_fullpage then
+-        return
+-    end
+-    local is_adding = true
 +    if dict_popup.is_wiki or dict_popup.is_wiki_fullpage then return end
 +    local notes = package.loaded.vocab_notes
 +    if not notes then return end
-+    local reader = dict_popup.ui
-+    local document = reader and reader.document
-+    local selection = dict_popup.highlight and dict_popup.highlight.selected_text
++    local context = dict_popup.vocabulary_lookup_context
++    local source = context and context.entry
++    local word = source and source.word or dict_popup.word
++    if not word or word == "" then return end
 +
-+    local function getWord()
-+        return dict_popup.lookupword or dict_popup.word
-     end
--    if dict_popup.is_wiki_fullpage then
--        return
-+    local function label(saved)
-+        return saved and _("View card") or _("Add to Vocabulary")
-     end
--    local is_adding = true
 +    function dict_popup:refreshVocabularyAction()
-+        local saved, err = notes.hasWord(getWord())
-+        if saved == nil then
++        local cards, err = notes.getCards(word)
++        if not cards then
 +            logger.warn("Vocabulary Dictionary: unable to read card status", err)
 +            return
 +        end
-+        self._vocabulary_saved = saved
-+        if self.updateVocabularyStatus then self:updateVocabularyStatus(saved) end
-+        local button = self.button_table and self.button_table:getButtonById("vocabulary")
-+        if button and button.text ~= label(saved) then
-+            button:setText(label(saved), button.width)
-+            UIManager:setDirty(self, "ui", button.dimen)
-+        end
++        self._vocabulary_card_count = #cards
++        if self.updateVocabularyStatus then self:updateVocabularyStatus(#cards) end
++    end
++
++    function dict_popup:openVocabularyCards()
++        notes.openCard(word, self.ui, self)
 +    end
 +
 +    dict_popup:refreshVocabularyAction()
      table.insert(buttons, 1, {{
          id = "vocabulary",
 -        text = _("Add to vocabulary builder"),
-+        text = label(dict_popup._vocabulary_saved),
++        text = _("Add to Vocabulary"),
          font_bold = false,
          callback = function()
 -            local button = dict_popup.button_table.button_by_id["vocabulary"]
@@ -769,14 +849,7 @@
 -                UIManager:setDirty(dict_popup, function()
 -                    return "ui", button.dimen
 -                end)
-+            local word = getWord()
-+            if not word or word == "" then return end
-+            local saved, err = notes.hasWord(word)
-+            if saved == nil then
-+                vocabularyError(_("Unable to read Vocabulary."), err)
-+            elseif saved then
-+                self:onOpenVocabularyCard(word, dict_popup)
-             else
+-            else
 -                UIManager:show(ConfirmBox:new{
 -                    text = T(_("Remove word \"%1\" from vocabulary builder?"), dict_popup.lookupword),
 -                    ok_text = _("Remove"),
@@ -789,40 +862,44 @@
 -                        end)
 -                    end
 -                })
-+                -- Use the active article, without the lookup hint appended by Dictionary.
-+                local result = dict_popup.results[dict_popup.dict_index]
-+                local definition = result and not result.no_result and result.dict ~= "" and result.definition
-+                if definition and result.is_html then definition = util.htmlToPlainText(definition) end
-+                definition = definition and util.trim(definition)
-+                if not definition or definition == "" then
-+                    UIManager:show(Notification:new{ text = _("No dictionary definition to save."), timeout = 2 })
-+                    return
-+                end
-+                local source_reader = reader and reader.document == document and reader or nil
-+                local captured, entry = pcall(notes.capture, word, definition, source_reader, source_reader and selection)
-+                if not captured then
-+                    vocabularyError(_("Unable to read the Vocabulary source."), entry)
-+                    return
-+                end
-+                local ok, detail = notes.addWord(entry)
-+                if detail == "missing_source" then
-+                    UIManager:show(Notification:new{ text = _("Select text in a book to save its source."), timeout = 2 })
-+                    return
-+                end
-+                if not ok then
-+                    vocabularyError(_("Unable to add to Vocabulary."), detail)
-+                    return
-+                end
-+                dict_popup:refreshVocabularyAction()
++            -- Use the active article, without the lookup hint appended by Dictionary.
++            local result = dict_popup.results[dict_popup.dict_index]
++            local definition = result and not result.no_result and result.dict ~= "" and result.definition
++            if definition and result.is_html then definition = util.htmlToPlainText(definition) end
++            definition = definition and util.trim(definition)
++            if not definition or definition == "" then
++                UIManager:show(Notification:new{ text = _("No dictionary definition to save."), timeout = 2 })
++                return
              end
 -        end
++            local entry = {}
++            for key, value in pairs(source or {}) do entry[key] = value end
++            entry.word = word
++            entry.note = definition
++            entry.definition_kind = "dictionary"
++            entry.definition_word = result.word
++            local ok, detail = notes.saveDefinition(entry)
++            if not ok then
++                if detail == "missing_source" then
++                    UIManager:show(Notification:new{ text = _("Select text in a book to save its source."), timeout = 2 })
++                else
++                    vocabularyError(_("Unable to add to Vocabulary."), detail)
++                end
++                return
++            end
++            dict_popup:refreshVocabularyAction()
++        end,
++        hold_callback = function()
++            if dict_popup._vocabulary_card_count and dict_popup._vocabulary_card_count > 0 then
++                dict_popup:openVocabularyCards()
++            end
 +        end,
      }})
  end
-
+ 
 @@ -2093,57 +2065,20 @@
  end
-
+ 
  function VocabBuilder:onShowVocabBuilder()
 +    if self.widget and UIManager:isWidgetShown(self.widget) then return true end
      self.widget = VocabularyBuilderWidget:new{
@@ -833,9 +910,8 @@
 +        ui = self.ui,
      }
      UIManager:show(self.widget)
-+    return true
- end
-
+-end
+-
 --- Event sent by readerdictionary "WordLookedUp"
 -function VocabBuilder:onWordLookedUp(word, title, is_manual)
 -    if not settings.enabled and not is_manual then return end
@@ -878,36 +954,220 @@
 -        update()
 -    end
 -
--    return true
+     return true
+ end
+ 
 +function VocabBuilder:onOpenVocabularyCard(word, owner)
 +    local openCard = package.loaded.vocab_card
 +    if not openCard then return end
 +    return openCard(word, owner, self.ui)
- end
-
++end
++
  return VocabBuilder
 --- a/koreader/plugins/vocabbuilder.koplugin/db.lua
 +++ b/koreader/plugins/vocabbuilder.koplugin/db.lua
-@@ -1,7 +1,6 @@
+@@ -1,36 +1,112 @@
  local DataStorage = require("datastorage")
  local Device = require("device")
  local SQ3 = require("lua-ljsqlite3/init")
 -local LuaData = require("luadata")
  local logger = require("logger")
-
+ 
  local db_location = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
-@@ -67,7 +66,6 @@
-     -- Check version
-     local db_version = tonumber(db_conn:rowexec("PRAGMA user_version;"))
-     if db_version == 0 then
--        self:insertLookupData(db_conn)
-         -- Update version
-         db_conn:exec(string.format("PRAGMA user_version=%d;", DB_SCHEMA_VERSION))
-     elseif db_version < DB_SCHEMA_VERSION then
-@@ -110,42 +108,6 @@
-
+ 
+-local DB_SCHEMA_VERSION = 20240905
+-local VOCABULARY_DB_SCHEMA = [[
+-    -- To store looked up words
+-    CREATE TABLE IF NOT EXISTS "vocabulary" (
+-        "word"          TEXT NOT NULL UNIQUE,
+-        "title_id"      INTEGER,
+-        "create_time"   INTEGER NOT NULL,
+-        "review_time"   INTEGER,
+-        "due_time"      INTEGER NOT NULL,
+-        "review_count"  INTEGER NOT NULL DEFAULT 0,
+-        "prev_context"  TEXT,
+-        "next_context"  TEXT,
+-        "streak_count"  INTEGER NOT NULL DEFAULT 0,
+-        "highlight"     TEXT,
+-        PRIMARY KEY("word")
++local DB_SCHEMA_VERSION = 20261214
++local VOCABULARY_TABLE = [[
++    CREATE TABLE IF NOT EXISTS %s (
++        id              TEXT PRIMARY KEY NOT NULL DEFAULT (lower(hex(randomblob(16)))),
++        word            TEXT NOT NULL,
++        title_id        INTEGER,
++        create_time     INTEGER NOT NULL,
++        review_time     INTEGER,
++        due_time        INTEGER NOT NULL,
++        review_count    INTEGER NOT NULL DEFAULT 0,
++        prev_context    TEXT,
++        next_context    TEXT,
++        streak_count    INTEGER NOT NULL DEFAULT 0,
++        highlight       TEXT,
++        note            TEXT,
++        source          TEXT,
++        definition_kind TEXT,
++        definition_word TEXT
+     );
+-    CREATE TABLE IF NOT EXISTS "title" (
+-        "id"            INTEGER NOT NULL UNIQUE,
+-        "name"          TEXT UNIQUE,
+-        "filter"        INTEGER NOT NULL DEFAULT 1,
+-        PRIMARY KEY("id")
++]]
++local TITLE_TABLE = [[
++    CREATE TABLE IF NOT EXISTS title (
++        id     INTEGER PRIMARY KEY,
++        name   TEXT UNIQUE,
++        filter INTEGER NOT NULL DEFAULT 1
+     );
++]]
++local VOCABULARY_INDEXES = [[
++    CREATE INDEX IF NOT EXISTS vocabulary_word_index ON vocabulary(word);
+     CREATE INDEX IF NOT EXISTS due_time_index ON vocabulary(due_time);
++    CREATE INDEX IF NOT EXISTS title_id_index ON vocabulary(title_id);
+     CREATE INDEX IF NOT EXISTS title_name_index ON title(name);
+ ]]
++local vocabulary_fields = {
++    "id", "word", "title_id", "create_time", "review_time", "due_time", "review_count",
++    "prev_context", "next_context", "streak_count", "highlight",
++    "note", "source", "definition_kind", "definition_word",
++}
++local vocabulary_field_list = table.concat(vocabulary_fields, ", ")
++
++local function tableColumns(conn, schema, name)
++    local columns = conn:exec("PRAGMA " .. schema .. ".table_info(" .. name .. ")")
++    local present = {}
++    for _, column in ipairs(columns and columns.name or {}) do
++        present[column] = true
++    end
++    return present
++end
++
++local function vocabularyColumns(conn, schema)
++    return tableColumns(conn, schema, "vocabulary")
++end
++
++local function vocabularyProjection(columns, title_id)
++    -- Older versions reused word as their key and create_time as the incarnation.
++    -- Hex encoding preserves exact spellings, including punctuation and mixed case.
++    local legacy_fields = {
++        id = "'legacy:' || create_time || ':' || hex(CAST(word AS BLOB))",
++        title_id = title_id,
++        review_count = "0",
++        streak_count = columns.review_count and "COALESCE(review_count, 0)" or "0",
++    }
++    local fields = {}
++    for i, field in ipairs(vocabulary_fields) do
++        if field == "title_id" and title_id then
++            fields[i] = title_id
++        elseif columns[field] then
++            fields[i] = field
++            if field == "streak_count" or field == "review_count" then
++                fields[i] = "COALESCE(" .. field .. ", 0)"
++            end
++        else
++            fields[i] = legacy_fields[field] or "NULL"
++        end
++    end
++    return table.concat(fields, ", ")
++end
++
++local function migrateVocabulary(conn)
++    conn:exec(TITLE_TABLE)
++    local title_columns = tableColumns(conn, "main", "title")
++    if not title_columns.filter then
++        conn:exec("ALTER TABLE title ADD filter INTEGER NOT NULL DEFAULT 1")
++    end
++
++    local columns = vocabularyColumns(conn, "main")
++    if not columns.word then
++        conn:exec(VOCABULARY_TABLE:format("vocabulary"))
++    elseif not columns.id then
++        local title_id
++        if columns.book_title then
++            conn:exec("INSERT OR IGNORE INTO title (name) SELECT DISTINCT book_title FROM vocabulary WHERE book_title IS NOT NULL")
++            title_id = "(SELECT id FROM title WHERE name = vocabulary.book_title)"
++            if columns.title_id then title_id = "COALESCE(title_id, " .. title_id .. ")" end
++        end
++        conn:exec(VOCABULARY_TABLE:format("vocabulary_by_id"))
++        conn:exec("INSERT INTO vocabulary_by_id (" .. vocabulary_field_list .. ") SELECT "
++            .. vocabularyProjection(columns, title_id) .. " FROM vocabulary")
++        conn:exec("DROP TABLE vocabulary; ALTER TABLE vocabulary_by_id RENAME TO vocabulary")
++    end
++    conn:exec(VOCABULARY_INDEXES .. "PRAGMA user_version=" .. DB_SCHEMA_VERSION)
++end
+ 
+ local VocabularyBuilder = {
+     path = db_location
+@@ -47,7 +123,7 @@
+         sql = "SELECT count(0) FROM vocabulary WHERE word LIKE '" .. vocab_widget.search_text_sql .. "'"
+     else
+         local where_clause = vocab_widget:check_reverse() and " WHERE due_time <= " .. vocab_widget.reload_time or ""
+-        sql = "SELECT count(0) FROM vocabulary INNER JOIN title ON filter=true AND title_id=id" .. where_clause .. ";"
++        sql = "SELECT count(0) FROM vocabulary INNER JOIN title ON filter=true AND title_id=title.id" .. where_clause .. ";"
      end
+     local count = tonumber(db_conn:rowexec(sql))
      db_conn:close()
+@@ -55,114 +131,30 @@
+ end
+ 
+ function VocabularyBuilder:createDB()
+-    local db_conn = SQ3.open(db_location)
+-    -- Make it WAL, if possible
+-    if Device:canUseWAL() then
+-        db_conn:exec("PRAGMA journal_mode=WAL;")
+-    else
+-        db_conn:exec("PRAGMA journal_mode=TRUNCATE;")
+-    end
+-    -- Create db
+-    db_conn:exec(VOCABULARY_DB_SCHEMA)
+-    -- Check version
+-    local db_version = tonumber(db_conn:rowexec("PRAGMA user_version;"))
+-    if db_version == 0 then
+-        self:insertLookupData(db_conn)
+-        -- Update version
+-        db_conn:exec(string.format("PRAGMA user_version=%d;", DB_SCHEMA_VERSION))
+-    elseif db_version < DB_SCHEMA_VERSION then
+-        local ok, re
+-        local log = function(msg)
+-            logger.warn("[vocab builder db migration]", msg)
+-        end
+-        if db_version < 20220608 then
+-            ok, re = pcall(db_conn.exec, db_conn, "ALTER TABLE vocabulary ADD prev_context TEXT;")
+-            if not ok then log(re) end
+-            ok, re = pcall(db_conn.exec, db_conn, "ALTER TABLE vocabulary ADD next_context TEXT;")
+-            if not ok then log(re) end
+-            ok, re = pcall(db_conn.exec, db_conn, "ALTER TABLE vocabulary ADD title_id INTEGER;")
+-            if not ok then log(re) end
+-            ok, re = pcall(db_conn.exec, db_conn, "INSERT OR IGNORE INTO title (name) SELECT DISTINCT book_title FROM vocabulary;")
+-            if not ok then log(re) end
+-            ok, re = pcall(db_conn.exec, db_conn, "UPDATE vocabulary SET title_id = (SELECT id FROM title WHERE name = book_title);")
+-            if not ok then log(re) end
+-            ok, re = pcall(db_conn.exec, db_conn, "ALTER TABLE vocabulary DROP book_title;")
+-            if not ok then log(re) end
+-        end
+-        if db_version < 20220730 then
+-            ok, re = pcall(db_conn.exec, db_conn, "ALTER TABLE title ADD filter INTEGER NOT NULL DEFAULT 1;")
+-            if not ok then log(re) end
+-        end
+-        if db_version < 20221002 then
+-            ok, re = pcall(db_conn.exec, db_conn, [[
+-                ALTER TABLE vocabulary ADD streak_count INTEGER NULL DEFAULT 0;
+-                UPDATE vocabulary SET streak_count = review_count; ]])
+-            if not ok then log(re) end
+-        end
+-        if db_version < 20240905 then
+-            ok, re = pcall(db_conn.exec, db_conn, "ALTER TABLE vocabulary ADD highlight TEXT;")
+-            if not ok then log(re) end
+-        end
+-
+-        db_conn:exec("CREATE INDEX IF NOT EXISTS title_id_index ON vocabulary(title_id);")
+-        -- Update version
+-        db_conn:exec(string.format("PRAGMA user_version=%d;", DB_SCHEMA_VERSION))
+-
+-    end
+-    db_conn:close()
 -end
 -
 -function VocabularyBuilder:insertLookupData(db_conn)
@@ -944,13 +1204,55 @@
 -        end
 -
 -    end
++    local conn = SQ3.open(db_location)
++    local ok, err = pcall(function()
++        conn:exec(Device:canUseWAL() and "PRAGMA journal_mode=WAL" or "PRAGMA journal_mode=TRUNCATE")
++        conn:exec("BEGIN IMMEDIATE")
++        migrateVocabulary(conn)
++        conn:exec("COMMIT")
++    end)
++    if not ok then pcall(conn.exec, conn, "ROLLBACK") end
++    conn:close()
++    if not ok then error(err) end
  end
-
+ 
  function VocabularyBuilder:_select_items(items, start_idx, reload_time, search_text)
-@@ -277,38 +239,55 @@
+     local conn = SQ3.open(db_location)
+-    local sql
++    local sql = "SELECT vocabulary.*, title.name FROM vocabulary INNER JOIN title ON title_id = title.id"
+     if search_text then
+-        sql = string.format("SELECT * FROM vocabulary INNER JOIN title ON title_id = title.id WHERE word LIKE '%s' LIMIT 32 OFFSET %d", search_text, start_idx-1)
++        sql = sql .. string.format(" WHERE word LIKE '%s' ORDER BY word, vocabulary.id", search_text)
+     elseif not reload_time then
+-        sql = string.format("SELECT * FROM vocabulary INNER JOIN title ON title_id = title.id AND filter = true ORDER BY due_time limit %d OFFSET %d;", 32, start_idx-1)
++        sql = sql .. " AND filter = true ORDER BY due_time, vocabulary.id"
+     else
+-        sql = string.format([[SELECT * FROM vocabulary INNER JOIN title
+-                              ON title_id = title.id AND filter = true
+-                              WHERE due_time <= ]] .. reload_time ..
+-                            " ORDER BY due_time desc limit %d OFFSET %d;", 32, start_idx-1)
+-    end
+-
+-    local results = conn:exec(sql)
++        sql = sql .. " AND filter = true WHERE due_time <= " .. reload_time .. " ORDER BY due_time DESC, vocabulary.id"
++    end
++
++    local results = conn:exec(sql .. " LIMIT 32 OFFSET " .. (start_idx - 1))
      conn:close()
+     if not results then return end
+ 
+@@ -171,6 +163,7 @@
+     for i = 1, #results.word do
+         local item = items[start_idx+i-1]
+         if item and not item.word then
++            item.id = results.id[i]
+             item.word = results.word[i]
+             item.review_count = math.max(0, tonumber(results.review_count[i]))
+             item.streak_count = math.max(0, tonumber(results.streak_count[i]))
+@@ -253,62 +246,79 @@
+     item.due_time = due_time
  end
-
+ 
 +local function writeVocabulary(write)
 +    local conn = SQ3.open(db_location, "rw")
 +    local ok, err = pcall(function()
@@ -963,6 +1265,47 @@
 +    if not ok then error(err) end
 +end
 +
+ function VocabularyBuilder:batchUpdateItems(items)
+-    local sql = [[UPDATE vocabulary
+-                SET review_count = ?,
+-                    streak_count = ?,
+-                    review_time = ?,
+-                        due_time = ?
+-                    WHERE word = ?;]]
+-
+-    local conn = SQ3.open(db_location)
+-    local stmt = conn:prepare(sql)
+-
++    local reviewed = {}
+     for _, item in ipairs(items) do
+         if item.review_time then
+-            stmt:bind(item.review_count, item.streak_count, item.review_time, item.due_time, item.word)
+-            stmt:step()
++            assert(item.id, "Missing Vocabulary card ID")
++            reviewed[#reviewed + 1] = item
++        end
++    end
++    writeVocabulary(function(conn)
++        local stmt = conn:prepare([[
++            UPDATE vocabulary SET review_count = ?, streak_count = ?, review_time = ?, due_time = ?
++            WHERE id = ?
++        ]])
++        for _, item in ipairs(reviewed) do
++            stmt:bind(item.review_count, item.streak_count, item.review_time, item.due_time, item.id):step()
+             stmt:clearbind():reset()
+-            item.review_time = nil
+-        end
+-    end
+-
+-    conn:exec("DELETE FROM title WHERE NOT EXISTS( SELECT title_id FROM vocabulary WHERE id = title_id );")
+-    conn:close()
++        end
++        stmt:close()
++        conn:exec("DELETE FROM title WHERE NOT EXISTS (SELECT 1 FROM vocabulary WHERE title_id = title.id)")
++    end)
++    for _, item in ipairs(reviewed) do item.review_time = nil end
+ end
+ 
  function VocabularyBuilder:insertOrUpdate(entry)
 -    local conn = SQ3.open(db_location)
 -    local stmt = conn:prepare("INSERT OR IGNORE INTO title (name) VALUES (?);")
@@ -991,18 +1334,19 @@
 +        stmt:step()
 +        stmt:close()
 +
-+        stmt = conn:prepare([[INSERT INTO vocabulary (word, title_id, create_time, due_time, review_time, prev_context, next_context, highlight)
-+                            VALUES (?, (SELECT id FROM title WHERE name = ?), ?, ?, ?, ?, ?, ?)
-+                            ON CONFLICT(word) DO UPDATE SET title_id = excluded.title_id,
-+                            create_time = excluded.create_time,
-+                            review_count = MAX(review_count-1, 0),
-+                            streak_count = 0,
-+                            due_time = ?,
-+                            prev_context = ifnull(excluded.prev_context, prev_context),
-+                            next_context = ifnull(excluded.next_context, next_context),
-+                            highlight = ifnull(excluded.highlight, highlight);]]);
-+        stmt:bind(entry.word, entry.book_title, entry.time, entry.time+300, entry.time,
-+                  entry.prev_context, entry.next_context, entry.highlight, entry.time+300)
++        stmt = conn:prepare([[
++            INSERT INTO vocabulary (id, word, title_id, create_time, due_time, review_time, prev_context, next_context, highlight)
++            VALUES (COALESCE(?, lower(hex(randomblob(16)))), ?, (SELECT id FROM title WHERE name = ?), ?, ?, ?, ?, ?, ?)
++            ON CONFLICT(id) DO UPDATE SET title_id = excluded.title_id,
++                review_count = MAX(review_count - 1, 0),
++                streak_count = 0,
++                due_time = excluded.due_time,
++                prev_context = COALESCE(excluded.prev_context, prev_context),
++                next_context = COALESCE(excluded.next_context, next_context),
++                highlight = COALESCE(excluded.highlight, highlight);
++        ]])
++        stmt:bind(entry.id, entry.word, entry.book_title, entry.time, entry.time + 300, entry.time,
++            entry.prev_context, entry.next_context, entry.highlight)
 +        stmt:step()
 +        stmt:close()
 +        if tonumber(conn:rowexec("SELECT changes()")) ~= 1 then
@@ -1010,16 +1354,17 @@
 +        end
 +    end)
  end
-
+ 
  function VocabularyBuilder:hasWord(word)
 -    local conn = SQ3.open(db_location)
 +    local conn = SQ3.open(db_location, "ro")
      local sql = [[SELECT title.name as book_title, create_time, due_time, prev_context, next_context, highlight
-           FROM vocabulary INNER JOIN title ON title_id = title.id WHERE word = ?]]
+-          FROM vocabulary INNER JOIN title ON title_id = title.id WHERE word = ?]]
 -    local stmt = conn:prepare(sql)
 -    stmt:bind(word)
 -    local result = stmt:step()
 -    stmt:close()
++          FROM vocabulary INNER JOIN title ON title_id = title.id WHERE word = ? ORDER BY create_time DESC, vocabulary.id LIMIT 1]]
 +    local ok, result = pcall(function()
 +        local stmt = conn:prepare(sql)
 +        return stmt:bind(word):step()
@@ -1029,10 +1374,10 @@
      if result then
          return {
              book_title = result[1],
-@@ -323,14 +302,15 @@
+@@ -323,24 +333,24 @@
      end
  end
-
+ 
 -function VocabularyBuilder:toggleBookFilter(ids)
 -    local id_string = ""
 -    for key, _ in pairs(ids) do
@@ -1040,6 +1385,16 @@
 -    end
 -    local conn = SQ3.open(db_location)
 -    conn:exec("UPDATE title SET filter = (filter | 1) - (filter & 1) WHERE id in ("..id_string..");")
+-    conn:close()
+-end
+-
+-function VocabularyBuilder:updateBookIdOfWord(word, id)
+-    if not word or type(id) ~= "number" then return end
+-    local conn = SQ3.open(db_location)
+-    local stmt = conn:prepare("UPDATE vocabulary SET title_id = ? WHERE word = ?;")
+-    stmt:bind(id, word)
+-    stmt:step()
+-    stmt:clearbind():reset()
 -    conn:close()
 +function VocabularyBuilder:updateBookFilters(filters)
 +    writeVocabulary(function(conn)
@@ -1050,13 +1405,22 @@
 +        end
 +        stmt:close()
 +    end)
++end
++
++function VocabularyBuilder:updateBookIdOfCard(card_id, title_id)
++    assert(card_id and type(title_id) == "number", "Missing Vocabulary card or title ID")
++    writeVocabulary(function(conn)
++        local stmt = conn:prepare("UPDATE vocabulary SET title_id = ? WHERE id = ?")
++        stmt:bind(title_id, card_id):step()
++        stmt:close()
++    end)
  end
-
- function VocabularyBuilder:updateBookIdOfWord(word, id)
-@@ -355,20 +335,30 @@
+ 
+ function VocabularyBuilder:insertNewBook(title)
+@@ -355,20 +365,30 @@
      return tonumber(result[1])
  end
-
+ 
 -function VocabularyBuilder:changeBookTitle(old_title, title)
 -    local conn = SQ3.open(db_location)
 -    local stmt = conn:prepare("UPDATE title SET name = ? WHERE name = ?;")
@@ -1073,12 +1437,13 @@
 +        end
 +    end)
  end
-
+ 
  function VocabularyBuilder:selectBooks()
 -    local conn = SQ3.open(db_location)
 -    local sql = string.format("SELECT * FROM title")
 -
 -    local results = conn:exec(sql)
+-    conn:close()
 +    local conn = SQ3.open(db_location, "ro")
 +    local ok, results = pcall(function()
 +        local notes = package.loaded.vocab_notes
@@ -1089,14 +1454,14 @@
 +        end
 +        return conn:exec(sql)
 +    end)
-     conn:close()
++    conn:close()
 +    if not ok then error(results) end
-
+ 
      local items = {}
      if not results then return items end
-@@ -391,13 +381,11 @@
+@@ -391,13 +411,12 @@
  end
-
+ 
  function VocabularyBuilder:remove(item)
 -    local conn = SQ3.open(db_location)
 -    local stmt = conn:prepare("DELETE FROM vocabulary WHERE word = ? ;")
@@ -1105,18 +1470,20 @@
 -    stmt:clearbind():reset()
 -
 -    conn:close()
++    assert(item.id, "Missing Vocabulary card ID")
 +    writeVocabulary(function(conn)
-+        local stmt = conn:prepare("DELETE FROM vocabulary WHERE word = ?")
-+        stmt:bind(item.word):step()
++        local stmt = conn:prepare("DELETE FROM vocabulary WHERE id = ?")
++        stmt:bind(item.id):step()
 +        stmt:close()
 +    end)
  end
-
+ 
  function VocabularyBuilder:resetProgress()
-@@ -414,105 +402,390 @@
+@@ -414,105 +433,355 @@
  end
-
-
+ 
+ 
+--- Synchronization
 +local function attachVocabulary(conn, path, schema)
 +    local stmt = conn:prepare("ATTACH DATABASE ? AS " .. schema)
 +    stmt:bind(path)
@@ -1125,48 +1492,52 @@
 +    return tonumber(conn:rowexec("PRAGMA " .. schema .. ".schema_version")) ~= 0
 +end
 +
-+local function vocabularyColumns(conn, schema)
-+    local columns = conn:exec("PRAGMA " .. schema .. ".table_info(vocabulary)")
-+    local present = {}
-+    for _, name in ipairs(columns and columns.name or {}) do
-+        present[name] = true
++local function stageVocabulary(conn, name, schema, columns, title_id)
++    local table_name = "temp." .. name
++    conn:exec(VOCABULARY_TABLE:format(table_name))
++    conn:exec("INSERT INTO " .. table_name .. " (" .. vocabulary_field_list .. ") SELECT "
++        .. vocabularyProjection(columns, title_id) .. " FROM " .. schema .. ".vocabulary")
++end
++
++local function definitionTuple(side, has_metadata)
++    return has_metadata and ("(" .. side .. ".note, " .. side .. ".definition_kind, "
++        .. side .. ".definition_word)") or side .. ".note"
++end
++
++local function definitionConflicts(conn, incoming_columns, cached_columns)
++    if not incoming_columns.note then return end
++    local has_metadata = incoming_columns.definition_kind and incoming_columns.definition_word
++    local existing_note = definitionTuple("existing", has_metadata)
++    local incoming_note = definitionTuple("incoming", has_metadata)
++    local query = [[
++        SELECT existing.word FROM main.vocabulary AS existing
++        JOIN incoming_vocabulary AS incoming ON existing.id = incoming.id
++    ]]
++    if cached_columns.note then
++        query = query .. " LEFT JOIN cached_vocabulary AS base ON base.id = existing.id"
 +    end
-+    return present
-+end
++    query = query .. " WHERE existing.note IS NOT NULL AND incoming.note IS NOT NULL AND ("
 +
-+local function definitionConflict(conn, cached_notes)
-+    local join = cached_notes and [[
-+        LEFT JOIN cached_db.vocabulary AS base ON base.word = existing.word
-+    ]] or ""
-+    local changed = cached_notes and [[
-+        AND base.note IS NOT existing.note AND base.note IS NOT incoming.note
-+    ]] or ""
-+    return conn:rowexec([[
-+        SELECT existing.word FROM main.vocabulary AS existing
-+        JOIN income_db.vocabulary AS incoming ON existing.word = incoming.word
-+    ]] .. join .. [[
-+        WHERE existing.note IS NOT NULL AND incoming.note IS NOT NULL
-+            AND existing.note IS NOT incoming.note
-+    ]] .. changed .. " LIMIT 1")
-+end
++    local definitions_diverge = existing_note .. " IS NOT " .. incoming_note
++    if cached_columns.note then
++        local base_note = definitionTuple("base", has_metadata)
++        definitions_diverge = definitions_diverge .. " AND " .. base_note .. " IS NOT " .. existing_note
++            .. " AND " .. base_note .. " IS NOT " .. incoming_note
++    end
++    query = query .. "(" .. definitions_diverge .. ")"
 +
-+local function sourceConflict(conn, cached_source)
-+    local join = cached_source and [[
-+        LEFT JOIN cached_db.vocabulary AS base ON base.word = existing.word
-+    ]] or ""
-+    -- Older caches have no source to compare; different explicit sources must conflict.
-+    local changed = cached_source and [[
-+        AND NOT (base.note IS existing.note AND base.source IS existing.source)
-+        AND NOT (base.note IS incoming.note AND base.source IS incoming.source)
-+    ]] or ""
-+    return conn:rowexec([[
-+        SELECT existing.word FROM main.vocabulary AS existing
-+        JOIN income_db.vocabulary AS incoming ON existing.word = incoming.word
-+    ]] .. join .. [[
-+        WHERE existing.note IS NOT NULL AND incoming.note IS NOT NULL
-+            AND existing.source IS NOT NULL AND incoming.source IS NOT NULL
-+            AND existing.source IS NOT incoming.source
-+    ]] .. changed .. " LIMIT 1")
++    if incoming_columns.source then
++        local sources_diverge = "existing.source IS NOT NULL AND incoming.source IS NOT NULL AND existing.source IS NOT incoming.source"
++        -- A legacy cache that did not have a source cannot resolve different explicit sources.
++        if cached_columns.source then
++            local base_note = definitionTuple("base", has_metadata)
++            sources_diverge = sources_diverge .. " AND NOT (" .. base_note .. " IS " .. existing_note
++                .. " AND base.source IS existing.source) AND NOT (" .. base_note .. " IS " .. incoming_note
++                .. " AND base.source IS incoming.source)"
++        end
++        query = query .. " OR (" .. sources_diverge .. ")"
++    end
++    return conn:rowexec(query .. ") ORDER BY existing.word, existing.id LIMIT 1")
 +end
 +
 +local schedule_columns = { "create_time", "review_time", "due_time", "review_count", "streak_count" }
@@ -1180,24 +1551,22 @@
 +    local local_schedule = scheduleTuple("existing")
 +    local remote_schedule = scheduleTuple("incoming")
 +    if cached then
-+        base_join = " LEFT JOIN cached_db.vocabulary AS base ON base.word = incoming.word"
++        base_join = " LEFT JOIN cached_vocabulary AS base ON base.id = incoming.id"
 +        local base_schedule = scheduleTuple("base")
 +        local_is_base = local_schedule .. " IS " .. base_schedule
 +        remote_is_base = remote_schedule .. " IS " .. base_schedule
 +    end
 +
-+    -- The incarnation and all review fields form one version. A partial maximum
-+    -- can undo a reset or associate a due date with the wrong review.
 +    local conflict = conn:rowexec([[
-+        SELECT incoming.word FROM income_db.vocabulary AS incoming
-+        JOIN main.vocabulary AS existing ON existing.word = incoming.word
++        SELECT incoming.word FROM incoming_vocabulary AS incoming
++        JOIN main.vocabulary AS existing ON existing.id = incoming.id
 +    ]] .. base_join .. " WHERE " .. local_schedule .. " IS NOT " .. remote_schedule
 +        .. " AND NOT (" .. local_is_base .. " OR " .. remote_is_base .. ")"
-+        .. " ORDER BY incoming.word LIMIT 1")
++        .. " ORDER BY incoming.word, incoming.id LIMIT 1")
 +    if conflict then return nil, conflict end
 +
 +    local fields = {}
-+    local keep_local = "existing.word IS NOT NULL AND " .. remote_is_base
++    local keep_local = "existing.id IS NOT NULL AND " .. remote_is_base
 +    for _, column in ipairs(schedule_columns) do
 +        fields[#fields + 1] = "CASE WHEN " .. keep_local
 +            .. " THEN existing." .. column .. " ELSE incoming." .. column .. " END"
@@ -1205,7 +1574,56 @@
 +    return table.concat(fields, ", "), base_join
 +end
 +
- -- Synchronization
++local function mergeCards(conn, incoming_columns, cached_columns, schedule, base_join, cached)
++    local has_metadata = incoming_columns.definition_kind and incoming_columns.definition_word
++    local local_note = definitionTuple("vocabulary", has_metadata)
++    local incoming_note = definitionTuple("excluded", has_metadata)
++    local base_note = definitionTuple("base", has_metadata)
++    local unchanged = cached_columns.note and (" OR EXISTS (SELECT 1 FROM cached_vocabulary AS base WHERE "
++        .. "base.id = vocabulary.id AND " .. base_note .. " IS " .. local_note .. ")") or ""
++    local use_note = "vocabulary.note IS NULL" .. unchanged
++    local use_source = "false"
++    if incoming_columns.source then
++        local source_unchanged = cached_columns.source and (" OR EXISTS (SELECT 1 FROM cached_vocabulary AS base WHERE "
++            .. "base.id = vocabulary.id AND " .. base_note .. " IS " .. local_note .. " AND base.source IS vocabulary.source)") or unchanged
++        use_source = "excluded.source IS NOT NULL AND (excluded.note IS NOT NULL OR vocabulary.note IS NULL) AND ("
++            .. "vocabulary.note IS NULL OR (" .. incoming_note .. " IS " .. local_note .. " AND vocabulary.source IS NULL)"
++            .. source_unchanged .. ")"
++        use_note = "(excluded.source IS NULL AND (" .. use_note .. ")) OR (" .. use_source .. ")"
++    end
++    use_note = "excluded.note IS NOT NULL AND (" .. use_note .. ")"
++    local use_metadata = use_note
++    if not has_metadata then
++        -- A legacy copy supplies no new metadata. Discard old description of a different definition.
++        use_metadata = use_metadata .. " AND excluded.note IS NOT vocabulary.note"
++    end
++
++    local schedule_fields = table.concat(schedule_columns, ", ")
++    local updates = {
++        "(" .. schedule_fields .. ") = " .. scheduleTuple("excluded"),
++        "note = CASE WHEN " .. use_note .. " THEN excluded.note ELSE vocabulary.note END",
++        "source = CASE WHEN " .. use_source .. " THEN excluded.source ELSE vocabulary.source END",
++    }
++    for _, field in ipairs({ "definition_kind", "definition_word" }) do
++        updates[#updates + 1] = field .. " = CASE WHEN " .. use_metadata
++            .. " THEN excluded." .. field .. " ELSE vocabulary." .. field .. " END"
++    end
++    for _, field in ipairs({ "prev_context", "next_context", "highlight", "title_id" }) do
++        updates[#updates + 1] = field .. " = CASE WHEN " .. use_source .. " THEN excluded." .. field
++            .. " WHEN vocabulary.source IS NOT NULL THEN vocabulary." .. field
++            .. " ELSE COALESCE(excluded." .. field .. ", vocabulary." .. field .. ") END"
++    end
++    local where_clause = cached and "existing.id IS NOT NULL OR base.id IS NULL" or "true"
++    conn:exec([[
++        INSERT INTO vocabulary (id, word, ]] .. schedule_fields .. [[, prev_context, next_context, title_id, highlight,
++            note, source, definition_kind, definition_word)
++        SELECT incoming.id, incoming.word, ]] .. schedule .. [[, incoming.prev_context, incoming.next_context,
++            incoming.title_id, incoming.highlight, incoming.note, incoming.source, incoming.definition_kind, incoming.definition_word
++        FROM incoming_vocabulary AS incoming
++        LEFT JOIN main.vocabulary AS existing ON existing.id = incoming.id
++    ]] .. base_join .. " WHERE " .. where_clause .. " ON CONFLICT(id) DO UPDATE SET " .. table.concat(updates, ", "))
++end
++
  function VocabularyBuilder.onSync(local_path, cached_path, income_path)
 -    -- we try to open income db
 -    local conn_income = SQ3.open(income_path)
@@ -1235,60 +1653,7 @@
 -            DELETE FROM income_db.vocabulary WHERE word IN (
 -                SELECT word FROM cached_db.vocabulary WHERE word NOT IN (
 -                    SELECT word FROM vocabulary
-+    local lfs = require("libs/libkoreader-lfs")
-+    if not lfs.attributes(income_path) then return true end -- First sync.
-+
-+    local conn, conflict, conflict_kind
-+    local started = false
-+    local ok, err = pcall(function()
-+        conn = SQ3.open(local_path, "rw")
-+        assert(attachVocabulary(conn, income_path, "income_db"), "Downloaded vocabulary has no schema")
-+        local cached = cached_path and lfs.attributes(cached_path) and attachVocabulary(conn, cached_path, "cached_db")
-+        local incoming_columns = vocabularyColumns(conn, "income_db")
-+        local cached_columns = cached and vocabularyColumns(conn, "cached_db") or {}
-+        local cached_notes = cached_columns.note
-+
-+        conn:exec("BEGIN IMMEDIATE")
-+        started = true
-+        if cached then
-+            conn:exec([[
-+                -- Apply deletes only to the same entry that both devices synced before.
-+                DELETE FROM income_db.vocabulary WHERE EXISTS (
-+                    SELECT 1 FROM cached_db.vocabulary AS base
-+                    WHERE base.word = income_db.vocabulary.word
-+                        AND base.create_time IS income_db.vocabulary.create_time
-+                ) AND word NOT IN (SELECT word FROM main.vocabulary);
-+                DELETE FROM main.vocabulary WHERE EXISTS (
-+                    SELECT 1 FROM cached_db.vocabulary AS base
-+                    WHERE base.word = main.vocabulary.word
-+                        AND base.create_time IS main.vocabulary.create_time
-+                ) AND word NOT IN (SELECT word FROM income_db.vocabulary);
-+            ]])
-+        end
-+
-+        local schedule, base_join = reconcileSchedules(conn, cached)
-+        if not schedule then
-+            conflict, conflict_kind = base_join, "schedule"
-+            return
-+        end
-+
-+        local note_column, incoming_note, note_update = "", "", ""
-+        local incoming_source = incoming_columns.note and incoming_columns.source
-+        local main_columns = vocabularyColumns(conn, "main")
-+        local use_source = "false"
-+        if incoming_columns.note then
-+            if not main_columns.note then
-+                conn:exec("ALTER TABLE main.vocabulary ADD COLUMN note TEXT")
-+            end
-+            conflict = definitionConflict(conn, cached_notes)
-+            if conflict then return end
-+
-+            note_column, incoming_note = ", note", ", incoming.note"
-+            local unchanged = cached_notes and [[
-+                OR EXISTS (
-+                    SELECT 1 FROM cached_db.vocabulary AS base
-+                    WHERE base.word = vocabulary.word AND base.note IS vocabulary.note
-                 )
+-                )
 -            );
 -            -- We need to delete words that were delete in income_db since last sync
 -            DELETE FROM vocabulary WHERE word IN (
@@ -1357,93 +1722,76 @@
 -    end
 -    conn:close()
 -    return true
-+            ]] or ""
-+            local use_note = "vocabulary.note IS NULL " .. unchanged
-+            if incoming_source then
-+                if not main_columns.source then
-+                    conn:exec("ALTER TABLE main.vocabulary ADD COLUMN source TEXT")
-+                end
-+                conflict = sourceConflict(conn, cached_columns.source)
-+                if conflict then return end
-+                note_column = note_column .. ", source"
-+                incoming_note = incoming_note .. ", incoming.source"
-+                -- Keep the source paired with the winning definition. An older client can
-+                -- update a definition without supplying a new source.
-+                local source_unchanged = cached_columns.source and [[
-+                    OR EXISTS (
-+                        SELECT 1 FROM cached_db.vocabulary AS base
-+                        WHERE base.word = vocabulary.word AND base.note IS vocabulary.note
-+                            AND base.source IS vocabulary.source
-+                    )
-+                ]] or unchanged
-+                use_source = [[excluded.source IS NOT NULL AND (excluded.note IS NOT NULL OR vocabulary.note IS NULL) AND (
-+                    vocabulary.note IS NULL OR (excluded.note IS vocabulary.note AND vocabulary.source IS NULL)
-+                ]] .. source_unchanged .. ")"
-+                note_update = ", source = CASE WHEN " .. use_source .. " THEN excluded.source ELSE vocabulary.source END"
-+                use_note = "(excluded.source IS NULL AND (" .. use_note .. ")) OR (" .. use_source .. ")"
++    local lfs = require("libs/libkoreader-lfs")
++    local conn, conflict, conflict_kind
++    local started = false
++    local ok, err = pcall(function()
++        conn = SQ3.open(local_path, "rw")
++        local downloaded = lfs.attributes(income_path)
++        local cached = cached_path and lfs.attributes(cached_path) and attachVocabulary(conn, cached_path, "cached_db")
++        local cached_columns = cached and vocabularyColumns(conn, "cached_db") or {}
++        cached = cached_columns.word
++        local incoming_columns
++        if downloaded then
++            assert(attachVocabulary(conn, income_path, "income_db"), "Downloaded vocabulary has no schema")
++            incoming_columns = vocabularyColumns(conn, "income_db")
++            assert(incoming_columns.word and incoming_columns.create_time and incoming_columns.due_time,
++                "Downloaded vocabulary has an invalid schema")
++            if cached_columns.id and not incoming_columns.id then
++                conflict_kind = "legacy"
++                error("Downloaded Vocabulary was rewritten in an older format")
 +            end
-+            note_update = note_update .. [[,
-+                note = CASE
-+                    WHEN excluded.note IS NULL THEN vocabulary.note
-+                    WHEN ]] .. use_note .. [[
-+                    THEN excluded.note
-+                    ELSE vocabulary.note
-+                END
-+            ]]
 +        end
 +
-+        local function mergeSourceField(field)
-+            local incoming = "COALESCE(excluded." .. field .. ", vocabulary." .. field .. ")"
-+            if main_columns.source or incoming_source then
-+                return "CASE WHEN " .. use_source .. " THEN excluded." .. field
-+                    .. " WHEN vocabulary.source IS NOT NULL THEN vocabulary." .. field .. " ELSE " .. incoming .. " END"
++        conn:exec("BEGIN IMMEDIATE")
++        started = true
++        migrateVocabulary(conn)
++        if downloaded then
++            local incoming_title
++            if incoming_columns.title_id then
++                assert(tableColumns(conn, "income_db", "title").name, "Downloaded vocabulary has no title table")
++                conn:exec("INSERT OR IGNORE INTO main.title (name) SELECT name FROM income_db.title WHERE name IS NOT NULL")
++                -- Map incoming book groups by name without writing the downloaded file.
++                incoming_title = "(SELECT main.title.id FROM main.title JOIN income_db.title AS remote_title"
++                    .. " ON main.title.name = remote_title.name WHERE remote_title.id = income_db.vocabulary.title_id)"
++            elseif incoming_columns.book_title then
++                conn:exec("INSERT OR IGNORE INTO main.title (name) SELECT DISTINCT book_title FROM income_db.vocabulary WHERE book_title IS NOT NULL")
++                incoming_title = "(SELECT id FROM main.title WHERE name = income_db.vocabulary.book_title)"
 +            end
-+            return incoming
++            stageVocabulary(conn, "incoming_vocabulary", "income_db", incoming_columns, incoming_title)
++            if cached then
++                stageVocabulary(conn, "cached_vocabulary", "cached_db", cached_columns)
++                conn:exec([[
++                    DELETE FROM main.vocabulary WHERE id IN (SELECT id FROM cached_vocabulary)
++                        AND id NOT IN (SELECT id FROM incoming_vocabulary)
++                ]])
++            end
++
++            local schedule, base_join = reconcileSchedules(conn, cached)
++            if not schedule then
++                conflict, conflict_kind = base_join, "schedule"
++                return
++            end
++            conflict = definitionConflicts(conn, incoming_columns, cached_columns)
++            if conflict then return end
++            mergeCards(conn, incoming_columns, cached_columns, schedule, base_join, cached)
 +        end
-+
-+        -- A remote database from an older KOReader may have no highlight column.
-+        local incoming_highlight = incoming_columns.highlight and "incoming.highlight" or "NULL"
-+        local schedule_fields = table.concat(schedule_columns, ", ")
-+        conn:exec([[
-+            INSERT INTO title (name) SELECT name FROM income_db.title WHERE name NOT IN (SELECT name FROM title);
-+
-+            UPDATE income_db.vocabulary SET title_id = ifnull(
-+                (SELECT mid FROM (
-+                    SELECT m.id as mid, title_id as i_tid FROM title as m
-+                    INNER JOIN income_db.title as i ON m.name = i.name
-+                    LEFT JOIN income_db.vocabulary ON title_id = i.id
-+                ) WHERE income_db.vocabulary.title_id = i_tid
-+            ), title_id);
-+
-+            INSERT INTO vocabulary
-+                (word, ]] .. schedule_fields .. [[, prev_context, next_context, title_id, highlight
-+        ]] .. note_column .. [[)
-+            SELECT incoming.word, ]] .. schedule .. [[, incoming.prev_context, incoming.next_context, incoming.title_id,
-+        ]] .. incoming_highlight .. incoming_note .. [[
-+            FROM income_db.vocabulary AS incoming
-+            LEFT JOIN main.vocabulary AS existing ON existing.word = incoming.word
-+        ]] .. base_join .. [[
-+            WHERE true
-+            ON CONFLICT(word) DO UPDATE SET
-+                (]] .. schedule_fields .. ") = " .. scheduleTuple("excluded") .. [[,
-+                prev_context = ]] .. mergeSourceField("prev_context") .. [[,
-+                next_context = ]] .. mergeSourceField("next_context") .. [[,
-+                highlight = ]] .. mergeSourceField("highlight") .. [[,
-+                title_id = ]] .. mergeSourceField("title_id") .. note_update)
 +        conn:exec("COMMIT")
 +        started = false
-+        conn:exec("DETACH income_db")
-+        if cached then conn:exec("DETACH cached_db") end
-+        conn:exec("PRAGMA temp_store = 2")
-+        local vacuum_ok, vacuum_err = pcall(conn.exec, conn, "VACUUM")
-+        if not vacuum_ok then logger.warn("Failed compacting vocab database:", vacuum_err) end
++        if downloaded then
++            conn:exec("DROP TABLE temp.incoming_vocabulary; DETACH income_db")
++            if cached then conn:exec("DROP TABLE temp.cached_vocabulary; DETACH cached_db") end
++            conn:exec("PRAGMA temp_store = 2")
++            local vacuum_ok, vacuum_err = pcall(conn.exec, conn, "VACUUM")
++            if not vacuum_ok then logger.warn("Failed compacting vocab database:", vacuum_err) end
++        end
 +    end)
 +    if conn then
 +        if started then pcall(conn.exec, conn, "ROLLBACK") end
 +        conn:close()
 +    end
 +    if not ok then logger.warn("Vocabulary sync failed:", err) end
-+    if conflict then return false, conflict, conflict_kind end
++    if conflict or conflict_kind then return false, conflict, conflict_kind end
 +    return ok
 +end
 +
@@ -1455,32 +1803,17 @@
 +end
 +
 +local function applyMergedVocabulary(conn)
-+    local columns = {
-+        "title_id", "create_time", "review_time", "due_time", "review_count",
-+        "prev_context", "next_context", "streak_count", "highlight",
-+    }
-+    local staged_columns = vocabularyColumns(conn, "staged")
-+    local main_columns = vocabularyColumns(conn, "main")
-+    for _, field in ipairs({ "note", "source" }) do
-+        if staged_columns[field] then
-+            if not main_columns[field] then
-+                conn:exec("ALTER TABLE main.vocabulary ADD COLUMN " .. field .. " TEXT")
-+            end
-+            table.insert(columns, field)
-+        end
-+    end
-+
++    migrateVocabulary(conn)
 +    local updates = {}
-+    for _, column in ipairs(columns) do
-+        table.insert(updates, column .. " = excluded." .. column)
++    for _, column in ipairs(vocabulary_fields) do
++        if column ~= "id" then updates[#updates + 1] = column .. " = excluded." .. column end
 +    end
-+    local fields = "word, " .. table.concat(columns, ", ")
 +    conn:exec([[
 +        INSERT INTO main.title (id, name, filter)
 +            SELECT id, name, filter FROM staged.title WHERE id NOT IN (SELECT id FROM main.title);
-+        DELETE FROM main.vocabulary WHERE word NOT IN (SELECT word FROM staged.vocabulary);
-+        INSERT INTO main.vocabulary (]] .. fields .. ") SELECT " .. fields .. [[
-+            FROM staged.vocabulary WHERE true ON CONFLICT(word) DO UPDATE SET
++        DELETE FROM main.vocabulary WHERE id NOT IN (SELECT id FROM staged.vocabulary);
++        INSERT INTO main.vocabulary (]] .. vocabulary_field_list .. ") SELECT " .. vocabulary_field_list .. [[
++            FROM staged.vocabulary WHERE true ON CONFLICT(id) DO UPDATE SET
 +    ]] .. table.concat(updates, ", "))
 +end
 +
@@ -1598,7 +1931,7 @@
 +    if not ok then error(result) end
 +    return result
  end
-
+ 
  VocabularyBuilder:init()
 --- a/koreader/frontend/apps/cloudstorage/syncservice.lua
 +++ b/koreader/frontend/apps/cloudstorage/syncservice.lua

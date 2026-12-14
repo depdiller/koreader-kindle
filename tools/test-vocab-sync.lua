@@ -137,16 +137,29 @@ withDatabase(DB.path, function(conn)
     conn:exec("DROP TRIGGER reject_lookup")
 end)
 
-local schema = withDatabase(DB.path, function(conn)
+-- Simulate older devices and caches independently of the schema created by DB:init().
+local legacy_schema = [[
+    CREATE TABLE vocabulary (
+        word TEXT NOT NULL PRIMARY KEY, title_id INTEGER, create_time INTEGER NOT NULL,
+        review_time INTEGER, due_time INTEGER NOT NULL, review_count INTEGER NOT NULL DEFAULT 0,
+        prev_context TEXT, next_context TEXT, streak_count INTEGER DEFAULT 0, highlight TEXT
+    );
+    CREATE TABLE title (id INTEGER PRIMARY KEY, name TEXT UNIQUE, filter INTEGER NOT NULL DEFAULT 1);
+]]
+local new_schema = withDatabase(DB.path, function(conn)
     return conn:exec("SELECT sql FROM sqlite_master WHERE type='table' AND name IN ('title','vocabulary')").sql
 end)
 
-local function fixture(name, words, legacy, no_highlight)
+local function fixture(name, words, legacy, no_highlight, use_id)
     local path = scratch .. "/" .. name .. ".db"
     withDatabase(path, function(conn)
-        for _, sql in ipairs(schema) do conn:exec(sql) end
+        if use_id then
+            for _, sql in ipairs(new_schema) do conn:exec(sql) end
+        else
+            conn:exec(legacy_schema)
+        end
         conn:exec("INSERT INTO title (name) VALUES ('Fixture')")
-        if not legacy then conn:exec("ALTER TABLE vocabulary ADD COLUMN note TEXT") end
+        if not legacy and not use_id then conn:exec("ALTER TABLE vocabulary ADD COLUMN note TEXT") end
         if no_highlight then conn:exec("ALTER TABLE vocabulary DROP COLUMN highlight") end
         local stmt = conn:prepare(legacy
             and "INSERT INTO vocabulary (word, title_id, create_time, due_time) VALUES (?,1,5,50)"
@@ -219,6 +232,7 @@ expect(conflicts, { edit = "first definition", will_delete = "keep until sync" }
 expect(conflict_source, { edit = "second definition", will_restore = "old" })
 
 local write_failure = fixture("sql-failure", { remote_deleted = "use rollback" })
+assert(DB.onSync(write_failure, nil, scratch .. "/no-download.db"))
 local failure_remote = fixture("sql-failure-remote", { new_word = "never partially copy" })
 local failure_base = fixture("sql-failure-cache", { remote_deleted = "use rollback" })
 withDatabase(write_failure, function(conn)
@@ -316,6 +330,18 @@ local function seedCache(path, base, target)
     writeFile(path, readFile(base))
     transport(path, { { download_status = 404, upload_status = 201 } }, target)
     assert(run(path, nil, target), "Could not establish a common ancestor fixture")
+    local cache = path .. ".sync"
+    local marker = withDatabase(cache, function(conn)
+        return conn:rowexec("SELECT target FROM kindlehf_sync_target")
+    end)
+    -- Use the requested ancestor bytes while retaining the confirmed target identity.
+    writeFile(cache, readFile(base))
+    withDatabase(cache, function(conn)
+        conn:exec("CREATE TABLE kindlehf_sync_target (target TEXT PRIMARY KEY NOT NULL)")
+        local stmt = conn:prepare("INSERT INTO kindlehf_sync_target VALUES (?)")
+        stmt:bind(marker):step()
+        stmt:close()
+    end)
     writeFile(path, current)
 end
 
@@ -925,13 +951,6 @@ end
 assert(not run(exhausted) and reads == 3 and writes == 3)
 assert(readFile(exhausted) == exhausted_before and readFile(exhausted .. ".sync") == exhausted_cache)
 
-local migrations = {}
-preload("userpatch", {
-    registerPatchPluginFunc = function(name, callback)
-        assert(name == "vocabbuilder")
-        table.insert(migrations, callback)
-    end,
-})
 preload("ui/event", {})
 preload("ffi/utf8proc", { lowercase = string.lower })
 package.loaded.util.fixUtf8 = function(text) return text end -- Fixture words are valid UTF-8.
@@ -942,8 +961,6 @@ package.loaded.util.partialMD5 = function(path)
     if path == "/other.epub" then return "other-md5" end
 end
 dofile(install .. "/patches/26-vocab-notes.lua")
-migrations[1]()
-migrations[1]()
 local notes = assert(package.loaded.vocab_notes)
 G_reader_settings = { readSetting = function() return { with_context = false } end }
 local reader = {
@@ -969,11 +986,15 @@ withDatabase(DB.path, function(conn)
     conn:exec("UPDATE vocabulary SET due_time=1000, review_count=9, streak_count=4 WHERE source IS NOT NULL")
 end)
 local blank_source = notes.capture("مفردة", "revised", nil, nil)
-local ok, snapshot = notes.saveDefinition(blank_source)
-assert(ok == false and snapshot.note == long_text and snapshot.source == read.source)
-assert(notes.saveDefinition(blank_source, snapshot))
-ok, read = notes.saveDefinition(original, snapshot)
-assert(ok == false and read.note == "revised" and read.source == original.source)
+local ok, reason = notes.saveDefinition(blank_source)
+assert(ok == nil and reason == "missing_source", "New cards still require their own book source")
+blank_source.id = read.id
+assert(notes.saveDefinition(blank_source, read))
+original.id = read.id
+ok, reason = notes.saveDefinition(original, read)
+assert(ok == false and reason == "changed_card")
+read = assert(notes.getCardById(original.id))
+assert(read.note == "revised" and read.source == original.source)
 withDatabase(DB.path, function(conn)
     local due, reviews, streak = conn:rowexec("SELECT due_time, review_count, streak_count FROM vocabulary WHERE source IS NOT NULL")
     assert(tonumber(due) == 1000 and tonumber(reviews) == 9 and tonumber(streak) == 4,
@@ -1037,6 +1058,101 @@ assert(not DB.onSync(legacy_source_local, legacy_source_base, legacy_source_remo
     "Two different book sources silently synced against a legacy source-less cache")
 assert(readFile(legacy_source_local) == local_before and readFile(legacy_source_base) == cache_before
     and readFile(legacy_source_remote) == remote_before, "Failed source merge changed an input")
+
+-- Identifier migration preserves old keys, but new instances of the same word travel independently.
+do
+    local spelling = "lead"
+    local legacy_local = fixture("id-migration-local", { [spelling] = "legacy definition" })
+    local legacy_remote = fixture("id-migration-remote", { [spelling] = "legacy definition" })
+    local legacy_base = fixture("id-migration-base", { [spelling] = "legacy definition" })
+    assert(DB.onSync(legacy_local, legacy_base, legacy_remote))
+    assert(DB.onSync(legacy_remote, legacy_base, legacy_local))
+    local function leadId(path)
+        return withDatabase(path, function(conn)
+            return conn:rowexec("SELECT id FROM vocabulary WHERE word = 'lead'")
+        end)
+    end
+    local legacy_id = leadId(legacy_local)
+    assert(legacy_id == "legacy:5:6C656164" and leadId(legacy_remote) == legacy_id)
+    local function insert(path, note, source, kind, definition_word)
+        return withDatabase(path, function(conn)
+            local stmt = conn:prepare([[
+                INSERT INTO vocabulary (word, title_id, create_time, due_time, note, source, definition_kind, definition_word)
+                VALUES ('lead', 1, 25, 50, ?, ?, ?, ?) RETURNING id
+            ]])
+            local row = stmt:bind(note, source, kind, definition_word):step()
+            stmt:close()
+            return row[1]
+        end)
+    end
+    local local_id = insert(legacy_local, "to guide", "local passage", "dictionary", "lead")
+    local remote_id = insert(legacy_remote, "a metal", "remote passage", "dictionary", "lead")
+    assert(local_id:match("^[0-9a-f]+$") and #local_id == 32 and local_id ~= remote_id)
+    assert(DB.onSync(legacy_local, legacy_base, legacy_remote))
+    local function cards(path)
+        return withDatabase(path, function(conn)
+            return conn:exec("SELECT id, note, source, definition_kind, definition_word, due_time FROM vocabulary ORDER BY id")
+        end)
+    end
+    local merged = cards(legacy_local)
+    assert(#merged.id == 3 and merged.id[3] == legacy_id, "Same-spelling cards shared an identity")
+
+    local shared = fixture("id-migration-shared", {}, false, false, true)
+    writeFile(shared, readFile(legacy_local))
+    writeFile(legacy_remote, readFile(shared))
+    local function change(path, sql, card_id)
+        withDatabase(path, function(conn)
+            local stmt = conn:prepare(sql)
+            stmt:bind(card_id):step()
+            stmt:close()
+        end)
+    end
+    change(legacy_local, "UPDATE vocabulary SET due_time = 80 WHERE id = ?", local_id)
+    change(legacy_remote, "UPDATE vocabulary SET due_time = 90 WHERE id = ?", remote_id)
+    change(legacy_remote, "UPDATE vocabulary SET note = 'a metallic element', source = 'new passage',"
+        .. " definition_kind = 'ai', definition_word = 'lead metal' WHERE id = ?", remote_id)
+    assert(DB.onSync(legacy_local, shared, legacy_remote))
+    local function testCard(path, card_id, note, source, kind, definition_word, due_time)
+        local result = cards(path)
+        for i, id in ipairs(result.id) do
+            if id == card_id then
+                assert(result.note[i] == note and result.source[i] == source and result.definition_kind[i] == kind
+                    and result.definition_word[i] == definition_word and tonumber(result.due_time[i]) == due_time,
+                    "An edit from another card leaked into " .. card_id)
+                return
+            end
+        end
+        error("Missing card " .. card_id)
+    end
+    testCard(legacy_local, local_id, "to guide", "local passage", "dictionary", "lead", 80)
+    testCard(legacy_local, remote_id, "a metallic element", "new passage", "ai", "lead metal", 90)
+
+    writeFile(shared, readFile(legacy_local))
+    writeFile(legacy_remote, readFile(shared))
+    change(legacy_local, "UPDATE vocabulary SET note = 'different definition' WHERE id = ?", remote_id)
+    change(legacy_remote, "UPDATE vocabulary SET definition_word = 'other headword', source = 'other passage' WHERE id = ?", remote_id)
+    local before, before_remote = readFile(legacy_local), readFile(legacy_remote)
+    local synced, conflict = DB.onSync(legacy_local, shared, legacy_remote)
+    assert(not synced and conflict == spelling, "Concurrent definition and provenance changes silently combined")
+    assert(readFile(legacy_local) == before and readFile(legacy_remote) == before_remote, "Conflicting sync changed an input")
+    writeFile(legacy_local, readFile(shared))
+    writeFile(legacy_remote, readFile(shared))
+
+    change(legacy_local, "DELETE FROM vocabulary WHERE id = ?", local_id)
+    local new_id = insert(legacy_local, "to be in front", "later in the book", "dictionary", "lead")
+    assert(new_id ~= local_id and DB.onSync(legacy_remote, shared, legacy_local))
+    merged = cards(legacy_remote)
+    assert(#merged.id == 3, "Deleting and recreating a same-spelling card affected a sibling")
+    for _, id in ipairs(merged.id) do assert(id ~= local_id, "The removed card was resurrected") end
+    testCard(legacy_remote, new_id, "to be in front", "later in the book", "dictionary", "lead", 50)
+    testCard(legacy_remote, remote_id, "a metallic element", "new passage", "ai", "lead metal", 90)
+
+    local downgrade = fixture("id-migration-downgrade", { [spelling] = "legacy definition" })
+    local before_downgrade = readFile(legacy_remote)
+    local downloaded, _, kind = DB.onSync(legacy_remote, shared, downgrade)
+    assert(not downloaded and kind == "legacy", "A legacy upload could erase cards after a confirmed ID-based sync")
+    assert(readFile(legacy_remote) == before_downgrade, "Rejecting a downgrade changed the local database")
+end
 
 -- Native SQL can already be hot before Words registers its first Lua scalar.
 do

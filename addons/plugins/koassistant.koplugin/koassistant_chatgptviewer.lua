@@ -1104,35 +1104,62 @@ function ChatGPTViewer:isDefinitionView()
   return self.minimal_buttons or self.compact_view or self.dictionary_view
 end
 
-function ChatGPTViewer:refreshVocabularyAction()
-  local button = self.button_table and self.button_table:getButtonById("vocab_add")
+function ChatGPTViewer:getVocabularyWord()
+  return self._vocabulary_entry and self._vocabulary_entry.word or self.original_highlighted_text
+end
+
+function ChatGPTViewer:getVocabularyCards()
   local notes = package.loaded.vocab_notes
-  local word = self.original_highlighted_text
-  if not button or not button.enabled or not notes or not word then return end
-  local saved, err = notes.hasWord(word)
-  if saved == nil then
+  local word = self:getVocabularyWord()
+  if not notes or not word or word == "" then return {} end
+  local cards, err = notes.getCards(word)
+  if not cards then
     logger.warn("KOAssistant: failed to read Vocabulary state", err)
-    return
   end
-  local label = saved and _("View card") or _("Add to Vocabulary")
-  if button.text == label then return end
-  button:setText(label, button.width)
-  UIManager:setDirty(self, "ui", button.dimen)
+  return cards or {}
+end
+
+function ChatGPTViewer:openVocabularyCards()
+  local notes = package.loaded.vocab_notes
+  local word = self:getVocabularyWord()
+  if not notes or not word or #self:getVocabularyCards() == 0 then return end
+  local ReaderUI = require("apps/reader/readerui")
+  if not notes.openCard(word, ReaderUI.instance or self._ui, self) then
+    UIManager:show(Notification:new{ text = _("Unable to open Vocabulary card."), timeout = 2 })
+  end
+end
+
+function ChatGPTViewer:refreshVocabularyAction()
+  self._vocabulary_card_count = #self:getVocabularyCards()
+  if not self.translate_view then return end
+  local button = self.button_table and self.button_table:getButtonById("vocab_add")
+  local label = self._vocabulary_card_count > 0 and _("View card") or _("Add to Vocabulary")
+  if button and button.text ~= label then
+    button:setText(label, button.width)
+    UIManager:setDirty(self, "ui", button.dimen)
+  end
 end
 
 function ChatGPTViewer:getVocabularyAction()
-  local notes = package.loaded.vocab_notes
-  local word = self.original_highlighted_text
-  local has_word = notes and word and word ~= ""
-  local saved = has_word and notes.hasWord(word)
-  local enabled = has_word and (saved or getLatestResponse(self._message_history or self.original_history):find("%S"))
+  local word = self:getVocabularyWord()
+  local response = getLatestResponse(self._message_history or self.original_history)
+  self._vocabulary_card_count = #self:getVocabularyCards()
+  local view_translation = self.translate_view and self._vocabulary_card_count > 0
   local add_label, view_label = _("Add to Vocabulary"), _("View card")
   return {
-    text = saved and view_label or add_label,
+    text = view_translation and view_label or add_label,
     min_width = math.max(ActionGrid.labelWidth(add_label), ActionGrid.labelWidth(view_label)),
     id = "vocab_add",
-    enabled = not not enabled,
-    callback = function() self:activateVocabularyCard() end,
+    enabled = not not (package.loaded.vocab_notes and word and word ~= ""
+      and (view_translation or response:find("%S"))),
+    callback = function()
+      if self.translate_view and #self:getVocabularyCards() > 0 then
+        self:openVocabularyCards()
+      else
+        self:activateVocabularyCard()
+      end
+    end,
+    hold_callback = function() self:openVocabularyCards() end,
   }
 end
 
@@ -1236,38 +1263,28 @@ end
 
 function ChatGPTViewer:activateVocabularyCard()
   local notes = package.loaded.vocab_notes
-  local word = self.original_highlighted_text
+  local word = self:getVocabularyWord()
   if not notes or not word or word == "" then return end
-  local saved, err = notes.hasWord(word)
+  local response = getLatestResponse(self._message_history or self.original_history)
+  if not response:find("%S") then return end
+  local entry = {}
+  for key, value in pairs(self._vocabulary_entry or {}) do entry[key] = value end
+  entry.word = word
+  entry.note = response
+  if not self.translate_view then
+    entry.definition_kind = "ai"
+    entry.definition_word = self.original_highlighted_text
+  end
+  local ok, detail = notes.saveDefinition(entry)
   local message
-  if saved == nil then
-    logger.warn("KOAssistant: failed to read Vocabulary state", err)
-    message = _("Unable to read Vocabulary.")
-  elseif saved then
-    local ReaderUI = require("apps/reader/readerui")
-    local opened = notes.openCard(word, ReaderUI.instance or self._ui, self)
+  if ok then
     self:refreshVocabularyAction()
-    if opened then return end
-    message = _("Unable to open Vocabulary card.")
+    message = T(_("Added '%1' to vocabulary"), word)
+  elseif detail == "missing_source" then
+    message = _("Select text in a book to save its source.")
   else
-    local features = self.configuration.features or {}
-    local book = features.book_metadata
-    local response = getLatestResponse(self._message_history or self.original_history)
-    if not response:find("%S") then return end
-    -- Keep the captured source and save only the assistant's current answer.
-    local entry = { word = word, book_title = book and book.title or _("AI lookup") }
-    for key, value in pairs(self._vocabulary_entry or {}) do entry[key] = value end
-    entry.note = response
-    local ok, detail = notes.addWord(entry)
-    if ok then
-      self:refreshVocabularyAction()
-      message = T(_("Added '%1' to vocabulary"), word)
-    elseif detail == "missing_source" then
-      message = _("Select text in a book to save its source.")
-    else
-      logger.warn("KOAssistant: failed to add Vocabulary word", detail)
-      message = _("Error adding to vocabulary.")
-    end
+    logger.warn("KOAssistant: failed to add vocabulary word", detail)
+    message = _("Error adding to vocabulary.")
   end
   UIManager:show(Notification:new{ text = message, timeout = 2 })
 end
@@ -2807,19 +2824,32 @@ function ChatGPTViewer:init()
       available[#available + 1] = action
     end
   end
+  local can_view_vocabulary = self:isDefinitionView() and self:getVocabularyWord() and package.loaded.vocab_notes
   local more = {
     id = "dictionary_actions",
     text = _("More…"),
     callback = function()
+      local actions = {}
+      if can_view_vocabulary then
+        local count = #self:getVocabularyCards()
+        if count > 0 then
+          actions[#actions + 1] = {
+            id = "vocab_view",
+            text = count == 1 and _("View card") or T(_("View cards (%1)"), count),
+            callback = function() self:openVocabularyCards() end,
+          }
+        end
+      end
       for _, action in ipairs(available) do
         if action.text_func then action.text = action.text_func() end
+        actions[#actions + 1] = action
       end
       local max_width = math.min(Screen:scaleBySize(356), self.frame.dimen.w - 2 * Size.margin.default)
-      local rows, menu_width = ActionGrid.layout(available, max_width)
+      local rows, menu_width = ActionGrid.layout(actions, max_width)
       self:showActionsMenu("dictionary_actions", rows, menu_width)
     end,
   }
-  local control = ActionGrid.actionOrMenu(available, more)
+  local control = can_view_vocabulary and more or ActionGrid.actionOrMenu(available, more)
   if control then
     if control.opens_submenu then
       local callback = control.callback
@@ -3793,6 +3823,10 @@ function ChatGPTViewer:onCloseWidget()
     UIManager:close(self._request_failure_dialog)
   end
   ActionMenu.close(self)
+  local parent = self._vocabulary_parent
+  if parent and parent.refreshVocabularyAction and UIManager:isWidgetShown(parent) then
+    parent:refreshVocabularyAction()
+  end
   UIManager:setDirty(nil, function()
     return "ui", self.frame.dimen
   end)
@@ -4030,6 +4064,7 @@ function ChatGPTViewer:expandToFullView()
     original_history = message_history,
     original_highlighted_text = self.original_highlighted_text,
     _vocabulary_entry = self._vocabulary_entry,
+    _vocabulary_parent = self._vocabulary_parent,
     _ui = self._ui,
     _plugin = self._plugin,
     configuration = config_for_full_view,
@@ -4105,6 +4140,7 @@ function ChatGPTViewer:expandToDictionaryView()
     _ui = self._ui,
     _plugin = self._plugin,
     _vocabulary_entry = self._vocabulary_entry,
+    _vocabulary_parent = self._vocabulary_parent,
     configuration = config_for_dict_view,
     onAskQuestion = self.onAskQuestion,
     save_callback = self.save_callback,
@@ -5447,6 +5483,7 @@ function ChatGPTViewer:captureState()
     compact_view = self.compact_view,
     dictionary_view = self.dictionary_view,
     _vocabulary_entry = self._vocabulary_entry,
+    _vocabulary_parent = self._vocabulary_parent,
     original_history = self.original_history,
     original_highlighted_text = self.original_highlighted_text,
     assistant_turn_count = self._message_history and self._message_history:getAssistantTurnCount(),

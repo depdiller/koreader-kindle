@@ -1,0 +1,407 @@
+local Device = require("device")
+local Event = require("ui/event")
+local Geom = require("ui/geometry")
+local UIManager = require("ui/uimanager")
+local NetworkMgr = require("ui/network/manager")
+local time = require("ui/time")
+local SQ3 = require("lua-ljsqlite3/init")
+local DataStorage = require("datastorage")
+local dbg = require("dbg")
+
+local screen = Device.screen
+local notes = require("vocab_notes")
+local supportsMultipleCards = notes.getCards ~= nil
+
+local function top()
+    return UIManager:getTopmostVisibleWidget()
+end
+
+local function gesture(name, point)
+    UIManager:sendEvent(Event:new("Gesture", { ges = name, pos = point, time = time.now() }))
+end
+
+local function tap(box)
+    gesture("tap", Geom:new{ x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h / 2) })
+end
+
+local function shot(output, name)
+    UIManager:forceRePaint()
+    screen:shot(output .. "/" .. name .. ".png")
+end
+
+local function action(widget, label)
+    for _, row in ipairs(widget.layout) do
+        for _, button in ipairs(row) do
+            if button.text and button.text:find(label, 1, true) == 1 then return button end
+        end
+    end
+    error("Missing Vocabulary action: " .. label)
+end
+
+local function dismiss(text)
+    local notice = top()
+    assert(type(notice.text) == "string" and notice.text:find(text, 1, true), "Missing status: " .. text)
+    UIManager:close(notice)
+end
+
+local function selectDefinition(popup, first, last)
+    UIManager:forceRePaint()
+    local textbox = popup.stw_widget.text_widget
+    local function point(character)
+        local x, y = textbox:_getXYForCharPos(character)
+        return Geom:new{ x = textbox.dimen.x + x + 1, y = textbox.dimen.y + y + 3 }
+    end
+    gesture("hold", point(first))
+    if last then gesture("hold_pan", point(last)) end
+    gesture("hold_release", point(last or first))
+    local menu = top()
+    assert(menu ~= popup and menu:getButtonById("save_definition"), "No definition selection menu")
+    return menu
+end
+
+local function replaceQuery(query)
+    local scope = require("koassistant_dialogs").launchArtifactChat
+    for index = 1, debug.getinfo(scope, "u").nups do
+        local name, original = debug.getupvalue(scope, index)
+        if name == "queryChatGPT" then
+            debug.setupvalue(scope, index, query)
+            return function() debug.setupvalue(scope, index, original) end
+        end
+    end
+    error("Could not install the local KOAssistant request fixture")
+end
+
+return function(reader, _, output, finish)
+    local geography = assert(io.open(output .. "/capture-geometry.tsv", "w"))
+    geography:write("screen\tx\ty\tw\th\n")
+    local refresh = assert(io.open(output .. "/capture-refresh.tsv", "w"))
+    refresh:write("stage\tmode\tx\ty\tw\th\n")
+    local stage
+    local prev_log = dbg.v
+    dbg.v = function(self, message, update, ...)
+        if stage and message == "triggering refresh" and update.region then
+            local area = update.region
+            refresh:write(("%s\t%s\t%d\t%d\t%d\t%d\n"):format(stage, update.mode, area.x, area.y, area.w, area.h))
+        end
+        return prev_log(self, message, update, ...)
+    end
+
+    local function endTest(ok, err)
+        dbg.v = prev_log
+        geography:close()
+        refresh:close()
+        finish(ok, err)
+    end
+
+    local function waitForLookup(previous, word, callback)
+        local deadline = time.now() + time.s(8)
+        local function step()
+            local popup = reader.dictionary.dict_window
+            if popup and popup ~= previous and UIManager:isWidgetShown(popup) then
+                local ok, err = xpcall(function()
+                    assert(popup.lookupword == word, "Unexpected article: " .. tostring(popup.lookupword))
+                    callback(popup)
+                end, debug.traceback)
+                if not ok then endTest(false, err) end
+            elseif time.now() >= deadline then
+                endTest(false, "Dictionary lookup did not open: " .. word)
+            else
+                UIManager:scheduleIn(0.05, step)
+            end
+        end
+        step()
+    end
+
+    local function bookLookup(word, callback)
+        UIManager:forceRePaint()
+        for y = 8, math.min(450, screen:getHeight() / 2), 5 do
+            for x = 8, screen:getWidth() - 8, 8 do
+                local point = Geom:new{ x = x, y = y }
+                local page = reader.view:screenToPageTransform(point)
+                local result = page and reader.document:getWordFromPosition(page, true)
+                if result and result.word == word then
+                    reader.highlight:onHold(nil, { pos = point })
+                    local selection = assert(reader.highlight.selected_text)
+                    assert(selection.text == word)
+                    local previous = reader.dictionary.dict_window
+                    reader.dictionary:onLookupWord(word, true, nil, reader.highlight)
+                    waitForLookup(previous, word, function(popup) callback(popup, selection) end)
+                    return
+                end
+            end
+        end
+        error("Could not find fixture word " .. word)
+    end
+
+    local function followLink(popup, word, callback)
+        -- Exercise the hyperlink callback installed in the native StarDict HTML viewer.
+        local html = popup.text_widget.htmlbox_widget
+        local box = html.dimen
+        assert(html.html_link_tapped_callback)({ uri = "bword://" .. word,
+            x0 = box.x, y0 = box.y, x1 = box.x + 30, y1 = box.y + 20 })
+        waitForLookup(popup, word, callback)
+    end
+
+    local function add(popup)
+        local button = assert(popup.button_table:getButtonById("vocabulary"))
+        assert(button.text == "Add to Vocabulary")
+        button.callback()
+    end
+
+    local function onlyCard(word)
+        local cards = assert(notes.getCards(word))
+        assert(#cards == 1, "Expected one card for " .. word)
+        return cards[1]
+    end
+
+    local function registerCard(card, name)
+        local area = card.frame.dimen
+        assert(area.x >= 0 and area.y >= 0 and area.x + area.w <= screen:getWidth()
+            and area.y + area.h <= screen:getHeight(), "Card extends off screen")
+        geography:write(("%s\t%d\t%d\t%d\t%d\n"):format(name, area.x, area.y, area.w, area.h))
+    end
+
+    local function openCard(popup, file)
+        stage = file
+        popup:openVocabularyCards()
+        local card = top()
+        assert(card ~= popup and card.scroll_text_w)
+        shot(output, file)
+        registerCard(card, file)
+        stage = nil
+        return card
+    end
+
+    local function openSaved(word, parent)
+        assert(notes.openCard(word, reader, parent))
+        return top()
+    end
+
+    local function openFromList(list, note)
+        for _, item in ipairs(assert(list.item_table)) do
+            if item.text:find(note, 1, true) then
+                list:onMenuSelect(item)
+                local card = top()
+                assert(card ~= list and card.scroll_text_w)
+                return card
+            end
+        end
+        error("Missing saved definition: " .. note)
+    end
+
+    local function assertCaption(card, last_line, caption, word)
+        local text = card.scroll_text_w.text_widget.text
+        local from = assert(text:find(last_line .. "\n" .. caption, 1, true), "Caption isn't below its definition")
+        if word then assert(text:find(word, from + #last_line + #caption, true), "Missing caption headword") end
+    end
+
+    local function showRun(popup, selected)
+        shot(output, "run-dictionary")
+        selectDefinition(popup, 3):getButtonById("save_definition").callback()
+        dismiss("Definition saved to Vocabulary.")
+        selectDefinition(popup, 23):getButtonById("save_definition").callback()
+        if not supportsMultipleCards then
+            assert(top().title == "Compare definitions")
+            shot(output, "run-second-save")
+            endTest(true)
+            return
+        end
+        dismiss("Definition saved to Vocabulary.")
+        local cards = assert(notes.getCards("run"))
+        assert(#cards == 2 and cards[1].id ~= cards[2].id and cards[1].note ~= cards[2].note)
+        for _, card in ipairs(cards) do
+            assert(card.definition_kind == "dictionary" and card.definition_word == "run"
+                and notes.resolveSource(card, reader) == selected.pos0)
+        end
+        shot(output, "run-saved-count")
+        UIManager:forceRePaint()
+        local hit = assert(popup._vocabulary_status_hit, "No target for the saved-card count")
+        tap(hit)
+        local list = top()
+        assert(list ~= popup and not list.scroll_text_w and #list.item_table == 2)
+        shot(output, "run-two-cards")
+        local opened = openFromList(list, cards[1].note)
+        assertCaption(opened, cards[1].note, "Dictionary")
+        opened:onClose()
+        UIManager:close(list)
+        popup:onClose()
+        local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
+        db:exec("UPDATE vocabulary SET due_time = " .. (os.time() + 7200))
+        local due = db:prepare("UPDATE vocabulary SET due_time = ? WHERE id = ?")
+        due:bind(0, cards[1].id):step()
+        due:clearbind():reset()
+        due:bind(1, cards[2].id):step()
+        due:close()
+        db:close()
+        assert(reader:handleEvent(Event:new("ShowVocabBuilder")))
+        local review = top()
+        action(review, "Start review").callback()
+        assert(review.review_item.id == cards[1].id)
+        shot(output, "run-review-front")
+        action(review, "Show answer").callback()
+        shot(output, "run-review-first")
+        action(review, "Remembered").callback()
+        assert(review.review_item.id == cards[2].id)
+        action(review, "Show answer").callback()
+        shot(output, "run-review-second")
+        local first, second = notes.getCardById(cards[1].id), notes.getCardById(cards[2].id)
+        assert(first.due_time > os.time() and second.due_time == 1, "Rating one card changed the other")
+        assert(notes.saveDefinition({ id = first.id, word = first.word, note = "An edited definition." }, first))
+        local edited = notes.getCardById(first.id)
+        assert(edited.note == "An edited definition." and edited.due_time == first.due_time
+            and edited.definition_word == first.definition_word and notes.getCardById(second.id).note == second.note)
+        local stale, reason = notes.saveDefinition({ id = first.id, word = first.word, note = "Stale edit." }, first)
+        assert(stale == false and reason == "changed_card", "An old editor could overwrite a later edit")
+        endTest(true)
+    end
+
+    local function showMarch(popup, selected)
+        selectDefinition(popup, 6):getButtonById("lookup_selection").callback()
+        waitForLookup(popup, "advance", function(child)
+            add(child)
+            local saved = onlyCard("march")
+            assert(saved.definition_kind == "dictionary" and saved.definition_word == "advance"
+                and notes.resolveSource(saved, reader) == selected.pos0)
+            assert(not notes.hasWord("advance"))
+            local card = openCard(child, "march-nested-selection-card")
+            card:onClose()
+            child:onClose()
+            popup:onClose()
+            bookLookup("run", showRun)
+        end)
+    end
+
+    local function goAi(root, child, selection)
+        local assistant = reader.koassistant
+        assistant.settings:saveSetting("dictionary_popup_actions", { "dictionary" })
+        local response = "To move or travel to another place.\n\nExample: We go home together."
+        local complete
+        local restore = replaceQuery(function(_, config, callback)
+            assert(not config.features.selection_data or not config.features.selection_data.text
+                or config.features.selection_data.text == "go", "Dict AI queried the book's original word")
+            complete = callback
+        end)
+        -- Refresh the actions from the local setting before tapping the native Dict AI button.
+        local ai = assert(child.button_table:getButtonById("koa_dictionary_dictionary"), "No Dict AI button")
+        local defer, online = NetworkMgr.willRerunWhenOnline, NetworkMgr.runWhenOnline
+        NetworkMgr.willRerunWhenOnline = function() return false end
+        NetworkMgr.runWhenOnline = function(_, run) run() end
+        local ok, err = pcall(ai.callback)
+        NetworkMgr.willRerunWhenOnline, NetworkMgr.runWhenOnline = defer, online
+        restore()
+        assert(ok, err)
+        assert(complete, "Dict AI did not query the nested entry")(true, response)
+        UIManager:forceRePaint()
+        local result = top()
+        assert(result.original_highlighted_text == "go" and result:isDefinitionView())
+        result.button_table:getButtonById("vocab_add").callback()
+        if top() ~= result then UIManager:close(top()) end
+        local cards = notes.getCards("went")
+        local saved
+        for _, item in ipairs(cards) do
+            if item.definition_kind == "ai" then saved = item end
+        end
+        assert(saved and saved.definition_word == "go" and saved.note == response
+            and notes.resolveSource(saved, reader) == selection.pos0, "Dict AI lost the original book selection")
+        local card = openSaved("went", result)
+        assert(card ~= result and #card.item_table == 3)
+        shot(output, "went-dictionary-and-ai-cards")
+        local ai_card = openFromList(card, "To move or travel to another place.")
+        assertCaption(ai_card, "Example: We go home together.", "Dict AI", "go")
+        shot(output, "went-dict-ai-card")
+        ai_card:onClose()
+        UIManager:close(card)
+        local area = result.scroll_text_w.dimen
+        local point = Geom:new{ x = area.x + 40, y = area.y + 20 }
+        result:showTextSelectionPopup("To move or travel to another place.", point)
+        local selection_menu = assert(result._text_selection_popup)
+        selection_menu:getButtonById("save_definition").callback()
+        dismiss("Definition saved to Vocabulary.")
+        local ai_selected
+        for _, item in ipairs(notes.getCards("went")) do
+            if item.note == "To move or travel to another place." then ai_selected = item end
+        end
+        assert(ai_selected and ai_selected.definition_kind == "ai" and ai_selected.definition_word == "go"
+            and notes.resolveSource(ai_selected, reader) == selection.pos0)
+        result:showTextSelectionPopup("travel", point)
+        local lookup = assert(result._text_selection_popup):getButtonById("lookup_selection")
+        lookup.callback()
+        waitForLookup(child, "travel", function(nested)
+            add(nested)
+            local travel
+            for _, item in ipairs(notes.getCards("went")) do
+                if item.definition_word == "travel" then travel = item end
+            end
+            assert(travel and travel.definition_kind == "dictionary" and travel.note == "To make a trip or journey."
+                and notes.resolveSource(travel, reader) == selection.pos0 and not notes.hasWord("travel"))
+            local picker = openSaved("went", nested)
+            local latest = openFromList(picker, "To make a trip or journey.")
+            assertCaption(latest, "To make a trip or journey.", "Dictionary entry:", "travel")
+            shot(output, "went-dict-ai-to-dictionary-card")
+            latest:onClose()
+            UIManager:close(picker)
+            nested:onClose()
+            result:onClose()
+            child:onClose()
+            root:onClose()
+            bookLookup("march", showMarch)
+        end)
+    end
+
+    local function showWent(root, selection)
+        shot(output, "went-dictionary")
+        followLink(root, "go", function(child)
+            assert(child.is_html and not child.highlight)
+            shot(output, "went-go-dictionary")
+            add(child)
+            if not supportsMultipleCards then
+                shot(output, "went-go-save-blocked")
+                dismiss("Select text in a book to save its source.")
+                assert(not notes.hasWord("went") and not notes.hasWord("go"))
+                child:onClose()
+                root:onClose()
+                bookLookup("run", showRun)
+                return
+            end
+            local first = onlyCard("went")
+            assert(first.definition_kind == "dictionary" and first.definition_word == "go"
+                and notes.resolveSource(first, reader) == selection.pos0 and not notes.hasWord("go"))
+            local card = openCard(child, "went-go-card")
+            assert(card.title == "went" and card.text:find("To move from one place to another.", 1, true))
+            assertCaption(card, "To move from one place to another.", "Dictionary entry:", "go")
+            assert(card.open_source, "The linked article lost View in book")
+            card:onClose()
+            followLink(child, "glossary", function(long)
+                add(long)
+                local list = openSaved("went", long)
+                shot(output, "went-stacked-cards")
+                local long_card = openFromList(list, "A long reference article")
+                assert(long_card.title == "went" and long_card.scroll_text_w.v_scroll_bar)
+                assertCaption(long_card, "End of the reference article.", "Dictionary entry:", "glossary")
+                shot(output, "went-long-card-start")
+                registerCard(long_card, "went-long-card-start")
+                stage = "went-long-card-scroll"
+                long_card.scroll_text_w:scrollToBottom()
+                shot(output, "went-long-card-end")
+                stage = nil
+                assert(long_card.scroll_text_w.v_scroll_bar.high == 1)
+                long_card:onClose()
+                UIManager:close(list)
+                local saved
+                for _, item in ipairs(notes.getCards("went")) do
+                    if item.definition_word == "glossary" then saved = item end
+                end
+                assert(saved and notes.resolveSource(saved, reader) == selection.pos0
+                    and saved.note:find("End of the reference article.", 1, true))
+                long:onClose()
+                goAi(root, child, selection)
+            end)
+        end)
+    end
+
+    local ok, err = xpcall(function()
+        reader.koassistant.settings:saveSetting("dictionary_popup_actions", { "dictionary" })
+        bookLookup("went", showWent)
+    end, debug.traceback)
+    if not ok then endTest(false, err) end
+end

@@ -134,22 +134,28 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                 text = _("Look up"),
                 callback = function()
                     closeMenu()
-                    local ui = opts.ui
-                    ui:handleEvent(Event:new("LookupWord", text))
+                    local context = owner and opts.vocabulary_entry
+                        and { entry = opts.vocabulary_entry, parent = owner }
+                    opts.ui:handleEvent(Event:new("LookupWord", text, nil, nil, nil, nil, nil, context))
                 end,
             }
         end
-        -- Use the same key as the answer's Vocabulary button, including multiword lookups.
-        local word = opts.original_highlighted_text
+        -- The source word stays fixed while the AI query changes in nested lookups.
+        local query = opts.original_highlighted_text
+        local word = opts.vocabulary_entry and opts.vocabulary_entry.word or query
         if saveVocabularySelection and word and word:find("%S") then
             actions[#actions + 1] = {
                 id = "save_definition",
                 text = _("Save as definition"),
                 callback = function()
                     local highlight = getBookHighlight(opts)
+                    local definition_view = owner and owner.isDefinitionView
+                        and owner:isDefinitionView() and not owner.translate_view
                     saveVocabularySelection(word, text, highlight and opts.ui, highlight and opts.selection, {
                         owner = dialog,
-                        source_entry = opts.vocabulary_entry,
+                        entry = opts.vocabulary_entry,
+                        definition_kind = definition_view and "ai" or nil,
+                        definition_word = definition_view and query or nil,
                         on_saved = function()
                             closeMenu()
                             if owner and owner.refreshVocabularyAction then owner:refreshVocabularyAction() end
