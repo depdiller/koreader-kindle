@@ -394,6 +394,34 @@ local function comparisonHeading(text, inset, width)
     }
 end
 
+local function alignComparisonText(scroller)
+    local textbox = scroller.text_widget
+    local update = textbox._updateLayout
+    local function firstVisibleTextLine(widget)
+        local first = widget.virtual_line_num
+        local last = math.min(first + widget:getVisLineCount() - 1, widget:getAllLineCount())
+        -- Keep paragraph spacing inside the page, while starting at visible text.
+        -- Staying within this page lets the next swipe move through runs of empty lines.
+        for i = first, last do
+            local line = widget.vertical_string_list[i]
+            if line.end_offset and line.end_offset >= line.offset then
+                local text = widget.use_xtext and widget._xtext:getText(line.offset, line.end_offset)
+                    or widget:_getLineText(line)
+                if text:find("%S") then return i end
+            end
+        end
+        return first
+    end
+    function textbox:_updateLayout(...)
+        self.virtual_line_num = firstVisibleTextLine(self)
+        return update(self, ...)
+    end
+    if firstVisibleTextLine(textbox) ~= textbox.virtual_line_num then
+        textbox:_updateLayout()
+        scroller:updateScrollBar()
+    end
+end
+
 local function passagePage(item, reader)
     if reader then
         local position, source_matches, range = package.loaded.vocab_notes.resolveSource(item, reader)
@@ -731,19 +759,18 @@ function CardView:init(reinit)
     local lookup = settings[self.text_type] or self.text_types[self.text_type]
     local face = Font:getFace(lookup.monospace_font and "smallinfont" or "x_smallinfofont",
         self.text_font_size or lookup.font_size)
-    local definition_source = definitionSource(self.item)
+    local definition_source = not self.comparison and definitionSource(self.item)
     self.text, self.definition_copy_end = definitionText(self.item, self.show_full_word, false, definition_source)
     local desired_definition, min_definition, glyph_overflow = definitionHeight(self.text, self.width, inset, face)
     if self.dictionary_preview then
         available = available - glyph_overflow
     end
     local source, quote, source_action
-    local saved_heading, new_heading, new_text, new_source, new_height
+    local saved_heading, new_heading, new_text, new_height
     if self.comparison then
         saved_heading = comparisonHeading(_("Saved definition"), inset, self.width)
         new_heading = comparisonHeading(_("New definition"), inset, self.width)
-        new_source = definitionSource(self.comparison.entry)
-        new_text = definitionText(self.comparison.entry, false, false, new_source)
+        new_text = self.comparison.entry.note
         local desired_new, _, new_overflow = definitionHeight(new_text, self.width, inset, face)
         local budget = available - saved_heading:getSize().h - new_heading:getSize().h - Size.line.thin
             - glyph_overflow - new_overflow
@@ -793,7 +820,8 @@ function CardView:init(reinit)
             para_direction_rtl = self.para_direction_rtl, auto_para_direction = self.auto_para_direction,
             alignment_strict = self.alignment_strict,
         }
-        attachDefinitionSource(self.new_definition_scroll, new_source)
+        alignComparisonText(self.scroll_text_w)
+        alignComparisonText(self.new_definition_scroll)
         table.insert(group, 2, saved_heading)
         table.insert(group, 4, LineWidget:new{ dimen = Geom:new{ w = self.width, h = Size.line.thin } })
         table.insert(group, 5, new_heading)

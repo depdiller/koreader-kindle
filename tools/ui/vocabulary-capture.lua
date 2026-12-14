@@ -898,6 +898,8 @@ The word can be discussed as an example of compounding even when the law itself 
                 local both = findCard(top(), "A long reference article")
                 shot(output, "went-two-long-definitions")
                 local saved_scroll, new_scroll = both.scroll_text_w, both.new_definition_scroll
+                assert(saved_scroll.text_widget.text == both.item.note
+                    and new_scroll.text_widget.text == pending, "Comparison should show just the two definitions")
                 assert(saved_scroll.v_scroll_bar.enable and new_scroll.v_scroll_bar.enable
                     and math.abs(saved_scroll.dimen.h - new_scroll.dimen.h) <= saved_scroll:getLineHeight(),
                     "Long definitions should share the comparison viewport")
@@ -931,11 +933,32 @@ The word can be discussed as an example of compounding even when the law itself 
                 }))
                 assert(new_scroll.v_scroll_bar.low > new_position and saved_scroll.v_scroll_bar.low == saved_position,
                     "The wheel should scroll the definition under the pointer")
+                local incoming = new_scroll.text_widget
+                local blank_line
+                for i, line in ipairs(incoming.vertical_string_list) do
+                    if not line.end_offset or line.end_offset < line.offset then
+                        blank_line = i
+                        break
+                    end
+                end
+                assert(blank_line and blank_line > 1, "The fixture should keep its internal paragraph breaks")
+                local ratio = (blank_line - 1 + incoming:getVisLineCount() / 2 + 0.25) / incoming:getAllLineCount()
+                new_scroll:scrollToRatio(ratio, false)
+                assert(incoming.virtual_line_num == blank_line + 1 and saved_scroll.v_scroll_bar.low == saved_position,
+                    "A paragraph break should not add padding at the top of a section")
                 new_scroll:scrollToBottom()
                 saved_scroll:scrollToBottom()
                 shot(output, "went-two-long-definitions-end")
                 assert(new_scroll.v_scroll_bar.high == 1 and saved_scroll.v_scroll_bar.high == 1)
-                assert(new_scroll.text_widget.text:find("End of the new definition.", 1, true))
+                local saved_heading, new_heading = both.frame[1][2].dimen, both.frame[1][5].dimen
+                local saved_text, new_text = saved_scroll.text_widget, new_scroll.text_widget
+                assert(saved_text.dimen.y - saved_heading.y - saved_heading.h
+                    == new_text.dimen.y - new_heading.y - new_heading.h,
+                    "Both headings should have the same space before the first visible line")
+                for _, textbox in ipairs{ saved_text, new_text } do
+                    local line = textbox.vertical_string_list[textbox.virtual_line_num]
+                    assert(line.end_offset and line.end_offset >= line.offset, "A section should start with text on its last page")
+                end
                 both:onClose()
                 assert(top() == long and #notes.getCards("went") == 2, "Cancel should leave both saved cards untouched")
                 package.loaded.vocab_selection("went", "To travel.", reader, selection, {
