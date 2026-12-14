@@ -37,7 +37,7 @@
          icon = "edit",
          width = icon_size,
          height = icon_size,
-@@ -321,7 +330,21 @@
+@@ -321,7 +330,22 @@
          overlap_align = "right",
          show_parent = self,
      }
@@ -45,8 +45,9 @@
 +    local lookup_counter_gap = Size.padding.default
 +    local lookup_end_padding = content_padding_h
 +    if self.adjustLookupEditButtonSpec then
-+        local minimum_gap, end_padding = self:adjustLookupEditButtonSpec(lookup_edit_spec)
++        local minimum_gap, end_padding, definition_gap = self:adjustLookupEditButtonSpec(lookup_edit_spec)
 +        top_to_word_span.width = math.max(top_to_word_span.width, minimum_gap or 0)
++        if definition_gap then word_to_definition_span.width = definition_gap end
 +        if end_padding then
 +            lookup_end_padding = end_padding
 +            -- GestureRange includes the far edge of the pencil target.
@@ -60,7 +61,7 @@
      -- Nb of results (if set)
      local lookup_word_nb
      local lookup_word_nb_w = 0
-@@ -337,7 +360,7 @@
+@@ -337,7 +361,7 @@
              bordersize = 0,
              padding = 0,
              padding_left = Size.padding.small,
@@ -69,7 +70,7 @@
              overlap_align = "right",
              self.displaynb_text,
          }
-@@ -348,14 +371,14 @@
+@@ -348,14 +372,14 @@
          text = self.displayword,
          face = Font:getFace(word_font_face, word_font_size),
          bold = true,
@@ -86,7 +87,7 @@
              h = lookup_height,
          },
          self.lookup_word_text,
-@@ -714,11 +737,11 @@
+@@ -714,11 +738,11 @@
              self.dict_title,
              top_to_word_span,
              -- word
@@ -103,7 +104,7 @@
                  lookup_word,
              },
              word_to_definition_span,
-@@ -886,7 +909,7 @@
+@@ -886,7 +910,7 @@
              dialog = self,
              highlight_text_selection = true,
              html_link_tapped_callback = function(link)
@@ -112,7 +113,7 @@
              end,
              -- We need to override the widget's paintTo method to draw our indicator
              paintTo = self.allow_key_text_selection and function(widget, bb, x, y)
-@@ -1028,7 +1051,8 @@
+@@ -1028,7 +1052,8 @@
      if self.is_wiki then
          self.ui:handleEvent(Event:new("LookupWikipedia", self.word, self.is_sane_word, self.word_boxes, false, self.lang, function() self:onClose(true) end))
      else
@@ -122,7 +123,7 @@
      end
      return true
  end
-@@ -1451,7 +1475,7 @@
+@@ -1451,7 +1476,7 @@
                      if text ~= "" then
                          UIManager:close(self.input_dialog)
                          self.is_wiki = false
@@ -131,7 +132,7 @@
                      end
                  end,
              },
-@@ -1476,12 +1500,12 @@
+@@ -1476,12 +1501,12 @@
                                      self.ui.dictionary:loadPreset(self.ui.dictionary.preset_obj.presets[preset_name], true)
                                      UIManager:close(button_dialog)
                                      UIManager:close(self.input_dialog)
@@ -146,7 +147,7 @@
                                  end
                              }
                          })
-@@ -1559,7 +1583,7 @@
+@@ -1559,7 +1584,7 @@
                  end,
                  hold_callback = function()
                      -- Allow doing another lookup with this result word
@@ -155,7 +156,7 @@
                  end,
              },
              {
-@@ -1646,7 +1670,7 @@
+@@ -1646,7 +1671,7 @@
              is_single_result = true
              hold_callback = function()
                  -- Allow doing another lookup with this result word
@@ -164,7 +165,7 @@
              end
          else
              text = T(_("%1 results"), #results)
-@@ -1681,7 +1705,7 @@
+@@ -1681,7 +1706,7 @@
                      end,
                      hold_callback = function()
                          -- Allow doing another lookup with this result word
@@ -173,7 +174,7 @@
                      end,
                  }})
              end
-@@ -1959,7 +1983,7 @@
+@@ -1959,7 +1984,7 @@
          if lookup_wikipedia then
              self:lookupWikipedia(false, selected_text, nil, nil, new_dict_close_callback)
          else

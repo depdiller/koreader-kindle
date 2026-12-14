@@ -457,6 +457,9 @@ local function checkDefinitionVocabulary(reader, point, output)
         local save_selection = selectDefinition(first, selected)
         screen:shot(output .. "/quick-define-selection.png")
         tapButton(save_selection)
+        local comparison = assert(UIManager:getTopmostVisibleWidget())
+        assert(comparison.comparison)
+        tapButton(assert(comparison.button_table:getButtonById("add_new_card")))
         local cards = assert(notes.getCards(word))
         assert(#cards == 2, "Quick Define should preserve both definitions")
         local selected_card = cards[1].id == card.id and cards[2] or cards[1]
@@ -608,6 +611,12 @@ local function checkReplacementRequests(reader, point, output)
             and dictionary.button_table:getButtonById("vocab_add").text == "Add to Vocabulary",
             "Dict AI did not save the selected fragment to its original expression")
         if UIManager:getTopmostVisibleWidget() ~= dictionary then UIManager:close(UIManager:getTopmostVisibleWidget()) end
+        tapButton(dictionary.button_table:getButtonById("vocab_add"))
+        local choice = UIManager:getTopmostVisibleWidget()
+        assert(choice.comparison and choice.item.id == definition.id
+            and choice.comparison.entry.definition_word == headword)
+        choice:onClose()
+        assert(UIManager:getTopmostVisibleWidget() == dictionary)
         UIManager:close(dictionary)
 
         local expression = "A reading expression"
@@ -729,6 +738,9 @@ local function checkReplacementRequests(reader, point, output)
         local save_selection = selectDefinition(translated, "Completed")
         Device.screen:shot(output .. "/ai-translate-save-definition.png")
         tapButton(save_selection)
+        local comparison = UIManager:getTopmostVisibleWidget()
+        assert(comparison.comparison and comparison.item.id == saved.id)
+        tapButton(comparison.button_table:getButtonById("add_new_card"))
         local cards = assert(notes.getCards(quote:upper()))
         assert(#cards == 2 and notes.getCardById(saved.id).note == "Completed translation"
             and not translated._text_selection_popup,

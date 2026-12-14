@@ -289,17 +289,22 @@ local function definitionSource(item)
     if word then
         word = TextBoxWidget.PTF_BOLD_START .. BD.auto(word) .. TextBoxWidget.PTF_BOLD_END
     end
-    local label
+    local provider = _("Unknown")
     if item.definition_kind == "dictionary" then
-        label = word and T(_("Dictionary entry: %1"), word) or _("Dictionary")
+        provider = _("Dictionary")
     elseif item.definition_kind == "ai" then
-        label = word and T(_("Dict AI · %1"), word) or _("Dict AI")
+        provider = _("Dict AI")
+    else
+        word = nil
     end
-    return label and (TextBoxWidget.PTF_HEADER .. label)
+    local label = word and T(_("Definition source: %1 · %2"), provider, word)
+        or T(_("Definition source: %1"), provider)
+    return TextBoxWidget.PTF_HEADER .. label
 end
 
-local function definitionText(item, show_word, bold_word, source)
+local function definitionText(item, show_word, bold_word, source, comparing)
     local body = source and item.note:gsub("%s+$", "") or item.note
+    if comparing then body = _("Saved definition") .. "\n\n" .. body end
     local prefix = show_word and (item.word .. "\n\n") or ""
     local copy_end = source and #(prefix .. body) or nil
     if bold_word then
@@ -362,9 +367,10 @@ local function definitionHeight(self, inset, face)
         width = self.width - 2 * inset - ScrollTextWidget.scroll_bar_width - ScrollTextWidget.text_scroll_span,
     }
     local line_height = measure:getLineHeight()
+    local glyph_overflow = measure.line_glyph_extra_height
     local height = long and math.huge or measure:getAllLineCount() * line_height + 2 * inset
     measure:free()
-    return height, 2 * line_height + 2 * inset
+    return height, 2 * line_height + 2 * inset, glyph_overflow
 end
 
 local function passagePage(item, reader)
@@ -527,6 +533,15 @@ end
 
 local CardView = TextViewer:extend{ frame_refresh_mode = "ui" }
 
+function CardView:onShow()
+    UIManager:setDirty(self, function() return self.frame_refresh_mode, self.frame.dimen end)
+    return true
+end
+
+function CardView:onCloseWidget()
+    UIManager:setDirty(nil, function() return self.frame_refresh_mode, self.frame.dimen end)
+end
+
 function CardView:handleTextSelection(text, duration, first, last, sourceIndex)
     local copy_end = self.definition_copy_end
     if copy_end and sourceIndex and sourceIndex(last) > copy_end then
@@ -547,23 +562,24 @@ function CardView:buildHeader(inset)
         Screen:scaleBySize(G_defaults:readSetting("DGENERIC_ICON_SIZE") * TitleBar.left_icon_size_ratio))
     local before = math.floor((target - icon_size) / 2)
     local after = target - icon_size - before
-    local function iconButton(icon, callback, allow_flash)
+    local function iconButton(icon, callback, allow_flash, left)
+        left = left or before
         return IconButton:new{
             icon = icon, width = icon_size, height = icon_size,
-            padding_top = before, padding_bottom = after, padding_left = before, padding_right = after,
+            padding_top = before, padding_bottom = after,
+            padding_left = left, padding_right = target - icon_size - left,
             show_parent = self, callback = callback, allow_flash = allow_flash,
         }
     end
     local menu = iconButton("appbar.menu", function() self:onShowMenu() end, true)
-    local close = iconButton("close", function() self:onClose() end, false)
     local controls = HorizontalGroup:new{ align = "center" }
     local navigation = self.navigation
-    local page_label
+    local page_label, close_inset
     if navigation and navigation.count > 1 then
-        local page_face = Font:getFace("pgfont", 16)
+        local page_face = Font:getFace("cfont", math.max(22, G_reader_settings:readSetting("dict_font_size") or 20))
         local function counter(index, count)
             return TextWidget:new{
-                text = T(_("%1 / %2"), index, count), face = page_face, padding = 0,
+                text = T("%1 / %2", index, count), face = page_face, padding = 0,
             }
         end
         local position = counter(navigation.index, navigation.count)
@@ -576,38 +592,38 @@ function CardView:buildHeader(inset)
             if width > digit_width then widest_digit, digit_width = tostring(digit), width end
         end
         local widest = counter(widest_digit:rep(#tostring(navigation.count)), navigation.count)
+        local counter_width = math.max(position:getWidth(), widest:getWidth())
+        widest:free()
+        local pager_width = math.max(2 * (target + Size.padding.small), counter_width + 2 * (icon_size + gap))
+        local arrow_inset = math.floor((pager_width - counter_width) / 2) - icon_size - gap
+        close_inset = math.max(0, before - arrow_inset)
         local mirrored = BD.mirroredUILayout()
-        local function arrow(icon, step, enabled)
-            return Button:new{
-                icon = icon, icon_width = icon_size, icon_height = icon_size,
-                width = target, height = target, enabled = enabled,
-                padding_h = 0, padding_v = 0, bordersize = 0, radius = 0, margin = 0,
-                callback = function() navigation.show(step) end,
-            }
+        local function arrow(icon, step, enabled, left)
+            local button = iconButton(icon, function() if enabled then navigation.show(step) end end, false, left)
+            button.enabled = enabled
+            if not enabled then button.image.dim = true end
+            return button
         end
-        self.previous_card = arrow(mirrored and "chevron.right" or "chevron.left", -1, navigation.index > 1)
-        self.next_card = arrow(mirrored and "chevron.left" or "chevron.right", 1, navigation.index < navigation.count)
-        controls[1] = self.previous_card
-        -- Center the visible digits on the arrow icons, independently of the title baseline.
+        self.previous_card = arrow(mirrored and "chevron.right" or "chevron.left", -1, navigation.index > 1, arrow_inset)
+        self.next_card = arrow(mirrored and "chevron.left" or "chevron.right", 1, navigation.index < navigation.count,
+            target - icon_size - arrow_inset)
         local ink = RenderText:sizeUtf8Text(0, nil, page_face, position.text)
         page_label = FrameContainer:new{
-            padding = 0, bordersize = 0,
+            overlap_align = "center", padding = 0, bordersize = 0,
             padding_top = math.floor((target - ink.y_top - ink.y_bottom) / 2)
                 + ink.y_top - position:getBaseline(),
             position,
         }
-        controls[2] = CenterContainer:new{
-            ignore = "height",
-            dimen = Geom:new{
-                w = math.max(position:getWidth(), widest:getWidth()) + 2 * Size.padding.small,
-                h = target,
+        -- Let the counter use the inner padding of the arrow targets. Its center stays untappable.
+        controls[1] = OverlapGroup:new{
+            HorizontalGroup:new{
+                self.previous_card, HorizontalSpan:new{ width = pager_width - 2 * target }, self.next_card,
             },
             page_label,
         }
-        widest:free()
-        controls[3] = self.next_card
-        controls[4] = HorizontalSpan:new{ width = gap - Size.padding.small }
+        controls[2] = HorizontalSpan:new{ width = 2 }
     end
+    local close = iconButton("close", function() self:onClose() end, false, close_inset)
     table.insert(controls, close)
 
     local width = self.width - 4 * gap - menu:getSize().w - controls:getSize().w
@@ -616,7 +632,7 @@ function CardView:buildHeader(inset)
         padding = 0, max_width = width,
     }
     self.show_full_word = title:isTruncated()
-    if self.show_full_word then title:setText(_("Word details")) end
+    if self.show_full_word then title:setText(_("Details")) end
     self.title = title.text
     local labels = HorizontalGroup:new{ align = "top", title }
     self.schedule_widget = TextWidget:new{ text = self.schedule, face = list_info_face, fgcolor = subtitle_color, padding = 0 }
@@ -675,17 +691,30 @@ function CardView:init(reinit)
     local face = Font:getFace(lookup.monospace_font and "smallinfont" or "x_smallinfofont",
         self.text_font_size or lookup.font_size)
     local definition_source = definitionSource(self.item)
-    self.text, self.definition_copy_end = definitionText(self.item, self.show_full_word, false, definition_source)
-    local desired_definition, min_definition = definitionHeight(self, inset, face)
+    self.text, self.definition_copy_end = definitionText(self.item, self.show_full_word, false, definition_source,
+        self.comparison)
+    local desired_definition, min_definition, glyph_overflow = definitionHeight(self, inset, face)
+    if self.dictionary_preview then
+        available = available - glyph_overflow
+    end
     local source, quote, source_action
-    if self.quote then
-        source_action = self.open_source and quoteArrow(_("View in book"), self.open_source)
+    if self.comparison or self.quote then
+        local preview = self.comparison and function() self.comparison.preview(self) end
+        local quote_text = self.quote
+        local book_label = self.book_label
+        if preview then
+            -- Leave the entire new definition in a separate scrollable view.
+            quote_text = self.comparison.entry.note:gsub("%s+", " ")
+            book_label = _("New definition")
+        end
+        source_action = preview and quoteArrow(_("New definition"), preview)
+            or (self.open_source and quoteArrow(_("View in book"), self.open_source))
         local quote_width = self.width - 2 * inset - (source_action and source_action:getSize().w or 0)
         local book = FrameContainer:new{
             padding = 0, padding_left = padding, padding_right = padding, padding_top = padding,
             bordersize = 0,
             TextWidget:new{
-                text = self.book_label, face = list_info_face, bold = true, fgcolor = Quote.ink,
+                text = book_label, face = list_info_face, bold = true, fgcolor = Quote.ink,
                 max_width = quote_width - 2 * padding,
             },
         }
@@ -694,7 +723,13 @@ function CardView:init(reinit)
         local quote_height = math.min(
             math.max(remaining - desired_definition, math.floor(remaining * 0.45)),
             remaining - math.min(desired_definition, min_definition))
-        quote = Quote.body(self.quote, quote_width, quote_height, self)
+        if preview then
+            local line_height = math.floor(Quote.face().size * 1.3 + 0.5)
+            local lines = math.max(1, math.min(2, math.floor((quote_height - 2 * padding) / line_height)))
+            quote = Quote.panel(Quote.preview(quote_text, quote_width - 2 * padding, lines), padding)
+        else
+            quote = Quote.body(quote_text, quote_width, quote_height, self)
+        end
         if source_action and quote[1].v_scroll_bar then
             -- Swipes and the scrollbar navigate the quote. A tap opens the book.
             quote[1].ges_events.TapScrollText = nil
@@ -720,6 +755,12 @@ function CardView:init(reinit)
         })
         table.insert(group, dock_index + 1, VerticalSpan:new{ width = padding })
     end
+    if self.dictionary_preview then
+        group:resetLayout()
+        local remaining = self.max_frame_height - self.frame:getSize().h
+            - (schedule_row and schedule_row:getSize().h or 0)
+        if remaining > 0 then table.insert(group, #group, VerticalSpan:new{ width = remaining }) end
+    end
     if schedule_row then table.insert(group, #group, schedule_row) end
     local layout = self.button_table.layout
     if layout then
@@ -735,20 +776,22 @@ function CardView:init(reinit)
     group:resetLayout()
     self.source_quote = quote
     self.source_action = source_action
-    if self.owner_frame or self.fixed_top then
-        local size = self.frame:getSize()
-        local owner = self.owner_frame or Screen:getSize()
-        local offset = function(origin, length, frame_length, screen_length)
-            local centered = origin + math.floor((length - frame_length) / 2)
-            return math.max(0, math.min(centered, screen_length - frame_length))
-                - math.floor((screen_length - frame_length) / 2)
+    local size = self.frame:getSize()
+    local screen_width, screen_height = Screen:getWidth(), Screen:getHeight()
+    local center_x = math.floor((screen_width - size.w) / 2)
+    local center_y = math.floor((screen_height - size.h) / 2)
+    local left, top = center_x, self.fixed_top or center_y
+    if self.owner_frame then
+        local owner = self.owner_frame
+        left = math.max(0, math.min(owner.x + math.floor((owner.w - size.w) / 2), screen_width - size.w))
+        if self.center_in_owner then
+            top = math.max(0, math.min(owner.y + math.floor((owner.h - size.h) / 2), screen_height - size.h))
         end
-        self.movable:setMovedOffset(Geom:new{
-            x = offset(owner.x, owner.w, size.w, Screen:getWidth()),
-            y = self.fixed_top and (self.fixed_top - math.floor((Screen:getHeight() - size.h) / 2))
-                or offset(owner.y, owner.h, size.h, Screen:getHeight()),
-        })
     end
+    self.movable:setMovedOffset(Geom:new{
+        x = left - center_x,
+        y = top - center_y,
+    })
     if previous_frame then UIManager:setDirty("all", self.frame_refresh_mode, previous_frame) end
 end
 
@@ -759,7 +802,7 @@ end
 
 local openCardById
 
-local function showCard(item, owner, reader, words, navigation)
+local function showCard(item, owner, reader, words, navigation, comparison)
     local id = item.id
     local function refreshWords()
         if words and UIManager:isWidgetShown(words) then words:vocabularyCardChanged(id) end
@@ -780,23 +823,38 @@ local function showCard(item, owner, reader, words, navigation)
     end
 
     local width = math.min(Screen:getWidth() - Screen:scaleBySize(44), Screen:scaleBySize(620))
-    local max_frame_height = Screen:getHeight() - Screen:scaleBySize(48)
-    local vocab_frame = owner and owner._vocab_frame
-    local parent_frame = vocab_frame or (owner and owner.dict_frame)
+    local anchor = owner
+    if comparison and getmetatable(owner) == ButtonDialog then
+        anchor = owner._kindle_dialog_owner
+    end
+    local vocab_frame = anchor and anchor._vocab_frame
+    local parent_frame = vocab_frame or (anchor and anchor.dict_frame)
     local owner_frame = parent_frame and parent_frame.dimen
-        or owner and owner.getContentSize and owner:getContentSize()
+        or anchor and anchor.getContentSize and anchor:getContentSize()
+    local gap = parent_frame and Screen:scaleBySize(18) or Size.padding.large
     if owner_frame and owner_frame.w > 0 and owner_frame.h > 0 then
-        local gap = parent_frame and Screen:scaleBySize(18) or Size.padding.large
         width = math.min(width, owner_frame.w - 2 * (gap + Size.border.window))
-        if vocab_frame then max_frame_height = math.min(max_frame_height, owner_frame.h - 2 * gap) end
     else
         owner_frame = nil
     end
-    local fixed_top
-    if navigation and navigation.count > 1 then
-        local margin = Screen:scaleBySize(24)
-        fixed_top = math.max(0, math.min(owner_frame and (owner_frame.y + margin) or margin, 2 * margin))
-        max_frame_height = math.min(max_frame_height, Screen:getHeight() - fixed_top - margin)
+
+    local dictionary_preview = navigation and not comparison and owner and owner.dict_frame ~= nil
+    local margin = Screen:scaleBySize(24)
+    local fixed_top = margin
+    if owner_frame then
+        fixed_top = vocab_frame and (owner_frame.y + gap)
+            or math.max(0, math.min(owner_frame.y + margin, 2 * margin))
+    end
+    local max_frame_height = Screen:getHeight() - fixed_top - margin
+    if dictionary_preview then
+        fixed_top = nil
+        max_frame_height = math.min(Screen:getHeight() - 2 * margin, Screen:scaleBySize(420))
+    elseif words then
+        fixed_top = nil
+        max_frame_height = Screen:getHeight() - 2 * margin
+    end
+    if vocab_frame and owner_frame then
+        max_frame_height = math.min(max_frame_height, owner_frame.h - 2 * gap)
     end
     local probe = TitleBar:new{
         width = width, align = "left", with_bottom_line = true,
@@ -820,6 +878,14 @@ local function showCard(item, owner, reader, words, navigation)
             end,
         },
     }
+    if comparison then
+        actions = {
+            { id = "add_new_card", text = _("Add new card"), font_bold = true,
+                callback = function() comparison.save(nil, viewer) end },
+            { id = "replace_card", text = _("Replace this card"), font_bold = false,
+                callback = function() comparison.save(item, viewer) end },
+        }
+    end
     for _, action in ipairs(actions) do
         action.font_size = 18
         if action.font_bold == nil then action.font_bold = false end
@@ -852,14 +918,15 @@ local function showCard(item, owner, reader, words, navigation)
         quote = quote, book_label = table.concat(book, " · "),
         open_source = passagePage(item, reader) and openPassage or nil,
         max_frame_height = max_frame_height, owner_frame = owner_frame,
-        navigation = navigation, fixed_top = fixed_top,
+        navigation = navigation, fixed_top = fixed_top, comparison = comparison,
+        dictionary_preview = dictionary_preview, center_in_owner = words ~= nil,
     }
     function viewer:onShowMenu()
         local actions = {}
         if not self.quote and self.open_source then
             table.insert(actions, { id = "view_in_book", text = _("View in book"), callback = self.open_source })
         end
-        table.insert(actions, { text = _("Delete"), callback = confirmDelete })
+        if not comparison then table.insert(actions, { text = _("Delete"), callback = confirmDelete }) end
         Windows.showTextMenu(self, actions)
     end
     Windows.show(owner, viewer, "_vocab_card")
@@ -881,7 +948,7 @@ openCardById = function(id, owner, reader, words)
     return showCard(item, owner, reader, words)
 end
 
-local function openCard(word, owner, reader)
+local function openCard(word, owner, reader, comparison)
     local notes = package.loaded.vocab_notes
     if not notes then return end
 
@@ -909,7 +976,7 @@ local function openCard(word, owner, reader)
             index = index,
             count = #cards,
             show = function(direction) return showAt(id, index, direction) end,
-        })
+        }, comparison)
         if not owner then standalone = viewer end
         return true
     end
@@ -918,6 +985,7 @@ local function openCard(word, owner, reader)
 end
 
 package.loaded.vocab_card = openCard
+package.loaded.vocab_compare = openCard
 
 local function reviewInterval(DB, item, remembered)
     local trial = { review_count = item.review_count, streak_count = item.streak_count }

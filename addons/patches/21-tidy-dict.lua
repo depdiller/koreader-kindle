@@ -4,6 +4,8 @@ logger.info("Applying tidy dictionary patch")
 local DictQuickLookup = require("ui/widget/dictquicklookup")
 local ReaderDictionary = require("apps/reader/modules/readerdictionary")
 local ButtonTable = require("ui/widget/buttontable")
+local RenderText = require("ui/rendertext")
+local Blitbuffer = require("ffi/blitbuffer")
 local UIManager = require("ui/uimanager")
 local Device = require("device")
 local Screen = Device.screen
@@ -34,14 +36,14 @@ function DictQuickLookup:adjustLookupEditButtonSpec(spec)
     local outer_inset = Size.padding.small
     local extra_width = math.max(0, target - spec.width)
     -- Account for the count's trailing whitespace when balancing the two visible gaps.
-    spec.padding_left = math.max(spec.padding, math.floor((extra_width + outer_inset - Size.padding.default) / 2))
+    spec.padding_left = math.max(spec.padding, Layout.dictionaryEditInset(spec.width))
     spec.padding_right = math.max(spec.padding, extra_width - spec.padding_left)
     spec.padding_bottom = math.max(spec.padding, target - spec.height)
     local close = self.dict_title.right_button
     -- TitleBar allows Close to extend below its painted row. Gesture ranges include the far edge.
     local clearance = close and close:getSize().h - self.dict_title:getHeight() + 1
     -- Use the outer margin for the touch target while keeping the word aligned with the definition.
-    return clearance, outer_inset
+    return clearance, outer_inset, math.max(1, Size.padding.large - math.floor(spec.padding_bottom / 2))
 end
 
 local function menuViewport(frame)
@@ -343,7 +345,9 @@ function DictQuickLookup:init()
     self.note_editor_owner = true
 
     local word = self.lookup_word_text
-    local status = TextWidget:new{ text = _("In Vocabulary"), face = Font:getFace("cfont", 15) }
+    local status = TextWidget:new{
+        text = _("In Vocabulary"), face = Font:getFace("cfont", 15), fgcolor = Blitbuffer.COLOR_GRAY_6,
+    }
     self._vocabulary_status = status
     local status_gap = Screen:scaleByDPI(11)
     self._vocabulary_status_gap = status_gap
@@ -355,8 +359,14 @@ function DictQuickLookup:init()
             local status_x = BD.mirroredUILayout() and x - status:getSize().w - status_gap
                 or x + widget:getSize().w + status_gap
             local status_size = status:getSize()
-            local word_height = widget:getSize().h
-            status:paintTo(bb, status_x, y + math.floor((word_height - status_size.h) / 2))
+            local word_ink = RenderText:sizeUtf8Text(0, nil, widget.face, (widget:getFittedText()), true, widget.bold)
+            local status_ink = RenderText:sizeUtf8Text(0, nil, status.face, status.text)
+            local word_center = widget:getBaseline() + (word_ink.y_bottom - word_ink.y_top) / 2
+            local status_center = status:getBaseline() + (status_ink.y_bottom - status_ink.y_top) / 2
+            local status_y = y + math.floor(word_center - status_center + 0.5)
+            status:paintTo(bb, status_x, status_y)
+            bb:paintRect(status_x, status_y + status:getBaseline() + status_ink.y_bottom + Size.line.thin,
+                status_size.w, Size.line.thin, status.fgcolor)
             local heading = self.dict_frame[1][3].dimen
             local hit_width = math.max(status_size.w, Layout.target())
             self._vocabulary_status_hit = Geom:new{

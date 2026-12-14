@@ -798,7 +798,7 @@
              end
          })
      end
-@@ -2046,44 +1997,65 @@
+@@ -2046,44 +1997,58 @@
  end
  
  function VocabBuilder:onDictButtonsReady(dict_popup, buttons)
@@ -872,22 +872,15 @@
 +                return
              end
 -        end
-+            local entry = {}
-+            for key, value in pairs(source or {}) do entry[key] = value end
-+            entry.word = word
-+            entry.note = definition
-+            entry.definition_kind = "dictionary"
-+            entry.definition_word = result.word
-+            local ok, detail = notes.saveDefinition(entry)
-+            if not ok then
-+                if detail == "missing_source" then
-+                    UIManager:show(Notification:new{ text = _("Select text in a book to save its source."), timeout = 2 })
-+                else
-+                    vocabularyError(_("Unable to add to Vocabulary."), detail)
-+                end
-+                return
++            local save = package.loaded.vocab_selection
++            if save then
++                save(word, definition, dict_popup.ui, nil, {
++                    entry = source, owner = dict_popup, success_message = false,
++                    save_error = _("Unable to add to Vocabulary."),
++                    definition_kind = "dictionary", definition_word = result.word,
++                    on_saved = function() dict_popup:refreshVocabularyAction() end,
++                })
 +            end
-+            dict_popup:refreshVocabularyAction()
 +        end,
 +        hold_callback = function()
 +            if dict_popup._vocabulary_card_count and dict_popup._vocabulary_card_count > 0 then
@@ -897,7 +890,7 @@
      }})
  end
  
-@@ -2093,57 +2065,20 @@
+@@ -2093,57 +2058,20 @@
  end
  
  function VocabBuilder:onShowVocabBuilder()

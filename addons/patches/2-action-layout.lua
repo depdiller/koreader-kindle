@@ -131,6 +131,10 @@ function Layout.target(touch_mm)
     return math.ceil((touch_mm or 9.6) * (Device:getDeviceScreenDPI() or Screen:getDPI()) / 25.4)
 end
 
+function Layout.dictionaryEditInset(icon_size)
+    return math.max(0, math.floor((Layout.target() - icon_size + Size.padding.small - Size.padding.default) / 2))
+end
+
 function Layout.buttonHeight()
     return Layout.target() - 2 * Size.padding.buttontable
 end

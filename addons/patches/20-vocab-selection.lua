@@ -3,6 +3,7 @@ local Notification = require("ui/widget/notification")
 local TextViewer = require("ui/widget/textviewer")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
+local T = require("ffi/util").template
 local _ = require("gettext")
 
 local Layout = require("kindle_action_layout")
@@ -95,21 +96,61 @@ local function saveVocabularySelection(word, text, reader, selection, options)
             return
         end
     end
-    local expected = options.expected
-    entry.id = expected and expected.id
     entry.definition_kind = options.definition_kind or entry.definition_kind
     entry.definition_word = options.definition_word or entry.definition_word
-    local saved, result = notes.saveDefinition(entry, expected)
-    if saved then
-        if options.on_saved then options.on_saved() end
-        notify(_("Definition saved to Vocabulary."))
-    elseif result == "changed_card" or result == "missing_card" then
-        notify(_("This Vocabulary card changed. Reopen it before editing."))
-    elseif result == "missing_source" then
+    local function save(expected, dialog)
+        local pending = entry
+        if expected then
+            pending = {}
+            for key, value in pairs(entry) do pending[key] = value end
+            pending.id, pending.word = expected.id, expected.word
+        end
+        local saved, result = notes.saveDefinition(pending, expected)
+        if saved then
+            if dialog then UIManager:close(dialog) end
+            if options.on_saved then options.on_saved() end
+            if options.success_message ~= false then
+                notify(options.success_message or _("Definition saved to Vocabulary."))
+            end
+        elseif result == "changed_card" or result == "missing_card" then
+            if dialog then UIManager:close(dialog) end
+            notify(_("This Vocabulary card changed. Reopen it before editing."))
+        elseif result == "missing_source" then
+            notify(_("Select text in a book to save its source."))
+        else
+            logger.warn("Vocabulary selection could not be saved:", result)
+            notify(options.save_error or _("Unable to save the definition."))
+        end
+    end
+
+    local compare = package.loaded.vocab_compare
+    if options.expected or not compare then
+        return save(options.expected)
+    end
+    if not entry.source then
         notify(_("Select text in a book to save its source."))
+        return
+    end
+    local existing, err = notes.getCards(entry.word)
+    if not existing then
+        logger.warn("Vocabulary selection could not read saved cards:", err)
+        notify(options.save_error or _("Unable to read Vocabulary."))
+    elseif #existing == 0 then
+        save()
     else
-        logger.warn("Vocabulary selection could not be saved:", result)
-        notify(_("Unable to save the definition."))
+        local shown = compare(entry.word, options.owner, reader, {
+            entry = entry,
+            save = save,
+            preview = function(dialog)
+                local viewer = TextViewer:new{
+                    title = _("New definition"), text = text, justified = false,
+                    text_type = "lookup",
+                }
+                Windows.attachTextMenu(viewer)
+                Windows.show(dialog, viewer)
+            end,
+        })
+        if not shown then notify(T(_("Unable to open the saved cards for %1."), entry.word)) end
     end
 end
 

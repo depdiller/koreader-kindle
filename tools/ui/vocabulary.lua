@@ -14,6 +14,7 @@ local time = require("ui/time")
 local Widget = require("ui/widget/widget")
 
 local baseline = os.getenv("KINDLE_DESIGN_BASELINE") == "1"
+local dictionary_source_caption = baseline and "Dictionary" or "Definition source: Dictionary"
 local target = require("kindle_action_layout").target
 
 local function vocabularyRow(word)
@@ -524,7 +525,7 @@ local function checkLongCard(source_card, long_answer, expected_excerpt, artifac
     assertOnScreen(definition.dimen)
     assertOnScreen(excerpt.dimen)
     local source = assert(definition.text_widget.definition_source)
-    assert(source.text == "Dictionary" and source_card.item.note == long_answer
+    assert(source.text == dictionary_source_caption and source_card.item.note == long_answer
         and definition.text_widget.text == long_answer .. "\n\u{00A0}" and excerpt.text == expected_excerpt,
         "Both full texts must be available from the first card window")
     assert(definition.text_widget:getVisLineCount() >= 2
@@ -2472,6 +2473,8 @@ return function(reader, point, output, finish)
                 and row[11] == "dictionary" and row[12] == "Reader")
 
             selectDefinition(popup):getButtonById("save_definition").callback()
+            local comparison = UIManager:getTopmostVisibleWidget()
+            if comparison.comparison then comparison.button_table:getButtonById("add_new_card").callback() end
             dismissNotification("Definition saved to Vocabulary.")
             local twins = assert(notes.getCards("Reader"))
             assert(#twins == 2 and twins[1].id ~= twins[2].id and twins[1].note == twins[2].note
@@ -2503,7 +2506,7 @@ return function(reader, point, output, finish)
                 and updated[9] == row[9] and updated[10] == row[10] and updated[11] == row[11]
                 and updated[12] == row[12], "Editing changed the saved identity, source or schedule")
             local updated_card = UIManager:getTopmostVisibleWidget()
-            assert(updated_card ~= popup and updated_card.scroll_text_w.text_widget.definition_source.text == "Dictionary"
+            assert(updated_card ~= popup and updated_card.scroll_text_w.text_widget.definition_source.text == dictionary_source_caption
                 and updated_card.item.note == "Replacement")
             updated_card:onClose()
 
@@ -2520,6 +2523,7 @@ return function(reader, point, output, finish)
             assert(card.title == "Reader" and card.text:find("Replacement", 1, true))
             UIManager:forceRePaint()
             checkDictionaryCardFrame(card)
+            local dictionary_card_frame = card.frame.dimen:copy()
             Device.screen:shot(output .. "/vocabulary-dictionary-card.png")
             assert(not card.quote and not card.source_quote and not card.source_action,
                 "The card must omit its quote with Save context off")
@@ -2580,7 +2584,7 @@ return function(reader, point, output, finish)
             Device.screen:shot(output .. "/vocabulary-review-no-context-front.png")
             widgetAction(contextless_review, "Show answer").callback()
             assert(not contextless_review.review_quote_widget and #contextless_review.layout == 1
-                and contextless_review.review_answer_widget.text_widget.definition_source.text == "Dictionary"
+                and contextless_review.review_answer_widget.text_widget.definition_source.text == dictionary_source_caption
                 and contextless_review.review_item.note == "Replacement",
                 "Revealing the answer must show the definition without a quote")
             UIManager:forceRePaint()
@@ -2603,6 +2607,8 @@ return function(reader, point, output, finish)
                 assert(long_dictionary_card.title == "Reader", "View card did not open the long saved definition")
                 UIManager:forceRePaint()
                 checkDictionaryCardFrame(long_dictionary_card)
+                assert(long_dictionary_card.frame.dimen == dictionary_card_frame,
+                    "The definition and quote length changed the Dictionary preview frame")
                 checkLongCard(long_dictionary_card, long_answer, before .. "【Reader】" .. after,
                     output .. "/vocabulary-dictionary-card-long")
                 long_dictionary_card:onClose()
@@ -2654,7 +2660,8 @@ return function(reader, point, output, finish)
             local word_row = words.main_content[2][1][1][1].dimen
             tap(word_row.x + words.item_width - Size.padding.default - 1, word_row.y + math.floor(word_row.h / 2))
             local long_card = UIManager:getTopmostVisibleWidget()
-            assert(long_card.title == "Word details", "Missing long headword card, got " .. tostring(long_card.title))
+            assert(long_card.title == (baseline and "Word details" or "Details"),
+                "Missing long headword card, got " .. tostring(long_card.title))
             assert(long_card.text:find(long_word, 1, true), "Card hid the full headword")
             assert(long_card.schedule_widget.text:find("^Due in "), "Card hid the future review time")
             UIManager:forceRePaint()
@@ -2802,7 +2809,7 @@ return function(reader, point, output, finish)
             assert(words.review_item == current, "Showing the answer discarded the current card")
             local review = words.review_answer_widget
             assert(review.text_widget.text == long_answer .. "\n\u{00A0}"
-                and review.text_widget.definition_source.text == "Dictionary",
+                and review.text_widget.definition_source.text == dictionary_source_caption,
                 "The answer scroll area must keep the full definition and then its source")
             UIManager:forceRePaint()
             local revealed_panel = words.review_quote_widget
@@ -2952,6 +2959,8 @@ return function(reader, point, output, finish)
                 local child_button = assert(child.button_table:getButtonById("vocabulary"))
                 assert(child.lookupword == "person" and child_button.text == "Add to Vocabulary")
                 child_button.callback()
+                local comparison = UIManager:getTopmostVisibleWidget()
+                if comparison.comparison then comparison.button_table:getButtonById("add_new_card").callback() end
                 local root_cards = assert(notes.getCards("Reader"))
                 assert(#root_cards == 2 and not vocabularyRow("person"),
                     "Nested Dictionary didn't preserve the original selected word")
