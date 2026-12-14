@@ -848,7 +848,7 @@ local function showCard(item, owner, reader, words, navigation, comparison)
     local max_frame_height = Screen:getHeight() - fixed_top - margin
     if dictionary_preview then
         fixed_top = nil
-        max_frame_height = math.min(Screen:getHeight() - 2 * margin, Screen:scaleBySize(380))
+        max_frame_height = math.min(Screen:getHeight() - 2 * margin, Screen:scaleBySize(420))
     elseif words then
         fixed_top = nil
         max_frame_height = Screen:getHeight() - 2 * margin
