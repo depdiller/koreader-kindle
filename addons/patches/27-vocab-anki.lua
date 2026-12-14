@@ -561,18 +561,19 @@ function CardView:buildHeader(inset)
         Screen:scaleBySize(G_defaults:readSetting("DGENERIC_ICON_SIZE") * TitleBar.left_icon_size_ratio))
     local before = math.floor((target - icon_size) / 2)
     local after = target - icon_size - before
-    local function iconButton(icon, callback, allow_flash)
+    local function iconButton(icon, callback, allow_flash, left)
+        left = left or before
         return IconButton:new{
             icon = icon, width = icon_size, height = icon_size,
-            padding_top = before, padding_bottom = after, padding_left = before, padding_right = after,
+            padding_top = before, padding_bottom = after,
+            padding_left = left, padding_right = target - icon_size - left,
             show_parent = self, callback = callback, allow_flash = allow_flash,
         }
     end
     local menu = iconButton("appbar.menu", function() self:onShowMenu() end, true)
-    local close = iconButton("close", function() self:onClose() end, false)
     local controls = HorizontalGroup:new{ align = "center" }
     local navigation = self.navigation
-    local page_label
+    local page_label, close_inset
     if navigation and navigation.count > 1 then
         local page_face = Font:getFace("cfont", math.max(22, G_reader_settings:readSetting("dict_font_size") or 20))
         local function counter(index, count)
@@ -590,45 +591,38 @@ function CardView:buildHeader(inset)
             if width > digit_width then widest_digit, digit_width = tostring(digit), width end
         end
         local widest = counter(widest_digit:rep(#tostring(navigation.count)), navigation.count)
+        local counter_width = math.max(position:getWidth(), widest:getWidth())
+        widest:free()
+        local pager_width = math.max(2 * (target + Size.padding.small), counter_width + 2 * (icon_size + gap))
+        local arrow_inset = math.floor((pager_width - counter_width) / 2) - icon_size - gap
+        close_inset = math.max(0, before - arrow_inset)
         local mirrored = BD.mirroredUILayout()
-        local edit_icon_size = Screen:scaleBySize(32)
-        local padding = Layout.dictionaryEditInset(edit_icon_size)
-        local shift = math.max(0, math.min(after, target - icon_size - padding + 1))
-        local function arrow(icon, step, enabled)
-            local toward_close = step == 1 and shift or -shift
-            local left = math.max(0, math.min(target - icon_size, before + toward_close))
-            local button = IconButton:new{
-                icon = icon, width = icon_size, height = icon_size, allow_flash = false,
-                padding_top = before, padding_bottom = after, padding_left = left,
-                padding_right = target - icon_size - left, enabled = enabled,
-                callback = function() if enabled then navigation.show(step) end end,
-            }
+        local function arrow(icon, step, enabled, left)
+            local button = iconButton(icon, function() if enabled then navigation.show(step) end end, false, left)
+            button.enabled = enabled
             if not enabled then button.image.dim = true end
             return button
         end
-        self.previous_card = arrow(mirrored and "chevron.right" or "chevron.left", -1, navigation.index > 1)
-        self.next_card = arrow(mirrored and "chevron.left" or "chevron.right", 1, navigation.index < navigation.count)
-        controls[1] = self.previous_card
-        -- Center the visible digits on the arrow icons, independently of the title baseline.
+        self.previous_card = arrow(mirrored and "chevron.right" or "chevron.left", -1, navigation.index > 1, arrow_inset)
+        self.next_card = arrow(mirrored and "chevron.left" or "chevron.right", 1, navigation.index < navigation.count,
+            target - icon_size - arrow_inset)
         local ink = RenderText:sizeUtf8Text(0, nil, page_face, position.text)
         page_label = FrameContainer:new{
-            padding = 0, bordersize = 0,
+            overlap_align = "center", padding = 0, bordersize = 0,
             padding_top = math.floor((target - ink.y_top - ink.y_bottom) / 2)
                 + ink.y_top - position:getBaseline(),
             position,
         }
-        controls[2] = CenterContainer:new{
-            ignore = "height",
-            dimen = Geom:new{
-                w = math.max(position:getWidth(), widest:getWidth()) + 2 * Size.padding.small,
-                h = target,
+        -- Let the counter use the inner padding of the arrow targets. Its center stays untappable.
+        controls[1] = OverlapGroup:new{
+            HorizontalGroup:new{
+                self.previous_card, HorizontalSpan:new{ width = pager_width - 2 * target }, self.next_card,
             },
             page_label,
         }
-        widest:free()
-        controls[3] = self.next_card
-        controls[4] = HorizontalSpan:new{ width = 2 }
+        controls[2] = HorizontalSpan:new{ width = 2 }
     end
+    local close = iconButton("close", function() self:onClose() end, false, close_inset)
     table.insert(controls, close)
 
     local width = self.width - 4 * gap - menu:getSize().w - controls:getSize().w

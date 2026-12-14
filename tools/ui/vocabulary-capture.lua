@@ -3,6 +3,7 @@ local Event = require("ui/event")
 local Geom = require("ui/geometry")
 local UIManager = require("ui/uimanager")
 local Size = require("ui/size")
+local BD = require("ui/bidi")
 local RenderText = require("ui/rendertext")
 local NetworkMgr = require("ui/network/manager")
 local time = require("ui/time")
@@ -77,7 +78,7 @@ return function(reader, _, output, finish)
     local geography = assert(io.open(output .. "/capture-geometry.tsv", "w"))
     geography:write("screen\tx\ty\tw\th\n")
     local headers = assert(io.open(output .. "/card-headers.tsv", "w"))
-    headers:write("screen\tdpi\theader_h\ttarget_w\ttarget_h\tedge_x\tedge_y\tarrow_gap\tclose_gap\tschedule\tbody_h\tbaseline_delta\tspace_above_edit\n")
+    headers:write("screen\tdpi\theader_h\ttarget_w\ttarget_h\tedge_x\tedge_y\tarrow_gap\tclose_gap\tschedule\tbody_h\tbaseline_delta\tspace_above_edit\tprevious_to_count\tcount_to_next\tnext_to_close\n")
     local refresh = assert(io.open(output .. "/capture-refresh.tsv", "w"))
     refresh:write("stage\tmode\tx\ty\tw\th\n")
     local stage
@@ -210,6 +211,9 @@ return function(reader, _, output, finish)
                 and box.x + box.w == area.x + area.w - inset,
                 "Review time should sit against the right text margin directly above Edit definition")
         end
+        local body, dock = card.scroll_text_w.dimen, card.button_table.dimen
+        assert(body.y >= bottom_edge and body.y + body.h <= dock.y, "Definition overlaps the header or dock")
+        local previous_to_count, count_to_next, next_to_close
         local arrow_gap = card.next_card and controls[3].x - controls[2].x - controls[2].w or 0
         local close_gap = card.next_card and close.x - controls[3].x - controls[3].w or 0
         if card.next_card then
@@ -220,18 +224,34 @@ return function(reader, _, output, finish)
             local ink = RenderText:sizeUtf8Text(0, nil, page.face, page.text)
             local baseline = page_label.dimen.y + page_label.padding_top + page:getBaseline()
             local ink_center_y = baseline + (ink.y_bottom - ink.y_top) / 2
-            local arrows_center_y = controls[2].y + controls[2].h / 2
+            local previous_icon = card.previous_card.image.dimen
+            local next_icon = card.next_card.image.dimen
+            local close_icon = header.right_button.image.dimen
+            previous_to_count = page_label.dimen.x - previous_icon.x - previous_icon.w
+            count_to_next = next_icon.x - page_label.dimen.x - page_label.dimen.w
+            next_to_close = close_icon.x - next_icon.x - next_icon.w
+            assert(previous_to_count >= edge - 1 and count_to_next >= edge - 1
+                and math.abs(previous_to_count - count_to_next) <= 1,
+                "The arrow icons and counter should have equal, compact spacing")
+            if card.navigation.index == card.navigation.count or card.navigation.count < 10 then
+                assert(math.max(previous_to_count, count_to_next) <= edge + 2,
+                    "The full-width counter must sit close to both arrow icons")
+            end
+            assert(next_to_close >= edge and next_to_close <= math.ceil((close.w - close_icon.w) / 2) + close_gap,
+                "The next arrow icon should stay close to Close")
+            local arrows_center_y = previous_icon.y + previous_icon.h / 2
             local label_center_x = page_label.dimen.x + page_label.dimen.w / 2
-            local arrows_center_x = (controls[2].x + controls[2].w + controls[3].x) / 2
+            local arrows_center_x = (previous_icon.x + previous_icon.w + next_icon.x) / 2
             assert(math.abs(ink_center_y - arrows_center_y) <= 1 and math.abs(label_center_x - arrows_center_x) <= 1,
                 "The page count should be centered between the arrows on both axes")
             assert(card.next_card.width == header.right_button.width,
                 "The pagination arrows and Close should use the same icon scale")
         end
-        headers:write(("%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%d\t%s\t%s\n"):format(
+        headers:write(("%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n"):format(
             name, dpi, header:getSize().h, close.w, close.h, menu.x - area.x - Size.border.window,
             menu.y - top_edge, arrow_gap, close_gap, inline and "inline" or "above_edit", card.scroll_text_w.dimen.h,
-            baseline_delta or "", space_above_edit or ""))
+            baseline_delta or "", space_above_edit or "", previous_to_count or "", count_to_next or "",
+            next_to_close or ""))
         return inline
     end
 
@@ -290,7 +310,8 @@ return function(reader, _, output, finish)
 
     local function testCrowdedHeader(seed, parent)
         local word = "Rindfleischetikettierungsüberwachungsaufgabenübertragungsgesetz"
-        local long = [[
+        local unbroken = word:rep(3)
+        local long = unbroken .. "\n\n" .. [[
 A title for a law assigning responsibility for checking how beef is labelled. The compound names both the work to be done and the legal act that delegates it.
 
 In a German compound, the final element usually tells you what kind of thing the whole word denotes. Here, Gesetz means law. Aufgabenübertragung means the transfer of duties or responsibilities. The earlier words tell you which duties are being transferred.
@@ -314,6 +335,10 @@ The word can be discussed as an example of compounding even when the law itself 
         local card = openSaved(word, parent)
         assert(card.title == "Details" and not card.titlebar.title_widget:isTruncated()
             and card.text:find(word, 1, true) and card.scroll_text_w.v_scroll_bar)
+        local textbox = card.scroll_text_w.text_widget
+        assert(textbox.text:find(unbroken, 1, true))
+        assert(RenderText:sizeUtf8Text(0, nil, textbox.face, unbroken).x > textbox.width,
+            "The definition fixture must force an unbroken word to wrap")
         shot(output, "header-long-word-and-definition")
         assert(not registerCard(card, "header-long-word-and-definition"))
         local schedule_y = card.schedule_widget.dimen.y
@@ -321,12 +346,12 @@ The word can be discussed as an example of compounding even when the law itself 
         shot(output, "header-long-word-scrolled")
         assert(card.schedule_widget.dimen.y == schedule_y and card.scroll_text_w.v_scroll_bar.high == 1,
             "Review time should stay above Edit definition while scrolling")
-        local arrow_x, arrow_y = card.next_card.dimen.x, card.next_card.dimen.y
+        local arrow_x, arrow_y = card.next_card.image.dimen.x, card.next_card.image.dimen.y
         for index = 2, 12 do
             card = turnCard(card, "next_card")
             assert(card.navigation.index == index)
             UIManager:forceRePaint()
-            assert(card.next_card.dimen.x == arrow_x and card.next_card.dimen.y == arrow_y,
+            assert(card.next_card.image.dimen.x == arrow_x and card.next_card.image.dimen.y == arrow_y,
                 "Arrow moved as the index or definition length changed")
         end
         assert(not card.next_card.enabled and card.previous_card.enabled)
@@ -336,6 +361,37 @@ The word can be discussed as an example of compounding even when the law itself 
         local close = card.titlebar.right_button.dimen
         gesture("tap", Geom:new{ x = close.x + close.w - 2, y = close.y + 2 })
         assert(top() == parent and not UIManager:isWidgetShown(card))
+        local original_font = G_reader_settings:readSetting("dict_font_size")
+        G_reader_settings:saveSetting("dict_font_size", 32)
+        BD.invert()
+        local ok, err = pcall(function()
+            local mirrored = openSaved(word, parent)
+            shot(output, "header-mirrored-large-font")
+            local close_box = mirrored.titlebar.right_button.dimen
+            local next_box = mirrored.next_card.dimen
+            local count_box = mirrored.titlebar.page_label.dimen
+            local prev_icon = mirrored.previous_card.image.dimen
+            local next_icon = mirrored.next_card.image.dimen
+            assert(close_box.x + close_box.w + 2 == next_box.x
+                and next_icon.x + next_icon.w < count_box.x and count_box.x + count_box.w < prev_icon.x,
+                "The enlarged pager should fit and mirror its controls around the counter")
+            tap(count_box)
+            assert(top() == mirrored)
+            tap(next_icon)
+            mirrored = top()
+            assert(mirrored.navigation.index == 2, "Left arrow should advance when mirrored")
+            UIManager:forceRePaint()
+            tap(mirrored.titlebar.right_button.image.dimen)
+            assert(top() == parent)
+        end)
+        BD.resetInvert()
+        if original_font then
+            G_reader_settings:saveSetting("dict_font_size", original_font)
+        else
+            G_reader_settings:delSetting("dict_font_size")
+        end
+        assert(ok, err)
+        UIManager:setDirty("all", "ui")
 
         local sentence = "The market was already closing by the time we reached the square."
         assert(notes.saveDefinition{
@@ -429,6 +485,10 @@ The word can be discussed as an example of compounding even when the law itself 
         assertCaption(opened, cards[1].note, "Definition source: Dictionary")
         shot(output, "run-opened-card")
         assert(registerCard(opened, "run-opened-card"), "Short words should keep the review time in the header")
+        local count = opened.titlebar.page_label.dimen
+        tap(count)
+        tap(opened.previous_card.image.dimen)
+        assert(top() == opened, "The counter and disabled arrow must leave the current card open")
         local page_top = opened.frame.dimen.y
         local arrow, close = opened.next_card.dimen, opened.titlebar.right_button.dimen
         gesture("tap", Geom:new{ x = math.floor((arrow.x + arrow.w + close.x) / 2), y = arrow.y + 2 })
