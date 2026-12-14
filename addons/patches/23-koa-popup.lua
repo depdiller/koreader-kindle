@@ -149,13 +149,16 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                 text = _("Save as definition"),
                 callback = function()
                     local highlight = getBookHighlight(opts)
-                    local definition_view = owner and owner.isDefinitionView
-                        and owner:isDefinitionView() and not owner.translate_view
+                    local action = opts.configuration and opts.configuration._rerun_action
+                    local dictionary_action = action and not action.translate_view
+                        and (action.compact_view or action.dictionary_view or action.minimal_buttons)
+                    local ai_definition = owner and not owner.translate_view
+                        and ((owner.isDefinitionView and owner:isDefinitionView()) or dictionary_action)
                     saveVocabularySelection(word, text, highlight and opts.ui, highlight and opts.selection, {
                         owner = dialog,
                         entry = opts.vocabulary_entry,
-                        definition_kind = definition_view and "ai" or nil,
-                        definition_word = definition_view and query or nil,
+                        definition_kind = ai_definition and "ai" or nil,
+                        definition_word = ai_definition and query or nil,
                         on_saved = function()
                             closeMenu()
                             if owner and owner.refreshVocabularyAction then owner:refreshVocabularyAction() end

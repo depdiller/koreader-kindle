@@ -1270,6 +1270,8 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                         original_history = history,
                         _message_history = history,
                         original_highlighted_text = highlightedText,
+                        _vocabulary_entry = viewer._vocabulary_entry,
+                        _vocabulary_parent = viewer._vocabulary_parent,
                         _plugin = viewer._plugin,  -- For text selection dictionary lookup
                         _ui = viewer._ui,  -- For text selection dictionary lookup
                         _recreate_func = recreate_func, -- For rotation handling
@@ -4685,6 +4687,9 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
         local active = _G.ActiveChatViewer
         local stale = previous_viewer and active ~= previous_viewer
             and (not active or not prior_history or active._message_history ~= prior_history)
+        if not previous_viewer and source_widget and not UIManager:isWidgetShown(source_widget) then
+            stale = true
+        end
         return active, stale
     end
     local function replaceAnswer(active)

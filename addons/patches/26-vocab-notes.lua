@@ -38,7 +38,7 @@ end
 local cardQuery = [[
     SELECT vocabulary.id, vocabulary.word, vocabulary.note, vocabulary.source, title.name,
         vocabulary.prev_context, vocabulary.next_context, vocabulary.highlight, vocabulary.due_time,
-        vocabulary.definition_kind, vocabulary.definition_word
+        vocabulary.definition_kind, vocabulary.definition_word, vocabulary.create_time
     FROM vocabulary LEFT JOIN title ON title_id = title.id
 ]]
 
@@ -47,7 +47,7 @@ local function cardFromRow(row)
     return {
         id = row[1], word = row[2], note = row[3], source = row[4], book_title = row[5],
         prev_context = row[6], next_context = row[7], highlight = row[8], due_time = tonumber(row[9]),
-        definition_kind = row[10], definition_word = row[11],
+        definition_kind = row[10], definition_word = row[11], create_time = tonumber(row[12]),
     }
 end
 
@@ -76,29 +76,41 @@ local function isComplete(card)
     return card and nonblank(card.note) and readSource(card.source) ~= nil
 end
 
-local function readCards(conn, condition, argument, accept)
-    local cards = {}
-    local stmt = conn:prepare(cardQuery .. condition .. " ORDER BY create_time DESC, vocabulary.id")
-    if argument then stmt:bind(argument) end
+local function readCards(conn, word, cards)
+    local stmt = conn:prepare(cardQuery .. " WHERE vocabulary.word = ? ORDER BY create_time DESC, vocabulary.id")
+    stmt:bind(word)
     for row in stmt:rows() do
         local card = cardFromRow(row)
-        if (not accept or accept(card)) and isComplete(card) then
-            cards[#cards + 1] = card
-        end
+        if isComplete(card) then cards[#cards + 1] = card end
     end
     stmt:close()
-    return cards
 end
 
 local function getCards(word)
     if not nonblank(word) then return {} end
     return withDatabase("ro", function(conn)
-        local cards = readCards(conn, " WHERE vocabulary.word = ?", word)
+        local cards = {}
+        readCards(conn, word, cards)
         if #cards > 0 then return cards end
         local folded = foldWord(word)
         if not folded then return cards end
-        return readCards(conn, " WHERE length(vocabulary.note) > 0 AND vocabulary.source IS NOT NULL", nil,
-            function(card) return foldWord(card.word) == folded end)
+
+        -- Scan only the word index. Load full definitions only for matching spellings.
+        local match = {}
+        local stmt = conn:prepare("SELECT DISTINCT word FROM vocabulary")
+        for row in stmt:rows() do
+            if row[1] ~= word and foldWord(row[1]) == folded then match[#match + 1] = row[1] end
+        end
+        stmt:close()
+        for _, spelling in ipairs(match) do readCards(conn, spelling, cards) end
+        if #match > 1 then
+            table.sort(cards, function(a, b)
+                local a_time, b_time = a.create_time or -math.huge, b.create_time or -math.huge
+                if a_time == b_time then return a.id < b.id end
+                return a_time > b_time
+            end)
+        end
+        return cards
     end)
 end
 

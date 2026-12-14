@@ -904,7 +904,7 @@ local function openCard(word, owner, reader)
         end
         local item = cards[index]
         local id = item.id
-        if not owner then Windows.close(standalone) end
+        if not owner then Ownership.close(standalone) end
         local viewer = showCard(item, owner, reader, nil, {
             index = index,
             count = #cards,
@@ -1278,7 +1278,13 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
 
         function vbw:_setupListLayout()
             local total_h = self._float_h - self._title_height - touchTarget() - action_rule_height
-            local row_h = math.max(Screen:scaleBySize(68), touchTarget())
+            local word_face = Font:getAdjustedFace(list_word_face, true)
+            local due_face = Font:getAdjustedFace(list_info_face, true)
+            local word_h = math.ceil(word_face.ftsize:getHeightAndAscender())
+            local info_h = math.ceil(list_info_face.ftsize:getHeightAndAscender())
+            local due_h = math.ceil(due_face.ftsize:getHeightAndAscender())
+            local text_h = word_h + Screen:scaleBySize(2) + info_h + math.max(info_h, due_h)
+            local row_h = math.max(Screen:scaleBySize(68), touchTarget(), text_h)
             local sep_h = Size.line.medium
             self._list_row_height = row_h
             self._list_sep_height = sep_h
@@ -1318,6 +1324,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 text = item.word:gsub("[\r\n]+", " "),
                 face = list_word_face,
                 bold = true,
+                padding = 0,
                 max_width = word_max_w,
             }
 
@@ -1327,13 +1334,14 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                 due_widget = TextWidget:new{
                     text = _("Due"), face = list_info_face, bold = true,
                     fgcolor = Blitbuffer.COLOR_GRAY_3,
+                    padding = 0,
                     max_width = math.floor(word_max_w / 2),
                 }
                 book_max_w = book_max_w - due_widget:getWidth() - pad
             end
             local book_widget = TextWidget:new{
                 text = item.book_title:gsub("[\r\n]+", " "),
-                face = list_info_face, fgcolor = subtitle_color, max_width = book_max_w,
+                face = list_info_face, fgcolor = subtitle_color, padding = 0, max_width = book_max_w,
             }
             local details = HorizontalGroup:new{ align = "center", book_widget }
             if due_widget then
@@ -1348,7 +1356,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
             if item.excerpt ~= "" then
                 table.insert(text_group, 3, TextWidget:new{
                     text = item.excerpt:gsub("%s+", " "):match("^%s*(.-)%s*$"),
-                    face = list_info_face, max_width = word_max_w,
+                    face = list_info_face, padding = 0, max_width = word_max_w,
                 })
             end
             local text_y = math.floor((row_h - text_group:getSize().h) / 2)

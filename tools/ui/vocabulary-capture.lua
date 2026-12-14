@@ -401,7 +401,26 @@ The word can be discussed as an example of compounding even when the law itself 
         assert(notes.getCardById(cards[1].id) and notes.getCardById(cards[2].id))
         testCrowdedHeader(cards[1], popup)
         popup:onClose()
+        local parent = top()
+        local standalone = openSaved("run")
+        assert(standalone.item.id == with_repeat[1].id and not standalone._kindle_dialog_owner)
+        standalone = turnCard(standalone, "next_card")
+        assert(standalone.item.id == with_repeat[2].id)
+        standalone:onClose()
+        assert(top() == parent and not UIManager:isWidgetShown(standalone))
         local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
+        local seed = with_repeat[1]
+        local function saveVariant(word, timestamp)
+            assert(notes.saveDefinition({ word = word, note = "A different spelling.", source = seed.source,
+                book_title = seed.book_title, time = timestamp }))
+        end
+        local oldest = assert(with_repeat[#with_repeat].create_time)
+        saveVariant("Run", oldest - 10)
+        saveVariant("RUN", oldest - 20)
+        local folded = assert(notes.getCards("rUn"))
+        assert(#folded == 5 and folded[1].id == seed.id and folded[4].word == "Run" and folded[5].word == "RUN",
+            "Case-folded lookup did not preserve the saved-card order")
+        assert(#assert(notes.getCards("Run")) == 1, "A complete exact spelling should keep precedence")
         db:exec("UPDATE vocabulary SET due_time = " .. (os.time() + 7200))
         local due = db:prepare("UPDATE vocabulary SET due_time = ? WHERE id = ?")
         due:bind(0, cards[1].id):step()
@@ -411,6 +430,26 @@ The word can be discussed as an example of compounding even when the law itself 
         db:close()
         assert(reader:handleEvent(Event:new("ShowVocabBuilder")))
         local review = top()
+        local found
+        for index, item in ipairs(review._list_items) do
+            if item.word == "run" then
+                review:goToPage(math.ceil(index / review._list_items_per_page))
+                local in_page = (index - 1) % review._list_items_per_page
+                local row = review.main_content[2 + 2 * in_page][1][1]
+                local text = row[2][1][1]
+                assert(text[3].text and text[3].text:find(item.excerpt, 1, true), "Words did not render a duplicate excerpt")
+                assert(text:getSize().h <= row[2].dimen.h, "The duplicate excerpt overflows its Words row")
+                shot(output, "run-words")
+                tap(row[2].dimen)
+                local card = top()
+                assert(card.item.id == item.id, "Words opened the wrong card for a duplicate")
+                card:onClose()
+                assert(top() == review)
+                found = true
+                break
+            end
+        end
+        assert(found, "Words did not list the saved run cards")
         action(review, "Start review").callback()
         assert(review.review_item.id == cards[1].id)
         shot(output, "run-review-front")
@@ -453,22 +492,24 @@ The word can be discussed as an example of compounding even when the law itself 
         local assistant = reader.koassistant
         assistant.settings:saveSetting("dictionary_popup_actions", { "dictionary" })
         local response = "To move or travel to another place.\n\nExample: We go home together."
-        local complete
-        local restore = replaceQuery(function(_, config, callback)
-            assert(not config.features.selection_data or not config.features.selection_data.text
-                or config.features.selection_data.text == "go", "Dict AI queried the book's original word")
-            complete = callback
-        end)
-        -- Refresh the actions from the local setting before tapping the native Dict AI button.
-        local ai = assert(child.button_table:getButtonById("koa_dictionary_dictionary"), "No Dict AI button")
-        local defer, online = NetworkMgr.willRerunWhenOnline, NetworkMgr.runWhenOnline
-        NetworkMgr.willRerunWhenOnline = function() return false end
-        NetworkMgr.runWhenOnline = function(_, run) run() end
-        local ok, err = pcall(ai.callback)
-        NetworkMgr.willRerunWhenOnline, NetworkMgr.runWhenOnline = defer, online
-        restore()
-        assert(ok, err)
-        assert(complete, "Dict AI did not query the nested entry")(true, response)
+        local function requestAnswer()
+            local complete
+            local restore = replaceQuery(function(_, config, callback)
+                assert(not config.features.selection_data or not config.features.selection_data.text
+                    or config.features.selection_data.text == "go", "Dict AI queried the book's original word")
+                complete = callback
+            end)
+            local ai = assert(child.button_table:getButtonById("koa_dictionary_dictionary"), "No Dict AI button")
+            local defer, online = NetworkMgr.willRerunWhenOnline, NetworkMgr.runWhenOnline
+            NetworkMgr.willRerunWhenOnline = function() return false end
+            NetworkMgr.runWhenOnline = function(_, run) run() end
+            local ok, err = pcall(ai.callback)
+            NetworkMgr.willRerunWhenOnline, NetworkMgr.runWhenOnline = defer, online
+            restore()
+            assert(ok, err)
+            return assert(complete, "Dict AI did not query the nested entry")
+        end
+        requestAnswer()(true, response)
         UIManager:forceRePaint()
         local result = top()
         assert(result.original_highlighted_text == "go" and result:isDefinitionView())
@@ -516,8 +557,38 @@ The word can be discussed as an example of compounding even when the law itself 
             latest:onClose()
             assert(top() == nested)
             nested:onClose()
-            result:onClose()
+            result.button_table:getButtonById("open_in_chat").callback()
+            local chat = assert(_G.ActiveChatViewer)
+            assert(chat ~= result and chat._vocabulary_parent == child)
+            local followup = "An example of go in an AI follow-up."
+            local asked
+            local restore_followup = replaceQuery(function(messages, _, callback)
+                asked = messages[#messages].content
+                callback(true, followup)
+            end)
+            local ok_followup, err_followup = pcall(chat.onAskQuestion, chat, "Give another example.")
+            restore_followup()
+            assert(ok_followup, err_followup)
+            assert(asked and asked:find("Give another example.", 1, true))
+            local replied = assert(_G.ActiveChatViewer)
+            assert(replied ~= chat and replied._vocabulary_parent == child)
+            UIManager:forceRePaint()
+            local text_area = replied.scroll_text_w.dimen
+            replied:showTextSelectionPopup(followup, Geom:new{ x = text_area.x + 40, y = text_area.y + 20 })
+            assert(replied._text_selection_popup):getButtonById("save_definition").callback()
+            dismiss("Definition saved to Vocabulary.")
+            local saved_followup
+            for _, item in ipairs(notes.getCards("went")) do
+                if item.note == followup then saved_followup = item end
+            end
+            assert(saved_followup and saved_followup.definition_kind == "ai" and saved_followup.definition_word == "go"
+                and notes.resolveSource(saved_followup, reader) == selection.pos0, "The AI follow-up lost its book source")
+            replied:onClose()
+            assert(top() == child, "Closing AI follow-up did not return to the same dictionary article")
+            local delayed = requestAnswer()
             child:onClose()
+            delayed(true, response)
+            assert(top() == root and not _G.ActiveChatViewer, "A delayed AI response reopened a closed lookup")
             root:onClose()
             bookLookup("march", showMarch)
         end)

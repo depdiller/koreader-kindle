@@ -315,12 +315,12 @@ local function transport(local_file, attempts, target)
     return function() return gets, puts end
 end
 
-local function run(local_file, merge, target)
+local function run(local_file, merge, target, remote_name)
     local synced
     local staging_before = active_staging
-    SyncService.sync(target or server, local_file, merge or DB.onSync, false, function(path, sync_files, merge_db, confirmed_target)
-        synced = DB.withSyncFiles(path, sync_files, merge_db, confirmed_target)
-    end)
+    SyncService.sync(target or server, local_file, merge or DB.onSync, false, function(path, sync_files, merge_db, confirmed_target, legacy_target)
+        synced = DB.withSyncFiles(path, sync_files, merge_db, confirmed_target, legacy_target)
+    end, remote_name)
     assert(active_staging == staging_before, "scope did not remove temporary databases")
     return synced
 end
@@ -788,14 +788,31 @@ for _, target in ipairs({ server, refresh_dropbox }) do
     local device_a = fixture(target.type .. "-device-a", { apple = "A" })
     local device_b = fixture(target.type .. "-device-b", { banana = "B" })
     local remote_file = scratch .. "/" .. target.type .. "-server.db"
-    local revision, reads, writes = 0, 0, {}
+    local remote_name = "vocabulary_builder-v2.sqlite3"
+    local legacy_file = fixture(target.type .. "-server-legacy", { shared = "Shared definition" })
+    local legacy_bytes = readFile(legacy_file)
+    local revision, reads, legacy_reads, writes = 0, 0, 0, {}
+    local legacy_status = 200
+    local function seedLegacyCache(device, expected)
+        local cache = device .. ".sync"
+        writeFile(cache, readFile(fixture(target.type .. "-legacy-cache", expected)))
+        local fields = { target.type, target.address or "", target.url, target.username or "", basename(device) }
+        if is_dropbox then fields[#fields + 1] = target.password end
+        withDatabase(cache, function(conn)
+            conn:exec("CREATE TABLE kindlehf_sync_target (target TEXT PRIMARY KEY NOT NULL)")
+            local stmt = conn:prepare("INSERT INTO kindlehf_sync_target VALUES (?)")
+            stmt:bind(require("ffi/sha2").sha256(JSON.encode(fields))):step()
+            stmt:close()
+        end)
+        os.remove(scratch .. "/" .. target.type .. "-legacy-cache.db")
+    end
     local uploading_device = "A"
     local oauth_requests, access_tokens = 0, {}
     local function rev()
         return ("%09x"):format(revision)
     end
     http.request = function(request)
-        local args
+        local args, path
         if is_dropbox then
             if request.url == "https://api.dropbox.com/oauth2/token" then
                 assert(request.method == "POST")
@@ -810,11 +827,17 @@ for _, target in ipairs({ server, refresh_dropbox }) do
             local encoded_args = assert(request.url:match("%?arg=(.+)$"))
             assert(not encoded_args:find("[^%z\1-\127]"))
             args = JSON.decode(require("socket.url").unescape(encoded_args))
-            assert(args.path == "/книги/" .. basename(device_a))
+            path = assert(args.path:match("^/книги/(.+)$"))
         else
-            assert(request.url == "https://fixture.invalid/books/" .. basename(device_a))
+            path = assert(request.url:match("^https://fixture%.invalid/books/(.+)$"))
             assert(request.user == "reader" and request.password == "secret")
         end
+        if path == basename(device_a) then
+            assert(request.method == "GET", "The upgraded client wrote into the legacy cloud file")
+            legacy_reads = legacy_reads + 1
+            return response(request, legacy_status, nil, legacy_status == 200 and legacy_bytes or "legacy unavailable")
+        end
+        assert(path == remote_name, "Sync used an unexpected remote filename")
         if request.method == "GET" then
             reads = reads + 1
             if revision == 0 then
@@ -839,7 +862,7 @@ for _, target in ipairs({ server, refresh_dropbox }) do
         end
         if create_only and uploading_device == "A" and revision == 0 then
             uploading_device = "B"
-            assert(run(device_b, nil, target), target.type .. " winning first sync failed")
+            assert(run(device_b, nil, target, remote_name), target.type .. " winning first sync failed")
             uploading_device = "A"
         end
         if create_only and revision > 0 then
@@ -860,15 +883,27 @@ for _, target in ipairs({ server, refresh_dropbox }) do
     local second_file = second_directory .. "/" .. basename(device_a)
     assert(os.rename(device_b, second_file))
     device_b = second_file
-    assert(run(device_a, nil, target), target.type .. " conflicted first sync failed: " .. tostring(warnings[#warnings]))
-    assert(reads == 3 and #writes == 3)
+    seedLegacyCache(device_b, { shared = "Shared definition", deleted = "Deleted from the old cloud" })
+    withDatabase(device_b, function(conn)
+        conn:exec([[INSERT INTO vocabulary (word, title_id, create_time, due_time, note)
+            VALUES ('shared', 1, 5, 50, 'Edited on the upgraded device'), ('deleted', 1, 5, 50, 'Deleted from the old cloud')]])
+    end)
+    -- Unavailable legacy data should leave the new location and local files untouched.
+    legacy_status = 503
+    local original_a = readFile(device_a)
+    assert(not run(device_a, nil, target, remote_name) and #writes == 0 and readFile(device_a) == original_a)
+    reads, legacy_reads, oauth_requests = 0, 0, 0
+    legacy_status = 200
+    assert(run(device_a, nil, target, remote_name), target.type .. " conflicted first sync failed: " .. tostring(warnings[#warnings]))
+    assert(reads == 3 and legacy_reads == 2 and #writes == 3)
     assert(writes[1][1] == "B" and writes[1][2] == 200 and writes[1][3])
     assert(writes[2][1] == "A" and writes[2][2] == (is_dropbox and 409 or 412) and writes[2][3])
     assert(writes[3][1] == "A" and writes[3][2] == 200 and not writes[3][3])
-    expect(remote_file, { apple = "A", banana = "B" })
-    expect(device_a, { apple = "A", banana = "B" })
-    expect(device_a .. ".sync", { apple = "A", banana = "B" })
-    expect(device_b, { banana = "B" })
+    expect(remote_file, { apple = "A", banana = "B", shared = "Edited on the upgraded device" })
+    expect(device_a, { apple = "A", banana = "B", shared = "Edited on the upgraded device" })
+    expect(device_a .. ".sync", { apple = "A", banana = "B", shared = "Edited on the upgraded device" })
+    expect(device_b, { banana = "B", shared = "Edited on the upgraded device" })
+    assert(readFile(legacy_file) == legacy_bytes)
     if is_dropbox then
         local function cacheIdentity()
             return withDatabase(device_a .. ".sync", function(conn)
@@ -879,14 +914,31 @@ for _, target in ipairs({ server, refresh_dropbox }) do
         withDatabase(device_a, function(conn)
             conn:exec("UPDATE vocabulary SET due_time = 75, note = 'A revised' WHERE word = 'apple'")
         end)
-        assert(run(device_a, nil, target), "Dropbox refresh lost the common ancestor")
+        assert(run(device_a, nil, target, remote_name), "Dropbox refresh lost the common ancestor")
         assert(oauth_requests == 3 and access_tokens.A ~= previous_access_token and cacheIdentity() == identity)
         assert(target.password == "fixture-refresh")
-        expect(remote_file, { apple = "A revised", banana = "B" })
+        expect(remote_file, { apple = "A revised", banana = "B", shared = "Edited on the upgraded device" })
         withDatabase(remote_file, function(conn)
             assert(tonumber(conn:rowexec("SELECT due_time FROM vocabulary WHERE word = 'apple'")) == 75)
         end)
     end
+    -- Once a versioned target exists, an old cache must not treat a later
+    -- addition made by an older device as a deletion in the new cloud file.
+    seedLegacyCache(device_b, { late = "Added after the split" })
+    withDatabase(device_b, function(conn)
+        conn:exec([[INSERT INTO vocabulary (id, word, title_id, create_time, due_time, note)
+            VALUES ('legacy:5:6C617465', 'late', 1, 5, 50, 'Added after the split')]])
+    end)
+    uploading_device = "B"
+    assert(run(device_b, nil, target, remote_name))
+    withDatabase(remote_file, function(conn)
+        assert(conn:rowexec("SELECT note FROM vocabulary WHERE word = 'late'") == "Added after the split")
+    end)
+    -- Simulate removal of the new remote file and an unavailable legacy server.
+    revision = 0
+    legacy_status = 503
+    assert(run(device_b, nil, target, remote_name) and legacy_reads == 2,
+        "A confirmed versioned target imported the legacy file again")
 end
 
 local unscoped_dropbox = { type = "dropbox", url = "/books", password = "fixture-token" }

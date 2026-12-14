@@ -34,7 +34,7 @@
 +    if kind == "legacy" then
 +        UIManager:nextTick(function()
 +            UIManager:show(InfoMessage:new{
-+                text = _("This cloud copy uses an older Vocabulary format. Update KOReader on the other device before syncing."),
++                text = _("This Vocabulary cloud file was replaced with an older copy. Your local cards were kept."),
 +            })
 +        end)
 +    elseif conflict then
@@ -51,13 +51,13 @@
 +
 +local function syncVocabulary(server, widget)
 +    if not server then return end
-+    SyncService.sync(server, DB.path, mergeVocabulary, false, function(path, sync_files, merge, target)
++    SyncService.sync(server, DB.path, mergeVocabulary, false, function(path, sync_files, merge, target, legacy_target)
 +        if settings.server ~= server then return end -- A connection may have been deferred.
 +        DB:batchUpdateItems(widget.item_table)
-+        if DB.withSyncFiles(path, sync_files, merge, target) and UIManager:isWidgetShown(widget) then
++        if DB.withSyncFiles(path, sync_files, merge, target, legacy_target) and UIManager:isWidgetShown(widget) then
 +            widget:reloadItems()
 +        end
-+    end)
++    end, "vocabulary_builder-v2.sqlite3")
  end
  
  --[[--
@@ -1479,7 +1479,7 @@
  end
  
  function VocabularyBuilder:resetProgress()
-@@ -414,105 +433,355 @@
+@@ -414,105 +433,357 @@
  end
  
  
@@ -1838,7 +1838,7 @@
 +    if not ok then error(err) end
 +end
 +
-+function VocabularyBuilder.withSyncFiles(local_path, sync_files, merge, target)
++function VocabularyBuilder.withSyncFiles(local_path, sync_files, merge, target, legacy_target)
 +    assert(target, "Expected vocabulary sync target")
 +    local ffiutil = require("ffi/util")
 +    local lfs = require("libs/libkoreader-lfs")
@@ -1914,8 +1914,10 @@
 +
 +        -- Older installations and other cloud targets may leave an unbound .sync.
 +        -- Keep its bytes until a sync is confirmed, but do not use it as an ancestor.
-+        local confirmed_base = cacheTarget(cache_path) == target and cache_path or nil
-+        return sync_files(upload_path, confirmed_base, income_path, mergeAttempt, publishAttempt)
++        local identity = cacheTarget(cache_path)
++        local confirmed_base = identity == target and cache_path or nil
++        local legacy_base = legacy_target and identity == legacy_target and cache_path or nil
++        return sync_files(upload_path, confirmed_base, income_path, mergeAttempt, publishAttempt, legacy_base)
 +    end)
 +
 +    if snapshot then snapshot:close() end
@@ -1944,16 +1946,18 @@
              local onClose = cloud_storage.onClose
              cloud_storage.onClose = function(this)
                  onClose(this)
-@@ -121,21 +121,24 @@
+@@ -121,21 +121,28 @@
  -- After merging, the income file is no longer needed and is deleted. The local file is uploaded and then a copy of it is saved
  -- and renamed to replace the old cached file (thus the naming). The cached file stays (in the same folder) till being replaced
  -- in the next round.
 -function SyncService.sync(server, file_path, sync_cb, is_silent)
 +-- Optional scoped staging runs only once the network is ready. The scope owns
 +-- rollback and cache publication for its upload callback.
-+function SyncService.sync(server, file_path, sync_cb, is_silent, with_sync_files)
++-- A versioned remote name keeps older clients on their original file. Its first
++-- sync can import that file, but only the versioned file is ever written.
++function SyncService.sync(server, file_path, sync_cb, is_silent, with_sync_files, remote_name)
 +    local function rerun()
-+        SyncService.sync(server, file_path, sync_cb, is_silent, with_sync_files)
++        SyncService.sync(server, file_path, sync_cb, is_silent, with_sync_files, remote_name)
 +    end
      if server.type == "dropbox" then
 -        if NetworkMgr:willRerunWhenOnline(function() SyncService.sync(server, file_path, sync_cb, is_silent) end) then
@@ -1969,12 +1973,14 @@
      end
 
      local file_name = ffiutil.basename(file_path)
++    local legacy_name = remote_name and remote_name ~= file_name and file_name or nil
++    remote_name = remote_name or file_name
 -    local income_file_path = file_path .. ".temp" -- file downloaded from server
 -    local cached_file_path = file_path .. ".sync" -- file uploaded to server last time
 
      local fail_msg = _("Something went wrong when syncing, please check your network connection and try again later.")
      local show_msg = function(msg)
-@@ -149,53 +152,150 @@
+@@ -149,53 +156,168 @@
          show_msg(_("Wrong server type."))
          return
      end
@@ -1986,20 +1992,21 @@
 -        token = api:getAccessToken(server.password, server.address)
 -    end
 -    while code_response == 412 do
-+    local function sync_files(upload_path, cached_file_path, income_file_path, merge, publish)
++    local function sync_files(upload_path, cached_file_path, income_file_path, merge, publish, legacy_base)
 +        local is_dropbox = server.type == "dropbox"
 +        local api = is_dropbox and require("apps/cloudstorage/dropboxapi") or require("apps/cloudstorage/webdavapi")
 +        local token = server.password
-+        local remote_path
-+        if is_dropbox then
-+            if not (server.address == nil or server.address == "") then
-+                token = api:getAccessToken(server.password, server.address)
-+            end
-+            local url_base = server.url:sub(-1) == "/" and server.url or server.url.."/"
-+            remote_path = url_base..file_name
-+        else
-+            remote_path = api:getJoinedPath(api:getJoinedPath(server.address, server.url), file_name)
++        if is_dropbox and server.address and server.address ~= "" then
++            token = api:getAccessToken(server.password, server.address)
 +        end
++        local function pathFor(name)
++            if is_dropbox then
++                local url_base = server.url:sub(-1) == "/" and server.url or server.url.."/"
++                return url_base .. name
++            end
++            return api:getJoinedPath(api:getJoinedPath(server.address, server.url), name)
++        end
++        local remote_path = pathFor(remote_name)
 +
 +        local function upload(path, validator, create_only)
 +            if is_dropbox then
@@ -2016,14 +2023,14 @@
 +            return api:uploadFile(remote_path, server.username, server.password, path, validator, create_only)
 +        end
 +
-+        local function download()
++        local function download(path)
 +            os.remove(income_file_path)
 +            local code, validator, missing
 +            if is_dropbox then
-+                code, validator, missing = api:downloadFile(remote_path, token, income_file_path, nil, publish ~= nil)
++                code, validator, missing = api:downloadFile(path, token, income_file_path, nil, publish ~= nil)
 +                if not publish then missing = code == 404 or code == 409 end
 +            else
-+                code, validator = api:downloadFile(remote_path, server.username, server.password, income_file_path)
++                code, validator = api:downloadFile(path, server.username, server.password, income_file_path)
 +                missing = code == 404
 +            end
 +            return code, validator, missing
@@ -2034,7 +2041,7 @@
 +        end
 +
 +        local function matchesUpload(path)
-+            local ok, code, validator = pcall(download)
++            local ok, code, validator = pcall(download, remote_path)
 +            if not ok or code ~= 200 or not validValidator(validator) then return false end
 +            local staged = io.open(path, "rb")
 +            if not staged then return false end
@@ -2063,15 +2070,29 @@
 +        while code_response == 412 and (not publish or attempts < 3) do
 +            attempts = attempts + 1
 +            local validator, missing
-+            code_response, validator, missing = download()
++            code_response, validator, missing = download(remote_path)
 +            if code_response ~= 200 and not missing then
 +                show_msg()
 +                return
 +            end
++            local base = cached_file_path
 +            if publish then
 +                if missing then
-+                    -- The download may have left an error response instead of a database.
-+                    os.remove(income_file_path)
++                    -- Import only when first creating the versioned remote file.
++                    if legacy_name and not cached_file_path then
++                        local legacy_status, _, legacy_missing = download(pathFor(legacy_name))
++                        if legacy_status == 200 then
++                            base = legacy_base
++                        elseif legacy_missing then
++                            os.remove(income_file_path)
++                        else
++                            show_msg()
++                            return
++                        end
++                    else
++                        os.remove(income_file_path)
++                    end
++                    -- The validator belongs to the new path, which was absent.
 +                    validator = nil
 +                elseif not validValidator(validator) then
 +                    require("logger").warn("sync service: remote file has no usable write validator")
@@ -2079,7 +2100,7 @@
 +                    return
 +                end
 +            end
-+            local ok, cb_return = pcall(merge, upload_path, cached_file_path, income_file_path)
++            local ok, cb_return = pcall(merge, upload_path, base, income_file_path)
 +            if not ok or not cb_return then
 +                show_msg()
 +                if not ok then require("logger").err("sync service callback failed:", cb_return) end
@@ -2127,12 +2148,15 @@
 +
 +    if with_sync_files then
 +        local ok, err = pcall(function()
-+            local fields = { server.type, server.address or "", server.url or "", server.username or "", file_name }
-+            -- Dropbox credentials select the account and app namespace. Fingerprint
-+            -- that configuration without storing the credentials in the cache.
-+            if server.type == "dropbox" then fields[#fields + 1] = server.password or "" end
-+            local target = require("ffi/sha2").sha256(require("json").encode(fields))
-+            return with_sync_files(file_path, sync_files, sync_cb, target)
++            local function identifyTarget(name)
++                local fields = { server.type, server.address or "", server.url or "", server.username or "", name }
++                -- Dropbox credentials select the account and app namespace. Fingerprint
++                -- that configuration without storing the credentials in the cache.
++                if server.type == "dropbox" then fields[#fields + 1] = server.password or "" end
++                return require("ffi/sha2").sha256(require("json").encode(fields))
++            end
++            local legacy_target = legacy_name and identifyTarget(legacy_name)
++            return with_sync_files(file_path, sync_files, sync_cb, identifyTarget(remote_name), legacy_target)
 +        end)
 +        if not ok then
 +            require("logger").warn("sync service staging failed:", err)
