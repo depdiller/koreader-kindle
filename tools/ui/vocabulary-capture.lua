@@ -151,6 +151,14 @@ return function(reader, _, output, finish)
         local button = assert(popup.button_table:getButtonById("vocabulary"))
         assert(button.text == "Add to Vocabulary")
         button.callback()
+        local comparison = top()
+        if comparison.comparison then comparison.button_table:getButtonById("add_new_card").callback() end
+    end
+
+    local function acceptNewCard()
+        local card = top()
+        assert(card.comparison, "The existing word should open the save choice")
+        card.button_table:getButtonById("add_new_card").callback()
     end
 
     local function onlyCard(word)
@@ -205,7 +213,7 @@ return function(reader, _, output, finish)
         local arrow_gap = card.next_card and controls[3].x - controls[2].x - controls[2].w or 0
         local close_gap = card.next_card and close.x - controls[3].x - controls[3].w or 0
         if card.next_card then
-            assert(close_gap == edge - Size.padding.small and close_gap > 0,
+            assert(close_gap == 2,
                 "The next arrow and Close should be separated by a touch gap")
             local page_label = header.page_label
             local page = page_label[1]
@@ -217,7 +225,7 @@ return function(reader, _, output, finish)
             local arrows_center_x = (controls[2].x + controls[2].w + controls[3].x) / 2
             assert(math.abs(ink_center_y - arrows_center_y) <= 1 and math.abs(label_center_x - arrows_center_x) <= 1,
                 "The page count should be centered between the arrows on both axes")
-            assert(card.next_card.icon_width == header.right_button.width,
+            assert(card.next_card.width == header.right_button.width,
                 "The pagination arrows and Close should use the same icon scale")
         end
         headers:write(("%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%d\t%s\t%s\n"):format(
@@ -335,6 +343,7 @@ The word can be discussed as an example of compounding even when the law itself 
         card = openSaved(sentence, parent)
         assert(card.text:sub(1, #sentence + 2) == sentence .. "\n\n",
             "The complete selection should appear before its definition")
+        assertCaption(card, "We arrived at the square when the market was about to close.", "Definition source: Unknown")
         shot(output, "header-long-selection")
         registerCard(card, "header-long-selection")
         card:onClose()
@@ -345,14 +354,55 @@ The word can be discussed as an example of compounding even when the law itself 
         shot(output, "run-dictionary")
         selectDefinition(popup, 3, 18):getButtonById("save_definition").callback()
         dismiss("Definition saved to Vocabulary.")
-        selectDefinition(popup, 23, 40):getButtonById("save_definition").callback()
+        local selection_menu = selectDefinition(popup, 23, 40)
+        selection_menu:getButtonById("save_definition").callback()
         if not supportsMultipleCards then
             assert(top().title == "Compare definitions")
             shot(output, "run-second-save")
             endTest(true)
             return
         end
+        local comparison = top()
+        assert(comparison.comparison and comparison.navigation.count == 1)
+        local comparison_width = comparison.width
+        assert(comparison.text:find("Saved definition", 1, true))
+        shot(output, "run-compare-one")
+        local saved_id = comparison.item.id
+        local original_due = comparison.item.due_time
+        local original_note = comparison.item.note
+        local proposed = comparison.comparison.entry.note
+        comparison.source_action.callback()
+        local preview = top()
+        assert(preview.title == "New definition" and preview.text == proposed)
+        preview:onClose()
+        assert(top() == comparison)
+        comparison:onClose()
+        assert(top() == selection_menu, "Cancel should return to the selected definition")
+        assert(onlyCard("run").note == original_note, "Cancel wrote a card")
+        selection_menu:getButtonById("save_definition").callback()
+        acceptNewCard()
         dismiss("Definition saved to Vocabulary.")
+        selection_menu = selectDefinition(popup, 23, 40)
+        selection_menu:getButtonById("save_definition").callback()
+        comparison = top()
+        assert(comparison.comparison and comparison.navigation.count == 2)
+        shot(output, "run-compare-two")
+        if comparison.item.id ~= saved_id then comparison = turnCard(comparison, "next_card") end
+        assert(comparison.item.id == saved_id, "Replace did not select the intended card")
+        -- Use a different excerpt to verify the replacement and scheduled date by ID.
+        comparison:onClose()
+        UIManager:close(selection_menu)
+        selectDefinition(popup, 3, 40):getButtonById("save_definition").callback()
+        comparison = top()
+        if comparison.item.id ~= saved_id then comparison = turnCard(comparison, "next_card") end
+        local new_note = comparison.comparison.entry.note
+        assert(new_note ~= original_note)
+        local replace = assert(comparison.button_table:getButtonById("replace_card"))
+        replace.callback()
+        dismiss("Definition saved to Vocabulary.")
+        local replaced = assert(notes.getCardById(saved_id))
+        assert(replaced.due_time == original_due and replaced.note == new_note
+            and notes.resolveSource(replaced, reader) == selected.pos0)
         local cards = assert(notes.getCards("run"))
         assert(#cards == 2 and cards[1].id ~= cards[2].id and cards[1].note ~= cards[2].note)
         for _, card in ipairs(cards) do
@@ -360,6 +410,12 @@ The word can be discussed as an example of compounding even when the law itself 
             assert(card.definition_kind == "dictionary" and card.definition_word == "run"
                 and notes.resolveSource(card, reader) == selected.pos0)
         end
+        popup.button_table:getButtonById("vocabulary").callback()
+        comparison = top()
+        assert(comparison.comparison and comparison.navigation.count == 2 and comparison._kindle_dialog_owner == popup)
+        assert(comparison.width == comparison_width, "Saving the whole article and a fragment should use the same frame")
+        comparison:onClose()
+        assert(top() == popup)
         shot(output, "run-saved-count")
         UIManager:forceRePaint()
         local hit = assert(popup._vocabulary_status_hit, "No target for the saved-card count")
@@ -368,7 +424,7 @@ The word can be discussed as an example of compounding even when the law itself 
         assert(opened._kindle_dialog_owner == popup and opened.scroll_text_w
             and opened.navigation.index == 1 and opened.navigation.count == 2)
         assert(not opened.previous_card.enabled and opened.next_card.enabled)
-        assertCaption(opened, cards[1].note, "Dictionary")
+        assertCaption(opened, cards[1].note, "Definition source: Dictionary")
         shot(output, "run-opened-card")
         assert(registerCard(opened, "run-opened-card"), "Short words should keep the review time in the header")
         local page_top = opened.frame.dimen.y
@@ -378,7 +434,7 @@ The word can be discussed as an example of compounding even when the law itself 
         local second_card = turnCard(opened, "next_card", true)
         assert(second_card.item.id == cards[2].id and second_card.navigation.index == 2)
         assert(second_card.previous_card.enabled and not second_card.next_card.enabled)
-        assertCaption(second_card, cards[2].note, "Dictionary")
+        assertCaption(second_card, cards[2].note, "Definition source: Dictionary")
         shot(output, "run-next-card")
         registerCard(second_card, "run-next-card")
         assert(second_card.frame.dimen.y == page_top, "Vocabulary navigation moved when switching cards")
@@ -389,6 +445,7 @@ The word can be discussed as an example of compounding even when the law itself 
         gesture("tap", Geom:new{ x = close.x + 2, y = close.y + 2 })
         assert(top() == popup, "Tapping the Close edge next to an enabled arrow should return to the same definition")
         selectDefinition(popup, 3, 18):getButtonById("save_definition").callback()
+        acceptNewCard()
         dismiss("Definition saved to Vocabulary.")
         local with_repeat = notes.getCards("run")
         local repeated_definition_count = 0
@@ -456,7 +513,7 @@ The word can be discussed as an example of compounding even when the law itself 
         action(review, "Show answer").callback()
         shot(output, "run-review-first")
         local review_source = assert(review.review_answer_widget.text_widget.definition_source)
-        assert(review_source.text == "Dictionary" and review_source.face.size < review.review_answer_widget.text_widget.face.size)
+        assert(review_source.text == "Definition source: Dictionary" and review_source.face.size < review.review_answer_widget.text_widget.face.size)
         action(review, "Remembered").callback()
         assert(review.review_item.id == cards[2].id)
         action(review, "Show answer").callback()
@@ -514,6 +571,7 @@ The word can be discussed as an example of compounding even when the law itself 
         local result = top()
         assert(result.original_highlighted_text == "go" and result:isDefinitionView())
         result.button_table:getButtonById("vocab_add").callback()
+        acceptNewCard()
         if top() ~= result then UIManager:close(top()) end
         local cards = notes.getCards("went")
         local saved
@@ -524,7 +582,7 @@ The word can be discussed as an example of compounding even when the law itself 
             and notes.resolveSource(saved, reader) == selection.pos0, "Dict AI lost the original book selection")
         local ai_card = findCard(openSaved("went", result), "To move or travel to another place.")
         assert(ai_card.navigation.count == 3 and ai_card._kindle_dialog_owner == result)
-        assertCaption(ai_card, "Example: We go home together.", "Dict AI", "go")
+        assertCaption(ai_card, "Example: We go home together.", "Definition source: Dict AI ·", "go")
         shot(output, "went-dict-ai-card")
         ai_card:onClose()
         assert(top() == result)
@@ -533,6 +591,7 @@ The word can be discussed as an example of compounding even when the law itself 
         result:showTextSelectionPopup("To move or travel to another place.", point)
         local selection_menu = assert(result._text_selection_popup)
         selection_menu:getButtonById("save_definition").callback()
+        acceptNewCard()
         dismiss("Definition saved to Vocabulary.")
         local ai_selected
         for _, item in ipairs(notes.getCards("went")) do
@@ -552,7 +611,7 @@ The word can be discussed as an example of compounding even when the law itself 
             assert(travel and travel.definition_kind == "dictionary" and travel.note == "To make a trip or journey."
                 and notes.resolveSource(travel, reader) == selection.pos0 and not notes.hasWord("travel"))
             local latest = findCard(openSaved("went", nested), "To make a trip or journey.")
-            assertCaption(latest, "To make a trip or journey.", "Dictionary entry:", "travel")
+            assertCaption(latest, "To make a trip or journey.", "Definition source: Dictionary ·", "travel")
             shot(output, "went-dict-ai-to-dictionary-card")
             latest:onClose()
             assert(top() == nested)
@@ -576,6 +635,7 @@ The word can be discussed as an example of compounding even when the law itself 
             local text_area = replied.scroll_text_w.dimen
             replied:showTextSelectionPopup(followup, Geom:new{ x = text_area.x + 40, y = text_area.y + 20 })
             assert(replied._text_selection_popup):getButtonById("save_definition").callback()
+            acceptNewCard()
             dismiss("Definition saved to Vocabulary.")
             local saved_followup
             for _, item in ipairs(notes.getCards("went")) do
@@ -614,14 +674,25 @@ The word can be discussed as an example of compounding even when the law itself 
                 and notes.resolveSource(first, reader) == selection.pos0 and not notes.hasWord("go"))
             local card = openCard(child, "went-go-card")
             assert(card.title == "went" and card.text:find("To move from one place to another.", 1, true))
-            assertCaption(card, "To move from one place to another.", "Dictionary entry:", "go")
+            assertCaption(card, "To move from one place to another.", "Definition source: Dictionary ·", "go")
             assert(card.open_source, "The linked article lost View in book")
             card:onClose()
             followLink(child, "glossary", function(long)
-                add(long)
+                long.button_table:getButtonById("vocabulary").callback()
+                local comparison = top()
+                local paragraph = comparison.comparison.entry.note
+                shot(output, "went-long-definition-choice")
+                assert(comparison.source_quote[1].line_with_ellipsis, "Long candidate should display an expandable preview")
+                comparison.source_action.callback()
+                local preview = top()
+                assert(preview.text == paragraph and preview.scroll_text_w.v_scroll_bar)
+                shot(output, "went-long-definition-preview")
+                preview:onClose()
+                assert(top() == comparison)
+                acceptNewCard()
                 local long_card = findCard(openSaved("went", long), "A long reference article")
                 assert(long_card.title == "went" and long_card.scroll_text_w.v_scroll_bar)
-                assertCaption(long_card, "End of the reference article.", "Dictionary entry:", "glossary")
+                assertCaption(long_card, "End of the reference article.", "Definition source: Dictionary ·", "glossary")
                 shot(output, "went-long-card-start")
                 registerCard(long_card, "went-long-card-start")
                 stage = "went-long-card-scroll"
@@ -632,11 +703,15 @@ The word can be discussed as an example of compounding even when the law itself 
                 local page_top = long_card.frame.dimen.y
                 local direction = long_card.next_card.enabled and "next_card" or "previous_card"
                 local reverse = direction == "next_card" and "previous_card" or "next_card"
+                stage = "went-long-to-short"
                 local short_card = turnCard(long_card, direction)
-                assertCaption(short_card, "To move from one place to another.", "Dictionary entry:", "go")
+                assertCaption(short_card, "To move from one place to another.", "Definition source: Dictionary ·", "go")
                 shot(output, "went-short-after-long")
                 assert(short_card.frame.dimen.y == page_top, "Long and short cards should align at the top")
+                stage = "went-short-to-long"
                 local back = turnCard(short_card, reverse)
+                shot(output, "went-long-after-short")
+                stage = nil
                 assert(back.scroll_text_w.v_scroll_bar.low == 0, "Opening a definition should start at its first line")
                 back:onClose()
                 assert(top() == long)

@@ -1275,6 +1275,15 @@ function ChatGPTViewer:activateVocabularyCard()
     entry.definition_kind = "ai"
     entry.definition_word = self.original_highlighted_text
   end
+  local save = package.loaded.vocab_selection
+  if save then
+    local ReaderUI = require("apps/reader/readerui")
+    save(word, response, ReaderUI.instance or self._ui, nil, {
+      entry = entry, owner = self, on_saved = function() self:refreshVocabularyAction() end,
+      success_message = T(_("Added '%1' to vocabulary"), word),
+    })
+    return
+  end
   local ok, detail = notes.saveDefinition(entry)
   local message
   if ok then
