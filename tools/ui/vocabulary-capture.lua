@@ -224,6 +224,15 @@ return function(reader, _, output, finish)
         assertCaption(opened, cards[1].note, "Dictionary")
         opened:onClose()
         UIManager:close(list)
+        selectDefinition(popup, 3):getButtonById("save_definition").callback()
+        dismiss("Definition saved to Vocabulary.")
+        local with_repeat = notes.getCards("run")
+        local repeated_definition_count = 0
+        for _, card in ipairs(with_repeat) do
+            if card.note == "Operate" then repeated_definition_count = repeated_definition_count + 1 end
+        end
+        assert(#with_repeat == 3 and repeated_definition_count == 2, "An intentional repeat replaced a saved card")
+        assert(notes.getCardById(cards[1].id) and notes.getCardById(cards[2].id))
         popup:onClose()
         local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
         db:exec("UPDATE vocabulary SET due_time = " .. (os.time() + 7200))

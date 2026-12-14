@@ -2830,6 +2830,10 @@ function ChatGPTViewer:init()
     text = _("More…"),
     callback = function()
       local actions = {}
+      for _, action in ipairs(available) do
+        if action.text_func then action.text = action.text_func() end
+        actions[#actions + 1] = action
+      end
       if can_view_vocabulary then
         local count = #self:getVocabularyCards()
         if count > 0 then
@@ -2839,10 +2843,6 @@ function ChatGPTViewer:init()
             callback = function() self:openVocabularyCards() end,
           }
         end
-      end
-      for _, action in ipairs(available) do
-        if action.text_func then action.text = action.text_func() end
-        actions[#actions + 1] = action
       end
       local max_width = math.min(Screen:scaleBySize(356), self.frame.dimen.w - 2 * Size.margin.default)
       local rows, menu_width = ActionGrid.layout(actions, max_width)
