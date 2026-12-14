@@ -177,16 +177,25 @@ return function(reader, _, output, finish)
         return top()
     end
 
-    local function openFromList(list, note)
-        for _, item in ipairs(assert(list.item_table)) do
-            if item.text:find(note, 1, true) then
-                list:onMenuSelect(item)
-                local card = top()
-                assert(card ~= list and card.scroll_text_w)
-                return card
-            end
+    local function turnCard(card, arrow)
+        local button = assert(card[arrow])
+        assert(button.enabled)
+        UIManager:forceRePaint()
+        local owner = card._kindle_dialog_owner
+        local box = button.dimen
+        gesture("tap", Geom:new{ x = box.x + math.floor(box.w / 2), y = box.y + 2 })
+        local next_card = top()
+        assert(next_card ~= card and not UIManager:isWidgetShown(card) and next_card.scroll_text_w)
+        assert(next_card._kindle_dialog_owner == owner)
+        return next_card
+    end
+
+    local function findCard(card, note)
+        while not card.item.note:find(note, 1, true) do
+            assert(card.next_card and card.next_card.enabled, "Missing saved definition: " .. note)
+            card = turnCard(card, "next_card")
         end
-        error("Missing saved definition: " .. note)
+        return card
     end
 
     local function assertCaption(card, last_line, caption, word)
@@ -227,22 +236,25 @@ return function(reader, _, output, finish)
         UIManager:forceRePaint()
         local hit = assert(popup._vocabulary_status_hit, "No target for the saved-card count")
         tap(hit)
-        local list = top()
-        assert(list ~= popup and not list.scroll_text_w and #list.item_table == 2)
-        shot(output, "run-two-cards")
-        local first_row = list.item_group[1]
-        assert(not first_row.shortcut and math.abs(2 * list.dimen.y + list.dimen.h - screen:getHeight()) <= 1,
-            "Matching cards should open as a centered list without key labels")
-        local first_note = list.item_table[1].text
-        tap(first_row.dimen)
         local opened = top()
-        assert(opened ~= list and opened.scroll_text_w)
-        assertCaption(opened, first_note, "Dictionary")
+        assert(opened._kindle_dialog_owner == popup and opened.scroll_text_w
+            and opened.navigation.index == 1 and opened.navigation.count == 2)
+        assert(not opened.previous_card.enabled and opened.next_card.enabled)
+        assertCaption(opened, cards[1].note, "Dictionary")
         shot(output, "run-opened-card")
-        opened:onClose()
-        assert(top() == list, "Closing a card should return to the same list")
-        UIManager:close(list)
-        assert(top() == popup, "Closing the list should return to the same definition")
+        registerCard(opened, "run-opened-card")
+        local page_top = opened.frame.dimen.y
+        local second_card = turnCard(opened, "next_card")
+        assert(second_card.item.id == cards[2].id and second_card.navigation.index == 2)
+        assert(second_card.previous_card.enabled and not second_card.next_card.enabled)
+        assertCaption(second_card, cards[2].note, "Dictionary")
+        shot(output, "run-next-card")
+        registerCard(second_card, "run-next-card")
+        assert(second_card.frame.dimen.y == page_top, "Vocabulary navigation moved when switching cards")
+        local returned_card = turnCard(second_card, "previous_card")
+        assert(returned_card.item.id == cards[1].id)
+        returned_card:onClose()
+        assert(top() == popup, "Closing Vocabulary should return to the same definition")
         selectDefinition(popup, 3, 18):getButtonById("save_definition").callback()
         dismiss("Definition saved to Vocabulary.")
         local with_repeat = notes.getCards("run")
@@ -335,14 +347,12 @@ return function(reader, _, output, finish)
         end
         assert(saved and saved.definition_word == "go" and saved.note == response
             and notes.resolveSource(saved, reader) == selection.pos0, "Dict AI lost the original book selection")
-        local card = openSaved("went", result)
-        assert(card ~= result and #card.item_table == 3)
-        shot(output, "went-dictionary-and-ai-cards")
-        local ai_card = openFromList(card, "To move or travel to another place.")
+        local ai_card = findCard(openSaved("went", result), "To move or travel to another place.")
+        assert(ai_card.navigation.count == 3 and ai_card._kindle_dialog_owner == result)
         assertCaption(ai_card, "Example: We go home together.", "Dict AI", "go")
         shot(output, "went-dict-ai-card")
         ai_card:onClose()
-        UIManager:close(card)
+        assert(top() == result)
         local area = result.scroll_text_w.dimen
         local point = Geom:new{ x = area.x + 40, y = area.y + 20 }
         result:showTextSelectionPopup("To move or travel to another place.", point)
@@ -366,12 +376,11 @@ return function(reader, _, output, finish)
             end
             assert(travel and travel.definition_kind == "dictionary" and travel.note == "To make a trip or journey."
                 and notes.resolveSource(travel, reader) == selection.pos0 and not notes.hasWord("travel"))
-            local picker = openSaved("went", nested)
-            local latest = openFromList(picker, "To make a trip or journey.")
+            local latest = findCard(openSaved("went", nested), "To make a trip or journey.")
             assertCaption(latest, "To make a trip or journey.", "Dictionary entry:", "travel")
             shot(output, "went-dict-ai-to-dictionary-card")
             latest:onClose()
-            UIManager:close(picker)
+            assert(top() == nested)
             nested:onClose()
             result:onClose()
             child:onClose()
@@ -405,9 +414,7 @@ return function(reader, _, output, finish)
             card:onClose()
             followLink(child, "glossary", function(long)
                 add(long)
-                local list = openSaved("went", long)
-                shot(output, "went-stacked-cards")
-                local long_card = openFromList(list, "A long reference article")
+                local long_card = findCard(openSaved("went", long), "A long reference article")
                 assert(long_card.title == "went" and long_card.scroll_text_w.v_scroll_bar)
                 assertCaption(long_card, "End of the reference article.", "Dictionary entry:", "glossary")
                 shot(output, "went-long-card-start")
@@ -417,8 +424,17 @@ return function(reader, _, output, finish)
                 shot(output, "went-long-card-end")
                 stage = nil
                 assert(long_card.scroll_text_w.v_scroll_bar.high == 1)
-                long_card:onClose()
-                UIManager:close(list)
+                local page_top = long_card.frame.dimen.y
+                local direction = long_card.next_card.enabled and "next_card" or "previous_card"
+                local reverse = direction == "next_card" and "previous_card" or "next_card"
+                local short_card = turnCard(long_card, direction)
+                assertCaption(short_card, "To move from one place to another.", "Dictionary entry:", "go")
+                shot(output, "went-short-after-long")
+                assert(short_card.frame.dimen.y == page_top, "Long and short cards should align at the top")
+                local back = turnCard(short_card, reverse)
+                assert(back.scroll_text_w.v_scroll_bar.low == 0, "Opening a definition should start at its first line")
+                back:onClose()
+                assert(top() == long)
                 local saved
                 for _, item in ipairs(notes.getCards("went")) do
                     if item.definition_word == "glossary" then saved = item end

@@ -19,15 +19,13 @@ local function tapButton(button)
 end
 
 local function openMatchingCard(note)
-    local picker = UIManager:getTopmostVisibleWidget()
-    for _, item in ipairs(assert(picker.item_table, "The matching cards list did not open")) do
-        if item.text == note then
-            picker:onMenuSelect(item)
-            UIManager:forceRePaint()
-            return assert(picker._vocab_card), picker
-        end
+    local card = UIManager:getTopmostVisibleWidget()
+    while assert(card.item, "The Vocabulary card did not open").note ~= note do
+        assert(card.next_card and card.next_card.enabled, "Missing Vocabulary card: " .. note)
+        tapButton(card.next_card)
+        card = UIManager:getTopmostVisibleWidget()
     end
-    error("Missing Vocabulary card: " .. note)
+    return card
 end
 
 local function selectDefinition(viewer, selected)
@@ -475,7 +473,7 @@ local function checkDefinitionVocabulary(reader, point, output)
         assert(add_again.enabled and add_again.text == "Add to Vocabulary" and not add_again.label_widget:isTruncated(),
             "Quick Define did not keep its independent add action")
         screen:shot(output .. "/ai-vocab-saved.png")
-        local details, picker = openSaved(reopened, 2, selected)
+        local details = openSaved(reopened, 2, selected)
         assert(details.title == word and details.item.id == selected_card.id,
             "View cards did not open the chosen card")
         screen:shot(output .. "/ai-vocab-card.png")
@@ -492,38 +490,35 @@ local function checkDefinitionVocabulary(reader, point, output)
         assert(UIManager:getTopmostVisibleWidget() == details and not details._book_passage
             and reader.rolling.xpointer == reading_position)
         details:handleEvent(Event:new("Close"))
-        assert(UIManager:getTopmostVisibleWidget() == picker)
-        picker:onClose()
         UIManager:forceRePaint()
         assert(UIManager:getTopmostVisibleWidget() == reopened and _G.ActiveChatViewer == reopened
             and reopened.text:find(response, 1, true), "Closing Vocabulary did not return to the original answer")
-        local reopened_details, reopened_picker = openSaved(reopened, 2, response)
+        local reopened_details = openSaved(reopened, 2, response)
         assert(reopened_details.title == word and reopened_details.item.id == card.id
-            and reopened_details._kindle_dialog_owner == reopened_picker
-            and reopened_picker._kindle_dialog_owner == reopened)
+            and reopened_details._kindle_dialog_owner == reopened)
         UIManager:close(reopened)
-        assert(not UIManager:isWidgetShown(reopened_details) and not UIManager:isWidgetShown(reopened_picker),
+        assert(not UIManager:isWidgetShown(reopened_details),
             "Closing an answer left its Vocabulary open")
 
         assert(reader:handleEvent(Event:new("ShowVocabBuilder")))
         local existing_words = UIManager:getTopmostVisibleWidget()
         local another_answer = openDefinition()
-        local other_details, other_picker = openSaved(another_answer, 2, selected)
-        assert(other_details.title == word and other_details._kindle_dialog_owner == other_picker)
+        local other_details = openSaved(another_answer, 2, selected)
+        assert(other_details.title == word and other_details._kindle_dialog_owner == another_answer)
         UIManager:close(another_answer)
-        assert(not UIManager:isWidgetShown(other_details) and not UIManager:isWidgetShown(other_picker)
+        assert(not UIManager:isWidgetShown(other_details)
             and UIManager:getTopmostVisibleWidget() == existing_words,
             "Closing an answer did not restore the already open Vocabulary")
         existing_words:onClose()
 
         local last_answer, saved_button = openDefinition()
-        local card_to_delete, delete_picker = openSaved(last_answer, 2, selected)
+        local card_to_delete = openSaved(last_answer, 2, selected)
         deleteCard(card_to_delete)
+        local remaining = UIManager:getTopmostVisibleWidget()
         assert(not notes.getCardById(selected_card.id) and notes.getCardById(card.id).note == response
-            and UIManager:getTopmostVisibleWidget() == delete_picker and #delete_picker.item_table == 1,
-            "Deleting one card removed its sibling or failed to refresh the list")
-        delete_picker:onClose()
-        deleteCard(openSaved(last_answer, 1))
+            and remaining.item.id == card.id and not remaining.next_card,
+            "Deleting one card did not show the remaining definition")
+        deleteCard(remaining)
         assert(not notes.hasWord(word) and UIManager:getTopmostVisibleWidget() == last_answer
             and saved_button.text == "Add to Vocabulary" and not saved_button.label_widget:isTruncated(),
             "Deleting the last card did not retain the full Add to Vocabulary label")
@@ -743,11 +738,11 @@ local function checkReplacementRequests(reader, point, output)
         local view_card = assert(toolbar:getButtonById("vocab_add"))
         assert(view_card == save_card and view_card.text == "View card")
         tapButton(view_card)
-        local card, picker = openMatchingCard("Completed")
+        local card = openMatchingCard("Completed")
         assert(card.title == quote and card.item.note == "Completed" and card.item.id ~= saved.id)
         Device.screen:shot(output .. "/ai-translate-vocabulary-card.png")
         UIManager:close(card)
-        picker:onClose()
+        assert(UIManager:getTopmostVisibleWidget() == translated)
         UIManager:close(translated)
 
         reader.highlight:onHold(nil, { pos = point })

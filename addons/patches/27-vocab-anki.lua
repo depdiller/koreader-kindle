@@ -35,7 +35,6 @@ local GestureRange = require("ui/gesturerange")
 local CheckMark = require("ui/widget/checkmark")
 local Notification = require("ui/widget/notification")
 local ButtonDialog = require("ui/widget/buttondialog")
-local Menu = require("ui/widget/menu")
 local ConfirmBox = require("ui/widget/confirmbox")
 local SQ3 = require("lua-ljsqlite3/init")
 local DataStorage = require("datastorage")
@@ -540,13 +539,39 @@ end
 
 function CardView:init(reinit)
     local inset = self.text_padding + self.text_margin
+    local schedule_width = self.width - 2 * inset
+    local navigation = self.navigation
+    local row = HorizontalGroup:new{ align = "center" }
+    if navigation and navigation.count > 1 then
+        local target = touchTarget()
+        local icon_size = list_info_face.size
+        local position = TextWidget:new{
+            text = T(_("%1 / %2"), navigation.index, navigation.count),
+            face = list_info_face, fgcolor = subtitle_color, padding = 0,
+        }
+        local mirrored = BD.mirroredUILayout()
+        local function arrow(icon, step, enabled)
+            return Button:new{
+                icon = icon, icon_width = icon_size, icon_height = icon_size,
+                width = target, height = target, enabled = enabled,
+                padding_h = 0, padding_v = 0, bordersize = 0, radius = 0, margin = 0,
+                callback = function() navigation.show(step) end,
+            }
+        end
+        self.previous_card = arrow(mirrored and "chevron.right" or "chevron.left", -1, navigation.index > 1)
+        self.next_card = arrow(mirrored and "chevron.left" or "chevron.right", 1, navigation.index < navigation.count)
+        row[2], row[3], row[4] = self.previous_card, position, self.next_card
+        schedule_width = schedule_width - 2 * target - position:getSize().w
+    end
+    self.schedule_widget = TextBoxWidget:new{
+        text = self.schedule, face = list_info_face, fgcolor = subtitle_color,
+        width = schedule_width, auto_para_direction = true,
+    }
+    row[1] = self.schedule_widget
     local schedule = FrameContainer:new{
-        padding = 0, padding_left = inset, padding_right = inset, padding_top = Size.padding.default,
-        bordersize = 0,
-        TextBoxWidget:new{
-            text = self.schedule, face = list_info_face, fgcolor = subtitle_color,
-            width = self.width - 2 * inset, auto_para_direction = true,
-        },
+        padding = 0, padding_left = inset, padding_right = inset,
+        padding_top = self.previous_card and self.navigation_padding or Size.padding.default,
+        bordersize = 0, row,
     }
     local padding = Size.padding.default
     local dock = ButtonTable:new{
@@ -609,16 +634,18 @@ function CardView:init(reinit)
         })
         table.insert(group, #group, VerticalSpan:new{ width = padding })
     end
-    if source_action and self.button_table.layout then
-        table.insert(self.button_table.layout, 2, { source_action })
+    if self.button_table.layout then
+        if source_action then table.insert(self.button_table.layout, 2, { source_action }) end
+        if self.previous_card then
+            table.insert(self.button_table.layout, 2, { self.previous_card, self.next_card })
+        end
     end
     group:resetLayout()
-    self.schedule_widget = schedule[1]
     self.source_quote = quote
     self.source_action = source_action
-    if self.owner_frame then
+    if self.owner_frame or self.fixed_top then
         local size = self.frame:getSize()
-        local owner = self.owner_frame
+        local owner = self.owner_frame or Screen:getSize()
         local offset = function(origin, length, frame_length, screen_length)
             local centered = origin + math.floor((length - frame_length) / 2)
             return math.max(0, math.min(centered, screen_length - frame_length))
@@ -626,7 +653,8 @@ function CardView:init(reinit)
         end
         self.movable:setMovedOffset(Geom:new{
             x = offset(owner.x, owner.w, size.w, Screen:getWidth()),
-            y = offset(owner.y, owner.h, size.h, Screen:getHeight()),
+            y = self.fixed_top and (self.fixed_top - math.floor((Screen:getHeight() - size.h) / 2))
+                or offset(owner.y, owner.h, size.h, Screen:getHeight()),
         })
     end
     if previous_frame then UIManager:setDirty("all", self.frame_refresh_mode, previous_frame) end
@@ -637,24 +665,13 @@ local function readFailed(err)
     UIManager:show(Notification:new{ text = _("Unable to read Vocabulary.") })
 end
 
-local function openCardById(id, owner, reader, words)
-    local notes = package.loaded.vocab_notes
-    if not notes or (owner and (not UIManager:isWidgetShown(owner)
-            or Ownership.isClosing(owner))) then return end
+local openCardById
 
+local function showCard(item, owner, reader, words, navigation)
+    local id = item.id
     local function refreshWords()
         if words and UIManager:isWidgetShown(words) then words:vocabularyCardChanged(id) end
     end
-    local item, err = notes.getCardById(id)
-    if item == false then
-        if owner and owner.refreshVocabularyAction then owner:refreshVocabularyAction() end
-        refreshWords()
-        return
-    elseif not item then
-        return readFailed(err)
-    end
-
-    local word = item.word
     local viewer
     local function confirmDelete()
         Windows.show(viewer, ConfirmBox:new{
@@ -665,11 +682,12 @@ local function openCardById(id, owner, reader, words)
                 viewer:onClose()
                 refreshWords()
                 if owner and owner.refreshVocabularyAction then owner:refreshVocabularyAction() end
+                if navigation then navigation.show(0) end
             end,
         })
     end
 
-    local title = word:gsub("[\r\n]+", " ")
+    local title = item.word:gsub("[\r\n]+", " ")
     local width = math.min(Screen:getWidth() - Screen:scaleBySize(44), Screen:scaleBySize(620))
     local max_frame_height = Screen:getHeight() - Screen:scaleBySize(48)
     local vocab_frame = owner and owner._vocab_frame
@@ -683,6 +701,12 @@ local function openCardById(id, owner, reader, words)
     else
         owner_frame = nil
     end
+    local fixed_top
+    if navigation and navigation.count > 1 then
+        local margin = Screen:scaleBySize(24)
+        fixed_top = math.max(0, math.min(owner_frame and (owner_frame.y + margin) or margin, 2 * margin))
+        max_frame_height = math.min(max_frame_height, Screen:getHeight() - fixed_top - margin)
+    end
     -- Use TitleBar's own truncation check so long headwords stay fully readable.
     local probe = TitleBar:new{
         title = title, width = width, align = "left", with_bottom_line = true,
@@ -691,6 +715,9 @@ local function openCardById(id, owner, reader, words)
     local show_word = probe.title_widget:isTruncated()
     if show_word then title = _("Word details") end
     local title_height = probe:getHeight()
+    -- TitleBar allows its icon hit areas to extend below the divider.
+    local navigation_padding = math.max(title_height, touchTarget(),
+        probe.left_button:getSize().h, probe.right_button:getSize().h) - title_height
     probe:free()
     local actions = {
         {
@@ -698,8 +725,12 @@ local function openCardById(id, owner, reader, words)
             font_bold = true, callback = function()
                 editDefinition(viewer, item, function()
                     refreshWords()
-                    if not owner then viewer:onClose() end
-                    openCardById(id, owner, reader, words)
+                    if navigation then
+                        navigation.show(0)
+                    else
+                        if not owner then viewer:onClose() end
+                        openCardById(id, owner, reader, words)
+                    end
                 end)
             end,
         },
@@ -736,6 +767,7 @@ local function openCardById(id, owner, reader, words)
         quote = quote, book_label = table.concat(book, " · "),
         open_source = passagePage(item, reader) and openPassage or nil,
         max_frame_height = max_frame_height, owner_frame = owner_frame,
+        navigation = navigation, navigation_padding = navigation_padding, fixed_top = fixed_top,
     }
     function viewer:onShowMenu()
         local actions = {}
@@ -746,107 +778,58 @@ local function openCardById(id, owner, reader, words)
         Windows.showTextMenu(self, actions)
     end
     Windows.show(owner, viewer, "_vocab_card")
-    return true
+    return viewer
 end
 
-local CardPicker = Menu:extend{ is_enable_shortcut = false, title_shrink_font_to_fit = true }
-
-function CardPicker:_recalculateDimen(no_recalculate_dimen)
-    -- Use every row for a card when all choices fit on one page.
-    local page_info = self.page_info_text
-    if #self.item_table <= self.items_per_page then self.page_info_text = nil end
-    Menu._recalculateDimen(self, no_recalculate_dimen)
-    self.page_info_text = page_info
-end
-
-function CardPicker:init()
-    Menu.init(self)
-    local paint = self.page_info.paintTo
-    local picker = self
-    function self.page_info:paintTo(bb, x, y)
-        if picker.page_num > 1 then paint(self, bb, x, y) end
+openCardById = function(id, owner, reader, words)
+    local notes = package.loaded.vocab_notes
+    if not notes or (owner and (not UIManager:isWidgetShown(owner)
+            or Ownership.isClosing(owner))) then return end
+    local item, err = notes.getCardById(id)
+    if item == false then
+        if owner and owner.refreshVocabularyAction then owner:refreshVocabularyAction() end
+        if words and UIManager:isWidgetShown(words) then words:vocabularyCardChanged(id) end
+        return
+    elseif not item then
+        return readFailed(err)
     end
-end
-
-function CardPicker:paintTo(bb, x, y)
-    Menu.paintTo(self, bb, x + math.floor((Screen:getWidth() - self.dimen.w) / 2),
-        y + math.floor((Screen:getHeight() - self.dimen.h) / 2))
+    return showCard(item, owner, reader, words)
 end
 
 local function openCard(word, owner, reader)
     local notes = package.loaded.vocab_notes
-    if not notes or (owner and (not UIManager:isWidgetShown(owner)
-            or Ownership.isClosing(owner))) then return end
-    local cards, err = notes.getCards(word)
-    if not cards then return readFailed(err) end
-    if #cards == 0 then
-        if owner and owner.refreshVocabularyAction then owner:refreshVocabularyAction() end
-        return
-    elseif #cards == 1 then
-        return openCardById(cards[1].id, owner, reader)
+    if not notes then return end
+
+    local standalone
+    local function showAt(previous_id, previous_index, step)
+        if owner and (not UIManager:isWidgetShown(owner) or Ownership.isClosing(owner)) then return end
+        local cards, err = notes.getCards(word)
+        if not cards then return readFailed(err) end
+        if #cards == 0 then
+            if owner and owner.refreshVocabularyAction then owner:refreshVocabularyAction() end
+            return
+        end
+
+        local index = math.min(previous_index, #cards)
+        for i, card in ipairs(cards) do
+            if card.id == previous_id then
+                index = math.max(1, math.min(i + step, #cards))
+                break
+            end
+        end
+        local item = cards[index]
+        local id = item.id
+        if not owner then Windows.close(standalone) end
+        local viewer = showCard(item, owner, reader, nil, {
+            index = index,
+            count = #cards,
+            show = function(direction) return showAt(id, index, direction) end,
+        })
+        if not owner then standalone = viewer end
+        return true
     end
 
-    local picker
-    local width = math.min(Screen:getWidth() - Screen:scaleBySize(44), Screen:scaleBySize(620))
-    local height_limit = Screen:getHeight() - Screen:scaleBySize(48)
-    local title = _("Vocabulary") .. " · " .. BD.auto(word:gsub("[\r\n]+", " "))
-    local title_probe = TitleBar:new{ title = title, width = width, with_bottom_line = true,
-        title_shrink_font_to_fit = true, close_callback = function() end }
-    local header = title_probe:getHeight() + 2 * Size.border.window
-    title_probe:free()
-    local navigation_height = Screen:scaleBySize(64)
-    local row_height = math.max(Screen:scaleBySize(76), touchTarget())
-    local page_rows = math.max(1, math.floor((height_limit - header) / row_height))
-    if #cards > page_rows then
-        page_rows = math.max(1, math.floor((height_limit - header - navigation_height) / row_height))
-    end
-    local page_height = header + math.min(#cards, page_rows) * row_height
-    if #cards > page_rows then page_height = page_height + navigation_height end
-    local chevron = BD.mirroredUILayout() and "‹" or "›"
-    local function makeItems(items)
-        local menu_items = {}
-        for _, item in ipairs(items) do
-            local id = item.id
-            local text = item.note:gsub("%s+", " "):match("^%s*(.-)%s*$")
-            local quote, title = citation(item)
-            local context = quote or title
-            local detail = context and TextWidget:new{
-                text = context:gsub("%s+", " "), face = Font:getFace("infont", 14),
-                max_width = math.floor(width / 3),
-            }
-            local fitted, ellipsis
-            if detail then
-                fitted, ellipsis = detail:getFittedText()
-                detail:free()
-            end
-            menu_items[#menu_items + 1] = {
-                text = text,
-                mandatory = fitted and (BD.auto(fitted .. (ellipsis and "…" or "")) .. "    " .. chevron)
-                    or chevron,
-                mandatory_dim = true,
-                callback = function() openCardById(id, picker, reader, picker) end,
-            }
-        end
-        return menu_items
-    end
-    picker = CardPicker:new{
-        title = title, with_bottom_line = true,
-        width = width, height = math.min(height_limit, page_height),
-        items_per_page = math.min(#cards, page_rows), items_font_size = 18, items_mandatory_font_size = 14,
-        item_table = makeItems(cards),
-    }
-    function picker:vocabularyCardChanged()
-        if owner and owner.refreshVocabularyAction then owner:refreshVocabularyAction() end
-        local fresh, read_err = notes.getCards(word)
-        if not fresh then return readFailed(read_err) end
-        if #fresh == 0 then
-            self:onClose()
-        else
-            self:switchItemTable(nil, makeItems(fresh), -1)
-        end
-    end
-    Windows.show(owner, picker, "_vocab_card")
-    return true
+    return showAt(nil, 1, 0)
 end
 
 package.loaded.vocab_card = openCard
