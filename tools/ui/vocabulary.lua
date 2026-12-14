@@ -2067,9 +2067,9 @@ local function checkLocalizedToolbar(reader, output, finish, selection)
         Device.screen:shot(output .. "/dictionary-saved-ru.png")
         local heading = popup.lookup_word_text
         local paint_heading = heading.paintTo
-        local heading_left, word_right
+        local heading_left, heading_y, word_right
         heading.paintTo = function(self, bb, x, y)
-            heading_left = x
+            heading_left, heading_y = x, y
             word_right = x + self:getSize().w
             return paint_heading(self, bb, x, y)
         end
@@ -2100,11 +2100,20 @@ local function checkLocalizedToolbar(reader, output, finish, selection)
         assert(heading.text == long_word and ellipsis and badge_right <= heading_right,
             "Long Russian heading hides the saved badge or overruns the dictionary controls")
         assert(gap == Device.screen:scaleByDPI(11), "Saved badge has the wrong gap before the label")
-        local caps = require("ui/rendertext"):sizeUtf8Text(0, nil, status.face, "H")
-        local cap_center = status_y + status:getBaseline() - caps.y_top / 2
-        assert(chevron.dimen.x == status_right + Size.padding.small
-            and math.abs(chevron.dimen.y + chevron.dimen.h / 2 - cap_center) <= 0.5,
-            "The chevron should sit at the center of the badge capitals")
+        local baseline = heading_y + heading:getBaseline()
+        assert(status_y + status:getBaseline() == baseline, "The badge and lookup word need the same baseline")
+        assert(chevron.dimen.x == status_right + Size.padding.small, "The badge needs a gap before its chevron")
+        local chevron_bottom
+        for y = chevron.dimen.y, chevron.dimen.y + chevron.dimen.h - 1 do
+            for x = chevron.dimen.x, chevron.dimen.x + chevron.dimen.w - 1 do
+                if Device.screen.bb:getPixel(x, y):getColor8().a < 185 then
+                    chevron_bottom = y + 1
+                    break
+                end
+            end
+        end
+        assert(chevron_bottom and math.abs(chevron_bottom - baseline) <= 1,
+            "The bottom of the drawn chevron should align with the common baseline")
         popup:onClose()
         restore(true)
     end, restore)
