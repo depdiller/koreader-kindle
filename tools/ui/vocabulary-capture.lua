@@ -163,6 +163,15 @@ return function(reader, _, output, finish)
         card.button_table:getButtonById("add_new_card").callback()
     end
 
+    local function openNewDefinition(comparison)
+        comparison:onShowMenu()
+        local menu = top()
+        assert(menu ~= comparison)
+        assert(menu:getButtonById("open_new_definition")).callback()
+        assert(top() ~= comparison)
+        return top()
+    end
+
     local function onlyCard(word)
         local cards = assert(notes.getCards(word))
         assert(#cards == 1, "Expected one card for " .. word)
@@ -471,7 +480,8 @@ The word can be discussed as an example of compounding even when the law itself 
         local comparison = top()
         assert(comparison.comparison and comparison.navigation.count == 1)
         local comparison_width = comparison.width
-        assert(comparison.text:find("Saved definition", 1, true))
+        assert(comparison.text:find(comparison.item.note, 1, true)
+            and comparison.new_definition_scroll.text:find(comparison.comparison.entry.note, 1, true))
         shot(output, "run-compare-one")
         registerCard(comparison, "run-compare-one")
         local comparison_frame = comparison.frame.dimen:copy()
@@ -482,8 +492,7 @@ The word can be discussed as an example of compounding even when the law itself 
         assert(comparison_frame.y == expected_top, "Comparison should center on the Dictionary")
         local original_note = comparison.item.note
         local proposed = comparison.comparison.entry.note
-        comparison.source_action.callback()
-        local preview = top()
+        local preview = openNewDefinition(comparison)
         assert(preview.title == "New definition" and preview.text == proposed)
         preview:onClose()
         assert(top() == comparison)
@@ -840,9 +849,8 @@ The word can be discussed as an example of compounding even when the law itself 
                 local comparison = top()
                 local paragraph = comparison.comparison.entry.note
                 shot(output, "went-long-definition-choice")
-                assert(comparison.source_quote[1].line_with_ellipsis, "Long candidate should display an expandable preview")
-                comparison.source_action.callback()
-                local preview = top()
+                assert(comparison.new_definition_scroll.v_scroll_bar.enable, "Long candidate should scroll in place")
+                local preview = openNewDefinition(comparison)
                 assert(preview.text == paragraph and preview.scroll_text_w.v_scroll_bar)
                 shot(output, "went-long-definition-preview")
                 preview:onClose()
@@ -882,6 +890,64 @@ The word can be discussed as an example of compounding even when the law itself 
                 end
                 assert(saved and notes.resolveSource(saved, reader) == selection.pos0
                     and saved.note:find("End of the reference article.", 1, true))
+                local pending = ("Travel over a distance. Leave one place and arrive somewhere else.\n\n"):rep(55)
+                    .. "End of the new definition."
+                package.loaded.vocab_selection("went", pending, reader, selection, {
+                    owner = long, definition_kind = "ai", definition_word = "go",
+                })
+                local both = findCard(top(), "A long reference article")
+                shot(output, "went-two-long-definitions")
+                local saved_scroll, new_scroll = both.scroll_text_w, both.new_definition_scroll
+                assert(saved_scroll.v_scroll_bar.enable and new_scroll.v_scroll_bar.enable
+                    and math.abs(saved_scroll.dimen.h - new_scroll.dimen.h) <= saved_scroll:getLineHeight(),
+                    "Long definitions should share the comparison viewport")
+                local frame, dock = both.frame.dimen, both.button_table.dimen
+                assert(frame.h > single_frame.h and frame.y >= 0 and frame.y + frame.h <= screen:getHeight()
+                    and both.button_table:getButtonById("replace_card")
+                    and both.button_table:getButtonById("add_new_card"), "The comparison should expand and keep its actions")
+                assert(saved_scroll.dimen.y + saved_scroll.dimen.h < new_scroll.dimen.y
+                    and new_scroll.dimen.y + new_scroll.dimen.h <= dock.y, "Comparison sections should fit above the actions")
+                local function scrollPoint(scroll)
+                    local box = scroll.dimen
+                    return Geom:new{ x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h / 2) }
+                end
+                local function swipeUp(scroll)
+                    UIManager:sendEvent(Event:new("Gesture", {
+                        ges = "swipe", direction = "north", time = time.now(),
+                        pos = scrollPoint(scroll),
+                    }))
+                end
+                swipeUp(new_scroll)
+                assert(new_scroll.v_scroll_bar.low > 0 and saved_scroll.v_scroll_bar.low == 0,
+                    "Scrolling the new definition moved the saved definition")
+                local new_position = new_scroll.v_scroll_bar.low
+                swipeUp(saved_scroll)
+                assert(saved_scroll.v_scroll_bar.low > 0 and new_scroll.v_scroll_bar.low == new_position,
+                    "Scrolling the saved definition moved the new definition")
+                local saved_position = saved_scroll.v_scroll_bar.low
+                UIManager:sendEvent(Event:new("Gesture", {
+                    ges = "pan_release", from_mousewheel = true, relative = { x = 0, y = -1 },
+                    pos = scrollPoint(new_scroll), time = time.now(),
+                }))
+                assert(new_scroll.v_scroll_bar.low > new_position and saved_scroll.v_scroll_bar.low == saved_position,
+                    "The wheel should scroll the definition under the pointer")
+                new_scroll:scrollToBottom()
+                saved_scroll:scrollToBottom()
+                shot(output, "went-two-long-definitions-end")
+                assert(new_scroll.v_scroll_bar.high == 1 and saved_scroll.v_scroll_bar.high == 1)
+                assert(new_scroll.text_widget.text:find("End of the new definition.", 1, true))
+                both:onClose()
+                assert(top() == long and #notes.getCards("went") == 2, "Cancel should leave both saved cards untouched")
+                package.loaded.vocab_selection("went", "To travel.", reader, selection, {
+                    owner = long, definition_kind = "ai", definition_word = "go",
+                })
+                local mixed = findCard(top(), "A long reference article")
+                shot(output, "went-long-saved-short-new")
+                assert(mixed.scroll_text_w.v_scroll_bar.enable and not mixed.new_definition_scroll.v_scroll_bar.enable
+                    and mixed.scroll_text_w.dimen.h > mixed.new_definition_scroll.dimen.h,
+                    "The saved definition should get the remaining space when the new one is short")
+                mixed:onClose()
+                assert(top() == long)
                 long:onClose()
                 goAi(root, child, selection)
             end)

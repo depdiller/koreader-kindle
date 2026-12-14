@@ -20,6 +20,7 @@ local HorizontalSpan = require("ui/widget/horizontalspan")
 local IconButton = require("ui/widget/iconbutton")
 local IconWidget = require("ui/widget/iconwidget")
 local InputContainer = require("ui/widget/container/inputcontainer")
+local LeftContainer = require("ui/widget/container/leftcontainer")
 local LineWidget = require("ui/widget/linewidget")
 local OverlapGroup = require("ui/widget/overlapgroup")
 local BottomContainer = require("ui/widget/container/bottomcontainer")
@@ -308,9 +309,8 @@ local function definitionSource(item)
     return TextBoxWidget.PTF_HEADER .. label
 end
 
-local function definitionText(item, show_word, bold_word, source, comparing)
+local function definitionText(item, show_word, bold_word, source)
     local body = source and item.note:gsub("%s+$", "") or item.note
-    if comparing then body = _("Saved definition") .. "\n\n" .. body end
     local prefix = show_word and (item.word .. "\n\n") or ""
     local copy_end = source and #(prefix .. body) or nil
     if bold_word then
@@ -365,18 +365,33 @@ local function citation(item)
     return quote, title, source
 end
 
-local function definitionHeight(self, inset, face)
-    local long = #self.text > 2048
+local function definitionHeight(text, width, inset, face)
+    local long = #text > 2048
     local measure = TextBoxWidget:new{
-        text = long and "Ag" or self.text, face = face,
+        text = long and "Ag" or text, face = face,
         auto_para_direction = true, for_measurement_only = true,
-        width = self.width - 2 * inset - ScrollTextWidget.scroll_bar_width - ScrollTextWidget.text_scroll_span,
+        width = width - 2 * inset - ScrollTextWidget.scroll_bar_width - ScrollTextWidget.text_scroll_span,
     }
     local line_height = measure:getLineHeight()
     local glyph_overflow = measure.line_glyph_extra_height
     local height = long and math.huge or measure:getAllLineCount() * line_height + 2 * inset
     measure:free()
     return height, 2 * line_height + 2 * inset, glyph_overflow
+end
+
+local function comparisonHeading(text, inset, width)
+    local label = TextWidget:new{
+        text = text, face = list_info_face, bold = true, fgcolor = subtitle_color,
+        max_width = width - 2 * inset,
+    }
+    return FrameContainer:new{
+        padding = 0, bordersize = 0, padding_left = inset, padding_right = inset,
+        padding_top = Size.padding.default,
+        LeftContainer:new{
+            dimen = Geom:new{ w = width - 2 * inset, h = label:getSize().h },
+            label,
+        },
+    }
 end
 
 local function passagePage(item, reader)
@@ -548,6 +563,16 @@ function CardView:onCloseWidget()
     UIManager:setDirty(nil, function() return self.frame_refresh_mode, self.frame.dimen end)
 end
 
+function CardView:onForwardingPanRelease(arg, ges)
+    local incoming = self.new_definition_scroll
+    local delta = ges.from_mousewheel and ges.relative and ges.relative.y
+    if incoming and delta and ges.pos and ges.pos:intersectWith(incoming.dimen) then
+        if delta ~= 0 then incoming:scrollText(delta < 0 and 1 or -1) end
+        return true
+    end
+    return TextViewer.onForwardingPanRelease(self, arg, ges)
+end
+
 function CardView:handleTextSelection(text, duration, first, last, sourceIndex)
     local copy_end = self.definition_copy_end
     if copy_end and sourceIndex and sourceIndex(last) > copy_end then
@@ -707,30 +732,32 @@ function CardView:init(reinit)
     local face = Font:getFace(lookup.monospace_font and "smallinfont" or "x_smallinfofont",
         self.text_font_size or lookup.font_size)
     local definition_source = definitionSource(self.item)
-    self.text, self.definition_copy_end = definitionText(self.item, self.show_full_word, false, definition_source,
-        self.comparison)
-    local desired_definition, min_definition, glyph_overflow = definitionHeight(self, inset, face)
+    self.text, self.definition_copy_end = definitionText(self.item, self.show_full_word, false, definition_source)
+    local desired_definition, min_definition, glyph_overflow = definitionHeight(self.text, self.width, inset, face)
     if self.dictionary_preview then
         available = available - glyph_overflow
     end
     local source, quote, source_action
-    if self.comparison or self.quote then
-        local preview = self.comparison and function() self.comparison.preview(self) end
-        local quote_text = self.quote
-        local book_label = self.book_label
-        if preview then
-            -- Leave the entire new definition in a separate scrollable view.
-            quote_text = self.comparison.entry.note:gsub("%s+", " ")
-            book_label = _("New definition")
-        end
-        source_action = preview and quoteArrow(_("New definition"), preview)
-            or (self.open_source and quoteArrow(_("View in book"), self.open_source))
+    local saved_heading, new_heading, new_text, new_source, new_height
+    if self.comparison then
+        saved_heading = comparisonHeading(_("Saved definition"), inset, self.width)
+        new_heading = comparisonHeading(_("New definition"), inset, self.width)
+        new_source = definitionSource(self.comparison.entry)
+        new_text = definitionText(self.comparison.entry, false, false, new_source)
+        local desired_new, _, new_overflow = definitionHeight(new_text, self.width, inset, face)
+        local budget = available - saved_heading:getSize().h - new_heading:getSize().h - Size.line.thin
+            - glyph_overflow - new_overflow
+        -- Either short section gives its unused space to the long one.
+        available = math.min(desired_definition, math.max(math.floor(budget / 2), budget - desired_new))
+        new_height = math.min(desired_new, budget - available)
+    elseif self.quote then
+        source_action = self.open_source and quoteArrow(_("View in book"), self.open_source)
         local quote_width = self.width - 2 * inset - (source_action and source_action:getSize().w or 0)
         local book = FrameContainer:new{
             padding = 0, padding_left = padding, padding_right = padding, padding_top = padding,
             bordersize = 0,
             TextWidget:new{
-                text = book_label, face = list_info_face, bold = true, fgcolor = Quote.ink,
+                text = self.book_label, face = list_info_face, bold = true, fgcolor = Quote.ink,
                 max_width = quote_width - 2 * padding,
             },
         }
@@ -739,13 +766,7 @@ function CardView:init(reinit)
         local quote_height = math.min(
             math.max(remaining - desired_definition, math.floor(remaining * 0.45)),
             remaining - math.min(desired_definition, min_definition))
-        if preview then
-            local line_height = math.floor(Quote.face().size * 1.3 + 0.5)
-            local lines = math.max(1, math.min(2, math.floor((quote_height - 2 * padding) / line_height)))
-            quote = Quote.panel(Quote.preview(quote_text, quote_width - 2 * padding, lines), padding)
-        else
-            quote = Quote.body(quote_text, quote_width, quote_height, self)
-        end
+        quote = Quote.body(self.quote, quote_width, quote_height, self)
         if source_action and quote[1].v_scroll_bar then
             -- Swipes and the scrollbar navigate the quote. A tap opens the book.
             quote[1].ges_events.TapScrollText = nil
@@ -764,7 +785,22 @@ function CardView:init(reinit)
     local group = self.frame[1]
     self.titlebar = header
     group[1] = header
-    if source then
+    if self.comparison then
+        self.new_definition_scroll = ScrollTextWidget:new{
+            text = new_text, face = self.scroll_text_w.face, fgcolor = self.fgcolor, dialog = self,
+            width = self.width - 2 * inset, height = new_height - 2 * inset,
+            alignment = self.alignment, justified = self.justified, lang = self.lang,
+            para_direction_rtl = self.para_direction_rtl, auto_para_direction = self.auto_para_direction,
+            alignment_strict = self.alignment_strict,
+        }
+        attachDefinitionSource(self.new_definition_scroll, new_source)
+        table.insert(group, 2, saved_heading)
+        table.insert(group, 4, LineWidget:new{ dimen = Geom:new{ w = self.width, h = Size.line.thin } })
+        table.insert(group, 5, new_heading)
+        table.insert(group, 6, FrameContainer:new{
+            padding = inset, bordersize = 0, self.new_definition_scroll,
+        })
+    elseif source then
         local dock_index = #group
         table.insert(group, dock_index, CenterContainer:new{
             dimen = Geom:new{ w = self.width, h = source:getSize().h }, source,
@@ -801,7 +837,9 @@ function CardView:init(reinit)
         local owner = self.owner_frame
         left = math.max(0, math.min(owner.x + math.floor((owner.w - size.w) / 2), screen_width - size.w))
         if self.center_in_owner then
-            top = math.max(0, math.min(owner.y + math.floor((owner.h - size.h) / 2), screen_height - size.h))
+            local margin = self.comparison_margin or 0
+            top = math.max(margin, math.min(owner.y + math.floor((owner.h - size.h) / 2),
+                screen_height - size.h - margin))
         end
     end
     self.movable:setMovedOffset(Geom:new{
@@ -936,13 +974,19 @@ local function showCard(item, owner, reader, words, navigation, comparison)
         max_frame_height = max_frame_height, owner_frame = owner_frame,
         navigation = navigation, fixed_top = fixed_top, comparison = comparison,
         dictionary_preview = dictionary_preview, center_in_owner = comparison ~= nil or words ~= nil,
+        comparison_margin = comparison and margin,
     }
     function viewer:onShowMenu()
         local actions = {}
         if not self.quote and self.open_source then
             table.insert(actions, { id = "view_in_book", text = _("View in book"), callback = self.open_source })
         end
-        if not comparison then table.insert(actions, { text = _("Delete"), callback = confirmDelete }) end
+        if comparison then
+            table.insert(actions, { id = "open_new_definition", text = _("Open new definition"),
+                callback = function() comparison.preview(self) end })
+        else
+            table.insert(actions, { text = _("Delete"), callback = confirmDelete })
+        end
         Windows.showTextMenu(self, actions)
     end
     Windows.show(owner, viewer, "_vocab_card")
