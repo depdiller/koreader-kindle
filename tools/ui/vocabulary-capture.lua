@@ -76,7 +76,7 @@ return function(reader, _, output, finish)
     local geography = assert(io.open(output .. "/capture-geometry.tsv", "w"))
     geography:write("screen\tx\ty\tw\th\n")
     local headers = assert(io.open(output .. "/card-headers.tsv", "w"))
-    headers:write("screen\tdpi\theader_h\ttarget_w\ttarget_h\tedge_x\tedge_y\tarrow_gap\tclose_gap\tschedule\tbody_h\n")
+    headers:write("screen\tdpi\theader_h\ttarget_w\ttarget_h\tedge_x\tedge_y\tarrow_gap\tclose_gap\tschedule\tbody_h\tbaseline_delta\tspace_above_edit\n")
     local refresh = assert(io.open(output .. "/capture-refresh.tsv", "w"))
     refresh:write("stage\tmode\tx\ty\tw\th\n")
     local stage
@@ -184,19 +184,32 @@ return function(reader, _, output, finish)
             right = box.x + box.w
         end
         local schedule = card.schedule_widget
-        local inline = header.labels[3] == schedule
-        if not inline then
+        local inline = header.labels[3] ~= nil
+        local baseline_delta, space_above_edit
+        if inline then
+            local title = header.title_widget
+            local slot = header.labels[3]
+            assert(slot[1] == schedule and header.labels.align == "top")
+            baseline_delta = slot.padding_top + schedule:getBaseline() - title:getBaseline()
+            assert(baseline_delta == 0, "Review time and headword must share a baseline")
+        else
             local dock = card.button_table.dimen
-            assert(schedule.dimen.y >= dock.y + dock.h, "Review time should follow the edit button")
+            local box = schedule.dimen
+            local inset = card.text_padding + card.text_margin + Size.border.window
+            space_above_edit = dock.y - (box.y + box.h)
+            assert(space_above_edit == edge and schedule.alignment == "right" and schedule.alignment_strict
+                and box.x + box.w == area.x + area.w - inset,
+                "Review time should sit against the right text margin directly above Edit definition")
         end
         local arrow_gap = card.next_card and controls[3].x - controls[2].x - controls[2].w or 0
         local close_gap = card.next_card and close.x - controls[3].x - controls[3].w or 0
         if card.next_card then
             assert(close_gap >= Size.padding.large, "The next arrow is too close to the close button")
         end
-        headers:write(("%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%d\n"):format(
+        headers:write(("%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%d\t%s\t%s\n"):format(
             name, dpi, header:getSize().h, close.w, close.h, menu.x - area.x - Size.border.window,
-            menu.y - top_edge, arrow_gap, close_gap, inline and "inline" or "footer", card.scroll_text_w.dimen.h))
+            menu.y - top_edge, arrow_gap, close_gap, inline and "inline" or "above_edit", card.scroll_text_w.dimen.h,
+            baseline_delta or "", space_above_edit or ""))
         return inline
     end
 
@@ -267,6 +280,11 @@ return function(reader, _, output, finish)
         assert(card.title == "Word details" and card.text:find(word, 1, true) and card.scroll_text_w.v_scroll_bar)
         shot(output, "header-long-word-and-definition")
         assert(not registerCard(card, "header-long-word-and-definition"))
+        local schedule_y = card.schedule_widget.dimen.y
+        card.scroll_text_w:scrollToBottom()
+        shot(output, "header-long-word-scrolled")
+        assert(card.schedule_widget.dimen.y == schedule_y and card.scroll_text_w.v_scroll_bar.high == 1,
+            "Review time should stay above Edit definition while scrolling")
         local arrow_x, arrow_y = card.next_card.dimen.x, card.next_card.dimen.y
         for index = 2, 12 do
             card = turnCard(card, "next_card")

@@ -1767,7 +1767,7 @@ local function checkVocabularyMenu(reader, output)
         and card.source_action.frame.background ~= details_actions["Edit definition"].frame.background
         and not details_actions.Delete and not details_actions.Back)
     assert(card.schedule_widget.text == "Due now")
-    assert(card.schedule_widget == card.titlebar.labels[3]
+    assert(card.titlebar.labels[3] and card.schedule_widget == card.titlebar.labels[3][1]
         and card.titlebar.right_button.dimen.h >= minimum, "Card schedule or close control is hard to reach")
     local text_menu_trigger = card.titlebar.left_button
     local icon = text_menu_trigger.image.dimen
@@ -2659,7 +2659,9 @@ return function(reader, point, output, finish)
             assert(long_card.schedule_widget.text:find("^Due in "), "Card hid the future review time")
             UIManager:forceRePaint()
             local dock = long_card.button_table.dimen
-            assert(long_card.schedule_widget.dimen.y >= dock.y + dock.h, "Review time should follow the edit button")
+            local schedule = long_card.schedule_widget
+            assert(schedule.dimen.y + schedule.dimen.h < dock.y and schedule.alignment == "right",
+                "Review time should sit on the right, above the edit button")
             Device.screen:shot(output .. "/vocabulary-long-headword-card.png")
             long_card:onClose()
             local search_action = widgetAction(words, "Search active")

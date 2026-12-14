@@ -603,19 +603,24 @@ function CardView:buildHeader(inset)
     self.show_full_word = title:isTruncated()
     if self.show_full_word then title:setText(_("Word details")) end
     self.title = title.text
-    local labels = HorizontalGroup:new{ align = "center", title }
+    local labels = HorizontalGroup:new{ align = "top", title }
     self.schedule_widget = TextWidget:new{ text = self.schedule, face = list_info_face, fgcolor = subtitle_color, padding = 0 }
-    local footer
+    local schedule_row
     if not self.show_full_word and title:getWidth() + label_gap + self.schedule_widget:getWidth() <= width then
         labels[2] = HorizontalSpan:new{ width = label_gap }
-        labels[3] = self.schedule_widget
+        labels[3] = FrameContainer:new{
+            padding = 0, bordersize = 0,
+            padding_top = title:getBaseline() - self.schedule_widget:getBaseline(),
+            self.schedule_widget,
+        }
     else
         self.schedule_widget:free()
         self.schedule_widget = TextBoxWidget:new{
             text = self.schedule, face = list_info_face, fgcolor = subtitle_color,
             width = self.width - 2 * inset, auto_para_direction = true,
+            alignment = BD.mirroredUILayout() and "left" or "right", alignment_strict = true,
         }
-        footer = FrameContainer:new{
+        schedule_row = FrameContainer:new{
             padding = 0, padding_left = inset, padding_right = inset,
             padding_top = gap, padding_bottom = gap, bordersize = 0, self.schedule_widget,
         }
@@ -636,20 +641,20 @@ function CardView:buildHeader(inset)
             LineWidget:new{ dimen = Geom:new{ w = self.width, h = Size.line.thick } },
         },
     }
-    return header, footer
+    return header, schedule_row
 end
 
 function CardView:init(reinit)
     local inset = self.text_padding + self.text_margin
     local padding = Size.padding.default
-    local header, footer = self:buildHeader(inset)
+    local header, schedule_row = self:buildHeader(inset)
     local dock = ButtonTable:new{
         width = self.width - 2 * self.button_padding, buttons = self.buttons_table, zero_sep = true,
     }
     local dock_height = dock:getSize().h
     dock:free()
     local available = self.max_frame_height - 2 * Size.border.window - header:getSize().h - dock_height
-        - (footer and footer:getSize().h or 0)
+        - (schedule_row and schedule_row:getSize().h or 0)
     local settings = G_reader_settings:readSetting("textviewer_text_types", {})
     local lookup = settings[self.text_type] or self.text_types[self.text_type]
     local face = Font:getFace(lookup.monospace_font and "smallinfont" or "x_smallinfofont",
@@ -693,14 +698,14 @@ function CardView:init(reinit)
     local group = self.frame[1]
     self.titlebar = header
     group[1] = header
-    if footer then table.insert(group, footer) end
     if source then
-        local dock_index = footer and #group - 1 or #group
+        local dock_index = #group
         table.insert(group, dock_index, CenterContainer:new{
             dimen = Geom:new{ w = self.width, h = source:getSize().h }, source,
         })
         table.insert(group, dock_index + 1, VerticalSpan:new{ width = padding })
     end
+    if schedule_row then table.insert(group, #group, schedule_row) end
     local layout = self.button_table.layout
     if layout then
         if layout[1] and layout[1][1] == native_titlebar.left_button then
