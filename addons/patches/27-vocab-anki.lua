@@ -9,6 +9,7 @@ local BD = require("ui/bidi")
 local Font = require("ui/font")
 local Size = require("ui/size")
 local Geom = require("ui/geometry")
+local RenderText = require("ui/rendertext")
 local Blitbuffer = require("ffi/blitbuffer")
 local Button = require("ui/widget/button")
 local ButtonTable = require("ui/widget/buttontable")
@@ -587,7 +588,14 @@ function CardView:buildHeader(inset)
         self.previous_card = arrow(mirrored and "chevron.right" or "chevron.left", -1, navigation.index > 1)
         self.next_card = arrow(mirrored and "chevron.left" or "chevron.right", 1, navigation.index < navigation.count)
         controls[1] = self.previous_card
-        page_label = FrameContainer:new{ padding = 0, bordersize = 0, position }
+        -- Center the visible digits on the arrow icons, independently of the title baseline.
+        local ink = RenderText:sizeUtf8Text(0, nil, page_face, position.text)
+        page_label = FrameContainer:new{
+            padding = 0, bordersize = 0,
+            padding_top = math.floor((target - ink.y_top - ink.y_bottom) / 2)
+                + ink.y_top - position:getBaseline(),
+            position,
+        }
         controls[2] = CenterContainer:new{
             ignore = "height",
             dimen = Geom:new{
@@ -598,7 +606,7 @@ function CardView:buildHeader(inset)
         }
         widest:free()
         controls[3] = self.next_card
-        controls[4] = HorizontalSpan:new{ width = gap }
+        controls[4] = HorizontalSpan:new{ width = gap - Size.padding.small }
     end
     table.insert(controls, close)
 
@@ -633,10 +641,6 @@ function CardView:buildHeader(inset)
         }
     end
 
-    if page_label then
-        local labels_top = math.floor((target - labels:getSize().h) / 2)
-        page_label.padding_top = labels_top + title:getBaseline() - page_label[1]:getBaseline()
-    end
     local header = FrameContainer:new{
         padding = 0, bordersize = 0,
         left_button = menu, right_button = close, title_widget = title, labels = labels, page_label = page_label,

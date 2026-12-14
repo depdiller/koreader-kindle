@@ -3,6 +3,7 @@ local Event = require("ui/event")
 local Geom = require("ui/geometry")
 local UIManager = require("ui/uimanager")
 local Size = require("ui/size")
+local RenderText = require("ui/rendertext")
 local NetworkMgr = require("ui/network/manager")
 local time = require("ui/time")
 local SQ3 = require("lua-ljsqlite3/init")
@@ -172,12 +173,12 @@ return function(reader, _, output, finish)
         local dpi = Device:getDeviceScreenDPI() or screen:getDPI()
         local minimum = math.ceil(dpi * 9.6 / 25.4)
         local edge = Size.padding.default
-        local right = area.x + Size.border.window
+        local right = area.x + Size.border.window + edge
         local top_edge = area.y + Size.border.window
         local bottom_edge = top_edge + header:getSize().h
         for _, box in ipairs(controls) do
             assert(box.w >= minimum and box.h >= minimum, "Card header touch target is too small")
-            assert(box.x - right >= edge and box.x + box.w <= area.x + area.w - Size.border.window - edge,
+            assert(box.x >= right and box.x + box.w <= area.x + area.w - Size.border.window - edge,
                 "Card header touch targets overlap or reach the edge")
             assert(box.y - top_edge >= edge and bottom_edge - (box.y + box.h) >= edge,
                 "Card header touch target overlaps the border")
@@ -204,12 +205,18 @@ return function(reader, _, output, finish)
         local arrow_gap = card.next_card and controls[3].x - controls[2].x - controls[2].w or 0
         local close_gap = card.next_card and close.x - controls[3].x - controls[3].w or 0
         if card.next_card then
-            assert(close_gap == edge, "The next arrow and Close should have the standard padding between touch targets")
+            assert(close_gap == edge - Size.padding.small and close_gap > 0,
+                "The next arrow and Close should be separated by a touch gap")
             local page_label = header.page_label
-            local page_baseline = page_label.dimen.y + page_label.padding_top + page_label[1]:getBaseline()
-            local title_baseline = menu.y + math.floor((menu.h - header.labels:getSize().h) / 2)
-                + header.title_widget:getBaseline()
-            assert(page_baseline == title_baseline, "The page count must align with the title and review time")
+            local page = page_label[1]
+            local ink = RenderText:sizeUtf8Text(0, nil, page.face, page.text)
+            local baseline = page_label.dimen.y + page_label.padding_top + page:getBaseline()
+            local ink_center_y = baseline + (ink.y_bottom - ink.y_top) / 2
+            local arrows_center_y = controls[2].y + controls[2].h / 2
+            local label_center_x = page_label.dimen.x + page_label.dimen.w / 2
+            local arrows_center_x = (controls[2].x + controls[2].w + controls[3].x) / 2
+            assert(math.abs(ink_center_y - arrows_center_y) <= 1 and math.abs(label_center_x - arrows_center_x) <= 1,
+                "The page count should be centered between the arrows on both axes")
             assert(card.next_card.icon_width == header.right_button.width,
                 "The pagination arrows and Close should use the same icon scale")
         end
@@ -274,14 +281,26 @@ return function(reader, _, output, finish)
     end
 
     local function testCrowdedHeader(seed, parent)
-        local word = ("Сверхдлинноеслово"):rep(15)
-        local long = ("A long example with enough words to fill several lines. "):rep(75) .. "Last line."
+        local word = "Rindfleischetikettierungsüberwachungsaufgabenübertragungsgesetz"
+        local long = [[
+A title for a law assigning responsibility for checking how beef is labelled. The compound names both the work to be done and the legal act that delegates it.
+
+In a German compound, the final element usually tells you what kind of thing the whole word denotes. Here, Gesetz means law. Aufgabenübertragung means the transfer of duties or responsibilities. The earlier words tell you which duties are being transferred.
+
+Rindfleisch is beef. Etikettierung covers the information put on a label, including information that lets someone trace a product to its origin. Überwachung is the work of checking that the rules are followed. Taken together, these elements describe the oversight of beef labelling.
+
+A reader might see the full title in a discussion of legislation, followed by a shorter name or an abbreviation. The title by itself says little about how the checks are carried out. It identifies the area of responsibility and signals that the text concerns its assignment.
+
+Another way to read the compound is to start at the right and ask one question at a time. What is it? A law. What does it do? It assigns duties. Which duties? Oversight. Oversight of what? The labelling of beef. The same information takes an entire phrase to express in English.
+
+The word can be discussed as an example of compounding even when the law itself is not the subject of the text.]]
+        local short = "A law assigning responsibility for monitoring beef labelling."
         local timestamp = os.time()
         for index = 1, 12 do
             assert(notes.saveDefinition{
-                word = word, note = index == 1 and long or "Short definition " .. index .. ".",
+                word = word, note = index == 1 and long or short,
                 source = seed.source, book_title = seed.book_title, time = timestamp - index,
-                definition_kind = "dictionary", definition_word = "run",
+                definition_kind = "dictionary", definition_word = "Rindfleischetikettierung",
             })
         end
         local card = openSaved(word, parent)
@@ -307,6 +326,19 @@ return function(reader, _, output, finish)
         local close = card.titlebar.right_button.dimen
         gesture("tap", Geom:new{ x = close.x + close.w - 2, y = close.y + 2 })
         assert(top() == parent and not UIManager:isWidgetShown(card))
+
+        local sentence = "The market was already closing by the time we reached the square."
+        assert(notes.saveDefinition{
+            word = sentence, note = "We arrived at the square when the market was about to close.",
+            source = seed.source, book_title = seed.book_title, time = timestamp,
+        })
+        card = openSaved(sentence, parent)
+        assert(card.text:sub(1, #sentence + 2) == sentence .. "\n\n",
+            "The complete selection should appear before its definition")
+        shot(output, "header-long-selection")
+        registerCard(card, "header-long-selection")
+        card:onClose()
+        assert(top() == parent)
     end
 
     local function showRun(popup, selected)
