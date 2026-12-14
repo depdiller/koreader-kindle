@@ -183,7 +183,11 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                     end
                     config.features._no_context_available = true
                     config.features.is_full_page_translate = nil
-                    require("koassistant_dialogs").executeDirectAction(opts.ui, action, text, config, opts.plugin)
+                    config.features.compact_view = nil
+                    config.features.dictionary_view = nil
+                    config.features.minimal_buttons = nil
+                    require("koassistant_dialogs").executeDirectAction(
+                        opts.ui, action, text, config, opts.plugin, nil, opts.vocabulary_entry, owner)
                 end,
             }
         end

@@ -997,10 +997,12 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
     -- Initialize chat history manager
     local chat_history_manager = ChatHistoryManager:new()
 
-    -- Close existing chat viewer if any
-    if _G.ActiveChatViewer then
-        UIManager:close(_G.ActiveChatViewer)
-        _G.ActiveChatViewer = nil
+    -- Keep the viewer that supplied a nested request visible underneath its result.
+    local active = _G.ActiveChatViewer
+    while active and active ~= vocabulary_parent do
+        UIManager:close(active)
+        if _G.ActiveChatViewer == active then _G.ActiveChatViewer = nil end
+        active = _G.ActiveChatViewer
     end
 
     -- Forward declare for mutual reference

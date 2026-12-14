@@ -1,4 +1,5 @@
 local logger = require("logger")
+local util = require("util")
 logger.info("Applying vocab anki patch")
 
 local userpatch = require("userpatch")
@@ -394,32 +395,107 @@ local function comparisonHeading(text, inset, width)
     }
 end
 
+-- The non-ASCII characters in Unicode's White_Space property.
+local comparison_spaces = {}
+for space in ("\u{85}\u{A0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}"
+        .. "\u{2007}\u{2008}\u{2009}\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}"):gmatch(util.UTF8_CHAR_PATTERN) do
+    comparison_spaces[space] = true
+end
+
+local function comparisonLineHasText(text)
+    if text:find("[^%s\128-\255]") then return true end
+    for char in text:gmatch(util.UTF8_CHAR_PATTERN) do
+        if #char > 1 and not comparison_spaces[char] then return true end
+    end
+    return false
+end
+
 local function alignComparisonText(scroller)
     local textbox = scroller.text_widget
     local update = textbox._updateLayout
-    local function firstVisibleTextLine(widget)
-        local first = widget.virtual_line_num
-        local last = math.min(first + widget:getVisLineCount() - 1, widget:getAllLineCount())
-        -- Keep paragraph spacing inside the page, while starting at visible text.
-        -- Staying within this page lets the next swipe move through runs of empty lines.
+    local logical_top = textbox.virtual_line_num
+    local painted_top = logical_top
+    local scrolling
+    scroller.comparison_position = 1
+
+    local function firstVisibleTextLine(first)
+        local last = math.min(first + textbox:getVisLineCount() - 1, textbox:getAllLineCount())
+        -- Keep paragraph breaks inside the viewport. Only skip lines at its top.
         for i = first, last do
-            local line = widget.vertical_string_list[i]
+            local line = textbox.vertical_string_list[i]
             if line.end_offset and line.end_offset >= line.offset then
-                local text = widget.use_xtext and widget._xtext:getText(line.offset, line.end_offset)
-                    or widget:_getLineText(line)
-                if text:find("%S") then return i end
+                local text = textbox.use_xtext and textbox._xtext:getText(line.offset, line.end_offset)
+                    or textbox:_getLineText(line)
+                if comparisonLineHasText(text) then return i end
             end
         end
         return first
     end
     function textbox:_updateLayout(...)
-        self.virtual_line_num = firstVisibleTextLine(self)
+        if scrolling then
+            logical_top = self.virtual_line_num
+            painted_top = firstVisibleTextLine(logical_top)
+            self.virtual_line_num = painted_top
+        end
         return update(self, ...)
     end
-    if firstVisibleTextLine(textbox) ~= textbox.virtual_line_num then
+
+    -- Native scrolling and the scrollbar use the original line numbers. Rendering
+    -- and selection use the painted position so a blank line cannot shift page steps.
+    local function useLogicalTop(method)
+        local scroll = textbox[method]
+        textbox[method] = function(self, ...)
+            local before = logical_top
+            scrolling = true
+            self.virtual_line_num = logical_top
+            scroll(self, ...)
+            self.virtual_line_num = painted_top
+            scrolling = false
+            if logical_top ~= before then
+                scroller.comparison_position = self.vertical_string_list[logical_top].offset
+            end
+        end
+    end
+    for _, method in ipairs{ "scrollUp", "scrollDown", "scrollLines", "scrollToTop", "scrollToBottom", "scrollToRatio" } do
+        useLogicalTop(method)
+    end
+    function textbox:getVisibleHeightRatios()
+        local count = self:getAllLineCount()
+        if count == 0 then return 0, 1 end
+        return (logical_top - 1) / count, (logical_top - 1 + self:getVisLineCount()) / count
+    end
+    function scroller:onScrollUp()
+        if logical_top <= 1 then return end
+        self:scrollText(-1)
+        return true
+    end
+    function scroller:onScrollDown()
+        if logical_top + textbox:getVisLineCount() > textbox:getAllLineCount() then return end
+        self:scrollText(1)
+        return true
+    end
+    painted_top = firstVisibleTextLine(logical_top)
+    if painted_top ~= logical_top then
+        textbox.virtual_line_num = painted_top
         textbox:_updateLayout()
+    end
+end
+
+local function restoreComparisonPosition(scroller, position)
+    if not position or position <= 1 then return end
+    local box = scroller.text_widget
+    if scroller.v_scroll_bar.enable then
+        local lines = box.vertical_string_list
+        local first, last = 1, #lines
+        while first < last do
+            local middle = math.floor((first + last + 1) / 2)
+            if lines[middle].offset <= position then first = middle else last = middle - 1 end
+        end
+        box:scrollLines(first - 1)
         scroller:updateScrollBar()
     end
+    -- Keep the original character even if the new wrapping or height changes the top line.
+    scroller.comparison_position = position
 end
 
 local function passagePage(item, reader)
@@ -591,11 +667,34 @@ function CardView:onCloseWidget()
     UIManager:setDirty(nil, function() return self.frame_refresh_mode, self.frame.dimen end)
 end
 
+function CardView:onSwipe(arg, ges)
+    local frame = self.new_definition_frame
+    if frame and ges.pos:intersectWith(frame.dimen) then
+        local direction = BD.flipDirectionIfMirroredUILayout(ges.direction)
+        if direction == "west" or direction == "east" then
+            self.new_definition_scroll:scrollText(direction == "west" and 1 or -1)
+            return true
+        end
+        UIManager:setDirty(nil, "full")
+        return false
+    end
+    return TextViewer.onSwipe(self, arg, ges)
+end
+
+function CardView:onForwardingTouch(arg, ges)
+    local frame = self.new_definition_frame
+    if frame and ges.pos:intersectWith(frame.dimen) then
+        self.movable._touch_pre_pan_was_inside = false
+        return
+    end
+    return TextViewer.onForwardingTouch(self, arg, ges)
+end
+
 function CardView:onForwardingPanRelease(arg, ges)
-    local incoming = self.new_definition_scroll
+    local frame = self.new_definition_frame
     local delta = ges.from_mousewheel and ges.relative and ges.relative.y
-    if incoming and delta and ges.pos and ges.pos:intersectWith(incoming.dimen) then
-        if delta ~= 0 then incoming:scrollText(delta < 0 and 1 or -1) end
+    if frame and delta and ges.pos and ges.pos:intersectWith(frame.dimen) then
+        if delta ~= 0 then self.new_definition_scroll:scrollText(delta < 0 and 1 or -1) end
         return true
     end
     return TextViewer.onForwardingPanRelease(self, arg, ges)
@@ -744,6 +843,16 @@ function CardView:buildHeader(inset)
     return header, schedule_row
 end
 
+function CardView:reinit()
+    if not self.comparison then return TextViewer.reinit(self) end
+    local settings = G_reader_settings:readSetting("textviewer_text_types", {})
+    settings[self.text_type] = {
+        monospace_font = self.monospace_font, font_size = self.text_font_size, justified = self.justified,
+    }
+    self:init(true)
+    UIManager:setDirty("all", function() return "partial", self.frame.dimen end)
+end
+
 function CardView:init(reinit)
     local inset = self.text_padding + self.text_margin
     local padding = Size.padding.default
@@ -767,7 +876,14 @@ function CardView:init(reinit)
     end
     local source, quote, source_action
     local saved_heading, new_heading, new_text, new_height
+    local saved_position, new_position
     if self.comparison then
+        if reinit then
+            saved_position = self.scroll_text_w.comparison_position
+            new_position = self.new_definition_scroll.comparison_position
+        else
+            new_position = self.navigation.new_definition_position
+        end
         saved_heading = comparisonHeading(_("Saved definition"), inset, self.width)
         new_heading = comparisonHeading(_("New definition"), inset, self.width)
         new_text = self.comparison.entry.note
@@ -822,12 +938,15 @@ function CardView:init(reinit)
         }
         alignComparisonText(self.scroll_text_w)
         alignComparisonText(self.new_definition_scroll)
+        restoreComparisonPosition(self.scroll_text_w, saved_position)
+        restoreComparisonPosition(self.new_definition_scroll, new_position)
         table.insert(group, 2, saved_heading)
         table.insert(group, 4, LineWidget:new{ dimen = Geom:new{ w = self.width, h = Size.line.thin } })
         table.insert(group, 5, new_heading)
-        table.insert(group, 6, FrameContainer:new{
+        self.new_definition_frame = FrameContainer:new{
             padding = inset, bordersize = 0, self.new_definition_scroll,
-        })
+        }
+        table.insert(group, 6, self.new_definition_frame)
     elseif source then
         local dock_index = #group
         table.insert(group, dock_index, CenterContainer:new{
@@ -1041,7 +1160,7 @@ local function openCard(word, owner, reader, comparison)
     if not notes then return end
 
     local standalone
-    local function showAt(previous_id, previous_index, step)
+    local function showAt(previous_id, previous_index, step, new_definition_position)
         if owner and (not UIManager:isWidgetShown(owner) or Ownership.isClosing(owner)) then return end
         local cards, err = notes.getCards(word)
         if not cards then return readFailed(err) end
@@ -1060,10 +1179,15 @@ local function openCard(word, owner, reader, comparison)
         local item = cards[index]
         local id = item.id
         if not owner then Ownership.close(standalone) end
-        local viewer = showCard(item, owner, reader, nil, {
+        local viewer
+        viewer = showCard(item, owner, reader, nil, {
             index = index,
             count = #cards,
-            show = function(direction) return showAt(id, index, direction) end,
+            new_definition_position = new_definition_position,
+            show = function(direction)
+                local incoming = viewer.new_definition_scroll
+                return showAt(id, index, direction, incoming and incoming.comparison_position)
+            end,
         }, comparison)
         if not owner then standalone = viewer end
         return true
