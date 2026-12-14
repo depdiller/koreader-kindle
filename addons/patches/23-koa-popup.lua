@@ -150,15 +150,16 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                 callback = function()
                     local highlight = getBookHighlight(opts)
                     local action = opts.configuration and opts.configuration._rerun_action
-                    local dictionary_action = action and not action.translate_view
-                        and (action.compact_view or action.dictionary_view or action.minimal_buttons)
-                    local ai_definition = owner and not owner.translate_view
-                        and ((owner.isDefinitionView and owner:isDefinitionView()) or dictionary_action)
+                    local ai_translation = (owner and owner.translate_view) or (action and action.translate_view)
+                    local dictionary_action = action and (action.compact_view or action.dictionary_view or action.minimal_buttons)
+                    local ai_definition = (owner and owner.isDefinitionView and owner:isDefinitionView())
+                        or dictionary_action
+                    local kind = ai_translation and "ai_translation" or (ai_definition and "ai" or "koassistant")
                     saveVocabularySelection(word, text, highlight and opts.ui, highlight and opts.selection, {
                         owner = dialog,
                         entry = opts.vocabulary_entry,
-                        definition_kind = ai_definition and "ai" or nil,
-                        definition_word = ai_definition and query or nil,
+                        definition_kind = kind,
+                        definition_word = query,
                         on_saved = function()
                             closeMenu()
                             if owner and owner.refreshVocabularyAction then owner:refreshVocabularyAction() end
@@ -182,7 +183,11 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                     end
                     config.features._no_context_available = true
                     config.features.is_full_page_translate = nil
-                    require("koassistant_dialogs").executeDirectAction(opts.ui, action, text, config, opts.plugin)
+                    config.features.compact_view = nil
+                    config.features.dictionary_view = nil
+                    config.features.minimal_buttons = nil
+                    require("koassistant_dialogs").executeDirectAction(
+                        opts.ui, action, text, config, opts.plugin, nil, opts.vocabulary_entry, owner)
                 end,
             }
         end

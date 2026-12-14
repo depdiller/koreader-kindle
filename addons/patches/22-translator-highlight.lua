@@ -19,6 +19,7 @@ local Notification = require("ui/widget/notification")
 local Event = require("ui/event")
 local Device = require("device")
 local Font = require("ui/font")
+local logger = require("logger")
 local Size = require("ui/size")
 local Trapper = require("ui/trapper")
 local T = require("ffi/util").template
@@ -64,6 +65,10 @@ local function sourceAnnotation(context, reader)
             and reader.annotation.annotations[index] == context.annotation then
         return index
     end
+end
+
+local function vocabularySelection(context, reader)
+    return resultSelection(context, reader) or (sourceAnnotation(context, reader) and context.annotation)
 end
 
 local function copy(text)
@@ -235,10 +240,9 @@ function TranslationView:makeDockRows()
                 id = "save_definition", text = _("Save as definition"),
                 callback = function()
                     local live_reader = readSource(context)
-                    local source = resultSelection(context, live_reader)
-                        or (sourceAnnotation(context, live_reader) and context.annotation)
-                    saveVocabularySelection(context.word, selected, live_reader, source, {
+                    saveVocabularySelection(context.word, selected, live_reader, vocabularySelection(context, live_reader), {
                         owner = self,
+                        definition_kind = "translate",
                         on_saved = function()
                             self.vocabulary_saved = true
                             self:clearTranslationSelection()
@@ -253,7 +257,19 @@ function TranslationView:makeDockRows()
                 callback = function()
                     self:clearTranslationSelection()
                     local live_reader = readSource(context)
-                    if live_reader then live_reader:handleEvent(Event:new("LookupWord", selected)) end
+                    if not live_reader then return end
+                    local lookup_context
+                    local notes = package.loaded.vocab_notes
+                    local source = vocabularySelection(context, live_reader)
+                    if notes and context.word and source then
+                        local ok, entry = pcall(notes.capture, context.word, nil, live_reader, source)
+                        if ok then
+                            lookup_context = { entry = entry, parent = self }
+                        else
+                            logger.warn("Translate: failed to capture Vocabulary source", entry)
+                        end
+                    end
+                    live_reader:handleEvent(Event:new("LookupWord", selected, nil, nil, nil, nil, nil, lookup_context))
                 end,
             }))
         end

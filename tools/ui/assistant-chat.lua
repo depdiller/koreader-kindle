@@ -626,8 +626,9 @@ local function checkReplacementRequests(reader, point, output)
         respond(true, "A shorter explanation appears here.")
         local explanation = current("A shorter explanation")
         tapButton(selectDefinition(explanation, "shorter explanation"))
-        assert(notes.getDefinition(expression) == "shorter explanation",
-            "Explain did not save its selected fragment against the original expression")
+        local explained = assert(notes.getCard(expression))
+        assert(explained.note == "shorter explanation" and explained.definition_kind == "koassistant",
+            "Explain did not save its selected fragment and definition source")
         if UIManager:getTopmostVisibleWidget() ~= explanation then UIManager:close(UIManager:getTopmostVisibleWidget()) end
         UIManager:close(explanation)
 
@@ -731,7 +732,7 @@ local function checkReplacementRequests(reader, point, output)
         UIManager:close(UIManager:getTopmostVisibleWidget())
         tapButton(save_card)
         local saved = assert(notes.getCard(quote:lower()))
-        assert(saved.word == quote and saved.note == "Completed translation"
+        assert(saved.word == quote and saved.note == "Completed translation" and saved.definition_kind == "ai_translation"
             and not notes.hasWord("Unique"), "AI Translate did not save the whole selection and latest answer")
         local notice = UIManager:getTopmostVisibleWidget()
         if notice ~= translated then UIManager:close(notice) end
@@ -752,6 +753,8 @@ local function checkReplacementRequests(reader, point, output)
         tapButton(view_card)
         local card = openMatchingCard("Completed")
         assert(card.title == quote and card.item.note == "Completed" and card.item.id ~= saved.id)
+        assert(card.item.definition_kind == "ai_translation"
+            and card.scroll_text_w.text_widget.definition_source.text == "Definition source: AI translation")
         Device.screen:shot(output .. "/ai-translate-vocabulary-card.png")
         UIManager:close(card)
         assert(UIManager:getTopmostVisibleWidget() == translated)

@@ -430,6 +430,22 @@ return function(reader, point, output, finish)
                     "Translator selection actions need visible dividers")
             end
         end
+        local dictionary = reader.dictionary
+        local native_lookup = rawget(dictionary, "onLookupWord")
+        local lookup_word, lookup_context
+        dictionary.onLookupWord = function(_, word, _, _, _, _, _, context)
+            lookup_word, lookup_context = word, context
+            return true
+        end
+        local lookup = assert(viewer.button_table:getButtonById("lookup_selection"))
+        local ok, err = pcall(lookup.callback)
+        dictionary.onLookupWord = native_lookup
+        assert(ok, err)
+        assert(lookup_word == "Fixture" and lookup_context and lookup_context.parent == viewer
+            and lookup_context.entry.word == "Reader"
+            and require("vocab_notes").resolveSource(lookup_context.entry, reader) == viewer.context.selection.pos0,
+            "Translate did not pass the source word and selection to Dictionary")
+        selectWord(viewer)
         local save = assert(viewer.button_table:getButtonById("save_definition"))
         local cancel = assert(viewer.button_table:getButtonById("cancel_selection"))
         local save_label, cancel_label = save.label_widget, cancel.label_widget
@@ -450,6 +466,8 @@ return function(reader, point, output, finish)
         viewCard()
         local card = UIManager:getTopmostVisibleWidget()
         assert(card ~= viewer and card._kindle_dialog_owner == viewer)
+        assert(card.item.definition_kind == "translate"
+            and card.scroll_text_w.text_widget.definition_source.text == "Definition source: Translate")
         stage("translation-card")
         local outer, inner = viewer.frame.dimen, card.frame.dimen
         local inset = Size.padding.large

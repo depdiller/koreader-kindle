@@ -5,6 +5,7 @@ local UIManager = require("ui/uimanager")
 local Size = require("ui/size")
 local BD = require("ui/bidi")
 local RenderText = require("ui/rendertext")
+local TitleBar = require("ui/widget/titlebar")
 local NetworkMgr = require("ui/network/manager")
 local time = require("ui/time")
 local SQ3 = require("lua-ljsqlite3/init")
@@ -78,7 +79,7 @@ return function(reader, _, output, finish)
     local geography = assert(io.open(output .. "/capture-geometry.tsv", "w"))
     geography:write("screen\tx\ty\tw\th\n")
     local headers = assert(io.open(output .. "/card-headers.tsv", "w"))
-    headers:write("screen\tdpi\theader_h\ttarget_w\ttarget_h\tedge_x\tedge_y\tarrow_gap\tclose_gap\tschedule\tbody_h\tbaseline_delta\tspace_above_edit\tprevious_to_count\tcount_to_next\tnext_to_close\n")
+    headers:write("screen\tdpi\theader_h\ttarget_w\ttarget_h\tedge_x\tedge_y\tarrow_gap\tclose_gap\tschedule\tbody_h\tbaseline_delta\tspace_above_edit\tprevious_to_count\tcount_to_next\tnext_to_close\tmenu_to_title\n")
     local refresh = assert(io.open(output .. "/capture-refresh.tsv", "w"))
     refresh:write("stage\tmode\tx\ty\tw\th\n")
     local stage
@@ -162,10 +163,28 @@ return function(reader, _, output, finish)
         card.button_table:getButtonById("add_new_card").callback()
     end
 
+    local function openNewDefinition(comparison)
+        comparison:onShowMenu()
+        local menu = top()
+        assert(menu ~= comparison)
+        assert(menu:getButtonById("open_new_definition")).callback()
+        assert(top() ~= comparison)
+        return top()
+    end
+
     local function onlyCard(word)
         local cards = assert(notes.getCards(word))
         assert(#cards == 1, "Expected one card for " .. word)
         return cards[1]
+    end
+
+    local function menuToTitle(header)
+        local icon = header.left_button.image.dimen
+        local heading = header.heading
+        if BD.mirroredUILayout() then
+            return icon.x - (heading.dimen.x + heading.dimen.w - heading._padding_right)
+        end
+        return heading.dimen.x + heading._padding_left - (icon.x + icon.w)
     end
 
     local function registerCard(card, name)
@@ -174,6 +193,8 @@ return function(reader, _, output, finish)
             and area.y + area.h <= screen:getHeight(), "Card extends off screen")
         geography:write(("%s\t%d\t%d\t%d\t%d\n"):format(name, area.x, area.y, area.w, area.h))
         local header = card.titlebar
+        local menu_to_title = menuToTitle(header)
+        assert(menu_to_title == TitleBar.title_h_padding, "Card menu-to-title gap must match Dictionary")
         local menu, close = header.left_button.dimen, header.right_button.dimen
         local controls = { menu, close }
         if card.previous_card then
@@ -247,11 +268,11 @@ return function(reader, _, output, finish)
             assert(card.next_card.width == header.right_button.width,
                 "The pagination arrows and Close should use the same icon scale")
         end
-        headers:write(("%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n"):format(
+        headers:write(("%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%d\n"):format(
             name, dpi, header:getSize().h, close.w, close.h, menu.x - area.x - Size.border.window,
             menu.y - top_edge, arrow_gap, close_gap, inline and "inline" or "above_edit", card.scroll_text_w.dimen.h,
             baseline_delta or "", space_above_edit or "", previous_to_count or "", count_to_next or "",
-            next_to_close or ""))
+            next_to_close or "", menu_to_title))
         return inline
     end
 
@@ -272,7 +293,12 @@ return function(reader, _, output, finish)
     local function openCard(popup, file)
         stage = file
         UIManager:forceRePaint()
-        tap(assert(popup._vocabulary_status_hit))
+        local hit = assert(popup._vocabulary_status_hit)
+        local chevron = popup._vocabulary_chevron.dimen
+        assert(chevron.x >= hit.x and chevron.x + chevron.w <= hit.x + hit.w
+            and chevron.y >= hit.y and chevron.y + chevron.h <= hit.y + hit.h,
+            "The entire chevron should be inside the Vocabulary link")
+        tap(chevron)
         local card = top()
         assert(card ~= popup and card.scroll_text_w)
         shot(output, file)
@@ -383,6 +409,8 @@ The word can be discussed as an example of compounding even when the law itself 
         local ok, err = pcall(function()
             local mirrored = openSaved(word, parent)
             shot(output, "header-mirrored-large-font")
+            assert(menuToTitle(mirrored.titlebar) == TitleBar.title_h_padding,
+                "The menu-to-title gap must mirror in RTL")
             local close_box = mirrored.titlebar.right_button.dimen
             local next_box = mirrored.next_card.dimen
             local count_box = mirrored.titlebar.page_label.dimen
@@ -410,14 +438,14 @@ The word can be discussed as an example of compounding even when the law itself 
         UIManager:setDirty("all", "ui")
 
         local sentence = "The market was already closing by the time we reached the square."
+        local note = "We arrived at the square when the market was about to close."
         assert(notes.saveDefinition{
-            word = sentence, note = "We arrived at the square when the market was about to close.",
+            word = sentence, note = note,
             source = seed.source, book_title = seed.book_title, time = timestamp,
         })
         card = openSaved(sentence, parent)
-        assert(card.text:sub(1, #sentence + 2) == sentence .. "\n\n",
-            "The complete selection should appear before its definition")
-        assertCaption(card, "We arrived at the square when the market was about to close.", "Definition source: Unknown")
+        assert(card.text == sentence .. "\n\n" .. note and not card.scroll_text_w.text_widget.definition_source,
+            "A card without provenance should show its definition with no source row")
         shot(output, "header-long-selection")
         registerCard(card, "header-long-selection")
         card:onClose()
@@ -436,6 +464,11 @@ The word can be discussed as an example of compounding even when the law itself 
             single:onClose()
             assert(top() == popup)
         end
+        if supportsMultipleCards then
+            local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
+            db:exec("UPDATE vocabulary SET due_time = 1, review_count = 8, streak_count = 5 WHERE word = 'run'")
+            db:close()
+        end
         local selection_menu = selectDefinition(popup, 23, 40)
         selection_menu:getButtonById("save_definition").callback()
         if not supportsMultipleCards then
@@ -447,16 +480,19 @@ The word can be discussed as an example of compounding even when the law itself 
         local comparison = top()
         assert(comparison.comparison and comparison.navigation.count == 1)
         local comparison_width = comparison.width
-        assert(comparison.text:find("Saved definition", 1, true))
+        assert(comparison.text:find(comparison.item.note, 1, true)
+            and comparison.new_definition_scroll.text:find(comparison.comparison.entry.note, 1, true))
         shot(output, "run-compare-one")
         registerCard(comparison, "run-compare-one")
         local comparison_frame = comparison.frame.dimen:copy()
         local saved_id = comparison.item.id
-        local original_due = comparison.item.due_time
+        local owner_frame = popup.dict_frame.dimen
+        local expected_top = math.max(0, math.min(owner_frame.y + math.floor((owner_frame.h - comparison_frame.h) / 2),
+            screen:getHeight() - comparison_frame.h))
+        assert(comparison_frame.y == expected_top, "Comparison should center on the Dictionary")
         local original_note = comparison.item.note
         local proposed = comparison.comparison.entry.note
-        comparison.source_action.callback()
-        local preview = top()
+        local preview = openNewDefinition(comparison)
         assert(preview.title == "New definition" and preview.text == proposed)
         preview:onClose()
         assert(top() == comparison)
@@ -484,13 +520,23 @@ The word can be discussed as an example of compounding even when the law itself 
         local new_note = comparison.comparison.entry.note
         assert(new_note ~= original_note)
         local replace = assert(comparison.button_table:getButtonById("replace_card"))
+        local start = os.time()
         replace.callback()
         dismiss("Definition saved to Vocabulary.")
         local replaced = assert(notes.getCardById(saved_id))
-        assert(replaced.due_time == original_due and replaced.note == new_note
-            and notes.resolveSource(replaced, reader) == selected.pos0)
+        local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
+        local row = db:prepare("SELECT review_time, review_count, streak_count FROM vocabulary WHERE id = ?")
+        local reviewed = row:bind(saved_id):step()
+        row:close()
+        db:close()
+        assert(replaced.note == new_note and notes.resolveSource(replaced, reader) == selected.pos0)
+        assert(tonumber(reviewed[1]) >= start and replaced.due_time == tonumber(reviewed[1]) + 300
+            and tonumber(reviewed[2]) == 0 and tonumber(reviewed[3]) == 0,
+            "Replacing the definition should restart its review schedule")
         local cards = assert(notes.getCards("run"))
         assert(#cards == 2 and cards[1].id ~= cards[2].id and cards[1].note ~= cards[2].note)
+        local neighbor = cards[cards[1].id == saved_id and 2 or 1]
+        assert(neighbor.due_time == neighbor.create_time + 300, "Replacement changed the neighboring card")
         for _, card in ipairs(cards) do
             assert(card.note:find("Operate a business", 1, true) or card.note:find("Move quickly on foot", 1, true))
             assert(card.definition_kind == "dictionary" and card.definition_word == "run"
@@ -675,6 +721,26 @@ The word can be discussed as an example of compounding even when the law itself 
             assert(ok, err)
             return assert(complete, "Dict AI did not query the nested entry")
         end
+        local function requestTranslation(viewer, query)
+            UIManager:forceRePaint()
+            local area = viewer.scroll_text_w.dimen
+            viewer:showTextSelectionPopup(query, Geom:new{ x = area.x + 40, y = area.y + 20 })
+            local translate = assert(viewer._text_selection_popup):getButtonById("translate_selection")
+            local complete
+            local restore = replaceQuery(function(messages, config, callback)
+                assert(messages[#messages].content:find(query, 1, true))
+                assert(not config.features.selection_data, "Translate reused the original book selection in the request")
+                complete = callback
+            end)
+            local defer, online = NetworkMgr.willRerunWhenOnline, NetworkMgr.runWhenOnline
+            NetworkMgr.willRerunWhenOnline = function() return false end
+            NetworkMgr.runWhenOnline = function(_, run) run() end
+            local ok, err = pcall(translate.callback)
+            NetworkMgr.willRerunWhenOnline, NetworkMgr.runWhenOnline = defer, online
+            restore()
+            assert(ok, err)
+            return assert(complete, "Dict AI selection did not reach Translate")
+        end
         requestAnswer()(true, response)
         UIManager:forceRePaint()
         local result = top()
@@ -736,6 +802,37 @@ The word can be discussed as an example of compounding even when the law itself 
             latest:onClose()
             assert(top() == nested)
             nested:onClose()
+            local translated = "A local translated phrase."
+            requestTranslation(result, "travel")(true, translated)
+            local translation = top()
+            assert(translation ~= result and translation.translate_view and not translation:isDefinitionView()
+                and translation.original_highlighted_text == "travel" and translation:getVocabularyWord() == "went"
+                and UIManager:isWidgetShown(result), "Translate lost the dictionary parent or word")
+            shot(output, "went-dict-ai-to-translate")
+            local text_area = translation.scroll_text_w.dimen
+            translation:showTextSelectionPopup(translated, Geom:new{ x = text_area.x + 40, y = text_area.y + 20 })
+            assert(translation._text_selection_popup):getButtonById("save_definition").callback()
+            acceptNewCard()
+            dismiss("Definition saved to Vocabulary.")
+            local saved_translation
+            for _, item in ipairs(notes.getCards("went")) do
+                if item.note == translated then saved_translation = item end
+            end
+            assert(saved_translation and saved_translation.definition_kind == "ai_translation"
+                and saved_translation.definition_word == "travel"
+                and notes.resolveSource(saved_translation, reader) == selection.pos0 and not notes.hasWord("travel"),
+                "Translation did not save the selected fragment against the original book location")
+            assert(top() == translation)
+            translation:onClose()
+            assert(top() == result and _G.ActiveChatViewer == result, "Closing Translate lost the same Dict AI result")
+            requestTranslation(result, "travel")(true, translated)
+            local parent_translation = top()
+            requestTranslation(parent_translation, "translated")(true, "A second translation.")
+            local child_translation = top()
+            assert(child_translation._vocabulary_parent == parent_translation and UIManager:isWidgetShown(parent_translation))
+            parent_translation:onClose()
+            assert(not UIManager:isWidgetShown(child_translation) and top() == result and _G.ActiveChatViewer == result,
+                "Closing a Translate window left its descendant open or lost the Dict AI result")
             result.button_table:getButtonById("open_in_chat").callback()
             local chat = assert(_G.ActiveChatViewer)
             assert(chat ~= result and chat._vocabulary_parent == child)
@@ -765,12 +862,44 @@ The word can be discussed as an example of compounding even when the law itself 
                 and notes.resolveSource(saved_followup, reader) == selection.pos0, "The AI follow-up lost its book source")
             replied:onClose()
             assert(top() == child, "Closing AI follow-up did not return to the same dictionary article")
-            local delayed = requestAnswer()
-            child:onClose()
-            delayed(true, response)
-            assert(top() == root and not _G.ActiveChatViewer, "A delayed AI response reopened a closed lookup")
-            root:onClose()
-            bookLookup("march", showMarch)
+            requestAnswer()(true, response)
+            local owner = assert(_G.ActiveChatViewer)
+            local pending_translation = requestTranslation(owner, "travel")
+            owner:onClose()
+            pending_translation(true, translated)
+            assert(top() == child and not _G.ActiveChatViewer, "A delayed translation reopened a closed Dict AI result")
+            requestAnswer()(true, response)
+            local before_resize = assert(_G.ActiveChatViewer)
+            requestTranslation(before_resize, "travel")(true, translated)
+            local translation_before_resize = top()
+            UIManager:broadcastEvent(Event:new("ScreenResize", screen:getSize()))
+            UIManager:scheduleIn(0.4, function()
+                local ok, err = xpcall(function()
+                    local resized = top()
+                    assert(resized ~= translation_before_resize and resized.translate_view
+                        and resized._vocabulary_parent == before_resize and UIManager:isWidgetShown(before_resize),
+                        "Resizing Translate lost its Dict AI parent")
+                    resized:onClose()
+                    assert(top() == before_resize and _G.ActiveChatViewer == before_resize)
+                end, debug.traceback)
+                if not ok then endTest(false, err); return end
+                UIManager:scheduleIn(0.4, function()
+                    local settled, failure = xpcall(function()
+                        local resized_parent = top()
+                        assert(resized_parent ~= before_resize and resized_parent._message_history == before_resize._message_history
+                            and resized_parent:isDefinitionView() and resized_parent:getVocabularyWord() == "went"
+                            and _G.ActiveChatViewer == resized_parent, "Dict AI did not resize when visible again")
+                        resized_parent:onClose()
+                        local delayed = requestAnswer()
+                        child:onClose()
+                        delayed(true, response)
+                        assert(top() == root and not _G.ActiveChatViewer, "A delayed AI response reopened a closed lookup")
+                        root:onClose()
+                        bookLookup("march", showMarch)
+                    end, debug.traceback)
+                    if not settled then endTest(false, failure) end
+                end)
+            end)
         end)
     end
 
@@ -803,9 +932,8 @@ The word can be discussed as an example of compounding even when the law itself 
                 local comparison = top()
                 local paragraph = comparison.comparison.entry.note
                 shot(output, "went-long-definition-choice")
-                assert(comparison.source_quote[1].line_with_ellipsis, "Long candidate should display an expandable preview")
-                comparison.source_action.callback()
-                local preview = top()
+                assert(comparison.new_definition_scroll.v_scroll_bar.enable, "Long candidate should scroll in place")
+                local preview = openNewDefinition(comparison)
                 assert(preview.text == paragraph and preview.scroll_text_w.v_scroll_bar)
                 shot(output, "went-long-definition-preview")
                 preview:onClose()
@@ -845,6 +973,208 @@ The word can be discussed as an example of compounding even when the law itself 
                 end
                 assert(saved and notes.resolveSource(saved, reader) == selection.pos0
                     and saved.note:find("End of the reference article.", 1, true))
+                local pending = ("Travel over a distance. Leave one place and arrive somewhere else.\n"
+                    .. "\u{A0}\n"):rep(55)
+                    .. "End of the new definition."
+                package.loaded.vocab_selection("went", pending, reader, selection, {
+                    owner = long, definition_kind = "ai", definition_word = "go",
+                })
+                local both = findCard(top(), "A long reference article")
+                shot(output, "went-two-long-definitions")
+                local saved_scroll, new_scroll = both.scroll_text_w, both.new_definition_scroll
+                assert(saved_scroll.text_widget.text == both.item.note
+                    and new_scroll.text_widget.text == pending, "Comparison should show just the two definitions")
+                assert(saved_scroll.v_scroll_bar.enable and new_scroll.v_scroll_bar.enable
+                    and math.abs(saved_scroll.dimen.h - new_scroll.dimen.h) <= saved_scroll:getLineHeight(),
+                    "Long definitions should share the comparison viewport")
+                local frame, dock = both.frame.dimen:copy(), both.button_table.dimen
+                assert(frame.h > single_frame.h and frame.y >= 0 and frame.y + frame.h <= screen:getHeight()
+                    and both.button_table:getButtonById("replace_card")
+                    and both.button_table:getButtonById("add_new_card"), "The comparison should expand and keep its actions")
+                assert(saved_scroll.dimen.y + saved_scroll.dimen.h < new_scroll.dimen.y
+                    and new_scroll.dimen.y + new_scroll.dimen.h <= dock.y, "Comparison sections should fit above the actions")
+                local function scrollPoint(scroll)
+                    local box = scroll.dimen
+                    return Geom:new{ x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h / 2) }
+                end
+                local function swipe(scroll, direction, position)
+                    UIManager:sendEvent(Event:new("Gesture", {
+                        ges = "swipe", direction = direction, distance = 40, time = time.now(),
+                        pos = position or scrollPoint(scroll),
+                    }))
+                end
+                local function ratioFor(box, line)
+                    return (line - 1 + box:getVisLineCount() / 2 + 0.25) / box:getAllLineCount()
+                end
+                local function containsPosition(scroll, position)
+                    local box = scroll.text_widget
+                    local lines = box.vertical_string_list
+                    local next_page = lines[box.virtual_line_num + box:getVisLineCount()]
+                    return lines[box.virtual_line_num].offset <= position
+                        and (not next_page or position < next_page.offset)
+                end
+                stage = "went-comparison-gestures"
+                local lower = Geom:new{ x = new_scroll.dimen.x - 2, y = scrollPoint(new_scroll).y }
+                gesture("touch", lower)
+                UIManager:sendEvent(Event:new("Gesture", {
+                    ges = "pan", direction = "west", distance = 30, relative = { x = -30, y = 0 },
+                    pos = lower, time = time.now(),
+                }))
+                swipe(new_scroll, "west", lower)
+                UIManager:forceRePaint()
+                assert(both.frame.dimen.x == frame.x and both.frame.dimen.y == frame.y
+                    and new_scroll.v_scroll_bar.low > 0 and saved_scroll.v_scroll_bar.low == 0,
+                    "Paging the new definition moved the comparison or the saved definition")
+                swipe(new_scroll, "east", lower)
+                assert(new_scroll.v_scroll_bar.low == 0 and saved_scroll.v_scroll_bar.low == 0,
+                    "Paging backwards should return to the same start across blank lines")
+                swipe(new_scroll, "north")
+                local new_position = new_scroll.v_scroll_bar.low
+                swipe(saved_scroll, "west")
+                assert(saved_scroll.v_scroll_bar.low > 0 and new_scroll.v_scroll_bar.low == new_position,
+                    "Paging the saved definition moved the new definition")
+                local saved_position = saved_scroll.v_scroll_bar.low
+                UIManager:sendEvent(Event:new("Gesture", {
+                    ges = "pan_release", from_mousewheel = true, relative = { x = 0, y = -1 },
+                    pos = lower, time = time.now(),
+                }))
+                assert(new_scroll.v_scroll_bar.low > new_position and saved_scroll.v_scroll_bar.low == saved_position,
+                    "The wheel should scroll the definition under the pointer")
+
+                stage = "went-comparison-whitespace"
+                local incoming = new_scroll.text_widget
+                local bar = new_scroll.v_scroll_bar.touch_dimen
+                local bar_middle = Geom:new{ x = bar.x + math.floor(bar.w / 2), y = bar.y + math.floor(bar.h / 2) }
+                gesture("touch", bar_middle)
+                gesture("hold_pan", bar_middle)
+                UIManager:forceRePaint()
+                assert(new_scroll.v_scroll_bar.low > 0.3 and new_scroll.v_scroll_bar.high < 0.7
+                    and saved_scroll.v_scroll_bar.low == saved_position
+                    and both.frame.dimen.x == frame.x and both.frame.dimen.y == frame.y,
+                    "Dragging the scrollbar should change only the new definition")
+                local blank_line
+                for i, line in ipairs(incoming.vertical_string_list) do
+                    if line.end_offset and line.end_offset >= line.offset
+                        and incoming._xtext:getText(line.offset, line.end_offset) == "\u{A0}" then
+                        blank_line = i
+                        break
+                    end
+                end
+                assert(blank_line and blank_line > 1, "The fixture should keep its non-breaking space")
+                local ratio = ratioFor(incoming, blank_line)
+                new_scroll:scrollToRatio(ratio, false)
+                assert(incoming.virtual_line_num == blank_line + 1 and saved_scroll.v_scroll_bar.low == saved_position,
+                    "Unicode whitespace should not add padding at the top of a section")
+                shot(output, "went-comparison-paragraph-break")
+                new_scroll:scrollToRatio(ratioFor(incoming, blank_line + 2), false)
+                new_scroll:scrollToRatio(ratio, false)
+                assert(incoming.virtual_line_num == blank_line + 1, "The gap should stay trimmed when scrolling back")
+                new_scroll:scrollToRatio(ratioFor(incoming, blank_line - 1), false)
+                assert(incoming.virtual_line_num == blank_line - 1, "The blank line should not delay backward scrolling")
+
+                stage = "went-comparison-reflow"
+                local target_line = blank_line + 1
+                new_scroll:scrollToRatio(ratioFor(incoming, target_line), false)
+                local new_anchor = incoming.vertical_string_list[target_line].offset
+                local saved_anchor = saved_scroll.comparison_position
+                local function changeTextSetting(label)
+                    both:onShowMenu()
+                    local menu = top()
+                    for _, row in ipairs(menu.buttons) do
+                        if row[1].text == label then
+                            row[1].callback()
+                            if top() == menu then UIManager:close(menu) end
+                            return
+                        end
+                    end
+                    error("Missing comparison text setting " .. label)
+                end
+                for _, label in ipairs{ "Justify", "Monospace font", "Monospace font", "Justify" } do
+                    changeTextSetting(label)
+                    saved_scroll, new_scroll = both.scroll_text_w, both.new_definition_scroll
+                    assert(saved_scroll.comparison_position == saved_anchor
+                        and new_scroll.comparison_position == new_anchor and containsPosition(new_scroll, new_anchor),
+                        "Reflow should preserve the reading position in both definitions")
+                end
+                both:onShowMenu()
+                top():getButtonById("font_size").callback()
+                local editor = top()
+                local original_size = editor.value
+                UIManager:forceRePaint()
+                stage = "went-comparison-font-resize"
+                editor.value = original_size < 30 and original_size + 1 or original_size - 1
+                editor.callback(editor)
+                UIManager:forceRePaint()
+                assert(both.scroll_text_w.comparison_position == saved_anchor
+                    and both.new_definition_scroll.comparison_position == new_anchor
+                    and containsPosition(both.new_definition_scroll, new_anchor),
+                    "Font size should preserve the reading position in both definitions")
+                editor.value = original_size
+                editor.callback(editor)
+                UIManager:close(editor)
+
+                stage = "went-comparison-switch-card"
+                local step = both.next_card.enabled and "next_card" or "previous_card"
+                local long_saved_lines = both.new_definition_scroll.text_widget:getVisLineCount()
+                local other = turnCard(both, step)
+                local short_saved_lines = other.new_definition_scroll.text_widget:getVisLineCount()
+                assert(not other.item.note:find("A long reference article", 1, true)
+                    and other.new_definition_scroll.comparison_position == new_anchor
+                    and containsPosition(other.new_definition_scroll, new_anchor),
+                    "Changing the saved card should keep the same part of the new definition visible")
+                both = turnCard(other, step == "next_card" and "previous_card" or "next_card")
+                saved_scroll, new_scroll = both.scroll_text_w, both.new_definition_scroll
+                assert(saved_scroll.v_scroll_bar.low == 0 and new_scroll.comparison_position == new_anchor
+                    and containsPosition(new_scroll, new_anchor),
+                    "Returning to the saved card should leave the new definition at its reading position")
+                stage = nil
+                new_scroll:scrollToBottom()
+                saved_scroll:scrollToBottom()
+                shot(output, "went-two-long-definitions-end")
+                assert(new_scroll.v_scroll_bar.high == 1 and saved_scroll.v_scroll_bar.high == 1)
+                local saved_heading, new_heading = both.frame[1][2].dimen, both.frame[1][5].dimen
+                local saved_text, new_text = saved_scroll.text_widget, new_scroll.text_widget
+                assert(saved_text.dimen.y - saved_heading.y - saved_heading.h
+                    == new_text.dimen.y - new_heading.y - new_heading.h,
+                    "Both headings should have the same space before the first visible line")
+                for _, textbox in ipairs{ saved_text, new_text } do
+                    local line = textbox.vertical_string_list[textbox.virtual_line_num]
+                    assert(line.end_offset and line.end_offset >= line.offset, "A section should start with text on its last page")
+                end
+                both:onClose()
+                assert(top() == long and #notes.getCards("went") == 2, "Cancel should leave both saved cards untouched")
+                package.loaded.vocab_selection("went", "To travel.", reader, selection, {
+                    owner = long, definition_kind = "ai", definition_word = "go",
+                })
+                local mixed = findCard(top(), "A long reference article")
+                shot(output, "went-long-saved-short-new")
+                assert(mixed.scroll_text_w.v_scroll_bar.enable and not mixed.new_definition_scroll.v_scroll_bar.enable
+                    and mixed.scroll_text_w.dimen.h > mixed.new_definition_scroll.dimen.h,
+                    "The saved definition should get the remaining space when the new one is short")
+                mixed:onClose()
+                assert(top() == long)
+
+                stage = "went-comparison-fit-round-trip"
+                local medium_lines = math.min(long_saved_lines + 2, short_saved_lines)
+                assert(medium_lines > long_saved_lines)
+                local medium = ("Travel.\n"):rep(medium_lines - 1) .. "Arrival."
+                package.loaded.vocab_selection("went", medium, reader, selection, { owner = long })
+                local needs_scroll = findCard(top(), "A long reference article")
+                assert(needs_scroll.new_definition_scroll.v_scroll_bar.enable)
+                needs_scroll.new_definition_scroll:scrollToBottom()
+                local anchor = needs_scroll.new_definition_scroll.comparison_position
+                local arrow = needs_scroll.next_card.enabled and "next_card" or "previous_card"
+                local fits = turnCard(needs_scroll, arrow)
+                assert(anchor > 1 and not fits.new_definition_scroll.v_scroll_bar.enable
+                    and fits.new_definition_scroll.comparison_position == anchor)
+                needs_scroll = turnCard(fits, arrow == "next_card" and "previous_card" or "next_card")
+                assert(needs_scroll.new_definition_scroll.comparison_position == anchor
+                    and needs_scroll.new_definition_scroll.v_scroll_bar.high == 1
+                    and containsPosition(needs_scroll.new_definition_scroll, anchor),
+                    "A card where the new definition fits should not reset its reading position")
+                needs_scroll:onClose()
+                stage = nil
+                assert(top() == long)
                 long:onClose()
                 goAi(root, child, selection)
             end)

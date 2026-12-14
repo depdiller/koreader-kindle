@@ -1271,10 +1271,8 @@ function ChatGPTViewer:activateVocabularyCard()
   for key, value in pairs(self._vocabulary_entry or {}) do entry[key] = value end
   entry.word = word
   entry.note = response
-  if not self.translate_view then
-    entry.definition_kind = "ai"
-    entry.definition_word = self.original_highlighted_text
-  end
+  entry.definition_kind = self.translate_view and "ai_translation" or "ai"
+  entry.definition_word = self.original_highlighted_text
   local save = package.loaded.vocab_selection
   if save then
     local ReaderUI = require("apps/reader/readerui")
@@ -3822,8 +3820,26 @@ function ChatGPTViewer:askAnotherQuestion()
 end
 
 function ChatGPTViewer:onCloseWidget()
+  local parent = self._vocabulary_parent
   if _G.ActiveChatViewer == self and not self._recreating then
+    local ownership = package.loaded.kindle_dialog_ownership
     _G.ActiveChatViewer = nil
+    local ancestor = parent
+    while getmetatable(ancestor) == ChatGPTViewer do
+      if UIManager:isWidgetShown(ancestor) and not (ownership and ownership.isClosing(ancestor)) then
+        _G.ActiveChatViewer = ancestor
+        if ancestor._pending_screen_change then
+          local viewer = ancestor
+          UIManager:nextTick(function()
+            if _G.ActiveChatViewer == viewer and UIManager:isWidgetShown(viewer) then
+              viewer:_handleScreenChange()
+            end
+          end)
+        end
+        break
+      end
+      ancestor = ancestor._vocabulary_parent
+    end
   end
   if self._reply_dialog then
     UIManager:close(self._reply_dialog)
@@ -3832,7 +3848,6 @@ function ChatGPTViewer:onCloseWidget()
     UIManager:close(self._request_failure_dialog)
   end
   ActionMenu.close(self)
-  local parent = self._vocabulary_parent
   if parent and parent.refreshVocabularyAction and UIManager:isWidgetShown(parent) then
     parent:refreshVocabularyAction()
   end
@@ -3945,6 +3960,11 @@ function ChatGPTViewer:calculateLastQuestionRatio()
 end
 
 function ChatGPTViewer:onShow()
+  local parent = self._vocabulary_parent
+  local ownership = package.loaded.kindle_dialog_ownership
+  if ownership and getmetatable(parent) == ChatGPTViewer and UIManager:isWidgetShown(parent) then
+    ownership.track(parent, self)
+  end
   UIManager:setDirty(self, function()
     return "ui", self.frame.dimen
   end)
@@ -5437,10 +5457,22 @@ function ChatGPTViewer:_handleScreenChange()
     return false
   end
 
+  -- The upper result still needs this viewer as its return target.
+  local active = _G.ActiveChatViewer
+  local parent = active and active._vocabulary_parent
+  while getmetatable(parent) == ChatGPTViewer do
+    if parent == self then
+      self._pending_screen_change = true
+      return true
+    end
+    parent = parent._vocabulary_parent
+  end
+
   -- Prevent double recreation if both events fire
   if self._recreating then
     return true
   end
+  self._pending_screen_change = nil
   self._recreating = true
 
   -- Capture current state before closing
