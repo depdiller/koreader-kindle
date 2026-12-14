@@ -242,7 +242,7 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     local view = assert(menu:getButtonById("vocab_view"), "Saved AI result does not offer View card")
     view.callback()
     local saved_card = UIManager:getTopmostVisibleWidget()
-    assert(saved_card.title == "AI fixture" and saved_card.scroll_text_w.text_widget.text:find("Dict AI", 1, true))
+    assert(saved_card.title == "AI fixture" and saved_card.scroll_text_w.text_widget.definition_source.text:find("Dict AI", 1, true))
     saved_card:onClose()
     tapBox(more.dimen)
     menu = assert(viewer._actions_menu)
@@ -523,7 +523,9 @@ local function checkLongCard(source_card, long_answer, expected_excerpt, artifac
     assertOnScreen(source_card.frame.dimen)
     assertOnScreen(definition.dimen)
     assertOnScreen(excerpt.dimen)
-    assert(definition.text_widget.text == long_answer and excerpt.text == expected_excerpt,
+    local source = assert(definition.text_widget.definition_source)
+    assert(source.text == "Dictionary" and source_card.item.note == long_answer
+        and definition.text_widget.text == long_answer .. "\n\u{00A0}" and excerpt.text == expected_excerpt,
         "Both full texts must be available from the first card window")
     assert(definition.text_widget:getVisLineCount() >= 2
         and excerpt.text_widget:getVisLineCount() >= 2
@@ -547,6 +549,9 @@ local function checkLongCard(source_card, long_answer, expected_excerpt, artifac
             == definition.text_widget:getAllLineCount()
         and excerpt_line + excerpt.text_widget:getVisLineCount() - 1
             == excerpt.text_widget:getAllLineCount(), "Both texts must scroll to their final line")
+    local last_row = definition.text_widget:getVisLineCount() - 1
+    assert(source.dimen.y >= definition.dimen.y + last_row * definition:getLineHeight(),
+        "The source did not scroll into the last definition row")
     Device.screen:shot(artifact .. "-end.png")
     tapCenter(excerpt.dimen)
     local passage = assert(source_card._book_passage, "A long excerpt should open the book with a tap")
@@ -2498,7 +2503,8 @@ return function(reader, point, output, finish)
                 and updated[9] == row[9] and updated[10] == row[10] and updated[11] == row[11]
                 and updated[12] == row[12], "Editing changed the saved identity, source or schedule")
             local updated_card = UIManager:getTopmostVisibleWidget()
-            assert(updated_card ~= popup and updated_card.scroll_text_w.text_widget.text == "Replacement\nDictionary")
+            assert(updated_card ~= popup and updated_card.scroll_text_w.text_widget.definition_source.text == "Dictionary"
+                and updated_card.item.note == "Replacement")
             updated_card:onClose()
 
             local gap = math.ceil(2.5 * (Device.display_dpi or Device.screen:getDPI()) / 25.4)
@@ -2574,7 +2580,8 @@ return function(reader, point, output, finish)
             Device.screen:shot(output .. "/vocabulary-review-no-context-front.png")
             widgetAction(contextless_review, "Show answer").callback()
             assert(not contextless_review.review_quote_widget and #contextless_review.layout == 1
-                and contextless_review.review_answer_widget.text_widget.text == "Replacement\nDictionary",
+                and contextless_review.review_answer_widget.text_widget.definition_source.text == "Dictionary"
+                and contextless_review.review_item.note == "Replacement",
                 "Revealing the answer must show the definition without a quote")
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-review-no-context-answer.png")
@@ -2596,7 +2603,7 @@ return function(reader, point, output, finish)
                 assert(long_dictionary_card.title == "Reader", "View card did not open the long saved definition")
                 UIManager:forceRePaint()
                 checkDictionaryCardFrame(long_dictionary_card)
-                checkLongCard(long_dictionary_card, long_answer .. "\nDictionary", before .. "【Reader】" .. after,
+                checkLongCard(long_dictionary_card, long_answer, before .. "【Reader】" .. after,
                     output .. "/vocabulary-dictionary-card-long")
                 long_dictionary_card:onClose()
                 assert(UIManager:getTopmostVisibleWidget() == popup, "Closing the long card did not return to Dictionary")
@@ -2751,7 +2758,7 @@ return function(reader, point, output, finish)
                 assert(inner.x >= outer.x + gap and inner.x + inner.w <= outer.x + outer.w - gap
                     and inner.y >= outer.y + gap and inner.y + inner.h <= outer.y + outer.h - gap,
                     "The Vocabulary preview frame crowds the Words or Review frame")
-                checkLongCard(source_card, long_answer .. "\nDictionary", quote.text, output .. "/vocabulary-card-long-texts")
+                checkLongCard(source_card, long_answer, quote.text, output .. "/vocabulary-card-long-texts")
                 source_card:onClose()
                 assert(UIManager:getTopmostVisibleWidget() == words)
             end
@@ -2790,7 +2797,8 @@ return function(reader, point, output, finish)
             widgetAction(words, "Show answer").callback()
             assert(words.review_item == current, "Showing the answer discarded the current card")
             local review = words.review_answer_widget
-            assert(review.text_widget.text == long_answer .. "\nDictionary",
+            assert(review.text_widget.text == long_answer .. "\n\u{00A0}"
+                and review.text_widget.definition_source.text == "Dictionary",
                 "The answer scroll area must keep the full definition and then its source")
             UIManager:forceRePaint()
             local revealed_panel = words.review_quote_widget

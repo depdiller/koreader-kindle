@@ -278,40 +278,64 @@ local function nonempty(value)
     return value and value ~= "" and value or nil
 end
 
-local function definitionSource(item, width, face)
+local function definitionSource(item)
     local word = item.definition_word
     if word then
         word = word:gsub("%s+", " "):match("^%s*(.-)%s*$")
         if word == item.word:gsub("%s+", " ") then word = nil end
     end
     word = nonempty(word)
+    if word then
+        word = TextBoxWidget.PTF_BOLD_START .. BD.auto(word) .. TextBoxWidget.PTF_BOLD_END
+    end
     local label
     if item.definition_kind == "dictionary" then
-        label = word and T(_("Dictionary entry: %1"), BD.auto(word)) or _("Dictionary")
+        label = word and T(_("Dictionary entry: %1"), word) or _("Dictionary")
     elseif item.definition_kind == "ai" then
-        label = word and T(_("Dict AI · %1"), BD.auto(word)) or _("Dict AI")
+        label = word and T(_("Dict AI · %1"), word) or _("Dict AI")
     end
-    if not label then return end
-    local text_widget = TextWidget:new{ text = label, max_width = width, face = face, bold = true }
-    local fitted, ellipsis = text_widget:getFittedText()
-    text_widget:free()
-    return fitted .. (ellipsis and "…" or "")
+    return label and (TextBoxWidget.PTF_HEADER .. label)
 end
 
-local function definitionText(item, show_word, bold_word, width, face)
-    local source = definitionSource(item, width - ScrollTextWidget.scroll_bar_width - ScrollTextWidget.text_scroll_span,
-        face)
+local function definitionText(item, show_word, bold_word, source)
     local body = source and item.note:gsub("%s+$", "") or item.note
     local prefix = show_word and (item.word .. "\n\n") or ""
-    local visible_body = prefix .. body
+    local copy_end = source and #(prefix .. body) or nil
     if bold_word then
-        prefix = TextBoxWidget.PTF_BOLD_START .. item.word .. TextBoxWidget.PTF_BOLD_END .. "\n\n"
+        prefix = TextBoxWidget.PTF_HEADER .. TextBoxWidget.PTF_BOLD_START .. item.word
+            .. TextBoxWidget.PTF_BOLD_END .. "\n\n"
     end
-    if source then
-        body = body .. "\n" .. TextBoxWidget.PTF_BOLD_START .. source .. TextBoxWidget.PTF_BOLD_END
+    -- Reserve a final row in the same viewport and leave the source out of selectable text.
+    if source then body = body .. "\n\u{00A0}" end
+    return prefix .. body, copy_end
+end
+
+local function attachDefinitionSource(scroller, source)
+    if not source then return end
+    local textbox = scroller.text_widget
+    local line_height = textbox:getLineHeight()
+    local font_size = math.min(14, textbox:getFontSizeToFitHeight(line_height))
+    local caption = TextBoxWidget:new{
+        text = source, width = textbox.width, height = line_height,
+        face = font_size == 14 and list_info_face or Font:getFace("cfont", font_size),
+        fgcolor = subtitle_color, height_adjust = true,
+        height_overflow_show_ellipsis = true, auto_para_direction = true,
+    }
+    textbox.definition_source = caption
+    local paint = textbox.paintTo
+    function textbox:paintTo(bb, x, y)
+        paint(self, bb, x, y)
+        local row = self:getAllLineCount() - self.virtual_line_num
+        if row >= 0 and row < self:getVisLineCount() then
+            local offset = math.floor((line_height - caption:getSize().h) / 2)
+            caption:paintTo(bb, x, y + row * line_height + offset)
+        end
     end
-    if source or bold_word then prefix = TextBoxWidget.PTF_HEADER .. prefix end
-    return prefix .. body, source and #visible_body or nil
+    local free = textbox.free
+    function textbox:free(full)
+        if full ~= false then caption:free(full) end
+        free(self, full)
+    end
 end
 
 local function citation(item)
@@ -450,12 +474,14 @@ local function renderReviewContent(self, item, quote_line)
     self.review_answer_widget = nil
     if revealed then
         local show_word = word.line_with_ellipsis ~= nil
-        local answer = definitionText(item, show_word, show_word, width, card_note_face)
+        local source = definitionSource(item)
+        local answer = definitionText(item, show_word, show_word, source)
         self.review_answer_widget = ScrollTextWidget:new{
             text = answer, face = card_note_face, width = width, height = available - padding,
             auto_para_direction = true, dialog = self,
         }
         table.insert(stack, VerticalSpan:new{ width = padding })
+        attachDefinitionSource(self.review_answer_widget, source)
         table.insert(stack, self.review_answer_widget)
     end
     stack:resetLayout()
@@ -533,8 +559,8 @@ function CardView:init(reinit)
     local lookup = settings[self.text_type] or self.text_types[self.text_type]
     local face = Font:getFace(lookup.monospace_font and "smallinfont" or "x_smallinfofont",
         self.text_font_size or lookup.font_size)
-    self.text, self.definition_copy_end = definitionText(self.item, self.show_full_word, false,
-        self.width - 2 * inset, face)
+    local definition_source = definitionSource(self.item)
+    self.text, self.definition_copy_end = definitionText(self.item, self.show_full_word, false, definition_source)
     local desired_definition, min_definition = definitionHeight(self, inset, face)
     local source, quote, source_action
     if self.quote then
@@ -566,6 +592,7 @@ function CardView:init(reinit)
     local previous_frame = reinit and self.frame.dimen
     if reinit then self.frame:free() end
     TextViewer.init(self, reinit)
+    attachDefinitionSource(self.scroll_text_w, definition_source)
     -- Keep the glyph size and expand its touch target.
     for _, button in ipairs({ self.titlebar.left_button, self.titlebar.right_button }) do
         local extra_height = touchTarget() - button:getSize().h
@@ -722,6 +749,30 @@ local function openCardById(id, owner, reader, words)
     return true
 end
 
+local CardPicker = Menu:extend{ is_enable_shortcut = false, title_shrink_font_to_fit = true }
+
+function CardPicker:_recalculateDimen(no_recalculate_dimen)
+    -- Use every row for a card when all choices fit on one page.
+    local page_info = self.page_info_text
+    if #self.item_table <= self.items_per_page then self.page_info_text = nil end
+    Menu._recalculateDimen(self, no_recalculate_dimen)
+    self.page_info_text = page_info
+end
+
+function CardPicker:init()
+    Menu.init(self)
+    local paint = self.page_info.paintTo
+    local picker = self
+    function self.page_info:paintTo(bb, x, y)
+        if picker.page_num > 1 then paint(self, bb, x, y) end
+    end
+end
+
+function CardPicker:paintTo(bb, x, y)
+    Menu.paintTo(self, bb, x + math.floor((Screen:getWidth() - self.dimen.w) / 2),
+        y + math.floor((Screen:getHeight() - self.dimen.h) / 2))
+end
+
 local function openCard(word, owner, reader)
     local notes = package.loaded.vocab_notes
     if not notes or (owner and (not UIManager:isWidgetShown(owner)
@@ -738,9 +789,20 @@ local function openCard(word, owner, reader)
     local picker
     local width = math.min(Screen:getWidth() - Screen:scaleBySize(44), Screen:scaleBySize(620))
     local height_limit = Screen:getHeight() - Screen:scaleBySize(48)
-    local overhead = Screen:scaleBySize(110)
+    local title = _("Vocabulary") .. " · " .. BD.auto(word:gsub("[\r\n]+", " "))
+    local title_probe = TitleBar:new{ title = title, width = width, with_bottom_line = true,
+        title_shrink_font_to_fit = true, close_callback = function() end }
+    local header = title_probe:getHeight() + 2 * Size.border.window
+    title_probe:free()
+    local navigation_height = Screen:scaleBySize(64)
     local row_height = math.max(Screen:scaleBySize(76), touchTarget())
-    local page_rows = math.max(1, math.min(#cards, math.floor((height_limit - overhead) / row_height)))
+    local page_rows = math.max(1, math.floor((height_limit - header) / row_height))
+    if #cards > page_rows then
+        page_rows = math.max(1, math.floor((height_limit - header - navigation_height) / row_height))
+    end
+    local page_height = header + math.min(#cards, page_rows) * row_height
+    if #cards > page_rows then page_height = page_height + navigation_height end
+    local chevron = BD.mirroredUILayout() and "‹" or "›"
     local function makeItems(items)
         local menu_items = {}
         for _, item in ipairs(items) do
@@ -758,17 +820,19 @@ local function openCard(word, owner, reader)
                 detail:free()
             end
             menu_items[#menu_items + 1] = {
-                text = text, mandatory = fitted and (fitted .. (ellipsis and "…" or "")),
+                text = text,
+                mandatory = fitted and (BD.auto(fitted .. (ellipsis and "…" or "")) .. "    " .. chevron)
+                    or chevron,
                 mandatory_dim = true,
                 callback = function() openCardById(id, picker, reader, picker) end,
             }
         end
         return menu_items
     end
-    picker = Menu:new{
-        title = word:gsub("[\r\n]+", " "), with_bottom_line = true,
-        width = width, height = math.min(height_limit, overhead + page_rows * row_height),
-        items_per_page = page_rows, items_font_size = 18, items_mandatory_font_size = 14,
+    picker = CardPicker:new{
+        title = title, with_bottom_line = true,
+        width = width, height = math.min(height_limit, page_height),
+        items_per_page = math.min(#cards, page_rows), items_font_size = 18, items_mandatory_font_size = 14,
         item_table = makeItems(cards),
     }
     function picker:vocabularyCardChanged()

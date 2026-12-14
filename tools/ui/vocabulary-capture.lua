@@ -190,16 +190,25 @@ return function(reader, _, output, finish)
     end
 
     local function assertCaption(card, last_line, caption, word)
-        local text = card.scroll_text_w.text_widget.text
-        local from = assert(text:find(last_line .. "\n" .. caption, 1, true), "Caption isn't below its definition")
-        if word then assert(text:find(word, from + #last_line + #caption, true), "Missing caption headword") end
+        local textbox = card.scroll_text_w.text_widget
+        local source = assert(textbox.definition_source, "Definition source is missing")
+        assert(textbox.text:sub(-#last_line - #"\n\u{00A0}") == last_line .. "\n\u{00A0}",
+            "The source needs a row after the last line of the definition")
+        assert(source.text:find(caption, 1, true) == 1)
+        assert(source.face.size <= card.schedule_widget.face.size and source.fgcolor == card.schedule_widget.fgcolor,
+            "The source should use the schedule style")
+        if word then
+            assert(source.text:find(word, #caption + 1, true), "Missing caption headword")
+            local bold = assert(source._ptf_char_is_bold)
+            assert(not bold[1] and bold[#source.charlist], "Only the source headword should be bold")
+        end
     end
 
     local function showRun(popup, selected)
         shot(output, "run-dictionary")
-        selectDefinition(popup, 3):getButtonById("save_definition").callback()
+        selectDefinition(popup, 3, 18):getButtonById("save_definition").callback()
         dismiss("Definition saved to Vocabulary.")
-        selectDefinition(popup, 23):getButtonById("save_definition").callback()
+        selectDefinition(popup, 23, 40):getButtonById("save_definition").callback()
         if not supportsMultipleCards then
             assert(top().title == "Compare definitions")
             shot(output, "run-second-save")
@@ -210,6 +219,7 @@ return function(reader, _, output, finish)
         local cards = assert(notes.getCards("run"))
         assert(#cards == 2 and cards[1].id ~= cards[2].id and cards[1].note ~= cards[2].note)
         for _, card in ipairs(cards) do
+            assert(card.note:find("Operate a business", 1, true) or card.note:find("Move quickly on foot", 1, true))
             assert(card.definition_kind == "dictionary" and card.definition_word == "run"
                 and notes.resolveSource(card, reader) == selected.pos0)
         end
@@ -220,16 +230,27 @@ return function(reader, _, output, finish)
         local list = top()
         assert(list ~= popup and not list.scroll_text_w and #list.item_table == 2)
         shot(output, "run-two-cards")
-        local opened = openFromList(list, cards[1].note)
-        assertCaption(opened, cards[1].note, "Dictionary")
+        local first_row = list.item_group[1]
+        assert(not first_row.shortcut and math.abs(2 * list.dimen.y + list.dimen.h - screen:getHeight()) <= 1,
+            "Matching cards should open as a centered list without key labels")
+        local first_note = list.item_table[1].text
+        tap(first_row.dimen)
+        local opened = top()
+        assert(opened ~= list and opened.scroll_text_w)
+        assertCaption(opened, first_note, "Dictionary")
+        shot(output, "run-opened-card")
         opened:onClose()
+        assert(top() == list, "Closing a card should return to the same list")
         UIManager:close(list)
-        selectDefinition(popup, 3):getButtonById("save_definition").callback()
+        assert(top() == popup, "Closing the list should return to the same definition")
+        selectDefinition(popup, 3, 18):getButtonById("save_definition").callback()
         dismiss("Definition saved to Vocabulary.")
         local with_repeat = notes.getCards("run")
         local repeated_definition_count = 0
         for _, card in ipairs(with_repeat) do
-            if card.note == "Operate" then repeated_definition_count = repeated_definition_count + 1 end
+            if card.note:find("Operate a business", 1, true) then
+                repeated_definition_count = repeated_definition_count + 1
+            end
         end
         assert(#with_repeat == 3 and repeated_definition_count == 2, "An intentional repeat replaced a saved card")
         assert(notes.getCardById(cards[1].id) and notes.getCardById(cards[2].id))
@@ -249,6 +270,8 @@ return function(reader, _, output, finish)
         shot(output, "run-review-front")
         action(review, "Show answer").callback()
         shot(output, "run-review-first")
+        local review_source = assert(review.review_answer_widget.text_widget.definition_source)
+        assert(review_source.text == "Dictionary" and review_source.face.size < review.review_answer_widget.text_widget.face.size)
         action(review, "Remembered").callback()
         assert(review.review_item.id == cards[2].id)
         action(review, "Show answer").callback()
