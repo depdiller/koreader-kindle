@@ -2,6 +2,7 @@ local Device = require("device")
 local Event = require("ui/event")
 local Geom = require("ui/geometry")
 local UIManager = require("ui/uimanager")
+local Size = require("ui/size")
 local NetworkMgr = require("ui/network/manager")
 local time = require("ui/time")
 local SQ3 = require("lua-ljsqlite3/init")
@@ -74,6 +75,8 @@ end
 return function(reader, _, output, finish)
     local geography = assert(io.open(output .. "/capture-geometry.tsv", "w"))
     geography:write("screen\tx\ty\tw\th\n")
+    local headers = assert(io.open(output .. "/card-headers.tsv", "w"))
+    headers:write("screen\tdpi\theader_h\ttarget_w\ttarget_h\tedge_x\tedge_y\tarrow_gap\tclose_gap\tschedule\tbody_h\n")
     local refresh = assert(io.open(output .. "/capture-refresh.tsv", "w"))
     refresh:write("stage\tmode\tx\ty\tw\th\n")
     local stage
@@ -89,6 +92,7 @@ return function(reader, _, output, finish)
     local function endTest(ok, err)
         dbg.v = prev_log
         geography:close()
+        headers:close()
         refresh:close()
         finish(ok, err)
     end
@@ -159,6 +163,41 @@ return function(reader, _, output, finish)
         assert(area.x >= 0 and area.y >= 0 and area.x + area.w <= screen:getWidth()
             and area.y + area.h <= screen:getHeight(), "Card extends off screen")
         geography:write(("%s\t%d\t%d\t%d\t%d\n"):format(name, area.x, area.y, area.w, area.h))
+        local header = card.titlebar
+        local menu, close = header.left_button.dimen, header.right_button.dimen
+        local controls = { menu, close }
+        if card.previous_card then
+            controls = { menu, card.previous_card.dimen, card.next_card.dimen, close }
+        end
+        local dpi = Device:getDeviceScreenDPI() or screen:getDPI()
+        local minimum = math.ceil(dpi * 9.6 / 25.4)
+        local edge = Size.padding.default
+        local right = area.x + Size.border.window
+        local top_edge = area.y + Size.border.window
+        local bottom_edge = top_edge + header:getSize().h
+        for _, box in ipairs(controls) do
+            assert(box.w >= minimum and box.h >= minimum, "Card header touch target is too small")
+            assert(box.x - right >= edge and box.x + box.w <= area.x + area.w - Size.border.window - edge,
+                "Card header touch targets overlap or reach the edge")
+            assert(box.y - top_edge >= edge and bottom_edge - (box.y + box.h) >= edge,
+                "Card header touch target overlaps the border")
+            right = box.x + box.w
+        end
+        local schedule = card.schedule_widget
+        local inline = header[2][4][3] == schedule
+        if not inline then
+            local dock = card.button_table.dimen
+            assert(schedule.dimen.y >= dock.y + dock.h, "Review time should follow the edit button")
+        end
+        local arrow_gap = card.next_card and controls[3].x - controls[2].x - controls[2].w or 0
+        local close_gap = card.next_card and close.x - controls[3].x - controls[3].w or 0
+        if card.next_card then
+            assert(close_gap >= Size.padding.large, "The next arrow is too close to the close button")
+        end
+        headers:write(("%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%d\n"):format(
+            name, dpi, header:getSize().h, close.w, close.h, menu.x - area.x - Size.border.window,
+            menu.y - top_edge, arrow_gap, close_gap, inline and "inline" or "footer", card.scroll_text_w.dimen.h))
+        return inline
     end
 
     local function openCard(popup, file)
@@ -213,6 +252,37 @@ return function(reader, _, output, finish)
         end
     end
 
+    local function testCrowdedHeader(seed, parent)
+        local word = ("Сверхдлинноеслово"):rep(15)
+        local long = ("A long example with enough words to fill several lines. "):rep(75) .. "Last line."
+        local timestamp = os.time()
+        for index = 1, 12 do
+            assert(notes.saveDefinition{
+                word = word, note = index == 1 and long or "Short definition " .. index .. ".",
+                source = seed.source, book_title = seed.book_title, time = timestamp - index,
+                definition_kind = "dictionary", definition_word = "run",
+            })
+        end
+        local card = openSaved(word, parent)
+        assert(card.title == "Word details" and card.text:find(word, 1, true) and card.scroll_text_w.v_scroll_bar)
+        shot(output, "header-long-word-and-definition")
+        assert(not registerCard(card, "header-long-word-and-definition"))
+        local arrow_x, arrow_y = card.next_card.dimen.x, card.next_card.dimen.y
+        for index = 2, 12 do
+            card = turnCard(card, "next_card")
+            assert(card.navigation.index == index)
+            UIManager:forceRePaint()
+            assert(card.next_card.dimen.x == arrow_x and card.next_card.dimen.y == arrow_y,
+                "Arrow moved as the index or definition length changed")
+        end
+        assert(not card.next_card.enabled and card.previous_card.enabled)
+        shot(output, "header-last-of-twelve")
+        assert(not registerCard(card, "header-last-of-twelve"))
+        local close = card.titlebar.right_button.dimen
+        gesture("tap", Geom:new{ x = close.x + close.w - 2, y = close.y + 2 })
+        assert(top() == parent and not UIManager:isWidgetShown(card))
+    end
+
     local function showRun(popup, selected)
         shot(output, "run-dictionary")
         selectDefinition(popup, 3, 18):getButtonById("save_definition").callback()
@@ -242,8 +312,11 @@ return function(reader, _, output, finish)
         assert(not opened.previous_card.enabled and opened.next_card.enabled)
         assertCaption(opened, cards[1].note, "Dictionary")
         shot(output, "run-opened-card")
-        registerCard(opened, "run-opened-card")
+        assert(registerCard(opened, "run-opened-card"), "Short words should keep the review time in the header")
         local page_top = opened.frame.dimen.y
+        local arrow, close = opened.next_card.dimen, opened.titlebar.right_button.dimen
+        gesture("tap", Geom:new{ x = math.floor((arrow.x + arrow.w + close.x) / 2), y = arrow.y + 2 })
+        assert(top() == opened, "The gap between Next and Close must not trigger either control")
         local second_card = turnCard(opened, "next_card")
         assert(second_card.item.id == cards[2].id and second_card.navigation.index == 2)
         assert(second_card.previous_card.enabled and not second_card.next_card.enabled)
@@ -266,6 +339,7 @@ return function(reader, _, output, finish)
         end
         assert(#with_repeat == 3 and repeated_definition_count == 2, "An intentional repeat replaced a saved card")
         assert(notes.getCardById(cards[1].id) and notes.getCardById(cards[2].id))
+        testCrowdedHeader(cards[1], popup)
         popup:onClose()
         local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
         db:exec("UPDATE vocabulary SET due_time = " .. (os.time() + 7200))

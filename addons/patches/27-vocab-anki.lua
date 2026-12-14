@@ -16,6 +16,7 @@ local CenterContainer = require("ui/widget/container/centercontainer")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
+local IconButton = require("ui/widget/iconbutton")
 local IconWidget = require("ui/widget/iconwidget")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local LineWidget = require("ui/widget/linewidget")
@@ -537,22 +538,46 @@ function CardView:handleTextSelection(text, duration, first, last, sourceIndex)
     TextViewer.handleTextSelection(self, text, duration, first, last, sourceIndex)
 end
 
-function CardView:init(reinit)
-    local inset = self.text_padding + self.text_margin
-    local schedule_width = self.width - 2 * inset
-    local navigation = self.navigation
-    local row = HorizontalGroup:new{ align = "center" }
-    if navigation and navigation.count > 1 then
-        local target = touchTarget()
-        local icon_size = list_info_face.size
-        local position = TextWidget:new{
-            text = T(_("%1 / %2"), navigation.index, navigation.count),
-            face = list_info_face, fgcolor = subtitle_color, padding = 0,
+function CardView:buildHeader(inset)
+    local target = touchTarget()
+    local gap = Size.padding.default
+    local label_gap = Size.padding.large
+    local icon_size = math.min(target,
+        Screen:scaleBySize(G_defaults:readSetting("DGENERIC_ICON_SIZE") * TitleBar.left_icon_size_ratio))
+    local before = math.floor((target - icon_size) / 2)
+    local after = target - icon_size - before
+    local function iconButton(icon, callback, allow_flash)
+        return IconButton:new{
+            icon = icon, width = icon_size, height = icon_size,
+            padding_top = before, padding_bottom = after, padding_left = before, padding_right = after,
+            show_parent = self, callback = callback, allow_flash = allow_flash,
         }
+    end
+    local menu = iconButton("appbar.menu", function() self:onShowMenu() end, true)
+    local close = iconButton("close", function() self:onClose() end, false)
+    local controls = HorizontalGroup:new{ align = "center" }
+    local navigation = self.navigation
+    if navigation and navigation.count > 1 then
+        local function counter(index, count)
+            return TextWidget:new{
+                text = T(_("%1 / %2"), index, count), face = list_info_face,
+                fgcolor = subtitle_color, padding = 0,
+            }
+        end
+        local position = counter(navigation.index, navigation.count)
+        -- Reserve room for the widest digits so the arrows stay put past card 9.
+        local widest_digit, digit_width = "0", 0
+        for digit = 0, 9 do
+            local glyph = TextWidget:new{ text = tostring(digit), face = list_info_face, padding = 0 }
+            local width = glyph:getWidth()
+            glyph:free()
+            if width > digit_width then widest_digit, digit_width = tostring(digit), width end
+        end
+        local widest = counter(widest_digit:rep(#tostring(navigation.count)), navigation.count)
         local mirrored = BD.mirroredUILayout()
         local function arrow(icon, step, enabled)
             return Button:new{
-                icon = icon, icon_width = icon_size, icon_height = icon_size,
+                icon = icon, icon_width = list_info_face.size, icon_height = list_info_face.size,
                 width = target, height = target, enabled = enabled,
                 padding_h = 0, padding_v = 0, bordersize = 0, radius = 0, margin = 0,
                 callback = function() navigation.show(step) end,
@@ -560,26 +585,68 @@ function CardView:init(reinit)
         end
         self.previous_card = arrow(mirrored and "chevron.right" or "chevron.left", -1, navigation.index > 1)
         self.next_card = arrow(mirrored and "chevron.left" or "chevron.right", 1, navigation.index < navigation.count)
-        row[2], row[3], row[4] = self.previous_card, position, self.next_card
-        schedule_width = schedule_width - 2 * target - position:getSize().w
+        controls[1] = self.previous_card
+        controls[2] = CenterContainer:new{
+            dimen = Geom:new{ w = math.max(position:getWidth(), widest:getWidth()) + 2 * gap, h = target }, position,
+        }
+        widest:free()
+        controls[3] = self.next_card
+        controls[4] = HorizontalSpan:new{ width = Size.padding.large }
     end
-    self.schedule_widget = TextBoxWidget:new{
-        text = self.schedule, face = list_info_face, fgcolor = subtitle_color,
-        width = schedule_width, auto_para_direction = true,
+    table.insert(controls, close)
+
+    local width = self.width - 4 * gap - menu:getSize().w - controls:getSize().w
+    local title = TextWidget:new{
+        text = self.item.word:gsub("[\r\n]+", " "), face = TitleBar.title_face_not_fullscreen,
+        padding = 0, max_width = width,
     }
-    row[1] = self.schedule_widget
-    local schedule = FrameContainer:new{
-        padding = 0, padding_left = inset, padding_right = inset,
-        padding_top = self.previous_card and self.navigation_padding or Size.padding.default,
-        bordersize = 0, row,
+    self.show_full_word = title:isTruncated()
+    if self.show_full_word then title:setText(_("Word details")) end
+    self.title = title.text
+    local labels = HorizontalGroup:new{ align = "center", title }
+    self.schedule_widget = TextWidget:new{ text = self.schedule, face = list_info_face, fgcolor = subtitle_color, padding = 0 }
+    local footer
+    if not self.show_full_word and title:getWidth() + label_gap + self.schedule_widget:getWidth() <= width then
+        labels[2] = HorizontalSpan:new{ width = label_gap }
+        labels[3] = self.schedule_widget
+    else
+        self.schedule_widget:free()
+        self.schedule_widget = TextBoxWidget:new{
+            text = self.schedule, face = list_info_face, fgcolor = subtitle_color,
+            width = self.width - 2 * inset, auto_para_direction = true,
+        }
+        footer = FrameContainer:new{
+            padding = 0, padding_left = inset, padding_right = inset,
+            padding_top = gap, padding_bottom = gap, bordersize = 0, self.schedule_widget,
+        }
+    end
+
+    local header = VerticalGroup:new{
+        left_button = menu, right_button = close, title_widget = title,
+        VerticalSpan:new{ width = gap },
+        HorizontalGroup:new{
+            align = "center",
+            HorizontalSpan:new{ width = gap }, menu, HorizontalSpan:new{ width = gap }, labels,
+            HorizontalSpan:new{ width = width - labels:getSize().w + gap }, controls,
+            HorizontalSpan:new{ width = gap },
+        },
+        VerticalSpan:new{ width = gap },
+        LineWidget:new{ dimen = Geom:new{ w = self.width, h = Size.line.thick } },
     }
+    return header, footer
+end
+
+function CardView:init(reinit)
+    local inset = self.text_padding + self.text_margin
     local padding = Size.padding.default
+    local header, footer = self:buildHeader(inset)
     local dock = ButtonTable:new{
         width = self.width - 2 * self.button_padding, buttons = self.buttons_table, zero_sep = true,
     }
-    local fixed_height = self.title_height + dock:getSize().h
+    local dock_height = dock:getSize().h
     dock:free()
-    local available = self.max_frame_height - 2 * Size.border.window - fixed_height - schedule:getSize().h
+    local available = self.max_frame_height - 2 * Size.border.window - header:getSize().h - dock_height
+        - (footer and footer:getSize().h or 0)
     local settings = G_reader_settings:readSetting("textviewer_text_types", {})
     local lookup = settings[self.text_type] or self.text_types[self.text_type]
     local face = Font:getFace(lookup.monospace_font and "smallinfont" or "x_smallinfofont",
@@ -613,33 +680,35 @@ function CardView:init(reinit)
             source_action, "top")
         available = available - source:getSize().h - padding
     end
-    self.height = fixed_height + math.min(desired_definition, available)
+    -- TextViewer sizes its scroll viewport using its own title bar's height.
+    self.height = self.title_height + dock_height + math.min(desired_definition, available)
     local previous_frame = reinit and self.frame.dimen
     if reinit then self.frame:free() end
     TextViewer.init(self, reinit)
     attachDefinitionSource(self.scroll_text_w, definition_source)
-    -- Keep the glyph size and expand its touch target.
-    for _, button in ipairs({ self.titlebar.left_button, self.titlebar.right_button }) do
-        local extra_height = touchTarget() - button:getSize().h
-        if extra_height > 0 then
-            button.padding_bottom = button.padding_bottom + extra_height
-            button:update()
-        end
-    end
+    local native_titlebar = self.titlebar
     local group = self.frame[1]
-    table.insert(group, 2, schedule)
+    self.titlebar = header
+    group[1] = header
+    if footer then table.insert(group, footer) end
     if source then
-        table.insert(group, #group, CenterContainer:new{
+        local dock_index = footer and #group - 1 or #group
+        table.insert(group, dock_index, CenterContainer:new{
             dimen = Geom:new{ w = self.width, h = source:getSize().h }, source,
         })
-        table.insert(group, #group, VerticalSpan:new{ width = padding })
+        table.insert(group, dock_index + 1, VerticalSpan:new{ width = padding })
     end
-    if self.button_table.layout then
-        if source_action then table.insert(self.button_table.layout, 2, { source_action }) end
+    local layout = self.button_table.layout
+    if layout then
+        if layout[1] and layout[1][1] == native_titlebar.left_button then
+            layout[1][1] = header.left_button
+        end
+        if source_action then table.insert(layout, 2, { source_action }) end
         if self.previous_card then
-            table.insert(self.button_table.layout, 2, { self.previous_card, self.next_card })
+            table.insert(layout, 2, { self.previous_card, self.next_card })
         end
     end
+    native_titlebar:free()
     group:resetLayout()
     self.source_quote = quote
     self.source_action = source_action
@@ -687,7 +756,6 @@ local function showCard(item, owner, reader, words, navigation)
         })
     end
 
-    local title = item.word:gsub("[\r\n]+", " ")
     local width = math.min(Screen:getWidth() - Screen:scaleBySize(44), Screen:scaleBySize(620))
     local max_frame_height = Screen:getHeight() - Screen:scaleBySize(48)
     local vocab_frame = owner and owner._vocab_frame
@@ -707,17 +775,11 @@ local function showCard(item, owner, reader, words, navigation)
         fixed_top = math.max(0, math.min(owner_frame and (owner_frame.y + margin) or margin, 2 * margin))
         max_frame_height = math.min(max_frame_height, Screen:getHeight() - fixed_top - margin)
     end
-    -- Use TitleBar's own truncation check so long headwords stay fully readable.
     local probe = TitleBar:new{
-        title = title, width = width, align = "left", with_bottom_line = true,
+        width = width, align = "left", with_bottom_line = true,
         left_icon = "appbar.menu", close_callback = function() end,
     }
-    local show_word = probe.title_widget:isTruncated()
-    if show_word then title = _("Word details") end
     local title_height = probe:getHeight()
-    -- TitleBar allows its icon hit areas to extend below the divider.
-    local navigation_padding = math.max(title_height, touchTarget(),
-        probe.left_button:getSize().h, probe.right_button:getSize().h) - title_height
     probe:free()
     local actions = {
         {
@@ -762,12 +824,12 @@ local function showCard(item, owner, reader, words, navigation)
         end
     end
     viewer = CardView:new{
-        title = title, item = item, show_full_word = show_word, text_type = "lookup", schedule = schedule,
+        item = item, text_type = "lookup", schedule = schedule,
         width = width, title_height = title_height, buttons_table = rows,
         quote = quote, book_label = table.concat(book, " · "),
         open_source = passagePage(item, reader) and openPassage or nil,
         max_frame_height = max_frame_height, owner_frame = owner_frame,
-        navigation = navigation, navigation_padding = navigation_padding, fixed_top = fixed_top,
+        navigation = navigation, fixed_top = fixed_top,
     }
     function viewer:onShowMenu()
         local actions = {}
