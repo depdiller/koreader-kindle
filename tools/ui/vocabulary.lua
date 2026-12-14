@@ -1404,8 +1404,18 @@ local function checkVocabularyMenu(reader, output)
     assert(widget._view_mode == "list" and widget._list_pages == 1, "Expected a one-page Vocabulary List")
     local function listFooter()
         UIManager:forceRePaint()
-        return widget._list_pages == 1 and widget.layout[#widget.layout]
-            or widget.main_content[#widget.main_content - 1][1]
+        local actions = widget.layout[#widget.layout]
+        if widget._list_pages == 1 then return actions end
+        local content = widget.main_content
+        local divider = content[#content - 2]
+        local nav = content[#content - 1][1]
+        local size = require("ui/size")
+        assert(divider.dimen.h == size.padding.default and divider[1].dimen.h == size.line.medium
+            and divider[1].dimen.w == widget.item_width,
+            "Words should separate its action dock from pagination within the existing gap")
+        assert(nav[1].dimen.y >= actions[1].dimen.y + actions[1].dimen.h + divider.dimen.h,
+            "The Words divider should fit between actions and pagination")
+        return nav
     end
     assert(widget.title_bar.title_widget.text == "Words (1)" and widget.title_bar.align == "left",
         "The title should show the list count with Dictionary alignment")
@@ -1881,6 +1891,7 @@ local function checkVocabularyMenu(reader, output)
     widget:_toggleListSelection(widget._list_items[#widget._list_items])
     UIManager:forceRePaint()
     Device.screen:shot(output .. "/vocabulary-list-selected.png")
+    listFooter()
     local actions = widget.layout[#widget.layout]
     local clear = widgetAction(widget, "Clear selection")
     local delete = widgetAction(widget, "Delete")
@@ -2089,11 +2100,11 @@ local function checkLocalizedToolbar(reader, output, finish, selection)
         assert(heading.text == long_word and ellipsis and badge_right <= heading_right,
             "Long Russian heading hides the saved badge or overruns the dictionary controls")
         assert(gap == Device.screen:scaleByDPI(11), "Saved badge has the wrong gap before the label")
-        local ink = require("ui/rendertext"):sizeUtf8Text(0, nil, status.face, status.text)
-        local ink_center = status_y + status:getBaseline() + (ink.y_bottom - ink.y_top) / 2
+        local caps = require("ui/rendertext"):sizeUtf8Text(0, nil, status.face, "H")
+        local cap_center = status_y + status:getBaseline() - caps.y_top / 2
         assert(chevron.dimen.x == status_right + Size.padding.small
-            and math.abs(chevron.dimen.y + chevron.dimen.h / 2 - ink_center) <= 1,
-            "The chevron should be centered next to the badge text")
+            and math.abs(chevron.dimen.y + chevron.dimen.h / 2 - cap_center) <= 0.5,
+            "The chevron should sit at the center of the badge capitals")
         popup:onClose()
         restore(true)
     end, restore)

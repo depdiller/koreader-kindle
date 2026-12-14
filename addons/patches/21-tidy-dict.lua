@@ -352,6 +352,7 @@ function DictQuickLookup:init()
         text = _("In Vocabulary"), face = Font:getFace("cfont", 15), fgcolor = Blitbuffer.COLOR_GRAY_6,
     }
     local icon_size = status.face.size
+    local cap_height = RenderText:getGlyph(status.face, string.byte("H")).t
     local chevron = IconWidget:new{
         icon = BD.mirroredUILayout() and "chevron.left" or "chevron.right",
         width = icon_size, height = icon_size, alpha = true,
@@ -378,7 +379,9 @@ function DictQuickLookup:init()
             local status_center = status:getBaseline() + (status_ink.y_bottom - status_ink.y_top) / 2
             local status_y = y + math.floor(word_center - status_center + 0.5)
             status:paintTo(bb, status_x, status_y)
-            chevron:paintTo(bb, chevron_x, y + math.floor(word_center - icon_size / 2 + 0.5))
+            -- Center the chevron on the label's capitals so descenders do not pull it down.
+            local chevron_y = status_y + math.floor(status:getBaseline() - (cap_height + icon_size) / 2 + 0.5)
+            chevron:paintTo(bb, chevron_x, chevron_y)
             local heading = self.dict_frame[1][3].dimen
             local hit_width = math.max(badge_width, Layout.target())
             self._vocabulary_status_hit = Geom:new{
