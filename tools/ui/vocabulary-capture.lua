@@ -555,6 +555,7 @@ The word can be discussed as an example of compounding even when the law itself 
         assert(not opened.previous_card.enabled and opened.next_card.enabled)
         assertCaption(opened, cards[1].note, "Definition source: Dictionary")
         assertSameFrame(opened, single_frame)
+        local dictionary_card_id = opened.item.id
         assert(opened.titlebar.labels[3], "Short words should keep the review time in the header")
         local count = opened.titlebar.page_label.dimen
         tap(count)
@@ -621,7 +622,7 @@ The word can be discussed as an example of compounding even when the law itself 
         local review = top()
         local list_frame
         for index, item in ipairs(review._list_items) do
-            if item.word == "run" then
+            if item.id == dictionary_card_id then
                 review:goToPage(math.ceil(index / review._list_items_per_page))
                 local in_page = (index - 1) % review._list_items_per_page
                 local row = review.main_content[2 + 2 * in_page][1][1]
@@ -641,7 +642,8 @@ The word can be discussed as an example of compounding even when the law itself 
                 break
             end
         end
-        assert(list_frame, "Words did not list the saved run cards")
+        assert(list_frame and list_frame.w == single_frame.w and list_frame.h == single_frame.h,
+            "The same card should have the same size in Dictionary and Words")
         local long_id
         for index, item in ipairs(review._list_items) do
             if item.word == "went" and item.excerpt:find("A long reference article", 1, true) then
@@ -655,7 +657,8 @@ The word can be discussed as an example of compounding even when the law itself 
                 shot(output, "went-word-list-card")
                 registerCard(card, "went-word-list-card")
                 assertVerticallyCentered(card, review._vocab_frame.dimen)
-                assert(card.frame.dimen.h > list_frame.h, "Words should exercise cards of different heights")
+                assert(card.frame.dimen.w == list_frame.w and card.frame.dimen.h == list_frame.h,
+                    "Long definitions should scroll in the same Words preview frame")
                 card:onClose()
                 assert(top() == review)
                 break

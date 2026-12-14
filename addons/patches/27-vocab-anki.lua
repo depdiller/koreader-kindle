@@ -871,7 +871,7 @@ function CardView:init(reinit)
     local definition_source = not self.comparison and definitionSource(self.item)
     self.text, self.definition_copy_end = definitionText(self.item, self.show_full_word, false, definition_source)
     local desired_definition, min_definition, glyph_overflow = definitionHeight(self.text, self.width, inset, face)
-    if self.dictionary_preview then
+    if self.fixed_preview then
         available = available - glyph_overflow
     end
     local source, quote, source_action
@@ -954,7 +954,7 @@ function CardView:init(reinit)
         })
         table.insert(group, dock_index + 1, VerticalSpan:new{ width = padding })
     end
-    if self.dictionary_preview then
+    if self.fixed_preview then
         group:resetLayout()
         local remaining = self.max_frame_height - self.frame:getSize().h
             - (schedule_row and schedule_row:getSize().h or 0)
@@ -1032,14 +1032,19 @@ local function showCard(item, owner, reader, words, navigation, comparison)
     local parent_frame = vocab_frame or (anchor and (anchor.dict_frame or (comparison and anchor.frame)))
     local owner_frame = parent_frame and parent_frame.dimen
         or anchor and anchor.getContentSize and anchor:getContentSize()
-    local gap = parent_frame and Screen:scaleBySize(18) or Size.padding.large
-    if owner_frame and owner_frame.w > 0 and owner_frame.h > 0 then
-        width = math.min(width, owner_frame.w - 2 * (gap + Size.border.window))
-    else
+    local frame_gap = Screen:scaleBySize(18)
+    local gap = parent_frame and frame_gap or Size.padding.large
+    local fixed_preview = not comparison and (words ~= nil or (owner and owner.dict_frame ~= nil))
+    if not owner_frame or owner_frame.w <= 0 or owner_frame.h <= 0 then
         owner_frame = nil
     end
-
-    local dictionary_preview = navigation and not comparison and owner and owner.dict_frame ~= nil
+    if fixed_preview then
+        -- Use the standard Dictionary margins for both saved-card entry points.
+        local dictionary_width = Screen:getWidth() - Screen:scaleBySize(80)
+        width = math.min(width, dictionary_width - 2 * (frame_gap + Size.border.window))
+    elseif owner_frame then
+        width = math.min(width, owner_frame.w - 2 * (gap + Size.border.window))
+    end
     local margin = Screen:scaleBySize(24)
     local fixed_top = margin
     if owner_frame then
@@ -1047,14 +1052,14 @@ local function showCard(item, owner, reader, words, navigation, comparison)
             or math.max(0, math.min(owner_frame.y + margin, 2 * margin))
     end
     local max_frame_height = Screen:getHeight() - fixed_top - margin
-    if dictionary_preview then
+    if fixed_preview then
         fixed_top = nil
         max_frame_height = math.min(Screen:getHeight() - 2 * margin, Screen:scaleBySize(420))
-    elseif comparison or words then
+    elseif comparison then
         fixed_top = nil
         max_frame_height = Screen:getHeight() - 2 * margin
     end
-    if vocab_frame and owner_frame then
+    if vocab_frame and owner_frame and not fixed_preview then
         max_frame_height = math.min(max_frame_height, owner_frame.h - 2 * gap)
     end
     local probe = TitleBar:new{
@@ -1120,7 +1125,7 @@ local function showCard(item, owner, reader, words, navigation, comparison)
         open_source = passagePage(item, reader) and openPassage or nil,
         max_frame_height = max_frame_height, owner_frame = owner_frame,
         navigation = navigation, fixed_top = fixed_top, comparison = comparison,
-        dictionary_preview = dictionary_preview, center_in_owner = comparison ~= nil or words ~= nil,
+        fixed_preview = fixed_preview, center_in_owner = comparison ~= nil or words ~= nil,
         comparison_margin = comparison and margin,
     }
     function viewer:onShowMenu()
@@ -1945,7 +1950,10 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function()
                     enabled = self._list_page < self._list_pages,
                     callback = function() self:goToPage(self._list_pages) end,
                 }
-                table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
+                table.insert(self.main_content, CenterContainer:new{
+                    dimen = Geom:new{ w = center_w, h = Size.padding.default },
+                    actionRule(content_w),
+                })
                 table.insert(self.main_content, CenterContainer:new{
                     dimen = Geom:new{ w = center_w, h = self._nav_row_h },
                     HorizontalGroup:new{ nav_first, nav_prev, nav_page_btn, nav_next, nav_last },

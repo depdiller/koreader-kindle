@@ -4,7 +4,6 @@ logger.info("Applying tidy dictionary patch")
 local DictQuickLookup = require("ui/widget/dictquicklookup")
 local ReaderDictionary = require("apps/reader/modules/readerdictionary")
 local ButtonTable = require("ui/widget/buttontable")
-local RenderText = require("ui/rendertext")
 local Blitbuffer = require("ffi/blitbuffer")
 local UIManager = require("ui/uimanager")
 local Device = require("device")
@@ -352,6 +351,8 @@ function DictQuickLookup:init()
         text = _("In Vocabulary"), face = Font:getFace("cfont", 15), fgcolor = Blitbuffer.COLOR_GRAY_6,
     }
     local icon_size = status.face.size
+    -- The stock left and right chevrons end at y=40 in a 48-unit viewBox.
+    local chevron_bottom = math.floor(icon_size * 40 / 48 + 0.5)
     local chevron = IconWidget:new{
         icon = BD.mirroredUILayout() and "chevron.left" or "chevron.right",
         width = icon_size, height = icon_size, alpha = true,
@@ -372,13 +373,9 @@ function DictQuickLookup:init()
             local badge_x = mirrored and x - badge_width - status_gap or x + widget:getSize().w + status_gap
             local status_x = mirrored and badge_x + chevron_span or badge_x
             local chevron_x = mirrored and badge_x or status_x + status_size.w + Size.padding.small
-            local word_ink = RenderText:sizeUtf8Text(0, nil, widget.face, (widget:getFittedText()), true, widget.bold)
-            local status_ink = RenderText:sizeUtf8Text(0, nil, status.face, status.text)
-            local word_center = widget:getBaseline() + (word_ink.y_bottom - word_ink.y_top) / 2
-            local status_center = status:getBaseline() + (status_ink.y_bottom - status_ink.y_top) / 2
-            local status_y = y + math.floor(word_center - status_center + 0.5)
-            status:paintTo(bb, status_x, status_y)
-            chevron:paintTo(bb, chevron_x, y + math.floor(word_center - icon_size / 2 + 0.5))
+            local baseline = y + widget:getBaseline()
+            status:paintTo(bb, status_x, baseline - status:getBaseline())
+            chevron:paintTo(bb, chevron_x, baseline - chevron_bottom)
             local heading = self.dict_frame[1][3].dimen
             local hit_width = math.max(badge_width, Layout.target())
             self._vocabulary_status_hit = Geom:new{
