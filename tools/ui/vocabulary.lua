@@ -1767,7 +1767,7 @@ local function checkVocabularyMenu(reader, output)
         and card.source_action.frame.background ~= details_actions["Edit definition"].frame.background
         and not details_actions.Delete and not details_actions.Back)
     assert(card.schedule_widget.text == "Due now")
-    assert(card.schedule_widget == card.titlebar[2][4][3]
+    assert(card.schedule_widget == card.titlebar.labels[3]
         and card.titlebar.right_button.dimen.h >= minimum, "Card schedule or close control is hard to reach")
     local text_menu_trigger = card.titlebar.left_button
     local icon = text_menu_trigger.image.dimen

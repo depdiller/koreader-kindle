@@ -621,17 +621,20 @@ function CardView:buildHeader(inset)
         }
     end
 
-    local header = VerticalGroup:new{
-        left_button = menu, right_button = close, title_widget = title,
-        VerticalSpan:new{ width = gap },
-        HorizontalGroup:new{
-            align = "center",
-            HorizontalSpan:new{ width = gap }, menu, HorizontalSpan:new{ width = gap }, labels,
-            HorizontalSpan:new{ width = width - labels:getSize().w + gap }, controls,
-            HorizontalSpan:new{ width = gap },
+    local header = FrameContainer:new{
+        padding = 0, bordersize = 0,
+        left_button = menu, right_button = close, title_widget = title, labels = labels,
+        VerticalGroup:new{
+            VerticalSpan:new{ width = gap },
+            HorizontalGroup:new{
+                align = "center",
+                HorizontalSpan:new{ width = gap }, menu, HorizontalSpan:new{ width = gap }, labels,
+                HorizontalSpan:new{ width = width - labels:getSize().w + gap }, controls,
+                HorizontalSpan:new{ width = gap },
+            },
+            VerticalSpan:new{ width = gap },
+            LineWidget:new{ dimen = Geom:new{ w = self.width, h = Size.line.thick } },
         },
-        VerticalSpan:new{ width = gap },
-        LineWidget:new{ dimen = Geom:new{ w = self.width, h = Size.line.thick } },
     }
     return header, footer
 end

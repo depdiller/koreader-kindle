@@ -184,7 +184,7 @@ return function(reader, _, output, finish)
             right = box.x + box.w
         end
         local schedule = card.schedule_widget
-        local inline = header[2][4][3] == schedule
+        local inline = header.labels[3] == schedule
         if not inline then
             local dock = card.button_table.dimen
             assert(schedule.dimen.y >= dock.y + dock.h, "Review time should follow the edit button")
