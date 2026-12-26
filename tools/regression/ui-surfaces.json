@@ -49,6 +49,10 @@
       "args": ["--pdf-selection", "--pdf-write-failure", "after-retry"],
       "source": "tools/ui/pdf-selection.lua"
     },
+    "vocabulary-capture": {
+      "args": ["--vocabulary", "capture"],
+      "source": "tools/ui/vocabulary-capture.lua"
+    },
     "vocabulary-manual": {
       "args": ["--vocabulary", "manual"],
       "source": "tools/ui/vocabulary.lua"
@@ -288,7 +292,7 @@
     {
       "id": "reader.saved-highlight",
       "owner": "notes",
-      "sources": ["addons/patches/2-highlight-compact.lua", "addons/patches/24-highlight-nav.lua"],
+      "sources": ["addons/patches/2-highlight-compact.lua", "addons/patches/24-highlight-nav.lua", "addons/modules/kindlehf/pdf/note-placements.lua"],
       "contracts": ["selection.menus", "notes.editor", "ui.reader-variants"],
       "states": [
         {
@@ -326,7 +330,7 @@
     {
       "id": "reader.pdf-range",
       "owner": "reader_ui",
-      "sources": ["addons/patches/2-highlight-compact.lua", "addons/patches/24-highlight-nav.lua", "addons/patches/25-editnote-margins.lua"],
+      "sources": ["addons/patches/2-highlight-compact.lua", "addons/patches/24-highlight-nav.lua", "addons/modules/kindlehf/pdf/note-placements.lua", "addons/patches/25-editnote-margins.lua"],
       "contracts": ["ui.reader-variants", "notes.pdf-annotation", "notes.pdf-partial-write"],
       "states": [
         {
@@ -358,7 +362,7 @@
     {
       "id": "lookup.dictionary",
       "owner": "reader_ui",
-      "sources": ["addons/patches/21-tidy-dict.lua", "addons/overrides/dictionary-edit-button.patch"],
+      "sources": ["addons/patches/21-tidy-dict.lua", "addons/modules/kindlehf/lookup/source.lua", "addons/overrides/dictionary-edit-button.patch"],
       "contracts": ["lookup.results", "lookup.pencil-target", "ui.row-layout", "ui.rendered-geometry"],
       "states": [
         {
@@ -444,7 +448,7 @@
     {
       "id": "lookup.translation",
       "owner": "reader_ui",
-      "sources": ["addons/patches/22-translator-highlight.lua"],
+      "sources": ["addons/patches/22-translator-highlight.lua", "addons/modules/kindlehf/lookup/source.lua"],
       "contracts": ["lookup.results", "selection.menus", "windows.stack"],
       "states": [
         {
@@ -482,16 +486,22 @@
     {
       "id": "vocabulary.capture",
       "owner": "vocabulary",
-      "sources": ["addons/patches/20-vocab-selection.lua", "addons/patches/26-vocab-notes.lua", "addons/overrides/vocabbuilder.patch", "addons/icons/hl.vocab.svg"],
+      "sources": ["addons/patches/20-vocab-selection.lua", "addons/patches/26-vocab-notes.lua", "addons/modules/kindlehf/vocabulary/card.lua", "addons/overrides/vocabbuilder.patch", "addons/icons/hl.vocab.svg"],
       "contracts": ["vocab.storage-and-review", "vocab.passage"],
       "states": [
         {
           "id": "compare-save-and-conflict",
           "evidence": [
             {
+              "route": "vocabulary-capture",
+              "checks": ["input", "semantic", "lifecycle", "geometry", "refresh", "png"],
+              "assertion": "Сопоставляет кадры, заголовки и обновления с main. После отказа INSERT из AI и UPDATE из Dictionary сверяет обе таблицы и владельца окна. Повтор заменяет выбранный ID с новым сроком через 300 секунд.",
+              "artifacts": ["rollback-INSERT.png", "rollback-UPDATE.png", "capture-geometry.tsv", "capture-refresh.tsv", "card-headers.tsv"]
+            },
+            {
               "route": "vocabulary-definition",
               "checks": ["input", "semantic", "lifecycle"],
-              "assertion": "Открывает сравнение двух определений, отмену и замену, сохраняя исход и расписание.",
+              "assertion": "Проверяет редактирование текста с сохранением источника и расписания.",
               "artifacts": ["vocabulary-compare.png"]
             },
             {
@@ -620,7 +630,7 @@
     {
       "id": "vocabulary.card",
       "owner": "vocabulary",
-      "sources": ["addons/patches/27-vocab-anki.lua", "addons/patches/26-vocab-notes.lua", "addons/modules/kindlehf/vocabulary/viewer.lua"],
+      "sources": ["addons/patches/27-vocab-anki.lua", "addons/patches/26-vocab-notes.lua", "addons/modules/kindlehf/vocabulary/card.lua", "addons/modules/kindlehf/vocabulary/viewer.lua"],
       "contracts": ["vocab.storage-and-review", "vocab.passage", "windows.stack"],
       "states": [
         {
@@ -652,7 +662,7 @@
     {
       "id": "vocabulary.source-and-passage",
       "owner": "vocabulary",
-      "sources": ["addons/patches/2-vocab-passage.lua", "addons/patches/27-vocab-anki.lua", "addons/patches/26-vocab-notes.lua", "addons/modules/kindlehf/vocabulary/viewer.lua"],
+      "sources": ["addons/patches/2-vocab-passage.lua", "addons/patches/27-vocab-anki.lua", "addons/patches/26-vocab-notes.lua", "addons/modules/kindlehf/vocabulary/card.lua", "addons/modules/kindlehf/vocabulary/viewer.lua"],
       "contracts": ["vocab.passage", "windows.page-preview", "windows.stack"],
       "states": [
         {
@@ -772,7 +782,7 @@
     {
       "id": "notes.view-and-bookmarks",
       "owner": "notes",
-      "sources": ["addons/patches/24-highlight-nav.lua", "addons/patches/25-editnote-margins.lua"],
+      "sources": ["addons/patches/24-highlight-nav.lua", "addons/modules/kindlehf/pdf/note-placements.lua", "addons/patches/25-editnote-margins.lua"],
       "contracts": ["notes.editor", "windows.page-preview", "ui.rendered-geometry"],
       "states": [
         {
@@ -805,7 +815,7 @@
       "id": "assistant.popup",
       "owner": "assistant",
       "sources": [
-        "addons/patches/23-koa-popup.lua",
+        "addons/patches/23-koa-popup.lua", "addons/modules/kindlehf/assistant/definition.lua",
         "addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
         "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua"
       ],
@@ -1369,7 +1379,7 @@
       "sources": [
         "addons/plugins/koassistant.koplugin/koassistant_xray_browser.lua",
         "addons/plugins/koassistant.koplugin/main.lua",
-        "addons/patches/23-koa-popup.lua"
+        "addons/patches/23-koa-popup.lua", "addons/modules/kindlehf/assistant/definition.lua"
       ],
       "contracts": ["ui.reader-variants", "assistant.flows"],
       "states": [
@@ -1428,7 +1438,7 @@
     {
       "id": "reader.library",
       "owner": "platform",
-      "sources": ["addons/patches/292-library-compatibility.lua"],
+      "sources": ["addons/patches/292-library-compatibility.lua", "addons/modules/kindlehf/platform/library.lua"],
       "contracts": ["platform.reader", "platform.locale-and-library"],
       "states": [
         {
@@ -1823,7 +1833,7 @@
     },
     {
       "id": "vocabulary-capture-and-notes",
-      "sources": ["addons/patches/20-vocab-selection.lua", "addons/patches/26-vocab-notes.lua"],
+      "sources": ["addons/patches/20-vocab-selection.lua", "addons/patches/26-vocab-notes.lua", "addons/modules/kindlehf/vocabulary/card.lua"],
       "consumers": [
         "lookup.dictionary",
         "lookup.translation",

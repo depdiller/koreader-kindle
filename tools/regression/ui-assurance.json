@@ -82,6 +82,9 @@
       "semantic"
     ],
     "vocabulary.capture/compare-save-and-conflict": [
+      "geometry",
+      "png",
+      "refresh",
       "input",
       "lifecycle",
       "semantic"
