@@ -491,6 +491,7 @@ function DictQuickLookup:init()
             viewport = menuViewport(frame),
         }, dict_self)
         Windows.show(dict_self, popup, "_definition_popup")
+        if UIManager:isWidgetShown(popup) then Layout.refresh.shown(popup) end
     end
 end
 

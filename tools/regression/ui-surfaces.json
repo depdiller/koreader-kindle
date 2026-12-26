@@ -2137,7 +2137,7 @@
   "sharedImpact": [
     {
       "id": "action-layout-and-rows",
-      "sources": ["addons/patches/2-action-layout.lua", "addons/modules/kindlehf/ui/action-rows.lua", "addons/modules/kindlehf/ui/action-anchors.lua", "addons/modules/kindlehf/ui/action-placement.lua"],
+      "sources": ["addons/patches/2-action-layout.lua", "addons/modules/kindlehf/ui/action-rows.lua", "addons/modules/kindlehf/ui/action-anchors.lua", "addons/modules/kindlehf/ui/action-placement.lua", "addons/modules/kindlehf/ui/action-refresh.lua"],
       "consumers": [
         "reader.selection",
         "reader.saved-highlight",

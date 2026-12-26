@@ -13,6 +13,7 @@ local UIManager = require("ui/uimanager")
 local modules = DataStorage:getDataDir() .. "/patches/kindlehf/ui/"
 local Rows = dofile(modules .. "action-rows.lua")
 local Layout = dofile(modules .. "action-placement.lua")
+Layout.refresh = dofile(modules .. "action-refresh.lua")
 
 local function labelPadding(action)
     return action.label_padding or (action.align == "left" and Size.padding.large or Size.padding.button)
