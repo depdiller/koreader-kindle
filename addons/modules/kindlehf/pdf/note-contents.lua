@@ -25,7 +25,7 @@ local function nativeProblem(document, explanation)
     return detail ~= "" and explanation .. ": " .. detail or explanation
 end
 
-function NoteContents.write(document, placements, text, writePlacement)
+function NoteContents.write(document, placements, text, writePlacement, beforeCommit)
     if document.ctx == nil or document.doc == nil then
         return nil, "PDF document is closed"
     end
@@ -56,6 +56,9 @@ function NoteContents.write(document, placements, text, writePlacement)
         for index = 1, #placements do
             writePlacement(update, index, text)
         end
+        -- Commit makes rollback unavailable. Invalidate tiles while we
+        -- can still restore every page. An extra invalidation on rollback is safe.
+        if beforeCommit then beforeCommit() end
         if W.kindlehf_note_commit_v1(transaction) == 0 then
             error("Could not commit PDF note markup", 0)
         end

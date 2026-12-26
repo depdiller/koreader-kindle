@@ -20,6 +20,7 @@ local ConfirmBox = require("ui/widget/confirmbox")
 local _ = require("gettext")
 local T = require("ffi/util").template
 local Windows = require("vocab_windows")
+local Ownership = require("kindle_dialog_ownership")
 local Layout = require("kindle_action_layout")
 local list_word_face = Font:getFace("cfont", 18)
 local list_info_face = Font:getFace("cfont", 14)
@@ -134,6 +135,39 @@ return function(vbw, ports)
         dialog:onShowKeyboard()
     end
 
+    -- Bind both callbacks to this dialog. A retained button must not act on a
+    -- later input dialog, even if the same Words window is shown again.
+    function vbw:_showPageInput(ignore_first_hold_release)
+        if self._view_mode ~= "list" or not Ownership.isActive(self) then return end
+        local dialog
+        local function current()
+            return self._words_page_input == dialog and Ownership.isActive(dialog)
+        end
+        local function close()
+            if current() then UIManager:close(dialog) end
+        end
+        dialog = InputDialog:new{
+            title = _("Enter page number"), input_type = "number",
+            input_hint = string.format("(1 - %s)", self._list_pages),
+            buttons = {{
+                { id = "close", text = _("Cancel"), callback = close },
+                { text = _("Go to page"), is_enter_default = true, callback = function()
+                    if not current() then return end
+                    local input = dialog:getInputText()
+                    if input == "" then return end
+                    local page = tonumber(input)
+                    if self._view_mode == "list" and Ownership.isActive(self)
+                            and page and page % 1 == 0 and page >= 1 and page <= self._list_pages then
+                        self:goToPage(page)
+                    end
+                    close()
+                end },
+            }},
+        }
+        Windows.show(self, dialog, "_words_page_input")
+        if current() then dialog:onShowKeyboard(ignore_first_hold_release) end
+    end
+
     function vbw:_populateListView()
         local list = {
             query = self._search_query, items = self._list_items,
@@ -227,21 +261,9 @@ return function(vbw, ports)
                 height = nav_btn_h, padding_v = 0,
                 text_font_face = "pgfont",
                 text_font_bold = false,
-                hold_input = {
-                    title = _("Enter page number"),
-                    input_type = "number",
-                    hint_func = function()
-                        return string.format("(1 - %s)", self._list_pages)
-                    end,
-                    callback = function(input)
-                        local page = tonumber(input)
-                        if UIManager:isWidgetShown(self) and page and page % 1 == 0 and page >= 1 and page <= self._list_pages then
-                            self:goToPage(page)
-                        end
-                    end,
-                    ok_text = _("Go to page"),
-                },
-                call_hold_input_on_tap = true,
+                close_on_tap = true, -- Keep the native input button's no-flash tap.
+                callback = function() self:_showPageInput() end,
+                hold_callback = function() self:_showPageInput(true) end,
             }
             local chevron_left = "chevron.left"
             local chevron_right = "chevron.right"

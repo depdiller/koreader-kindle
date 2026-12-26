@@ -55,7 +55,7 @@ end
 local doc = open()
 local ok, err = pcall(save, doc)
 assert(not ok and err:find("rollback failed", 1, true))
-trace("begin,update,update,commit,restore,drop")
+trace("begin,update,update,refresh,commit,restore,drop")
 assert(not pcall(save, doc))
 assert(doc:saveHighlight(1, targets[1]) == false)
 assert(doc:deleteHighlight(1, targets[1]) == false)
@@ -68,9 +68,43 @@ assert(doc:_checkIfWritable() == false, "Non-batch writes still allowed after ro
 local reopened = open()
 restore = 1
 assert(not pcall(save, reopened))
-trace("begin,update,update,commit,restore,drop")
+trace("begin,update,update,refresh,commit,restore,drop")
 commit = 1
 save(reopened)
 reopened:close()
-trace("begin,update,update,commit,drop,refresh,persist,close")
-print("PDF rollback failure, write lock, reopen and retry passed")
+trace("begin,update,update,refresh,commit,drop,persist,close")
+-- Cache errors occur after the final placement, while native rollback is legal.
+local function cacheFailure()
+    record("refresh")
+    error("cache unavailable", 0)
+end
+for _, edited in ipairs({false, true}) do
+    local pdf = open()
+    pdf.is_edited = edited
+    local refresh = pdf.resetTileCacheValidity
+    pdf.resetTileCacheValidity = cacheFailure
+    local saved, problem = pcall(save, pdf)
+    assert(not saved and problem == "cache unavailable" and pdf.is_edited == edited)
+    trace("begin,update,update,refresh,restore,drop")
+    assert(pdf:_checkIfWritable())
+    pdf.resetTileCacheValidity = refresh
+    save(pdf)
+    assert(pdf.is_edited)
+    pdf:close()
+    trace("begin,update,update,refresh,commit,drop,persist,close")
+end
+
+local cancelled = open()
+cancelled.is_edited = false
+cancelled.resetTileCacheValidity = cacheFailure
+assert(not pcall(save, cancelled))
+cancelled:close()
+trace("begin,update,update,refresh,restore,drop,close")
+
+restore = 0
+local blocked = open()
+blocked.resetTileCacheValidity = cacheFailure
+assert(not pcall(save, blocked) and not blocked:_checkIfWritable())
+blocked:close()
+trace("begin,update,update,refresh,restore,drop,close")
+print("PDF rollback, cache failure, write lock, reopen and retry passed")

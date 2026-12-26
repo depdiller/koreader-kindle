@@ -44,7 +44,8 @@
 +        NoteContents = dofile(DataStorage:getDataDir() .. "/patches/kindlehf/pdf/note-contents.lua")
 +    end
 +    local ok, problem, restored = NoteContents.write(self._document, targets, contents,
-+        function(update, index, value) self:_writeNotePlacement(update, index, value) end)
++        function(update, index, value) self:_writeNotePlacement(update, index, value) end,
++        function() self:resetTileCacheValidity() end)
 +    if not ok then
 +        if restored == false then
 +            self._kindlehf_pdf_write_blocked = true
@@ -54,7 +55,6 @@
 +        error(problem, 0)
 +    end
 +    self.is_edited = true
-+    self:resetTileCacheValidity()
 +    return true
 +end
 +

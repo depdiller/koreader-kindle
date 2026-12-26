@@ -85,6 +85,7 @@ end
 
 local createPluginInstance = PluginLoader.createPluginInstance
 local simpleui_setup, previous_simpleui_setup
+local simpleui_listener, previous_simpleui_listener
 function PluginLoader:createPluginInstance(plugin, attr)
     if plugin.name ~= "simpleui" then return createPluginInstance(self, plugin, attr) end
     -- Moving between the reader and library creates a fresh Simple UI instance
@@ -92,11 +93,43 @@ function PluginLoader:createPluginInstance(plugin, attr)
     if FileManager.setupLayout == simpleui_setup then
         FileManager.setupLayout = previous_simpleui_setup
     end
-    local previous_setup = FileManager.setupLayout
-    local ok, instance = createPluginInstance(self, plugin, attr)
-    if ok and instance._orig_fm_setup == previous_setup and FileManager.setupLayout ~= previous_setup then
+    if FileManager.initGesListener == simpleui_listener then
+        FileManager.initGesListener = previous_simpleui_listener
+    end
+    local previous_setup, previous_listener = FileManager.setupLayout, FileManager.initGesListener
+    local previous_handler = rawget(FileManager, "handleEvent")
+    local priority = FileManager._simpleui_gesture_priority_applied
+    local patched = FileManager._simpleui_ges_patched
+
+    -- SimpleUI:init catches errors from installAll internally. Track completion
+    -- across that catch as well as constructor failures reported by PluginLoader.
+    local patches = package.loaded.sui_patches
+    local install = patches and patches.installAll
+    local installing = false
+    if install then
+        patches.installAll = function(...)
+            installing = true
+            install(...)
+            installing = false
+        end
+    end
+    local called, ok, instance = pcall(createPluginInstance, self, plugin, attr)
+    if install then patches.installAll = install end
+    if not called or not ok or installing then
+        FileManager.setupLayout, FileManager.initGesListener = previous_setup, previous_listener
+        FileManager.handleEvent = previous_handler
+        FileManager._simpleui_gesture_priority_applied = priority
+        FileManager._simpleui_ges_patched = patched
+        if not called then error(ok, 0) end
+        return ok, instance
+    end
+    if instance._orig_fm_setup == previous_setup and FileManager.setupLayout ~= previous_setup then
         previous_simpleui_setup = previous_setup
         simpleui_setup = FileManager.setupLayout
+    end
+    if instance._orig_initGesListener == previous_listener and FileManager.initGesListener ~= previous_listener then
+        previous_simpleui_listener = previous_listener
+        simpleui_listener = FileManager.initGesListener
     end
     return ok, instance
 end
