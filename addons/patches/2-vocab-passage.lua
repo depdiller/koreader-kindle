@@ -102,6 +102,13 @@ function Passage:viewportChanged()
         or self.rotation ~= Screen:getRotationMode()
 end
 
+-- Rotation is broadcast from the top of the window stack. Detach before
+-- ReaderView lays out the new page, so its full refresh contains that page.
+-- Keep the paint-time fallback for resizes without a rotation event.
+function Passage:onSetRotationMode(mode)
+    if mode ~= nil and mode ~= self.rotation then self:onClose() end
+end
+
 function Passage:paintTo(bb, x, y)
     if self:viewportChanged() then
         UIManager:nextTick(function() self:onClose() end)
@@ -263,7 +270,8 @@ function Passage:onCloseWidget()
     end
     self:setStatus(nil)
     self:free()
-    UIManager:setDirty(nil, "ui", Screen:getSize())
+    -- Resolve the extent after the reader has applied any pending rotation.
+    UIManager:setDirty(nil, function() return "ui", Screen:getSize() end)
 end
 
 local function pageFor(reader, position)

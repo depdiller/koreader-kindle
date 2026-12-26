@@ -838,7 +838,7 @@ jobs:
             --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" --candidate "$GITHUB_SHA" \
             --output "builds/ui-state-evidence/acceptance/$PROFILE"
       - name: Verify backup restore, exclusions and rollback from both ZIPs
-        if: matrix.profile == 'compact'
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' && matrix.profile == 'compact' }}
         run: |
           scratch=$(mktemp -d /tmp/kindlehf-backup.XXXXXXXX)
           trap 'rm -rf "$scratch"' EXIT

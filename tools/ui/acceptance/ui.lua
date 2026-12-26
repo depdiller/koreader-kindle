@@ -290,7 +290,11 @@ local function rotate(reader, probe, finish)
         return view, batch, callback
     end
     local function afterRotation(action)
+        -- Finish the rotation and any deferred close before the next gesture.
+        -- On a fast machine both callbacks can share one event-loop tick.
+        UI:forceRePaint()
         UI:tickAfterNext(function()
+            UI:forceRePaint()
             local ok, err = xpcall(action, debug.traceback)
             if not ok then finish(false, err) end
         end)
