@@ -51,4 +51,3 @@ for mode in control production; do
  wc -l "$mode/symbols"
  sha256sum "$mode/libwrap-mupdf.so"
 done
-

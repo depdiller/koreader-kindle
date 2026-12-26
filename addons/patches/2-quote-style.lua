@@ -45,14 +45,6 @@ function Quote.panel(widget, padding)
     }
 end
 
-local function tint(scroll)
-    -- ScrollTextWidget does not pass its background to the inner TextBoxWidget.
-    local text = scroll.text_widget
-    text.bgcolor = Quote.background
-    text:free(false)
-    text:getSize()
-end
-
 -- Observe the gesture before child dispatch: a pan that starts on text can
 -- cross the scrollbar or leave the panel without changing what owns it.
 function Quote.enablePan(scroll, panel, getOffset, scrollFrom)
@@ -179,23 +171,23 @@ function Quote.body(text, width, height, owner)
     preview:free()
     local scroll = ScrollTextWidget:new{
         text = text, width = width - 2 * padding, height = height - 2 * padding,
-        face = Quote.face(), fgcolor = Quote.ink, auto_para_direction = true, dialog = owner,
+        face = Quote.face(), fgcolor = Quote.ink, bgcolor = Quote.background,
+        auto_para_direction = true, dialog = owner,
     }
-    tint(scroll)
     local panel = Quote.panel(scroll, padding)
     enableTextPan(scroll, panel)
     return panel
 end
 
 local QuoteViewer = TextViewer:extend{
+    frame_refresh_mode = "ui",
     fgcolor = Quote.ink,
+    text_bgcolor = Quote.background,
     auto_para_direction = true,
 }
 
 function QuoteViewer:init(reinit)
     TextViewer.init(self, reinit)
-    self.textw.background = Quote.background
-    tint(self.scroll_text_w)
     enableTextPan(self.scroll_text_w, self.textw)
 end
 

@@ -41,6 +41,56 @@ local function htmlOffset(scroll)
     return Math.round(scroll.v_scroll_bar.low * html.dimen.h * html.page_count)
 end
 
+local function captureRefresh(action)
+    UIManager:forceRePaint()
+    local log, previous_count = dbg.v, UIManager.refresh_count
+    local updates = {}
+    dbg.v = function(self, message, update, ...)
+        if message == "triggering refresh" then updates[#updates + 1] = update end
+        return log(self, message, update, ...)
+    end
+    -- Exercise the page-refresh threshold where a regional partial would flash.
+    UIManager.refresh_count = math.max(0, UIManager.FULL_REFRESH_COUNT - 2)
+    local ok, err = pcall(function()
+        action()
+        UIManager:forceRePaint()
+    end)
+    dbg.v, UIManager.refresh_count = log, previous_count
+    assert(ok, err)
+    return updates
+end
+
+function QuoteScroll.checkWindow(open, owner, output, trigger)
+    local open_updates = captureRefresh(open)
+    local viewer = UIManager:getTopmostVisibleWidget()
+    assert(viewer ~= owner and UIManager:isWidgetShown(owner), "The window did not open")
+    local area = viewer.frame.dimen:copy()
+    Device.screen:shot(output .. "-open.png")
+    local close_updates = captureRefresh(function() viewer:onClose() end)
+    assert(UIManager:getTopmostVisibleWidget() == owner, "Closing the window did not restore its owner")
+    Device.screen:shot(output .. "-close.png")
+    local metrics = assert(io.open(output .. ".tsv", "w"))
+    metrics:write("phase\tmode\tx\ty\tw\th\n")
+    for _, phase in ipairs({ { "open", open_updates }, { "close", close_updates } }) do
+        for _, update in ipairs(phase[2]) do
+            local region = update.region
+            metrics:write(("%s\t%s\t%d\t%d\t%d\t%d\n"):format(phase[1], update.mode,
+                region.x, region.y, region.w, region.h))
+        end
+    end
+    metrics:close()
+    -- KOReader may draw button feedback before it opens the viewer.
+    local feedback = open_updates[1]
+    if trigger and feedback and feedback.mode == "fast" and trigger:contains(feedback.region) then
+        table.remove(open_updates, 1)
+    end
+    for _, phase in ipairs({ { "opening", open_updates }, { "closing", close_updates } }) do
+        local updates = phase[2]
+        assert(#updates == 1 and updates[1].mode == "ui" and updates[1].region == area,
+            phase[1] .. " the window must refresh its frame once without flashing")
+    end
+end
+
 function QuoteScroll.check(viewer, scroll)
     local text = scroll.text_widget
     local function position()

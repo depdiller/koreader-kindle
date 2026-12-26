@@ -1,4 +1,5 @@
 local dbg = require("dbg")
+local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
 local DataStorage = require("datastorage")
 local _ = require("gettext")
@@ -130,9 +131,13 @@ end
 
 local function checkAiDictionary(reader, output, finish, original_selection, on_ready)
     local Viewer = require("koassistant_chatgptviewer")
+    local response = "A short definition for the offline fixture."
+    local history = require("koassistant_message_history"):new()
+    history:addAssistantMessage(response)
     local viewer = Viewer:new{
         title = "Quick Define",
-        text = "A short definition for the offline fixture.",
+        text = response,
+        original_history = history,
         original_highlighted_text = "AI fixture",
         configuration = { features = {
             dictionary_view = true,
@@ -217,9 +222,11 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     viewer.selection_data = nil
     viewer.configuration.document_path = nil
 
+    viewer.original_history = nil
     tapBox(copy.dimen)
     shot("-error")
     dismissNotification("No response to copy")
+    viewer.original_history = history
     local live_selection = reader.highlight.selected_text
     reader.highlight.selected_text = original_selection
     viewer.configuration.document_path = "/offline/original-book.epub"
@@ -227,7 +234,7 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     tapBox(button.dimen)
     reader.highlight.selected_text = live_selection
     local saved = assert(vocabularyRow("AI fixture"), "AI dictionary manual action did not save")
-    assert(not saved[7] and saved[2] == "AI lookup",
+    assert(saved[3] == response and not saved[7] and saved[2] == "AI lookup",
         "An old AI response borrowed the live book's title or passage")
     assert(reader:handleEvent(Event:new("WordLookedUp", "AI verified source", "Fixture", true, {
         document_path = reader.document.file, selection = original_selection,
@@ -345,41 +352,69 @@ local function checkAiDictionary(reader, output, finish, original_selection, on_
     assert(not UIManager:isWidgetShown(selection), "KOAssistant left its selection menu open")
 
     local compact = Viewer:new{
-        title = "Quick Define", text = "A third definition.", _ui = reader, _plugin = plugin,
+        title = "Quick Define", text = ("A third definition.\n\n"):rep(180),
+        render_markdown = true, _ui = reader, _plugin = plugin,
         original_highlighted_text = "AI fixture",
         configuration = { features = { compact_view = true, minimal_buttons = true } },
     }
-    local function afterExpansion(check)
-        UIManager:scheduleIn(0.15, function()
-            local expanded, problem = xpcall(check, debug.traceback)
-            if not expanded then finish(false, problem) end
+    local function expand(button, previous, action_id)
+        local trigger = button.dimen:copy()
+        local log, previous_count = dbg.v, UIManager.refresh_count
+        local updates = {}
+        dbg.v = function(self, message, update, ...)
+            if message == "triggering refresh" then updates[#updates + 1] = update end
+            return log(self, message, update, ...)
+        end
+        UIManager.refresh_count = math.max(0, UIManager.FULL_REFRESH_COUNT - 2)
+        local ok, err = pcall(function()
+            tapBox(trigger)
+            UIManager:forceRePaint()
         end)
+        dbg.v, UIManager.refresh_count = log, previous_count
+        assert(ok, err)
+        local metrics = assert(io.open(output .. "/ai-dictionary-" .. action_id .. "-refresh.tsv", "w"))
+        metrics:write("mode\tx\ty\tw\th\n")
+        for _, update in ipairs(updates) do
+            local region = update.region
+            metrics:write(("%s\t%d\t%d\t%d\t%d\n"):format(update.mode, region.x, region.y, region.w, region.h))
+        end
+        metrics:close()
+        local next_view = UIManager:getTopmostVisibleWidget()
+        assert(next_view == _G.ActiveChatViewer and next_view ~= previous
+            and not UIManager:isWidgetShown(previous), "Expanding AI Dictionary exposed the book between viewers")
+        local feedback = updates[1]
+        if feedback and feedback.mode == "fast" and trigger:contains(feedback.region) then
+            table.remove(updates, 1)
+        end
+        assert(#updates == 1 and updates[1].mode == "ui"
+            and updates[1].region:contains(next_view.frame.dimen) and updates[1].region:contains(previous.frame.dimen),
+            "Expanding AI Dictionary must refresh both window areas once without flashing")
+        return next_view
     end
     UIManager:show(compact)
     UIManager:forceRePaint()
+    compact.scroll_text_w:scrollToRatio(0.55)
+    UIManager:forceRePaint()
+    assert(compact.scroll_text_w.v_scroll_bar.low > 0, "The compact answer must be scrolled before expanding")
     tapBox(compact.button_table:getButtonById("dictionary_actions").dimen)
-    tapBox(assert(compact._actions_menu:getButtonById("expand_view")).dimen)
-    afterExpansion(function()
-        local dictionary = UIManager:getTopmostVisibleWidget()
-        assert(dictionary.dictionary_view and not dictionary.compact_view and dictionary._ui == reader
-            and dictionary._plugin == plugin and dictionary.button_table:getButtonById("vocab_add").text == "View card",
-            "Expanding AI Dictionary lost its reader, plugin or saved word")
-        UIManager:forceRePaint()
-        tapBox(dictionary.button_table:getButtonById("open_in_chat").dimen)
-        afterExpansion(function()
-            local chat = UIManager:getTopmostVisibleWidget()
-            assert(not chat.dictionary_view and not chat.minimal_buttons and chat._ui == reader
-                and chat.button_table:getButtonById("chat_actions"), "AI Dictionary did not expand to the full chat")
-            UIManager:forceRePaint()
-            tapBox(chat.button_table:getButtonById("chat_actions").dimen)
-            assert(chat._actions_menu and chat._actions_menu:getButtonById("export_chat"),
-                "Full chat lost export after expanding from the AI Dictionary")
-            chat._actions_menu:onClose()
-            shot("-full-chat")
-            chat:onClose()
-            on_ready()
-        end)
-    end)
+    UIManager:forceRePaint()
+    local dictionary = expand(assert(compact._actions_menu:getButtonById("expand_view")), compact, "expand")
+    assert(dictionary.dictionary_view and not dictionary.compact_view and dictionary._ui == reader
+        and dictionary._plugin == plugin and dictionary.button_table:getButtonById("vocab_add").text == "View card",
+        "Expanding AI Dictionary lost its reader, plugin or saved word")
+    local scroll = dictionary.scroll_text_w.v_scroll_bar
+    assert(scroll.low > 0 and scroll.low <= 0.6 and scroll.high >= 0.5,
+        "Expanding AI Dictionary lost the position in the answer")
+    local chat = expand(dictionary.button_table:getButtonById("open_in_chat"), dictionary, "open-in-chat")
+    assert(not chat.dictionary_view and not chat.minimal_buttons and chat._ui == reader
+        and chat.button_table:getButtonById("chat_actions"), "AI Dictionary did not expand to the full chat")
+    tapBox(chat.button_table:getButtonById("chat_actions").dimen)
+    assert(chat._actions_menu and chat._actions_menu:getButtonById("export_chat"),
+        "Full chat lost export after expanding from the AI Dictionary")
+    chat._actions_menu:onClose()
+    shot("-full-chat")
+    chat:onClose()
+    on_ready()
 end
 
 local function widgetAction(widget, text)
@@ -427,7 +462,9 @@ local function tapCenter(box)
     tap(box.x + math.floor(box.w / 2), box.y + math.floor(box.h / 2))
 end
 
-local function checkDictionaryEditing(popup, output)
+local function checkDictionaryEditing(popup, output, released_probe)
+    local mirrored = released_probe and BD.mirroredUILayout()
+    local artifact = output .. "/dictionary-pencil" .. (mirrored and "-rtl" or "")
     local header = popup.dict_frame[1][3][1]
     local pencil = header[2]
     local counter = assert(popup.displaynb_text, "The editing fixture must have a result count")
@@ -447,20 +484,21 @@ local function checkDictionaryEditing(popup, output)
     assert(count, "The result count was not painted")
     local rect = pencil.ges_events.TapIconButton[1].range
     local glyph = pencil.image.dimen
-    local metrics = assert(io.open(output .. "/dictionary-pencil.tsv", "w"))
+    local metrics = assert(io.open(artifact .. ".tsv", "w"))
     metrics:write("part\tx\ty\tw\th\n")
     for _, part in ipairs({ { "pencil", rect }, { "glyph", glyph }, { "count", count } }) do
         local box = part[2]
+        assertOnScreen(box)
         metrics:write(("%s\t%d\t%d\t%d\t%d\n"):format(part[1], box.x, box.y, box.w, box.h))
     end
     metrics:close()
     local glyph_size = Device.screen:scaleBySize(32)
     assert(glyph.w == glyph_size and glyph.h == glyph_size, "Dictionary pencil icon size changed")
-    local screenshot = output .. "/dictionary-pencil.png"
+    local screenshot = artifact .. ".png"
     Device.screen:shot(screenshot)
     local image = Pic.openPNGDocument(screenshot)
     local crop = image.image_bb:viewport(glyph.x, glyph.y, glyph.w, glyph.h)
-    crop:writePNG(output .. "/dictionary-pencil-glyph.png")
+    crop:writePNG(artifact .. "-glyph.png")
     local ink = 0
     for y = 0, glyph.h - 1 do
         for x = 0, glyph.w - 1 do
@@ -473,6 +511,17 @@ local function checkDictionaryEditing(popup, output)
     assert(rect.w >= target() and rect.h >= target(),
         ("PENCIL_HITBOX_BELOW_PROFILE_TARGET: %d×%d, target %d"):format(rect.w, rect.h, target()))
     assert(rect:contains(glyph) and not rect:intersectWith(count), "Pencil overlaps its neighboring result count")
+    if released_probe then
+        local target_gap = mirrored and count.x - (rect.x + rect.w) or rect.x - (count.x + count.w)
+        assert(target_gap == 1, "The result count must leave one pixel outside the inclusive pencil target")
+        local glyph_gap = mirrored and count.x - (glyph.x + glyph.w) or glyph.x - (count.x + count.w)
+        local frame = popup.dict_frame
+        local outer_gap = mirrored and glyph.x - frame.dimen.x - frame.bordersize
+            or frame.dimen.x + frame.dimen.w - frame.bordersize - (glyph.x + glyph.w)
+        assert(math.abs(outer_gap - glyph_gap - (Size.padding.default - 1)) <= 1,
+            "The pencil glyph is not balanced between the result count and the frame edge")
+        assert(frame.dimen:contains(rect), "The pencil target extends past the dictionary frame")
+    end
     local close = popup.dict_title.right_button.ges_events.TapIconButton[1].range
     assert(rect.y > close.y + close.h, "TitleBar Close overlaps the pencil's top edge")
     local inputs = {}
@@ -493,11 +542,15 @@ local function checkDictionaryEditing(popup, output)
     openAndClose("bottom", x, rect.y + rect.h - 1)
     local editor, index = popup.input_dialog, popup.dict_index
     local count_x, count_y = count.x + math.floor(count.w / 2), count.y + math.floor(count.h / 2)
+    if released_probe then
+        count_x = mirrored and count.x or count.x + count.w - 1
+    end
     tap(count_x, count_y)
     assert(popup.input_dialog == editor and popup.dict_index == index and UIManager:getTopmostVisibleWidget() == popup,
         "Tapping the result count invoked the adjacent pencil")
-    inputs[#inputs + 1] = ("count\t%d\t%d\tunchanged"):format(count_x, count_y)
-    local input_log = assert(io.open(output .. "/dictionary-pencil-input.tsv", "w"))
+    local sample = released_probe and "count-near-pencil" or "count"
+    inputs[#inputs + 1] = ("%s\t%d\t%d\tunchanged"):format(sample, count_x, count_y)
+    local input_log = assert(io.open(artifact .. "-input.tsv", "w"))
     input_log:write("sample\tx\ty\tresult\n", table.concat(inputs, "\n"), "\n")
     input_log:close()
 end
@@ -1800,16 +1853,18 @@ local function checkLocalizedToolbar(reader, output, finish)
         Device.screen:shot(output .. "/dictionary-saved-ru.png")
         local heading = popup.lookup_word_text
         local paint_heading = heading.paintTo
-        local heading_left
+        local heading_left, word_right
         heading.paintTo = function(self, bb, x, y)
             heading_left = x
+            word_right = x + self:getSize().w
             return paint_heading(self, bb, x, y)
         end
         local long_word = ("Сверхдлинноеслово"):rep(15)
         local status = popup._vocabulary_status
         local paint_status = status.paintTo
-        local status_right
+        local status_left, status_right
         status.paintTo = function(self, bb, x, y)
+            status_left = x
             status_right = x + self:getSize().w
             return paint_status(self, bb, x, y)
         end
@@ -1820,13 +1875,15 @@ local function checkLocalizedToolbar(reader, output, finish)
         local heading_right = assert(heading_left) + popup._vocabulary_word_width
         Device.screen:shot(output .. "/dictionary-long-saved-ru.png")
         local metrics = assert(io.open(output .. "/dictionary-long-saved-ru.tsv", "w"))
-        metrics:write("text_intact\tvisible_bytes\tellipsis\tbadge_right\theading_right\n")
-        metrics:write(string.format("%s\t%d\t%s\t%s\t%d\n", tostring(heading.text == long_word), #fitted,
-            tostring(ellipsis), tostring(status_right), heading_right))
+        local gap = assert(status_left) - word_right
+        metrics:write("text_intact\tvisible_bytes\tellipsis\tbadge_right\theading_right\tgap\n")
+        metrics:write(string.format("%s\t%d\t%s\t%d\t%d\t%d\n", tostring(heading.text == long_word), #fitted,
+            tostring(ellipsis), status_right, heading_right, gap))
         metrics:close()
         assert(heading.text == long_word and ellipsis and status_right
             and status_right <= heading_right,
             "Long Russian heading hides the saved badge or overruns the dictionary controls")
+        assert(gap == Device.screen:scaleByDPI(11), "Saved badge has the wrong gap before the label")
         popup:onClose()
         restore(true)
     end, restore)
@@ -2113,6 +2170,24 @@ end
 
 return function(reader, point, output, finish)
     local mode = assert(os.getenv("KINDLE_VOCABULARY_MODE"))
+    if mode == "pencil" then
+        reader.dictionary:onLookupWord("Choice", true)
+        waitForLookup(reader, nil, function(popup)
+            assert(#popup.results == 2, "Expected two definitions from the fixture dictionaries")
+            checkDictionaryEditing(popup, output, true)
+            popup:onClose()
+
+            BD.invert()
+            reader.dictionary:onLookupWord("Choice", true)
+            waitForLookup(reader, nil, function(mirrored)
+                checkDictionaryEditing(mirrored, output, true)
+                mirrored:onClose()
+                BD.resetInvert()
+                finish(true)
+            end, finish)
+        end, finish)
+        return
+    end
     local exact_boundary = mode == "words-boundary"
     if exact_boundary then mode = "manual-legacy" end
     if mode == "bootstrap" then
@@ -2449,14 +2524,16 @@ return function(reader, point, output, finish)
                     "A swipe on the excerpt left the Review front")
             end
             if not baseline then
-                local checkQuote = dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO")).check
-                checkQuote(words, quote)
+                local quoteScenario = dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO"))
+                quoteScenario.check(words, quote)
                 assert(require("vocab_card")("Reader", words, reader))
                 local source_card = UIManager:getTopmostVisibleWidget()
-                viewerAction(source_card, "Source details").callback()
+                local open_source = viewerAction(source_card, "Source details").callback
+                quoteScenario.checkWindow(open_source, source_card, output .. "/vocabulary-source-refresh")
+                open_source()
                 local source_details = UIManager:getTopmostVisibleWidget()
                 assert(source_details.title == "Source details")
-                checkQuote(source_details, source_details.scroll_text_w)
+                quoteScenario.check(source_details, source_details.scroll_text_w)
                 source_details:onClose()
                 source_card:onClose()
                 assert(UIManager:getTopmostVisibleWidget() == words)
@@ -2674,6 +2751,10 @@ return function(reader, point, output, finish)
         Device.screen:shot(output .. "/dictionary-saved.png")
         checkDictionaryToolbar(popup, output, "saved", true)
         assert(button.dimen.w == vocab_width and ai.dimen.x == ai_x, "Saving moved the Dictionary actions")
+        if not baseline then
+            local refresh = dofile(os.getenv("KINDLE_QUOTE_SCROLL_SCENARIO"))
+            refresh.checkWindow(button.callback, popup, output .. "/dictionary-card-refresh")
+        end
         button.callback()
         local card = UIManager:getTopmostVisibleWidget()
         assert(card.title == "Reader" and vocabularyRow("Reader"), "View card should open the saved word")

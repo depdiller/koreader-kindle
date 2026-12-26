@@ -15,7 +15,6 @@ from zipfile import ZipFile
 from pypdf import PdfReader
 
 from dependencies import sha256
-from ui_test import checked_distribution
 
 
 TOOLS = Path(__file__).resolve().parent
@@ -106,7 +105,10 @@ def main():
     parser.add_argument("--qemu", default="qemu-arm")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    digest = checked_distribution(args.archive)
+    digest = sha256(args.archive)
+    checksum = args.archive.with_name("SHA256SUMS")
+    if f"{digest}  {args.archive.name}" not in checksum.read_text(encoding="ascii").splitlines():
+        raise ValueError(f"Distribution failed the SHA-256 check in {checksum}")
     args.output.mkdir(parents=True, exist_ok=False)
     output = args.output.resolve()
     expected = inspect(FIXTURE)

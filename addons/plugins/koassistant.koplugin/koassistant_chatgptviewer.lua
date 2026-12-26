@@ -1045,6 +1045,9 @@ function ChatGPTViewer:showActionsMenu(trigger, actions, menu_width, title, pref
     buttons = rows,
     rows_per_page = rows_per_page or not trigger and 6 or nil,
   }
+  function menu:onCloseWidget()
+    UIManager:setDirty(nil, function() return "ui", self.movable.dimen end)
+  end
   local protected = {}
   if trigger and not parent then
     -- Keep the complete row of title-bar or toolbar controls visible.
@@ -1120,9 +1123,9 @@ end
 function ChatGPTViewer:getVocabularyAction()
   local notes = package.loaded.vocab_notes
   local word = self.original_highlighted_text
-  local enabled = notes and word and word ~= ""
-      and (not self.translate_view or getLatestResponse(self._message_history or self.original_history):find("%S"))
-  local saved = enabled and notes.hasWord(word)
+  local has_word = notes and word and word ~= ""
+  local saved = has_word and notes.hasWord(word)
+  local enabled = has_word and (saved or getLatestResponse(self._message_history or self.original_history):find("%S"))
   local add_label, view_label = _("Add to Vocabulary"), _("View card")
   return {
     text = saved and view_label or add_label,
@@ -1249,16 +1252,12 @@ function ChatGPTViewer:activateVocabularyCard()
   else
     local features = self.configuration.features or {}
     local book = features.book_metadata
-    local entry = self._vocabulary_entry or { word = word, book_title = book and book.title or _("AI lookup") }
-    if self.translate_view then
-      local translation = getLatestResponse(self._message_history or self.original_history)
-      if not translation:find("%S") then return end
-      -- Keep the source captured at launch and store the response visible now.
-      local translated_entry = {}
-      for key, value in pairs(entry) do translated_entry[key] = value end
-      translated_entry.note = translation
-      entry = translated_entry
-    end
+    local response = getLatestResponse(self._message_history or self.original_history)
+    if not response:find("%S") then return end
+    -- Keep the captured source and save only the assistant's current answer.
+    local entry = { word = word, book_title = book and book.title or _("AI lookup") }
+    for key, value in pairs(self._vocabulary_entry or {}) do entry[key] = value end
+    entry.note = response
     local ok, detail = notes.addWord(entry)
     if ok then
       self:refreshVocabularyAction()
@@ -3793,7 +3792,7 @@ function ChatGPTViewer:onCloseWidget()
   end
   ActionMenu.close(self)
   UIManager:setDirty(nil, function()
-    return "partial", self.frame.dimen
+    return "ui", self.frame.dimen
   end)
 end
 
@@ -3902,7 +3901,7 @@ end
 
 function ChatGPTViewer:onShow()
   UIManager:setDirty(self, function()
-    return "partial", self.frame.dimen
+    return "ui", self.frame.dimen
   end)
 
   -- Schedule scroll after widget renders
@@ -4057,29 +4056,11 @@ function ChatGPTViewer:expandToFullView()
     minimal_buttons = false,
   }
 
-  -- Close current viewer
+  local full_viewer = ChatGPTViewer:new(current_state)
+  -- Close and show in the same repaint so the book never appears between viewers.
   UIManager:close(self)
-
-  -- Schedule creation of full viewer to ensure proper cleanup
-  UIManager:scheduleIn(0.1, function()
-    -- Create close callback that properly clears global reference for THIS viewer
-    local original_close_callback = current_state.close_callback
-    current_state.close_callback = function()
-      if _G.ActiveChatViewer then
-        _G.ActiveChatViewer = nil
-      end
-      if original_close_callback then
-        original_close_callback()
-      end
-    end
-
-    local full_viewer = ChatGPTViewer:new(current_state)
-
-    -- CRITICAL: Set global reference so reply callbacks can find this viewer
-    -- Without this, updateViewer() checks fail and replies don't show
-    _G.ActiveChatViewer = full_viewer
-    UIManager:show(full_viewer)
-  end)
+  _G.ActiveChatViewer = full_viewer
+  UIManager:show(full_viewer)
 end
 
 function ChatGPTViewer:expandToDictionaryView()
@@ -4148,24 +4129,11 @@ function ChatGPTViewer:expandToDictionaryView()
   }
 
   local scroll_ratio = self:captureState().scroll_ratio
+  local dict_viewer = ChatGPTViewer:new(current_state)
   UIManager:close(self)
-
-  UIManager:scheduleIn(0.1, function()
-    local original_close_callback = current_state.close_callback
-    current_state.close_callback = function()
-      if _G.ActiveChatViewer then
-        _G.ActiveChatViewer = nil
-      end
-      if original_close_callback then
-        original_close_callback()
-      end
-    end
-
-    local dict_viewer = ChatGPTViewer:new(current_state)
-    _G.ActiveChatViewer = dict_viewer
-    UIManager:show(dict_viewer)
-    dict_viewer:restoreScrollPosition(scroll_ratio)
-  end)
+  _G.ActiveChatViewer = dict_viewer
+  UIManager:show(dict_viewer)
+  dict_viewer:restoreScrollPosition(scroll_ratio, "ui")
 end
 
 function ChatGPTViewer:onClose()
@@ -5519,10 +5487,10 @@ function ChatGPTViewer:restoreReply(state)
 end
 
 -- Restore scroll position after recreation
-function ChatGPTViewer:restoreScrollPosition(scroll_ratio)
+function ChatGPTViewer:restoreScrollPosition(scroll_ratio, refresh_mode)
   if self.scroll_text_w and scroll_ratio and scroll_ratio > 0 then
     -- The ratio identifies the middle of the visible content in both modes.
-    self.scroll_text_w:scrollToRatio(scroll_ratio, false)
+    self.scroll_text_w:scrollToRatio(scroll_ratio, false, refresh_mode)
   end
 end
 

@@ -65,7 +65,14 @@ python3 tools/native/pdf-note/build.py \
 
 Для проверочных библиотек вызови `bash tools/native/pdf-note/desktop.sh ARCH builds/pdf-note-rebuild/inputs EXTRACTED_APPIMAGE addons/native/pdf-note NEW_OUTPUT`. Для `aarch64` дополнительно нужны собранный образ `koreader-ui-test:latest` из [tools/ui/Dockerfile](../tools/ui/Dockerfile) и шестой аргумент с каталогом пакетов из [контрольного списка](../tools/native/pdf-note/aarch64.sha256). Для `x86_64` шестой аргумент на ARM-хосте принимает путь к статическому QEMU. Сверь `NEW_OUTPUT/production/libwrap-mupdf.so` с SHA-256 для соответствующей архитектуры.
 
-При смене базы повтори контрольную сборку, проверь ABI и три SHA-256, а затем прогони UI- и ARM-сценарии PDF из проверяемого ZIP. [Проверка ZIP](testing.md#zip-первое-открытие-и-обновление)
+При смене базы повтори контрольную сборку, проверь ABI и три SHA-256, а затем прогони UI- и ARM-сценарии PDF из проверяемого ZIP. Для ARM-проверки нужны `qemu-arm`, sysroot `armhf`, Python с `pypdf` и `SHA256SUMS` рядом с архивом. Каталог для результата должен быть новым.
+
+```sh
+python3 tools/test-pdf-note-native.py builds/release/kindle.zip \
+  --sysroot /usr/arm-linux-gnueabihf --output builds/pdf-note-check
+```
+
+[Проверка ZIP и сценарии обновления](testing.md#zip-первое-открытие-и-обновление)
 
 ## 🧩 Почему эта схема подходит проекту
 

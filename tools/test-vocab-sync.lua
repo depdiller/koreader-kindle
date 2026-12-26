@@ -455,9 +455,9 @@ local function reviewSchedule(path)
     end)
 end
 
-local function expectSchedule(path, expected)
+local function expectSchedule(path, expected, message)
     assert(reviewSchedule(path) == table.concat(expected, "\t"),
-        "Sync did not preserve the complete review schedule")
+        message or "Sync did not preserve the complete review schedule")
 end
 
 local function setSchedule(path, due, reviews, streak, review_time)
@@ -498,7 +498,11 @@ for _, first in ipairs({ "reset device", "unchanged device" }) do
         local snapshot = transport(path, { {
             remote = remote, upload_status = 204, expected = { word = "base" },
             on_upload = function(staged)
-                if reset_only then writeFile(uploaded, readFile(staged)) end
+                if reset_only then
+                    writeFile(uploaded, readFile(staged))
+                else
+                    expectSchedule(staged, expected, "SYNC_RESET_RESTORED_REMOTE_SCHEDULE")
+                end
                 writeFile(remote, readFile(staged))
             end,
         } })
