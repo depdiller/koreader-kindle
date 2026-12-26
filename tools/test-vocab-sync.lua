@@ -846,6 +846,47 @@ package.loaded["libs/libkoreader-lfs"].attributes = function(path, name)
     if name == "size" then return #readFile(path) end
     return attributes(path, name)
 end
+-- A newer client may depend on fields unknown to this release.
+do
+    local function future(path)
+        withDatabase(path, function(conn)
+            conn:exec("ALTER TABLE vocabulary ADD COLUMN extra TEXT DEFAULT 'keep'; PRAGMA user_version=20261215")
+        end)
+    end
+    local function unchanged(path)
+        withDatabase(path, function(conn)
+            assert(tonumber(conn:rowexec("PRAGMA user_version")) == 20261215, "Future schema downgraded")
+            assert(conn:rowexec("SELECT extra FROM vocabulary LIMIT 1") == "keep")
+        end)
+    end
+    for _, fault in ipairs({ "future", "stat" }) do
+        local here = fixture("protected-" .. fault, { here = "local" })
+        local remote = fixture("download-" .. fault, { there = "remote" })
+        if fault == "future" then future(remote) end
+        local lfs = require("libs/libkoreader-lfs")
+        local attributes = lfs.attributes
+        local counts = transport(here, { { remote = remote, upload_status = 204, after_download = function()
+            if fault == "stat" then lfs.attributes = function() return nil, "I/O error", 5 end end
+        end } })
+        local synced = run(here)
+        lfs.attributes = attributes
+        local gets, puts = counts()
+        assert(not synced and gets == 1 and puts == 0, "Unsafe publish after " .. fault)
+        expect(here, { here = "local" })
+        expect(remote, { there = "remote" })
+    end
+    for _, side in ipairs({ "local", "remote", "cache" }) do
+        local paths = {}
+        for _, name in ipairs({ "local", "remote", "cache" }) do
+            paths[name] = fixture("future-" .. side .. "-" .. name, { safe = "prior" })
+        end
+        future(paths[side])
+        assert(not DB.onSync(paths["local"], paths.cache, paths.remote), "Merged future " .. side)
+        unchanged(paths[side])
+        for _, path in pairs(paths) do expect(path, { safe = "prior" }) end
+    end
+end
+
 package.loaded["apps/cloudstorage/webdavapi"] = dofile(install .. "/frontend/apps/cloudstorage/webdavapi.lua")
 preload("apps/cloudstorage/dropboxapi", dofile(install .. "/frontend/apps/cloudstorage/dropboxapi.lua"))
 
@@ -1125,7 +1166,11 @@ end)
 local blank_source = notes.capture("مفردة", "revised", nil, nil)
 local ok, reason = notes.saveDefinition(blank_source)
 assert(ok == nil and reason == "missing_source", "New cards still require their own book source")
+assert(notes.saveDefinition(original, read) == nil, "Replace without an ID created a card")
 blank_source.id = read.id
+assert(notes.saveDefinition(blank_source) == nil, "Update without a snapshot")
+assert(notes.saveDefinition(blank_source, { id = "unrelated" }) == false)
+assert(#notes.getCards(original.word) == 1)
 assert(notes.saveDefinition(blank_source, read))
 original.id = read.id
 ok, reason = notes.saveDefinition(original, read)
@@ -1340,5 +1385,12 @@ do
         "Vocabulary must filter complete cards after SQLite's query loop has been compiled")
     conn:close()
 end
+
+-- Last operation, since the current client must now refuse the active database.
+withDatabase(DB.path, function(conn) conn:exec("PRAGMA user_version=20261215") end)
+assert(not pcall(DB.createDB, DB), "Opened a newer vocabulary for migration")
+withDatabase(DB.path, function(conn)
+    assert(tonumber(conn:rowexec("PRAGMA user_version")) == 20261215, "Local schema downgraded")
+end)
 
 print("Vocabulary saves and sync verified on local SQLite, WAL, and scripted WebDAV and Dropbox fixtures")

@@ -1151,7 +1151,7 @@ function ChatGPTViewer:getVocabularyAction()
     min_width = math.max(ActionGrid.labelWidth(add_label), ActionGrid.labelWidth(view_label)),
     id = "vocab_add",
     enabled = not not (package.loaded.vocab_notes and word and word ~= ""
-      and (view_translation or response:find("%S"))),
+      and (view_translation or (package.loaded.vocab_selection and response:find("%S")))),
     callback = function()
       if self.translate_view and #self:getVocabularyCards() > 0 then
         self:openVocabularyCards()
@@ -1262,6 +1262,7 @@ function ChatGPTViewer:getTranslationLanguageAction()
 end
 
 function ChatGPTViewer:activateVocabularyCard()
+  if not UIManager:isWidgetShown(self) then return end
   local notes = package.loaded.vocab_notes
   local word = self:getVocabularyWord()
   if not notes or not word or word == "" then return end
@@ -1282,18 +1283,7 @@ function ChatGPTViewer:activateVocabularyCard()
     })
     return
   end
-  local ok, detail = notes.saveDefinition(entry)
-  local message
-  if ok then
-    self:refreshVocabularyAction()
-    message = T(_("Added '%1' to vocabulary"), word)
-  elseif detail == "missing_source" then
-    message = _("Select text in a book to save its source.")
-  else
-    logger.warn("KOAssistant: failed to add vocabulary word", detail)
-    message = _("Error adding to vocabulary.")
-  end
-  UIManager:show(Notification:new{ text = message, timeout = 2 })
+  UIManager:show(Notification:new{ text = _("Vocabulary is unavailable."), timeout = 2 })
 end
 
 function ChatGPTViewer:getResponseLanguage()

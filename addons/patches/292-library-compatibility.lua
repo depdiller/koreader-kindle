@@ -33,6 +33,7 @@ end
 local discover = PluginLoader._discover
 local function discoverLibraryPlugins(loader)
     local discovered = discover(loader)
+    installed.simpleui = nil
     local manual_projecttitle
     for i = #discovered, 1, -1 do
         local entry = discovered[i]
@@ -121,8 +122,15 @@ local function makeLibraryMenu(filemanager)
         return Library.selected(installed.simpleui, disabled.simpleui,
             G_reader_settings:readSetting("simpleui_enabled"))
     end
-    local function confirmRestart(label)
+    local function confirmRestart(label, key)
         local dialog
+        local function dismiss()
+            if filemanager._library_restart ~= dialog or not UIManager:isWidgetShown(dialog) then return end
+            UIManager:close(dialog)
+            if filemanager._library_restart ~= dialog then return end
+            filemanager._library_restart = nil
+            return true
+        end
         local height = Layout.buttonHeight()
         dialog = ButtonDialog:new{
             title = T(_("%1 will be active after restart."), label),
@@ -134,20 +142,20 @@ local function makeLibraryMenu(filemanager)
                     id = "later",
                     height = height,
                     font_bold = false,
-                    callback = function() UIManager:close(dialog) end,
+                    callback = dismiss,
                 },
                 {
                     text = _("Restart KOReader"),
                     id = "restart",
                     height = height,
                     callback = function()
-                        UIManager:close(dialog)
-                        UIManager:restartKOReader()
+                        if dismiss() and selectedLayout() == key then UIManager:restartKOReader() end
                     end,
                 },
             }},
         }
         UIManager:show(dialog)
+        filemanager._library_restart = dialog
     end
 
     local items = {}
@@ -166,6 +174,7 @@ local function makeLibraryMenu(filemanager)
                 radio = true,
                 checked_func = function() return active == layout.key end,
                 callback = function(menu)
+                    if not installed[layout.key] then return end
                     local change = Library.choose(selectedLayout(), layout.key)
                     if change then
                         local settings = G_reader_settings:readSetting("plugins_disabled") or {}
@@ -176,7 +185,7 @@ local function makeLibraryMenu(filemanager)
                         PluginLoader.all_plugins = nil
                         if menu then menu:updateItems() end
                     end
-                    if layout.key ~= active and Device:canRestart() then confirmRestart(layout.label) end
+                    if layout.key ~= active and Device:canRestart() then confirmRestart(layout.label, layout.key) end
                 end,
             }
         end

@@ -185,7 +185,14 @@ function TranslationView:makeDockRows()
     if selected then
         local reader = readSource(context)
         local index, selection = Source.noteTarget(context, reader)
+        local token = {}
+        self._selection_token = token
+        local function current()
+            return self._selection_token == token and self.selected_translation == selected
+                and Windows.isActive(self) and (not reader or readSource(context) == reader)
+        end
         local icons, labels = Selection.buttons({
+            current = current,
             word = context.word,
             lookup_label = _("Look up"),
             lookup_selection = reader and reader.dictionary and function()
@@ -216,7 +223,7 @@ function TranslationView:makeDockRows()
                 local live_reader = readSource(context)
                 saveVocabularySelection(context.word, selected, live_reader, Source.vocabularySelection(context, live_reader), {
                     owner = self,
-                    definition_kind = "translate",
+                    definition_kind = "translate", current = current,
                     on_saved = function()
                         self.vocabulary_saved = true
                         self:clearTranslationSelection()
@@ -445,6 +452,7 @@ function TranslationView:reinit()
 end
 
 function TranslationView:onCloseWidget()
+    self._selection_token = nil
     self:closeChild()
     local live_reader = readSource(self.context)
     local highlight = Source.activeHighlight(self.context, live_reader)

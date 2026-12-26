@@ -323,6 +323,14 @@ class EvidenceTest(unittest.TestCase):
         with ZipFile(package) as archive, self.assertRaisesRegex(ValueError, "file list differs"):
             stage_from_distribution(archive, stage, self.root / "bad-project")
 
+    def test_allowed_content_changes_do_not_authorize_removal_or_mode_change(self):
+        before = {"file": ["a" * 64, 0o755]}
+        for after in ({}, {"file": ["b" * 64, 0o644]}):
+            with self.assertRaisesRegex(ValueError, "removal|mode change"):
+                evidence.verify_inventory_delta(before, after, {"file"}, "distribution")
+        with self.assertRaisesRegex(ValueError, "executable"):
+            evidence.verify_inventory_delta({}, before, {"file"}, "distribution")
+
     def test_zip_inventory_detects_a_new_nested_path_and_mode_change(self):
         zips = {}
         for name in ("base", "candidate"):
@@ -332,7 +340,7 @@ class EvidenceTest(unittest.TestCase):
             main = stage / "koreader/reader.lua"
             main.write_text("reader")
             if name == "candidate":
-                main.chmod(0o755)
+                main.write_text("updated reader")
                 modules = stage / "koreader/patches/kindlehf"
                 modules.mkdir(parents=True)
                 (modules / "queries.lua").write_text("return {}")

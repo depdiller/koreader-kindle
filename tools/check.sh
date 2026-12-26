@@ -48,6 +48,7 @@ sh -n "$temp/install/koreader/koreader.sh"
 sh -n "$temp/install/extensions/koreader/bin/koreader-ext.sh"
 luajit tools/test-scroll-reset.lua
 luajit tools/test-locked-pdf-release.lua
+luajit tools/test-pdf-write-block.lua "$temp/install/koreader"
 luajit tools/test-dialog-ownership.lua --packaged "$temp/install/koreader"
 luajit tools/test-reading-adapter.lua
 luajit tools/test-action-layout-compat.lua "$temp/install/koreader" > /dev/null

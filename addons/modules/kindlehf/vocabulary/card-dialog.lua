@@ -60,7 +60,7 @@ return function(ports)
         end
         local viewer
         local function confirmDelete()
-            Windows.show(viewer, ConfirmBox:new{
+            Windows.confirm(viewer, ConfirmBox:new{
                 text = _("Delete this Vocabulary card?"), ok_text = _("Delete"),
                 keep_dialog_open = true,
                 ok_callback = function()

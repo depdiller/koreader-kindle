@@ -157,6 +157,7 @@ return function(vbw, DB, ports)
     end
 
     function vbw:_reviewAnswer(is_got, item)
+        if not UIManager:isWidgetShown(self) then return end
         local saved = self._review:grade(item, is_got, function(card, remembered)
             return ports.saveReview(DB, card, remembered)
         end)

@@ -170,6 +170,7 @@ function Passage:display(page, tile, available)
 end
 
 function Passage:loadPage(page)
+    if not Ownership.isActive(self) then return true end
     if self:viewportChanged() then return self:onClose() end
     self.requests:cancel()
     self.page = page
@@ -207,6 +208,7 @@ function Passage:neighbor(direction)
 end
 
 function Passage:turn(direction)
+    if not Ownership.isActive(self) then return true end
     if self:viewportChanged() then return self:onClose() end
     if not self:sourceAvailable() then
         self.requests:cancel()
@@ -236,6 +238,7 @@ function Passage:onSwipe(_, gesture)
 end
 
 function Passage:onTap(_, gesture)
+    if not Ownership.isActive(self) then return true end
     if not self:sourceAvailable() or not (self.image or self.requests.pending) then
         self:loadPage(self.page)
     elseif G_reader_settings:nilOrFalse("page_turns_disable_tap") then

@@ -235,7 +235,7 @@ return function(vbw, ports)
                     end,
                     callback = function(input)
                         local page = tonumber(input)
-                        if page and page >= 1 and page <= self._list_pages then
+                        if UIManager:isWidgetShown(self) and page and page % 1 == 0 and page >= 1 and page <= self._list_pages then
                             self:goToPage(page)
                         end
                     end,
@@ -309,7 +309,7 @@ return function(vbw, ports)
     function vbw:_deleteSelectedItems()
         local ids = Words.selectedIds(self._list_selected)
         if #ids == 0 then return end
-        Windows.show(self, ConfirmBox:new{
+        Windows.confirm(self, ConfirmBox:new{
             text = T(_.ngettext("Delete %1 selected card?", "Delete %1 selected cards?", #ids), #ids),
             ok_text = _("Delete"),
             ok_callback = function()

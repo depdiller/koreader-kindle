@@ -30,6 +30,7 @@ local menu = { menu_items = {}, ui = {}, setUpdateItemTable = noop }
 function menu:updateItems() updates = updates + 1 end
 local prompt
 local ui = {}
+function ui:isWidgetShown(dialog) return dialog == prompt end
 function ui:show(dialog) assert(not prompt); prompt = dialog end
 function ui:close(dialog) assert(prompt == dialog); prompt = nil end
 function ui:restartKOReader() restarts = restarts + 1 end
@@ -84,11 +85,14 @@ loader.all_plugins = {}
 standard.callback(menu)
 assert(simple.checked_func() and standard.text_func() == "Standard KOReader · After restart")
 assert(flags.simpleui and not settings:has("simpleui_enabled") and not loader.all_plugins)
+local stale = prompt.buttons[1][2].callback
 tap("later")
 assert(not prompt and restarts == 0)
 loader.all_plugins = {}
 standard.callback(menu)
 assert(writes == 2 and updates == 1 and loader.all_plugins)
+stale()
+assert(prompt and restarts == 0)
 tap("restart")
 assert(restarts == 1 and not prompt)
 

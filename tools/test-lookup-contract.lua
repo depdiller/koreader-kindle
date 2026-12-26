@@ -35,6 +35,22 @@ for _, case in ipairs({
     assert(table.concat(labels, " ") == case.labels, case.name)
 end
 
+-- A delayed command must not affect a newer selection, even with identical text.
+local token, calls = {}, 0
+local first = token
+local function run() calls = calls + 1 end
+local icons, labels = Selection.buttons({
+    current = function() return token == first end,
+    word = "word", lookup_selection = run, save_definition = run, cancel_selection = run,
+}, { selectionIcon = function(spec) return spec end }, function(text) return text end)
+icons[1].callback()
+labels[1].callback()
+token = {}
+icons[1].callback()
+labels[1].callback()
+labels[2].callback()
+assert(calls == 2)
+
 -- The lookup query, dictionary headword and original selection can all differ.
 local entry = { word = "running", source = "book range" }
 local context = { entry = entry, parent = {} }

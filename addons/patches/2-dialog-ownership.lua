@@ -55,6 +55,32 @@ function Windows.isClosing(widget)
     return widget and widget._kindle_dialog_closing
 end
 
+-- Callbacks retained by a previous layout must not act on its replacement.
+function Windows.isActive(widget)
+    if not widget or not UIManager:isWidgetShown(widget) then return false end
+    while widget do
+        if Windows.isClosing(widget) then return false end
+        local owner, slot = widget._kindle_dialog_owner, widget._kindle_dialog_slot
+        if slot and (not owner or owner[slot] ~= widget) then return false end
+        widget = owner
+    end
+    return true
+end
+
+function Windows.confirm(owner, dialog, slot)
+    local confirm = dialog.ok_callback
+    local running = false
+    function dialog.ok_callback(...)
+        if running or not Windows.isActive(dialog) then return end
+        running = true
+        local ok, result = pcall(confirm, ...)
+        running = false
+        if not ok then error(result, 0) end
+        return result
+    end
+    Windows.show(owner, dialog, slot)
+end
+
 local function watch(widget)
     if widget._kindle_dialog_watched then return end
     local close = widget.onCloseWidget
@@ -77,7 +103,12 @@ end
 -- Track dialogs opened by native widgets as well as dialogs created by the caller.
 function Windows.track(owner, child, slot)
     if not owner then return end
-    if slot and owner[slot] ~= child then Windows.close(owner[slot]) end
+    if slot and owner[slot] ~= child then
+        local previous = owner[slot]
+        if Windows.isClosing(previous) then error("Dialog slot is closing", 0) end
+        Windows.close(previous)
+        if owner[slot] and owner[slot] ~= child then error("Dialog slot was replaced", 0) end
+    end
     Windows.detach(child)
     local children = owner._kindle_dialog_children or {}
     owner._kindle_dialog_children = children

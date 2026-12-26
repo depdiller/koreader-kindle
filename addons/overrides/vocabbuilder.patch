@@ -29,8 +29,8 @@
 +    UIManager:show(Notification:new{ text = message })
 +end
 +
-+local function mergeVocabulary(local_path, cached_path, income_path)
-+    local ok, conflict, kind = DB.onSync(local_path, cached_path, income_path)
++local function mergeVocabulary(local_path, cached_path, income_path, received)
++    local ok, conflict, kind = DB.onSync(local_path, cached_path, income_path, received)
 +    if kind == "legacy" then
 +        UIManager:nextTick(function()
 +            UIManager:show(InfoMessage:new{
@@ -966,7 +966,7 @@
  return VocabBuilder
 --- a/koreader/plugins/vocabbuilder.koplugin/db.lua
 +++ b/koreader/plugins/vocabbuilder.koplugin/db.lua
-@@ -1,36 +1,112 @@
+@@ -1,36 +1,118 @@
  local DataStorage = require("datastorage")
  local Device = require("device")
  local SQ3 = require("lua-ljsqlite3/init")
@@ -1073,7 +1073,13 @@
 +    return table.concat(fields, ", ")
 +end
 +
++local function requireSupportedSchema(conn, schema)
++    local version = tonumber(conn:rowexec("PRAGMA " .. schema .. ".user_version"))
++    assert(version and version <= DB_SCHEMA_VERSION, "Vocabulary requires a newer version of KOReader")
++end
++
 +local function migrateVocabulary(conn)
++    requireSupportedSchema(conn, "main")
 +    conn:exec(TITLE_TABLE)
 +    local title_columns = tableColumns(conn, "main", "title")
 +    if not title_columns.filter then
@@ -1100,7 +1106,7 @@
  
  local VocabularyBuilder = {
      path = db_location
-@@ -47,7 +123,7 @@
+@@ -47,7 +129,7 @@
          sql = "SELECT count(0) FROM vocabulary WHERE word LIKE '" .. vocab_widget.search_text_sql .. "'"
      else
          local where_clause = vocab_widget:check_reverse() and " WHERE due_time <= " .. vocab_widget.reload_time or ""
@@ -1109,7 +1115,7 @@
      end
      local count = tonumber(db_conn:rowexec(sql))
      db_conn:close()
-@@ -55,114 +131,30 @@
+@@ -55,114 +137,31 @@
  end
  
  function VocabularyBuilder:createDB()
@@ -1206,6 +1212,7 @@
 -    end
 +    local conn = SQ3.open(db_location)
 +    local ok, err = pcall(function()
++        requireSupportedSchema(conn, "main")
 +        conn:exec(Device:canUseWAL() and "PRAGMA journal_mode=WAL" or "PRAGMA journal_mode=TRUNCATE")
 +        conn:exec("BEGIN IMMEDIATE")
 +        migrateVocabulary(conn)
@@ -1241,7 +1248,7 @@
      conn:close()
      if not results then return end
  
-@@ -171,6 +163,7 @@
+@@ -171,6 +170,7 @@
      for i = 1, #results.word do
          local item = items[start_idx+i-1]
          if item and not item.word then
@@ -1249,7 +1256,7 @@
              item.word = results.word[i]
              item.review_count = math.max(0, tonumber(results.review_count[i]))
              item.streak_count = math.max(0, tonumber(results.streak_count[i]))
-@@ -253,62 +246,79 @@
+@@ -253,62 +253,79 @@
      item.due_time = due_time
  end
  
@@ -1374,7 +1381,7 @@
      if result then
          return {
              book_title = result[1],
-@@ -323,24 +333,24 @@
+@@ -323,24 +340,24 @@
      end
  end
  
@@ -1417,7 +1424,7 @@
  end
  
  function VocabularyBuilder:insertNewBook(title)
-@@ -355,20 +365,30 @@
+@@ -355,20 +372,30 @@
      return tonumber(result[1])
  end
  
@@ -1459,7 +1466,7 @@
  
      local items = {}
      if not results then return items end
-@@ -391,13 +411,12 @@
+@@ -391,13 +418,12 @@
  end
  
  function VocabularyBuilder:remove(item)
@@ -1479,16 +1486,104 @@
  end
  
  function VocabularyBuilder:resetProgress()
-@@ -414,105 +433,357 @@
+@@ -414,105 +440,369 @@
  end
  
  
 --- Synchronization
+-function VocabularyBuilder.onSync(local_path, cached_path, income_path)
+-    -- we try to open income db
+-    local conn_income = SQ3.open(income_path)
+-    local ok1, v1 = pcall(conn_income.rowexec, conn_income, "PRAGMA schema_version")
+-    if not ok1 or tonumber(v1) == 0 then
+-        -- no income db or wrong db, first time sync
+-        logger.dbg("vocabbuilder open income DB failed", v1)
+-        return true
+-    end
+-
+-    -- Handle possible inconsistensies in db version
+-    pcall(conn_income.exec, conn_income, "ALTER TABLE vocabulary ADD highlight TEXT;")
+-
+-    local sql = "attach '" .. income_path:gsub("'", "''") .."' as income_db;"
+-    -- then we try to open cached db
+-    local conn_cached = SQ3.open(cached_path)
+-    local ok2, v2 = pcall(conn_cached.rowexec, conn_cached, "PRAGMA schema_version")
+-    local attached_cache
+-    if not ok2 or tonumber(v2) == 0 then
+-        -- no cached or error, no item to delete
+-        logger.dbg("vocabbuilder open cached DB failed", v2)
+-    else
+-        attached_cache = true
+-        sql = sql .. "attach '" .. cached_path:gsub("'", "''") ..[[' as cached_db;
+-            -- first we delete from income_db words that exist in cached_db but not in local_db,
+-            -- namely the ones that were deleted since last sync
+-            DELETE FROM income_db.vocabulary WHERE word IN (
+-                SELECT word FROM cached_db.vocabulary WHERE word NOT IN (
+-                    SELECT word FROM vocabulary
+-                )
+-            );
+-            -- We need to delete words that were delete in income_db since last sync
+-            DELETE FROM vocabulary WHERE word IN (
+-                SELECT word FROM cached_db.vocabulary WHERE word NOT IN (
+-                    SELECT word FROM income_db.vocabulary
+-                )
+-            );
+-        ]]
+-    end
+-
+-    conn_cached:close()
+-    conn_income:close()
+-    local conn = SQ3.open(local_path)
+-    local ok3, v3 = pcall(conn.exec, conn, "PRAGMA schema_version")
+-    if not ok3 or tonumber(v3) == 0 then
+-        -- no local db, this is an error
+-        logger.err("vocabbuilder open local DB", v3)
+-        return false
+-    end
+-
+-    sql = sql .. [[
+-        -- We merge the local db with income db to form the synced db.
+-        -- First we do the books
+-        INSERT INTO title (name) SELECT name FROM income_db.title WHERE name NOT IN (SELECT name FROM title);
+-
+-        -- Then update income db's book title id references
+-        UPDATE income_db.vocabulary SET title_id = ifnull(
+-            (SELECT mid FROM (
+-                SELECT m.id as mid, title_id as i_tid FROM title as m -- main db
+-                INNER JOIN income_db.title as i -- income db
+-                ON m.name = i.name
+-                LEFT JOIN income_db.vocabulary
+-                on title_id = i.id
+-            ) WHERE income_db.vocabulary.title_id = i_tid
+-        ) , title_id);
+-
+-        -- Then we merge the income_db's contents into the local db
+-        INSERT INTO vocabulary
+-              (word, create_time, review_time, due_time, review_count, prev_context, next_context, title_id, streak_count, highlight)
+-        SELECT word, create_time, review_time, due_time, review_count, prev_context, next_context, title_id, streak_count, highlight
+-        FROM income_db.vocabulary WHERE true
+-        ON CONFLICT(word) DO UPDATE SET
+-        due_time = MAX(due_time, excluded.due_time),
+-        review_count = CASE
+-            WHEN create_time = excluded.create_time THEN MAX(review_count, excluded.review_count)
+-            ELSE review_count + excluded.review_count
+-        END,
+-        prev_context = ifnull(excluded.prev_context, prev_context),
+-        next_context = ifnull(excluded.next_context, next_context),
+-        highlight = ifnull(excluded.highlight, highlight),
+-        streak_count = CASE
+-            WHEN review_time > excluded.review_time THEN streak_count
+-            ELSE excluded.streak_count
+-        END,
+-        review_time = MAX(review_time, excluded.review_time),
+-        create_time = excluded.create_time, -- we always use the remote value to eliminate duplicate review_count sum
+-        title_id = excluded.title_id -- use remote in case re-assignable book id be supported
 +local function attachVocabulary(conn, path, schema)
 +    local stmt = conn:prepare("ATTACH DATABASE ? AS " .. schema)
 +    stmt:bind(path)
 +    stmt:step()
 +    stmt:close()
++    requireSupportedSchema(conn, schema)
 +    return tonumber(conn:rowexec("PRAGMA " .. schema .. ".schema_version")) ~= 0
 +end
 +
@@ -1512,7 +1607,17 @@
 +    local query = [[
 +        SELECT existing.word FROM main.vocabulary AS existing
 +        JOIN incoming_vocabulary AS incoming ON existing.id = incoming.id
-+    ]]
+     ]]
+-    conn:exec(sql)
+-    pcall(conn.exec, conn, "COMMIT;")
+-    conn:exec("DETACH income_db;"..(attached_cache and "DETACH cached_db;" or ""))
+-    conn:exec("PRAGMA temp_store = 2;") -- use memory for temp files
+-    local ok, errmsg = pcall(conn.exec, conn, "VACUUM;") -- we upload a compact file
+-    if not ok then
+-        logger.warn("Failed compacting vocab database:", errmsg)
+-    end
+-    conn:close()
+-    return true
 +    if cached_columns.note then
 +        query = query .. " LEFT JOIN cached_vocabulary AS base ON base.id = existing.id"
 +    end
@@ -1624,110 +1729,16 @@
 +    ]] .. base_join .. " WHERE " .. where_clause .. " ON CONFLICT(id) DO UPDATE SET " .. table.concat(updates, ", "))
 +end
 +
- function VocabularyBuilder.onSync(local_path, cached_path, income_path)
--    -- we try to open income db
--    local conn_income = SQ3.open(income_path)
--    local ok1, v1 = pcall(conn_income.rowexec, conn_income, "PRAGMA schema_version")
--    if not ok1 or tonumber(v1) == 0 then
--        -- no income db or wrong db, first time sync
--        logger.dbg("vocabbuilder open income DB failed", v1)
--        return true
--    end
--
--    -- Handle possible inconsistensies in db version
--    pcall(conn_income.exec, conn_income, "ALTER TABLE vocabulary ADD highlight TEXT;")
--
--    local sql = "attach '" .. income_path:gsub("'", "''") .."' as income_db;"
--    -- then we try to open cached db
--    local conn_cached = SQ3.open(cached_path)
--    local ok2, v2 = pcall(conn_cached.rowexec, conn_cached, "PRAGMA schema_version")
--    local attached_cache
--    if not ok2 or tonumber(v2) == 0 then
--        -- no cached or error, no item to delete
--        logger.dbg("vocabbuilder open cached DB failed", v2)
--    else
--        attached_cache = true
--        sql = sql .. "attach '" .. cached_path:gsub("'", "''") ..[[' as cached_db;
--            -- first we delete from income_db words that exist in cached_db but not in local_db,
--            -- namely the ones that were deleted since last sync
--            DELETE FROM income_db.vocabulary WHERE word IN (
--                SELECT word FROM cached_db.vocabulary WHERE word NOT IN (
--                    SELECT word FROM vocabulary
--                )
--            );
--            -- We need to delete words that were delete in income_db since last sync
--            DELETE FROM vocabulary WHERE word IN (
--                SELECT word FROM cached_db.vocabulary WHERE word NOT IN (
--                    SELECT word FROM income_db.vocabulary
--                )
--            );
--        ]]
--    end
--
--    conn_cached:close()
--    conn_income:close()
--    local conn = SQ3.open(local_path)
--    local ok3, v3 = pcall(conn.exec, conn, "PRAGMA schema_version")
--    if not ok3 or tonumber(v3) == 0 then
--        -- no local db, this is an error
--        logger.err("vocabbuilder open local DB", v3)
--        return false
--    end
--
--    sql = sql .. [[
--        -- We merge the local db with income db to form the synced db.
--        -- First we do the books
--        INSERT INTO title (name) SELECT name FROM income_db.title WHERE name NOT IN (SELECT name FROM title);
--
--        -- Then update income db's book title id references
--        UPDATE income_db.vocabulary SET title_id = ifnull(
--            (SELECT mid FROM (
--                SELECT m.id as mid, title_id as i_tid FROM title as m -- main db
--                INNER JOIN income_db.title as i -- income db
--                ON m.name = i.name
--                LEFT JOIN income_db.vocabulary
--                on title_id = i.id
--            ) WHERE income_db.vocabulary.title_id = i_tid
--        ) , title_id);
--
--        -- Then we merge the income_db's contents into the local db
--        INSERT INTO vocabulary
--              (word, create_time, review_time, due_time, review_count, prev_context, next_context, title_id, streak_count, highlight)
--        SELECT word, create_time, review_time, due_time, review_count, prev_context, next_context, title_id, streak_count, highlight
--        FROM income_db.vocabulary WHERE true
--        ON CONFLICT(word) DO UPDATE SET
--        due_time = MAX(due_time, excluded.due_time),
--        review_count = CASE
--            WHEN create_time = excluded.create_time THEN MAX(review_count, excluded.review_count)
--            ELSE review_count + excluded.review_count
--        END,
--        prev_context = ifnull(excluded.prev_context, prev_context),
--        next_context = ifnull(excluded.next_context, next_context),
--        highlight = ifnull(excluded.highlight, highlight),
--        streak_count = CASE
--            WHEN review_time > excluded.review_time THEN streak_count
--            ELSE excluded.streak_count
--        END,
--        review_time = MAX(review_time, excluded.review_time),
--        create_time = excluded.create_time, -- we always use the remote value to eliminate duplicate review_count sum
--        title_id = excluded.title_id -- use remote in case re-assignable book id be supported
--    ]]
--    conn:exec(sql)
--    pcall(conn.exec, conn, "COMMIT;")
--    conn:exec("DETACH income_db;"..(attached_cache and "DETACH cached_db;" or ""))
--    conn:exec("PRAGMA temp_store = 2;") -- use memory for temp files
--    local ok, errmsg = pcall(conn.exec, conn, "VACUUM;") -- we upload a compact file
--    if not ok then
--        logger.warn("Failed compacting vocab database:", errmsg)
--    end
--    conn:close()
--    return true
++function VocabularyBuilder.onSync(local_path, cached_path, income_path, received)
 +    local lfs = require("libs/libkoreader-lfs")
 +    local conn, conflict, conflict_kind
 +    local started = false
 +    local ok, err = pcall(function()
 +        conn = SQ3.open(local_path, "rw")
 +        local downloaded = lfs.attributes(income_path)
++        if received ~= nil then
++            assert((not not downloaded) == received, "Vocabulary download does not match server response")
++        end
 +        local cached = cached_path and lfs.attributes(cached_path) and attachVocabulary(conn, cached_path, "cached_db")
 +        local cached_columns = cached and vocabularyColumns(conn, "cached_db") or {}
 +        cached = cached_columns.word
@@ -1879,14 +1890,15 @@
 +        owns_stage = true
 +
 +        live = SQ3.open(local_path, "rw")
++        requireSupportedSchema(live, "main")
 +        local version = live:rowexec("PRAGMA main.data_version")
 +        copyVocabulary(live, snapshot_path) -- Includes committed changes still in the WAL.
 +        snapshot = SQ3.open(snapshot_path, "ro")
 +
-+        local function mergeAttempt(path, cache, income)
++        local function mergeAttempt(path, cache, income, received)
 +            os.remove(path)
 +            copyVocabulary(snapshot, path)
-+            return merge(path, cache, income)
++            return merge(path, cache, income, received)
 +        end
 +
 +        local function publishAttempt(upload, path, etag)
@@ -1920,16 +1932,23 @@
 +        return sync_files(upload_path, confirmed_base, income_path, mergeAttempt, publishAttempt, legacy_base)
 +    end)
 +
-+    if snapshot then snapshot:close() end
++    local function cleanup(fn, ...)
++        local done, problem = pcall(fn, ...)
++        if not done then
++            if ok then ok, result = false, problem
++            else logger.warn("Vocabulary cleanup failed:", problem) end
++        end
++    end
++    if snapshot then cleanup(snapshot.close, snapshot) end
 +    if live then
-+        if started then pcall(live.exec, live, "ROLLBACK") end
-+        live:close()
++        if started then cleanup(live.exec, live, "ROLLBACK") end
++        cleanup(live.close, live)
 +    end
 +    if owns_stage then
 +        local cleaned, removed = pcall(removeStage)
 +        if not cleaned or not removed then logger.warn("Could not remove vocabulary sync directory") end
 +    end
-+    if lock then lock:close() end
++    if lock then cleanup(lock.close, lock) end
 +    if not ok then error(result) end
 +    return result
  end
@@ -1973,14 +1992,14 @@
      end
 
      local file_name = ffiutil.basename(file_path)
-+    local legacy_name = remote_name and remote_name ~= file_name and file_name or nil
-+    remote_name = remote_name or file_name
 -    local income_file_path = file_path .. ".temp" -- file downloaded from server
 -    local cached_file_path = file_path .. ".sync" -- file uploaded to server last time
++    local legacy_name = remote_name and remote_name ~= file_name and file_name or nil
++    remote_name = remote_name or file_name
 
      local fail_msg = _("Something went wrong when syncing, please check your network connection and try again later.")
      local show_msg = function(msg)
-@@ -149,53 +156,168 @@
+@@ -149,53 +156,170 @@
          show_msg(_("Wrong server type."))
          return
      end
@@ -2075,6 +2094,7 @@
 +                show_msg()
 +                return
 +            end
++            local received = code_response == 200
 +            local base = cached_file_path
 +            if publish then
 +                if missing then
@@ -2082,6 +2102,7 @@
 +                    if legacy_name and not cached_file_path then
 +                        local legacy_status, _, legacy_missing = download(pathFor(legacy_name))
 +                        if legacy_status == 200 then
++                            received = true
 +                            base = legacy_base
 +                        elseif legacy_missing then
 +                            os.remove(income_file_path)
@@ -2100,7 +2121,7 @@
 +                    return
 +                end
 +            end
-+            local ok, cb_return = pcall(merge, upload_path, base, income_file_path)
++            local ok, cb_return = pcall(merge, upload_path, base, income_file_path, publish and received)
 +            if not ok or not cb_return then
 +                show_msg()
 +                if not ok then require("logger").err("sync service callback failed:", cb_return) end

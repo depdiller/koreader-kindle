@@ -427,7 +427,15 @@ function DictQuickLookup:init()
         local word, entry, definition_word = Source.dictionaryDefinition(
             dict_self.vocabulary_lookup_context, dict_self.word, dict_self.lookupword,
             dict_self.results[dict_self.dict_index])
+        local document = ui and ui.document
+        local article = dict_self.results[dict_self.dict_index]
+        local function current()
+            return dict_self._definition_popup == popup and Windows.isActive(popup)
+                and dict_self.results[dict_self.dict_index] == article
+                and (not ui or ui.document == document)
+        end
         local icons, labels = Selection.buttons({
+            current = current,
             word = word,
             lookup_label = _("Dictionary"),
             lookup_selection = function()
@@ -453,7 +461,7 @@ function DictQuickLookup:init()
                     entry = entry,
                     definition_kind = "dictionary",
                     definition_word = definition_word,
-                    owner = popup,
+                    owner = popup, current = current,
                     on_saved = function()
                         UIManager:close(popup)
                         if dict_self.refreshVocabularyAction then dict_self:refreshVocabularyAction() end

@@ -16,6 +16,13 @@ end
 
 function Selection.buttons(handlers, Layout, _)
     local icons, labels = Selection.plan(handlers)
+    local function action(id)
+        local run = handlers[id]
+        if not handlers.current then return run end
+        return function(...)
+            if handlers.current() then return run(...) end
+        end
+    end
     local titles = {
         lookup_selection = handlers.lookup_label,
         book_note = _("Add to book note…"),
@@ -24,10 +31,10 @@ function Selection.buttons(handlers, Layout, _)
         cancel_selection = _("Cancel selection"),
     }
     for i, id in ipairs(icons) do
-        icons[i] = Layout.selectionIcon({ id = id, text = titles[id], callback = handlers[id] })
+        icons[i] = Layout.selectionIcon({ id = id, text = titles[id], callback = action(id) })
     end
     for i, id in ipairs(labels) do
-        labels[i] = { id = id, text = titles[id], callback = handlers[id], font_bold = id == "save_definition" }
+        labels[i] = { id = id, text = titles[id], callback = action(id), font_bold = id == "save_definition" }
     end
     return icons, labels
 end

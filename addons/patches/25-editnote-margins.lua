@@ -149,11 +149,24 @@ function ReaderBookmark:showBookmarkDetails(item_or_index)
             local width = opts.width or Screen:getWidth() - Screen:scaleBySize(30)
             local dock_width = width - 2 * TextViewer.button_padding
             if item.note and item.drawer == "none" and remove.enabled then
+                local target = bm_menu and self.ui.annotation.annotations[self:getBookmarkItemIndex(item)] or item
                 local function removeNote()
+                    if not Windows.isActive(details) then return end
                     UIManager:close(details)
-                    self:removeItem(item, not bm_menu and item_or_index)
+                    local current, row
+                    for i, annotation in ipairs(self.ui.annotation.annotations) do
+                        if annotation == target then current = i break end
+                    end
+                    if not current then return end
                     if bm_menu then
-                        table.remove(bm_menu.item_table, item.idx)
+                        for i, entry in ipairs(bm_menu.item_table) do
+                            if entry == item then row = i break end
+                        end
+                        if not row then return end
+                    end
+                    self:removeItem(item, current)
+                    if bm_menu then
+                        table.remove(bm_menu.item_table, row)
                         self:updateBookmarkList(bm_menu.item_table, -1)
                     end
                 end

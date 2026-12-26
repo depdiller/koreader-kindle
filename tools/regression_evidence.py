@@ -314,6 +314,12 @@ def verify_inventory_delta(before, after, allowed, label):
     actual = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
     for name in allowed:
         safe_relative(name)
+        if name in before and name not in after:
+            raise ValueError(f"Unexpected removal from {label}: {name}")
+        if name in before and before[name][1] != after[name][1]:
+            raise ValueError(f"Unexpected mode change in {label}: {name}")
+        if name not in before and name in after and after[name][1] & 0o7111:
+            raise ValueError(f"Unexpected executable or special mode in {label}: {name}")
     if actual != allowed:
         raise ValueError(f"Wrong inventory delta for {label}. "
                          f"Unexpected: {sorted(actual - allowed)}. Absent: {sorted(allowed - actual)}")

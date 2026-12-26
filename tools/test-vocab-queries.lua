@@ -133,7 +133,8 @@ local changed = readCard(card.id)
 assert(tonumber(changed[1]) == 3 and tonumber(changed[4]) == 100 and changed[5] == "changed by sync")
 
 fail_open, fail_read = false, false
-for _, field in ipairs({ "definition_word", "definition_kind", "source" }) do
+for _, field in ipairs({ "definition_word", "definition_kind", "source", "word", "prev_context",
+        "next_context", "highlight", "book_title" }) do
     local stale = assert(queries.getReviewCard(card.id, 100))
     stale[field] = "outdated"
     assert(writes.saveReview(grade, stale, true) == false and write_connection._closed)

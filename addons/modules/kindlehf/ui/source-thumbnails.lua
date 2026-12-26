@@ -66,6 +66,7 @@ end
 
 function SourceThumbnails.install()
     local startTileGeneration = ReaderThumbnail.startTileGeneration
+    if ReaderThumbnail._kindlehf_source_generation == startTileGeneration then return end
     function ReaderThumbnail:startTileGeneration(request)
         if not request.vocab_preview then return startTileGeneration(self, request) end
         -- Reuse the stock subprocess, tile scaling, and request cleanup.
@@ -74,6 +75,7 @@ function SourceThumbnails.install()
             source_range = request.source_range,
         }, { __index = self }), request)
     end
+    ReaderThumbnail._kindlehf_source_generation = ReaderThumbnail.startTileGeneration
 end
 
 local function sourceKey(range)

@@ -8,7 +8,7 @@ local _ = require("gettext")
 
 local Layout = require("kindle_action_layout")
 local Ownership = require("kindle_dialog_ownership")
-local Windows = { track = Ownership.track, show = Ownership.show }
+local Windows = { track = Ownership.track, show = Ownership.show, confirm = Ownership.confirm }
 
 function Windows.showTextMenu(viewer, extra_actions, slot)
     if UIManager:getTopmostVisibleWidget() ~= viewer then return end
@@ -109,7 +109,7 @@ local function saveVocabularySelection(word, text, reader, selection, options)
                 error(err, 0)
             end
         end
-        if options.on_saved then options.on_saved() end
+        if options.on_saved and (not options.current or options.current()) then options.on_saved() end
         if options.success_message ~= false then
             notify(options.success_message or _("Definition saved to Vocabulary."))
         end
@@ -118,6 +118,8 @@ local function saveVocabularySelection(word, text, reader, selection, options)
     local function save(expected, dialog)
         if finishing then return end
         if committed then return finish(dialog) end
+        if dialog and not Ownership.isActive(dialog) then return end
+        if options.current and not options.current() then return end
         local pending = entry
         if expected then
             pending = {}
@@ -140,7 +142,7 @@ local function saveVocabularySelection(word, text, reader, selection, options)
     end
 
     local compare = package.loaded.vocab_compare
-    if options.expected or not compare then
+    if options.expected then
         return save(options.expected)
     end
     if not entry.source then
@@ -153,6 +155,8 @@ local function saveVocabularySelection(word, text, reader, selection, options)
         notify(options.save_error or _("Unable to read Vocabulary."))
     elseif #existing == 0 then
         save()
+    elseif not compare then
+        notify(_("Vocabulary is unavailable."))
     else
         local shown = compare(entry.word, options.owner, reader, {
             entry = entry,

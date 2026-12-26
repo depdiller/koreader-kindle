@@ -176,10 +176,14 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
     local index = noted[nav_idx]
     local annotations = self.ui.annotation.annotations
     local item = annotations[index]
+    if not item then return end
+    local targets = {}
+    for i, position in ipairs(noted) do targets[i] = annotations[position] end
     local total = #noted
     local button_height = Layout.buttonHeight()
     local textviewer
     local function currentIndex()
+        local annotations = self.ui.annotation.annotations
         if annotations[index] == item then return index end
         for i, current in ipairs(annotations) do
             if current == item then return i end
@@ -250,8 +254,10 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
         if not current then return end
         if item.drawer == "none" then
             self.ui.bookmark:setBookmarkNote(current, nil, nil, function()
+                local live = currentIndex()
+                if not live then return end
                 if not item.note then
-                    self:deleteHighlight(current)
+                    self:deleteHighlight(live)
                 elseif self.view.highlight.note_mark then
                     UIManager:setDirty(self.dialog, "ui")
                 end
@@ -287,8 +293,23 @@ function ReaderHighlight:_showNavigableNote(noted, nav_idx)
     local navigation
     if total > 1 then
         local function go(step)
+            if not Windows.isActive(textviewer) then return end
             textviewer:onClose()
-            self:_showNavigableNote(noted, (nav_idx - 1 + step) % total + 1)
+            local positions, indices, destination = {}, {}
+            for i, annotation in ipairs(self.ui.annotation.annotations) do positions[annotation] = i end
+            local target
+            for offset = 1, total do
+                local candidate = targets[(nav_idx - 1 + step * offset) % total + 1]
+                if positions[candidate] and candidate.note then target = candidate break end
+            end
+            for i = 1, total do
+                local candidate = targets[i]
+                if positions[candidate] and candidate.note then
+                    indices[#indices + 1] = positions[candidate]
+                    if candidate == target then destination = #indices end
+                end
+            end
+            if destination then self:_showNavigableNote(indices, destination) end
         end
         navigation = {
             { icon = BD.mirroredUILayout() and "chevron.right" or "chevron.left", id = "previous_note",

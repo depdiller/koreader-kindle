@@ -205,6 +205,19 @@ local function allowNewSelection(highlight, dialog)
     end
 end
 
+local function bindVisibleActions(dialog)
+    for _, row in ipairs(dialog.buttons) do
+        for _, button in ipairs(row) do
+            local run = button.callback
+            if run then
+                button.callback = function(...)
+                    if Windows.isActive(dialog) then return run(...) end
+                end
+            end
+        end
+    end
+end
+
 local function showHighlightDialog(highlight, index, dialog)
     local rows = dialog.buttons
     if #rows > 1 and dialog:getButtonById("highlight_ai") then
@@ -229,10 +242,17 @@ local function showHighlightDialog(highlight, index, dialog)
         end
         close(self)
     end
+    bindVisibleActions(dialog)
     highlight.highlight_dialog = dialog
     allowNewSelection(highlight, dialog)
     Layout.dismissOnViewportChange(dialog)
-    UIManager:show(dialog)
+    local ok, err = pcall(Windows.show, nil, dialog)
+    if not ok then
+        if highlight.highlight_dialog == dialog and not UIManager:isWidgetShown(dialog) then
+            highlight.highlight_dialog = nil
+        end
+        error(err, 0)
+    end
 end
 
 local function showSubmenu(highlight, parent, dialog, position, use_backdrop)
@@ -254,6 +274,7 @@ local function showSubmenu(highlight, parent, dialog, position, use_backdrop)
             return true
         end
     end
+    bindVisibleActions(dialog)
     Layout.attachAt(dialog, position, use_backdrop)
     if not use_backdrop then allowNewSelection(highlight, dialog) end
     Windows.show(parent, dialog, "highlight_submenu")
@@ -273,7 +294,9 @@ local function showFullActionName(owner, text, run)
                 id = "close_full_action", text = _("Close"), height = height,
                 callback = function() viewer:onClose() end,
             },
-            { id = "run_full_action", text = _("Run"), height = height, callback = run },
+            { id = "run_full_action", text = _("Run"), height = height, callback = function()
+                if Windows.isActive(viewer) then run() end
+            end },
         } },
     }
     Layout.dismissOnViewportChange(viewer)
@@ -320,6 +343,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
     local function runAI(callback)
         local panel = self.highlight_dialog
         Windows.closeChildren(panel)
+        if self.highlight_dialog ~= panel or not Windows.isActive(panel) then return end
         local ok, err = pcall(callback)
         if self.highlight_dialog == panel then self:onClose() end
         if not ok then error(err, 0) end
@@ -423,7 +447,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
         local function pageRows(items, first, count, previous, following)
             local page = {}
             for i = first, math.min(first + count - 1, #items) do
-                page[#page + 1] = items[i]
+                page[#page + 1] = util.tableDeepCopy(items[i])
             end
             local controls = {
                 { icon = mirrored and "chevron.right" or "chevron.left", enabled = previous ~= nil, callback = previous },

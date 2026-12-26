@@ -818,7 +818,8 @@
       "sources": [
         "addons/patches/23-koa-popup.lua", "addons/modules/kindlehf/assistant/definition.lua",
         "addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
-        "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua"
+        "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_request_owner.lua"
       ],
       "contracts": ["assistant.flows", "lookup.results", "windows.stack", "assistant.configuration"],
       "states": [

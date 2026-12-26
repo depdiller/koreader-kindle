@@ -163,6 +163,10 @@ local function getBookId(conn, entry)
 end
 
 local function saveDefinition(entry, expected)
+    if expected ~= nil or entry.id ~= nil then
+        if not entry.id or not expected or not expected.id then return nil, "missing_card" end
+        if entry.id ~= expected.id then return false, "changed_card" end
+    end
     if not nonblank(entry.word) or not nonblank(entry.note) then return nil, "missing_definition" end
     return withDatabase("rw", function(conn)
         conn:exec("BEGIN IMMEDIATE")

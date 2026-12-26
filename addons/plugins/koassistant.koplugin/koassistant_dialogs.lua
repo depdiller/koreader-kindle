@@ -63,6 +63,16 @@ if not _G.ActiveChatViewer then
     _G.ActiveChatViewer = nil
 end
 
+local beginAnswer = require("koassistant_request_owner")()
+local function firstAnswer(ui)
+    local function reader()
+        local class = package.loaded["apps/reader/readerui"]
+        return class and class.instance
+    end
+    local current = beginAnswer(ui, reader(), _G.ActiveChatViewer)
+    return function() return current(reader(), _G.ActiveChatViewer) end
+end
+
 -- Global reference to current loading dialog for closing
 local _active_loading_dialog = nil
 local _loading_animation_task = nil
@@ -3128,8 +3138,11 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
             vocabulary_entry = captureVocabularySource(highlighted_text, ui_instance, features, book_metadata)
         end
         local function runAction()
+            local current = firstAnswer(ui_instance)
             UIManager:scheduleIn(0.1, function()
+                if not current() then return end
                 local function onPromptComplete(history, temp_config_or_error, partial, stopped)
+                    if not current() then return end
                     if history then
                         local temp_config = temp_config_or_error
                         local function addMessage(message, is_context, on_complete)
@@ -4684,11 +4697,13 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
             or action.translate_view or features.translate_view) then
         vocabulary_entry = captureVocabularySource(highlighted_text, ui, features, cfg_metadata or book_metadata)
     end
+    local current = not previous_viewer and firstAnswer(ui)
     local function finishRequest()
         if prior_history then prior_history._regenerating = nil end
         local active = _G.ActiveChatViewer
         local stale = previous_viewer and active ~= previous_viewer
             and (not active or not prior_history or active._message_history ~= prior_history)
+        if current and not current() then stale = true end
         if not previous_viewer and source_widget and not UIManager:isWidgetShown(source_widget) then
             stale = true
         end

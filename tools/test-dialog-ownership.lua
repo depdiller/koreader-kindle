@@ -161,6 +161,20 @@ local function testShow()
         UIManager:close(other)
         assertStack()
     end
+    local owner, first, next_dialog = widget(), widget(), widget()
+    local calls = 0
+    local function accept() calls = calls + 1 end
+    first.ok_callback, next_dialog.ok_callback = accept, accept
+    UIManager:show(owner)
+    Windows.confirm(owner, first, "confirm")
+    Windows.confirm(owner, next_dialog, "confirm")
+    first.ok_callback()
+    assert(calls == 0 and owner.confirm == next_dialog)
+    next_dialog.ok_callback()
+    UIManager:close(owner)
+    next_dialog.ok_callback()
+    assert(calls == 1)
+    assertStack()
     print("Dialog ownership show and retry passed")
 end
 

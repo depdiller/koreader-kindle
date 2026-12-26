@@ -258,8 +258,12 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function(plugin)
 
         -- Close the window and refresh the exposed screen.
         local orig_onClose = vbw.onClose
-        function vbw:onClose()
+        local orig_onCloseWidget = vbw.onCloseWidget
+        function vbw:onCloseWidget()
+            if orig_onCloseWidget then orig_onCloseWidget(self) end
             self._review:clear()
+        end
+        function vbw:onClose()
             if orig_onClose then
                 local ok, err = pcall(orig_onClose, self)
                 if not ok then

@@ -54,7 +54,7 @@ return function(vbw, resetProgress)
                 text = _("Reset all progress"),
                 callback = function()
                     UIManager:close(dialog)
-                    Windows.show(self, ConfirmBox:new{
+                    Windows.confirm(self, ConfirmBox:new{
                         text = _("Reset progress of all words?"),
                         ok_text = _("Reset"),
                         ok_callback = function()
@@ -100,7 +100,6 @@ return function(vbw, resetProgress)
         if layout then
             layout.attachTitleMenu(dialog, self.title_bar, self)
         end
-        self._actions_menu = dialog
-        Windows.show(self, dialog)
+        Windows.show(self, dialog, "_actions_menu")
     end
 end

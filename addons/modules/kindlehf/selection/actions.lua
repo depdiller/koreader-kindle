@@ -35,7 +35,7 @@ end
 
 -- The layout and callback wrappers mutate their inputs. A plugin may reuse its spec.
 local function copyButton(spec)
-    local button = {}
+    local button = { callback = spec.callback, hold_callback = spec.hold_callback }
     for key, value in pairs(spec) do button[key] = value end
     return button
 end

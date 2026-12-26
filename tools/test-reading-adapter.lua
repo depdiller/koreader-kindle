@@ -23,6 +23,7 @@ function UIManager:nextTick(fn) pending[fn] = true end
 local searches, clears = 0, 0
 local ReaderHighlight = {
     init = function(self) self._highlight_buttons = {} end,
+    onClose = noop,
     onHighlightSearch = function() searches = searches + 1 end,
     clear = function() clears = clears + 1 end,
 }
@@ -125,5 +126,14 @@ Layout.measure = measure
 local row = highlight.highlight_dialog.buttons[1]
 assert(row[#row].id == "explain", "Disabled Define must not turn Explain into an AI submenu")
 assert(shared.text == nil and shared.callback == noop)
+local oldAction = row[#row].callback
+local panel = highlight.highlight_dialog
+Layout.measure = function() return 60, 60 end
+highlight:onShowHighlightMenu()
+Layout.measure = measure
+local current = highlight.highlight_dialog
+assert(current ~= panel and not shown[panel] and shown[current])
+oldAction()
+assert(highlight.highlight_dialog == current and shown[current], "Stale AI action closed a newer selection")
 UIManager:close(highlight.highlight_dialog)
 print("Reading menu order, factory snapshots, failed close, retry and rotation passed")

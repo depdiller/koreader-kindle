@@ -21,4 +21,15 @@ for _, flag in ipairs({ "compact_view", "dictionary_view", "minimal_buttons" }) 
 end
 assert(Definition.kind(nil, nil, { translate_view = true }) == "ai_translation")
 assert(Definition.kind(true, true, nil) == "ai_translation")
-print("KOAssistant definition contract passed")
+local start = dofile("addons/plugins/koassistant.koplugin/koassistant_request_owner.lua")()
+local reader = { document = {} }
+local first = start(reader, reader)
+assert(first(reader))
+local second = start(reader, reader)
+assert(not first(reader) and second(reader))
+assert(not second(reader, {}) and not second({}))
+reader.document = {}
+assert(not second(reader))
+local from_manager = start({}, nil)
+assert(from_manager(nil))
+print("KOAssistant definition and late response contracts passed")

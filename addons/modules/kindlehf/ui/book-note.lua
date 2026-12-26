@@ -52,7 +52,7 @@ local function showNoteConfirmation(owner, opts)
         closeNoteConfirmation(owner)
         confirmed()
     end
-    Windows.show(owner, ConfirmBox:new(opts), "_note_confirmation")
+    Windows.confirm(owner, ConfirmBox:new(opts), "_note_confirmation")
 end
 
 local BookNoteViewer = TextViewer:extend{}

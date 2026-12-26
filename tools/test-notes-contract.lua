@@ -10,7 +10,14 @@ assert(#batch == 1 and batch[1].page == 7 and batch[1].pboxes == single.pboxes)
 local highlight = { document = { is_pdf = true }, ui = {}, highlight_write_into_pdf = true }
 local function noop() end
 local messages, changes = 0, 0
+local viewer
+local bookNote = { viewer = { new = function(_, opts) return opts end } }
 local imports = {
+    device = { screen = { scaleBySize = function(_, size) return size end } },
+    ["ui/size"] = { padding = { default = 5 } },
+    kindle_action_layout = { buttonHeight = function() return 50 end },
+    kindle_vocab_passage = { pageFor = noop },
+    kindle_dialog_ownership = { show = function(_, opts) viewer = opts end },
     logger = { info = noop, warn = noop },
     ["apps/reader/modules/readerhighlight"] = highlight,
     datastorage = { getDataDir = function() return "addons" end },
@@ -20,7 +27,7 @@ local imports = {
     gettext = function(text) return text end,
 }
 local function loadModule(path)
-    if path == "addons/patches/kindlehf/ui/book-note.lua" then return {} end
+    if path == "addons/patches/kindlehf/ui/book-note.lua" then return bookNote end
     assert(path == "addons/patches/kindlehf/pdf/note-placements.lua")
     return placements
 end
@@ -63,4 +70,25 @@ assert(attempts == 2 and messages == 1 and changes == 1 and item.note == nil)
 item.drawer = "none"
 highlight:writePdfAnnotation("content", item, "marker")
 assert(attempts == 2)
-print("PDF note placement, failure and retry passed")
+-- The annotation array can move while the note editor is open.
+highlight.screen_w, highlight.screen_h = 600, 800
+for _, removed in ipairs({ false, true }) do
+    local callback, deleted
+    local marker, neighbor = { drawer = "none", note = "edit" }, { note = "keep" }
+    local annotations = { marker }
+    highlight.ui.annotation = { annotations = annotations }
+    highlight.ui.bookmark = { setBookmarkNote = function(_, i, _, _, fn)
+        assert(annotations[i] == marker)
+        callback = fn
+    end }
+    function highlight:deleteHighlight(i) deleted = table.remove(annotations, i) end
+    highlight:_showNavigableNote({ 1 }, 1)
+    viewer.buttons_table[1][1].callback()
+    marker.note = nil
+    if removed then table.remove(annotations, 1) end
+    table.insert(annotations, 1, neighbor)
+    callback()
+    assert(annotations[1] == neighbor and #annotations == 1)
+    assert((removed and not deleted) or (not removed and deleted == marker))
+end
+print("PDF note placement, failure, retry and marker identity passed")

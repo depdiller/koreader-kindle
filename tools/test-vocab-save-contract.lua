@@ -21,6 +21,8 @@ for _, name in ipairs({
 }) do
     package.loaded[name] = {}
 end
+local active = true
+package.loaded.kindle_dialog_ownership.isActive = function(view) return view == dialog and active end
 package.loaded.vocab_notes = {
     getCards = function() return { existing } end,
     saveDefinition = function(entry, expected)
@@ -79,4 +81,12 @@ assert(attempts == 3 and inserts == 2 and closes == 3 and callbacks == 2 and not
 save = openComparison()
 save(existing, dialog)
 assert(attempts == 4 and updates == 1 and closes == 4 and callbacks == 3 and notices == 3)
+save = openComparison()
+active = false
+save(existing, dialog)
+save(nil, dialog)
+active = true
+package.loaded.vocab_compare = nil
+package.loaded.vocab_selection(existing.word, "new definition", nil, nil, { entry = { source = "book" } })
+assert(attempts == 4 and callbacks == 3 and closes == 4, "Hidden or unavailable comparison wrote a card")
 print("Vocabulary save contract passed")
