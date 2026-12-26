@@ -5587,7 +5587,7 @@ function ChatGPTViewer:showViewerSettings(anchor, parent)
       text = _("Alignment") .. ": " .. getAlignmentDisplayName(self.text_align),
       id = "alignment",
       keeps_menu_open = true,
-      callback = function(_, menu)
+      callback = function(anchor, menu)
         local next_alignment = { left = "justify", justify = "right", right = "left" }
         local alignment = next_alignment[self.text_align or "justify"] or "justify"
         self.text_align = alignment
