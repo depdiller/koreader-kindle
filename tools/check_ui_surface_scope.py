@@ -9,7 +9,9 @@ import subprocess
 from zipfile import BadZipFile, ZipFile
 
 from dependencies import ROOT
-from regression_evidence import CATALOG, REGISTRY, catalog_keys, changed_paths, impact, read_json
+from regression_evidence import (
+    CATALOG, REGISTRY, catalog_keys, changed_paths, checked_main, distribution_for, impact, read_json,
+)
 from ui.check_pencil_repair import describe
 from ui_test import checked_distribution
 from validate_ui_registry import CHECKS
@@ -18,7 +20,7 @@ from validate_ui_registry import CHECKS
 ASSURANCE = REGISTRY.with_name("ui-assurance.json")
 CONTRACT = "ui.surface-coverage"
 CASE = "all-surfaces"
-ORACLE = "ui-surface-scope-v2"
+ORACLE = "ui-surface-scope-v3"
 SIDES = ("base", "candidate")
 PROFILES = ("compact", "paperwhite12", "paperwhite12-landscape")
 FIXTURES = ("tools/regression/ui-surfaces.json", "tools/regression/ui-assurance.json",
@@ -68,7 +70,7 @@ def measure(catalog, registry, assurance, refs, zip_digests, rows, profiles=PROF
     states = sorted(state for state in registered if state.split("/")[0] in affected["surfaces"])
     recorded = {(row["contract"] + "/" + row["case"], row["profile"]): row for row in rows
                 if row["contract"] != CONTRACT and all(
-                    (row[side] or {}).get("distribution_sha256") == zip_digests[side] for side in SIDES)}
+                    (row[side] or {}).get("distribution_sha256") == distribution_for(row["contract"], side, zip_digests) for side in SIDES)}
     findings = {profile: {} for profile in profiles}
     for profile in profiles:
         for state in states:
@@ -90,7 +92,7 @@ def measure(catalog, registry, assurance, refs, zip_digests, rows, profiles=PROF
             findings[profile][state] = {
                 "receipts": receipts, "missing_checks": sorted(required - observed), "gaps": own["gaps"],
             }
-    return {"oracle": ORACLE, "revisions": refs, "zip_sha256": zip_digests,
+    return {"oracle": ORACLE, "revisions": {**refs, "main": catalog["mainBase"]}, "zip_sha256": zip_digests,
             "method": affected["method"], "surfaces": affected["surfaces"], "profiles": findings}
 
 
@@ -101,9 +103,16 @@ def blockers(report):
     }
 
 
-def build_row(directory, root, archives, refs, rows, profile, write=False):
+def reference_digests(catalog, archives, refs, main_zip):
+    if refs["base"] != catalog["reviewedBase"]:
+        raise ValueError("Wrong historical baseline for UI coverage")
+    checked_main(catalog, main_zip)
+    return {**{side: checked_distribution(archives[side]) for side in SIDES}, "main": catalog["mainZipSha256"]}
+
+
+def build_row(directory, root, archives, refs, rows, profile, *, main_zip, write=False):
     catalog, registry, assurance = (read_json(file) for file in (CATALOG, REGISTRY, ASSURANCE))
-    digests = {side: checked_distribution(archives[side]) for side in SIDES}
+    digests = reference_digests(catalog, archives, refs, main_zip)
     data = measure(catalog, registry, assurance, refs, digests, rows, (profile,), full=True)
     missing = blockers(data)[profile]
     if missing:
@@ -118,7 +127,7 @@ def build_row(directory, root, archives, refs, rows, profile, write=False):
     for side in SIDES:
         renderers = {row[side]["appimage_sha256"] for row in rows
                      if row["contract"] != CONTRACT and row["profile"] == profile and row[side]
-                     and row[side].get("appimage_sha256") and row[side].get("distribution_sha256") == digests[side]}
+                     and row[side].get("appimage_sha256") and row[side].get("distribution_sha256") == distribution_for(row["contract"], side, digests)}
         if len(renderers) != 1:
             raise ValueError(f"{profile}: ambiguous {side} renderer in archive evidence")
         with ZipFile(archives[side]) as package:
@@ -138,6 +147,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--rows-out", type=Path)
+    parser.add_argument("--main-zip", type=Path, required=True)
     parser.add_argument("--root", type=Path, required=True)
     for side in SIDES:
         parser.add_argument(f"--{side}-zip", type=Path, required=True)
@@ -146,8 +156,9 @@ def main():
         evidence = read_json(args.evidence)
         refs = {side: evidence[side]["commit"] for side in SIDES}
         archives = {side: getattr(args, side + "_zip") for side in SIDES}
-        digests = {side: checked_distribution(archives[side]) for side in SIDES}
-        report = measure(read_json(CATALOG), read_json(REGISTRY), read_json(ASSURANCE), refs, digests,
+        catalog = read_json(CATALOG)
+        digests = reference_digests(catalog, archives, refs, args.main_zip)
+        report = measure(catalog, read_json(REGISTRY), read_json(ASSURANCE), refs, digests,
                          evidence["rows"], full=bool(args.rows_out) or evidence["phase"] == "release")
         print(json.dumps(report, ensure_ascii=False, indent=2))
         if args.rows_out:
@@ -156,7 +167,7 @@ def main():
             args.rows_out.mkdir(parents=True, exist_ok=True)
             for profile in PROFILES:
                 row = build_row(args.rows_out, args.root.resolve(strict=True), archives, refs, evidence["rows"], profile,
-                                write=True)
+                                main_zip=args.main_zip, write=True)
                 (args.rows_out / f"{profile}-row.json").write_text(json.dumps(row, ensure_ascii=False, indent=2) + "\n")
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, BadZipFile) as error:
         parser.exit(1, f"UI state evidence failed: {error}\n")

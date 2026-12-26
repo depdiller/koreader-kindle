@@ -21,7 +21,7 @@ class EvidenceTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve()
         self.catalog = evidence.read_json(evidence.CATALOG)
         self.schema = evidence.read_json(evidence.SCHEMA)
         self.artifacts = evidence.Artifacts(self.root)
@@ -206,6 +206,69 @@ class EvidenceTest(unittest.TestCase):
         unknown = evidence.impact(self.catalog, registry, ["addons/patches/299-new-window.lua"])
         self.assertEqual(unknown["method"], "full")
         self.assertEqual(len(unknown["surfaces"]), len(registry["surfaces"]))
+
+    def test_main_pin_rejects_replaced_archive_even_with_new_checksum(self):
+        archive = self.root / "kindle.zip"
+        archive.write_bytes(b"replacement")
+        digest = dependencies.sha256(archive)
+        (self.root / "SHA256SUMS").write_text(f"{digest}  kindle.zip\n")
+        with self.assertRaisesRegex(ValueError, "requires --main-zip"):
+            evidence.checked_main(self.catalog, None)
+        with self.assertRaisesRegex(ValueError, "Wrong main reference ZIP"):
+            evidence.checked_main(self.catalog, archive)
+        with self.assertRaisesRegex(ValueError, "commit or tree"):
+            evidence.checked_main({**self.catalog, "mainBase": self.catalog["reviewedBase"]}, archive)
+
+    def test_main_contracts_cannot_reuse_historical_results(self):
+        digests = {"base": "a" * 64, "candidate": "b" * 64, "main": self.catalog["mainZipSha256"]}
+        for contract in self.catalog["contracts"]:
+            name = contract["id"]
+            expected = "main" if name in {
+                "selection.menus", "ui.rendered-geometry", "lookup.results", "notes.editor",
+                "runtime.resource-budget", "windows.page-preview", "vocab.storage-and-review",
+            } else "base"
+            self.assertEqual(evidence.distribution_for(name, "base", digests), digests[expected])
+            self.assertEqual(evidence.distribution_for(name, "candidate", digests), digests["candidate"])
+
+        refs = {side: self.catalog["reviewedBase"] for side in ("base", "candidate")}
+        registry = evidence.read_json(evidence.REGISTRY)
+        assurance = evidence.read_json(ui_scope.ASSURANCE)
+        row = {"contract": "selection.menus", "case": "actions-and-order", "profile": "compact",
+               "base": {"distribution_sha256": digests["main"]},
+               "candidate": {"distribution_sha256": digests["candidate"]}, "comparison": {"sha256": "c" * 64}}
+        state = "reader.selection/book-action-row"
+        for side in ("main", "base"):
+            row["base"]["distribution_sha256"] = digests[side]
+            data = ui_scope.measure(self.catalog, registry, assurance, refs, digests, [row], full=True)
+            self.assertEqual(bool(data["profiles"]["compact"][state]["receipts"]), side == "main")
+
+    def test_budget_rejects_wrong_source_even_with_pinned_digest(self):
+        from ui import check_window_budget as budget
+
+        digests = {"base": "a" * 64, "candidate": "b" * 64}
+        refs = {side: {"source": self.catalog["reviewedBase"], "distribution_sha256": digest}
+                for side, digest in digests.items()}
+        refs["base"]["distribution_sha256"] = self.catalog["mainZipSha256"]
+        result = {"revisions": refs}
+        comparison = self.root / "comparison.json"
+        comparison.write_text(json.dumps(result))
+        row = {**self.row, "contract": budget.CONTRACT, "case": budget.CASE, "mode": "parity",
+               "oracle_version": budget.ORACLE, "comparison": self.descriptor(comparison)}
+        for side in refs:
+            row[side] = {**self.row["candidate"], "distribution_sha256": refs[side]["distribution_sha256"]}
+        profiles = evidence.catalog_keys(self.catalog, [budget.CONTRACT])
+        report = self.report(*[{**row, "profile": profile} for _, _, profile in profiles], scope=[budget.CONTRACT])
+        original = report["base"]
+        log = self.root / "host.log"
+        with mock.patch.object(evidence, "checked_main", return_value={"commit": self.catalog["mainBase"]}), \
+                mock.patch.object(evidence, "verify_fixture"), mock.patch.object(budget, "measure", return_value=result), \
+                mock.patch.object(budget, "evidence_files", return_value=(log, [log])):
+            with self.assertRaisesRegex(ValueError, "Wrong base revision or ZIP"):
+                evidence.verify_rows(report, self.catalog, self.artifacts, digests, {"base": log}, log)
+            row["base"]["distribution_sha256"] = digests["base"]
+            with self.assertRaisesRegex(ValueError, "Wrong base distribution SHA-256"):
+                evidence.verify_rows(report, self.catalog, self.artifacts, digests, {"base": log}, log)
+        self.assertIs(report["base"], original)
 
     def test_distribution_source_identity_and_checksum(self):
         stage = self.root / "source/koreader"

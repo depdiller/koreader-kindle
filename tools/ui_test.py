@@ -378,7 +378,14 @@ def exercise(args, output, core, source, digest, distribution_digest):
             script = "first-book.lua"
         if args.assistant_standalone:
             script = "assistant-standalone.lua"
-        shutil.copyfile(ASSETS / script, test_patch)
+        # The pre-migration ZIP has a different toolbar order, margins and a
+        # single-card schema. Replay its probes from the reviewed merge.
+        historical = source == "32335ffe8b81827dc6cb5f74f382a474c0b8328d"
+        probes = "c91add1874456875a6acd9b3b4e2595e84b1b757:tools/ui/"
+        if historical and script == "highlight.lua":
+            test_patch.write_bytes(git("show", f"{source}:tools/ui/{script}"))
+        else:
+            shutil.copyfile(ASSETS / script, test_patch)
         (home / "settings").mkdir()
         assistant_settings = home / "settings/koassistant_settings.lua"
         if args.menu == "four-actions":
@@ -490,7 +497,15 @@ def exercise(args, output, core, source, digest, distribution_digest):
                 )
             env["KINDLE_VOCABULARY_MODE"] = args.vocabulary
             fixture_name = "vocabulary-capture.lua" if args.vocabulary == "capture" else "vocabulary.lua"
-            env["KINDLE_VOCABULARY_SCENARIO"] = str(ASSETS / fixture_name)
+            fixture_path = ASSETS / fixture_name
+            if historical and args.vocabulary == "words-boundary":
+                # Single-card builds predate the frame refresh contract.
+                env["KINDLE_DESIGN_BASELINE"] = "1"
+            if historical and args.vocabulary in ("words-boundary", "bootstrap"):
+                fixture_path = workspace / fixture_name
+                fixture_path.write_bytes(git("show", probes + fixture_name))
+                (workspace / "action-geometry.lua").write_bytes(git("show", probes + "action-geometry.lua"))
+            env["KINDLE_VOCABULARY_SCENARIO"] = str(fixture_path)
         if args.menu_design:
             env["KINDLE_MENU_DESIGN"] = args.menu_design
             env["KINDLE_MENU_DESIGN_SCENARIO"] = str(ASSETS / "menu-design.lua")

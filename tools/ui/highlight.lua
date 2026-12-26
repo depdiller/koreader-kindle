@@ -947,12 +947,12 @@ end
 local function checkToolbarDispatch()
     local highlight = reader.highlight
     local expected = {
-        { "hl.dict", "lookupDict" },
-        { "hl.translate", "translate" },
+        { "hl.search", "onHighlightSearch" },
         { "hl.lighten", "saveHighlightFormatted", true },
         { "hl.note", "addNote" },
-        { "hl.search", "onHighlightSearch" },
         { "hl.copy", "clipboard" },
+        { "hl.translate", "translate" },
+        { "hl.dict", "lookupDict" },
     }
     local calls, restore = {}, {}
     local function replace(object, key, callback)

@@ -18,6 +18,12 @@ CATALOG = dependencies.ROOT / "tools/regression/catalog.json"
 SCHEMA = CATALOG.with_name("evidence.schema.json")
 REGISTRY = CATALOG.with_name("ui-surfaces.json")
 INSTALL_DELTA = CATALOG.with_name("install-delta.json")
+# One baseline per contract, including all host and UI cases. Inventory and
+# historical repair controls always use the reviewed baseline.
+MAIN_CONTRACTS = frozenset({
+    "selection.menus", "ui.rendered-geometry", "lookup.results", "notes.editor",
+    "runtime.resource-budget", "windows.page-preview", "vocab.storage-and-review",
+})
 DISTRIBUTION_CASES = {
     ("ui.surface-inventory", "inventory-and-impact"),
     ("ui.native-primitives", "title-dialog-text"),
@@ -121,6 +127,23 @@ def revision(ref):
         "dependency_lock_sha256": hashlib.sha256(
             git("show", f"{commit}:{dependencies.LOCK.as_posix()}")).hexdigest(),
     }
+
+
+def checked_main(catalog, archive):
+    from ui_test import checked_distribution
+
+    if archive is None:
+        raise ValueError("Main-reference evidence requires --main-zip")
+    ref = revision(catalog["mainBase"])
+    if ref["commit"] != catalog["mainBase"] or ref["tree"] != catalog["mainTree"]:
+        raise ValueError("Wrong main reference commit or tree")
+    if checked_distribution(archive) != catalog["mainZipSha256"]:
+        raise ValueError("Wrong main reference ZIP SHA-256")
+    return ref
+
+
+def distribution_for(contract, side, digests):
+    return digests["main" if side == "base" and contract in MAIN_CONTRACTS else side]
 
 
 def under(path, source):
@@ -368,7 +391,7 @@ def verify_fixture(row, evidence, files):
         raise ValueError(f"Wrong fixture hash for {row['contract']}/{row['case']}")
 
 
-def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
+def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, main_zip=None):
     impact = evidence["impact"]
     full = impact["method"] == "full"
     if evidence["phase"] == "release" and not full:
@@ -393,7 +416,18 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
         raise ValueError(f"Wrong evidence keys. Missing: {sorted(keys.keys() - rows.keys())}. "
                          f"Unexpected: {sorted(rows.keys() - keys.keys())}")
 
+    historical = evidence, archive_paths
+    use_main = MAIN_CONTRACTS.intersection(chosen) or "ui.surface-coverage" in chosen
+    if use_main or main_zip is not None:
+        if not archive_paths or not zip_digests:
+            raise ValueError("Main-reference verification requires both original distribution ZIPs")
+        main_ref = checked_main(catalog, main_zip)
+        zip_digests = {**zip_digests, "main": catalog["mainZipSha256"]}
+        main_inputs = ({**evidence, "base": main_ref}, {**archive_paths, "base": main_zip})
+
     for key, row in rows.items():
+        # Scope the inputs to this oracle. Never mutate the report or the inventory pair.
+        evidence, archive_paths = main_inputs if key[0] in MAIN_CONTRACTS else historical
         mode, assertion = keys[key]
         if row["mode"] != mode:
             raise ValueError(f"Evidence mode differs from the catalog for {'/'.join(key)}")
@@ -408,8 +442,9 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
             for observable in run["observables"]:
                 artifacts.check(observable)
             distribution = run.get("distribution_sha256")
-            if (zip_digests and (evidence["phase"] == "release" or key[:2] in DISTRIBUTION_CASES or distribution)
-                    and distribution != zip_digests[side]):
+            if (zip_digests and (evidence["phase"] == "release" or key[0] in MAIN_CONTRACTS
+                                 or key[:2] in DISTRIBUTION_CASES or distribution)
+                    and distribution != distribution_for(key[0], side, zip_digests)):
                 raise ValueError(f"Wrong {side} distribution SHA-256 for {'/'.join(key)}")
         if key[:2] == ("lookup.pencil-target", "usable-edges"):
             from ui import check_pencil_repair
@@ -860,7 +895,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None):
             verify_fixture(row, evidence, check_ui_surface_scope.FIXTURES)
             refs = {side: evidence[side]["commit"] for side in ("base", "candidate")}
             rebuilt = check_ui_surface_scope.build_row(
-                comparison.parent, artifacts.root, archive_paths, refs, evidence["rows"], key[2])
+                comparison.parent, artifacts.root, archive_paths, refs, evidence["rows"], key[2], main_zip=main_zip)
             if row != rebuilt:
                 raise ValueError("UI state coverage differs from archived scenario receipts")
         elif key[0] == "assistant.action-repair":
@@ -1087,6 +1122,7 @@ def main():
         operation.add_argument("--base", required=True, help="expected baseline ref")
         operation.add_argument("--candidate", default="HEAD", help="expected candidate ref")
         operation.add_argument("--harness", default="HEAD", help="expected test harness ref")
+    verify.add_argument("--main-zip", type=Path, help="pinned main reference for current UI parity")
     verify.add_argument("--base-zip", type=Path)
     verify.add_argument("--candidate-zip", type=Path)
     args = parser.parse_args()
@@ -1138,6 +1174,8 @@ def main():
             expected = revision(getattr(args, side))
             if evidence[side] != expected:
                 raise ValueError(f"Wrong {side} commit, tree or dependency lock SHA-256")
+        if (evidence["base"]["commit"], evidence["base"]["tree"]) != (catalog["reviewedBase"], catalog["reviewedTree"]):
+            raise ValueError("Report baseline differs from the reviewed historical revision")
         if evidence["harness_commit"] != commit_id(args.harness):
             raise ValueError("Wrong harness commit")
         if evidence["catalog_sha256"] != dependencies.sha256(CATALOG):
@@ -1160,7 +1198,7 @@ def main():
                            for side in ("base", "candidate")}
         artifacts = Artifacts(args.root)
         archive_paths = {side: getattr(args, f"{side}_zip") for side in zip_digests}
-        verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths)
+        verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths, args.main_zip)
         verify_inventory(evidence, artifacts, zip_digests)
         print(f"Verified {len(evidence['rows'])} regression evidence rows")
     except ModuleNotFoundError as error:

@@ -80,8 +80,11 @@ def verify_case(runtime, output, qemu, sysroot, expected, mode, phase, action, l
                "-E", f"LD_LIBRARY_PATH={runtime / 'libs'}:{sysroot / 'lib'}",
                "-E", "LD_BIND_NOW=1", "./luajit", *options, str(PROBE), str(path), phase, action, lifetime]
     run = subprocess.run(command, cwd=runtime, text=True, capture_output=True, timeout=30)
-    (output / f"{key}.log").write_text(run.stdout + run.stderr)
-    run.check_returncode()
+    log = run.stdout + run.stderr
+    (output / f"{key}.log").write_text(log)
+    if run.returncode:
+        # A failed job may stop before the per-case logs are uploaded.
+        raise RuntimeError(f"{key}: {qemu} exited with status {run.returncode}\n{log}")
     expected_mode = "true" if mode == "jit" else "false"
     if f"KINDLEHF_NATIVE_PDF_OK\tarm\t{expected_mode}" not in run.stdout:
         raise ValueError(f"{key}: packaged LuaJIT did not complete the expected mode")

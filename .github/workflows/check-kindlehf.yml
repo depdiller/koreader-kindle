@@ -43,7 +43,7 @@ jobs:
       - name: Install Lua and evidence validator dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends luajit lua-lpeg python3-jsonschema python3-pypdf qemu-user libc6-armhf-cross
+          sudo apt-get install -y --no-install-recommends luajit lua-lpeg python3-jsonschema python3-pypdf qemu-user libc6-armhf-cross libgcc-s1-armhf-cross
       - name: Validate UI surface registration
         run: |
           baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
@@ -194,6 +194,12 @@ jobs:
           curl --fail --location --silent --show-error --retry 3 \
             "https://github.com/koreader/koreader/releases/download/$version/koreader-appimage-x86_64-$version.AppImage" \
             --output "$RUNNER_TEMP/KOReader.AppImage"
+      - name: Download the main reference for UI parity
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.main_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/main-reference
       - name: Verify the highlight scenario and screenshot repeatability
         env:
           PROFILE: ${{ matrix.profile }}
@@ -206,9 +212,9 @@ jobs:
           done
           python3 tools/ui/compare_renders.py builds/ui-ci/attempt-{1,2} \
             > builds/ui-ci/highlight-repeatability.json
-          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          baseline="$MAIN_PARITY_REF"
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
             --profile "$PROFILE" --output builds/ui-ci/highlight-baseline
           python3 tools/ui/compare_renders.py builds/ui-ci/highlight-baseline builds/ui-ci/attempt-1 \
             > builds/ui-ci/highlight-comparison.json
@@ -216,7 +222,7 @@ jobs:
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
-          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          baseline="$MAIN_PARITY_REF"
           root=builds/selection-parity
           pair="$root/$PROFILE"
           for scenario in defaults quiet
@@ -227,7 +233,7 @@ jobs:
               args=(--avoid-flashing-ui)
             fi
             python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-              --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+              --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
               --profile "$PROFILE" "${args[@]}" --output "$pair/$scenario/base"
             python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
@@ -287,20 +293,23 @@ jobs:
           baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
           if python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
               --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
-              --profile "$PROFILE" --vocabulary manual --output builds/ui-ci/vocabulary-pencil-baseline
+              --profile "$PROFILE" --vocabulary pencil --output builds/ui-ci/vocabulary-pencil-baseline
           then
             echo "Baseline should fail the measured pencil-target assertion." >&2
             exit 1
           fi
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --profile "$PROFILE" --vocabulary pencil --output builds/ui-ci/vocabulary-pencil
           root=builds/pencil-evidence
           mkdir -p "$root/$PROFILE"/{base,candidate}
           files=(run.log profile.json dictionary-pencil.tsv dictionary-pencil-glyph.png)
           for file in "${files[@]}"
           do
             cp "builds/ui-ci/vocabulary-pencil-baseline/$file" "$root/$PROFILE/base/"
-            cp "builds/ui-ci/vocabulary-manual/$file" "$root/$PROFILE/candidate/"
+            cp "builds/ui-ci/vocabulary-pencil/$file" "$root/$PROFILE/candidate/"
           done
-          cp builds/ui-ci/vocabulary-manual/dictionary-pencil-input.tsv "$root/$PROFILE/candidate/"
+          cp builds/ui-ci/vocabulary-pencil/dictionary-pencil-input.tsv "$root/$PROFILE/candidate/"
           python3 tools/ui/check_pencil_repair.py "$root/$PROFILE/base" "$root/$PROFILE/candidate" \
             --evidence-root "$root" --comparison "$root/$PROFILE/comparison.json" > "$root/$PROFILE/row.json"
       - name: Save Dictionary repair evidence in this profile
@@ -372,19 +381,13 @@ jobs:
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --vocabulary definition --output builds/ui-ci/vocabulary-definition
-          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          baseline="$MAIN_PARITY_REF"
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
             --profile "$PROFILE" --vocabulary definition --output builds/ui-ci/vocabulary-definition-baseline
           python3 tools/ui/compare_renders.py --scene review \
             builds/ui-ci/vocabulary-definition-baseline builds/ui-ci/vocabulary-definition \
             > builds/ui-ci/vocabulary-review-comparison.json
-      - name: Download the main reference for capture
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.package.outputs.main_id }}
-          merge-multiple: true
-          path: ${{ runner.temp }}/main-reference
       - name: Install image comparison dependencies
         run: |
           sudo apt-get update
@@ -433,7 +436,7 @@ jobs:
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
-          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          baseline="$MAIN_PARITY_REF"
           root=builds/rendered-geometry-evidence
           pair="$root/$PROFILE"
           mkdir -p "$pair/candidate-controls"
@@ -443,7 +446,7 @@ jobs:
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
             --profile "$PROFILE" --menu-design stock --output "$pair/stock"
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
             --profile "$PROFILE" --menu-design project --output "$pair/base-controls/menu-design"
           for case in divider-and-content input-edges stock-control oracle-sensitivity
           do
@@ -510,13 +513,13 @@ jobs:
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
-          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          baseline="$MAIN_PARITY_REF"
           root=builds/window-budget-evidence
           pair="$root/$PROFILE"
           for repeat in 1 2
           do
             python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-              --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+              --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
               --profile "$PROFILE" --lifecycle 110 --lifecycle-budget --timeout 360 --output "$pair/base-$repeat"
             python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
@@ -535,21 +538,21 @@ jobs:
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
-          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          baseline="$MAIN_PARITY_REF"
           root=builds/page-preview-evidence
           pair="$root/$PROFILE"
           mkdir -p "$pair"/{base,candidate}
           cp -R builds/ui-ci/notes "$pair/candidate/notes"
           cp -R builds/ui-ci/vocabulary-definition "$pair/candidate/vocabulary"
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
             --profile "$PROFILE" --notes --output "$pair/base/notes"
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
             --profile "$PROFILE" --vocabulary definition --output "$pair/base/vocabulary"
           if [[ "$PROFILE" == compact ]]; then
             python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-              --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+              --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
               --profile "$PROFILE" --lifecycle 110 --lifecycle-budget --timeout 360 --output "$pair/base/lifecycle"
             python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
@@ -564,8 +567,8 @@ jobs:
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
-          baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
-          base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+          baseline="$MAIN_PARITY_REF"
+          base_zip="$RUNNER_TEMP/main-reference/kindle.zip"
           candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
           image="$RUNNER_TEMP/KOReader.AppImage"
           lookup="builds/lookup-results-evidence"
@@ -1150,6 +1153,12 @@ jobs:
           artifact-ids: ${{ needs.package.outputs.baseline_id }}
           merge-multiple: true
           path: checked-baseline
+      - name: Download the main reference for evidence replay
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.main_id }}
+          merge-multiple: true
+          path: main-reference
       - name: Verify report schema, artifact hashes and rendered measurements
         run: |
           sudo apt-get update
@@ -1172,7 +1181,7 @@ jobs:
             --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
           /usr/bin/python3 tools/regression_evidence.py assemble evidence-selection/*/*-row.json \
             --base "$base" --phase local > evidence-selection/selection-parity.json
-          /usr/bin/python3 tools/regression_evidence.py verify evidence-selection/selection-parity.json \
+          /usr/bin/python3 tools/regression_evidence.py verify --main-zip "main-reference/kindle.zip" evidence-selection/selection-parity.json \
             --root evidence-selection --phase local --base "$base" \
             --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
       - name: Verify the combined archive evidence and packaging inventories
@@ -1242,7 +1251,7 @@ jobs:
             --candidate-zip checked-package/kindle.zip > evidence-ui-inventory/row.json
           mkdir -p evidence-vocabulary-reads
           /usr/bin/python3 tools/check_vocab_reads.py evidence-vocabulary-reads --evidence-root . \
-            --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip > evidence-vocabulary-reads/row.json
+            --base-zip main-reference/kindle.zip --candidate-zip checked-package/kindle.zip > evidence-vocabulary-reads/row.json
           mkdir -p evidence-ui-row-allocations
           /usr/bin/python3 tools/ui/check_row_layout.py evidence-ui-row-allocations \
             --case allocations-and-thresholds --profile host --evidence-root . \
@@ -1277,23 +1286,23 @@ jobs:
             --base "$base")
           /usr/bin/python3 tools/regression_evidence.py assemble "${combined[@]}" --phase local > combined-regression-evidence.json
           replay="$RUNNER_TEMP/verified-evidence"
-          /usr/bin/python3 -B tools/stage_regression_replay.py combined-regression-evidence.json --root . --output "$replay"
-          /usr/bin/python3 tools/regression_evidence.py verify "$replay/combined-regression-evidence.json" \
+          /usr/bin/python3 -B tools/stage_regression_replay.py --main-zip "main-reference/kindle.zip" combined-regression-evidence.json --root . --output "$replay"
+          /usr/bin/python3 tools/regression_evidence.py verify --main-zip "$replay/main-reference/kindle.zip" "$replay/combined-regression-evidence.json" \
             --root "$replay" --phase local --base "$base" \
             --base-zip "$replay/checked-baseline/kindle.zip" --candidate-zip "$replay/checked-package/kindle.zip"
-          /usr/bin/python3 tools/check_ui_surface_scope.py "$replay/combined-regression-evidence.json" \
+          /usr/bin/python3 tools/check_ui_surface_scope.py --main-zip "$replay/main-reference/kindle.zip" "$replay/combined-regression-evidence.json" \
             --root "$replay" --base-zip "$replay/checked-baseline/kindle.zip" \
             --candidate-zip "$replay/checked-package/kindle.zip" > "$replay/ui-coverage.json"
           printf 'verified=true\n' >> "$GITHUB_OUTPUT"
           if [[ "$REQUIRE_FULL_EVIDENCE" == true ]]; then
-            /usr/bin/python3 tools/check_ui_surface_scope.py combined-regression-evidence.json --root . \
+            /usr/bin/python3 tools/check_ui_surface_scope.py --main-zip "main-reference/kindle.zip" combined-regression-evidence.json --root . \
               --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip \
               --rows-out evidence-ui-coverage > /dev/null
             /usr/bin/python3 tools/regression_evidence.py assemble "${combined[@]}" evidence-ui-coverage/*-row.json \
               --phase release > release-regression-evidence.json
             release="$RUNNER_TEMP/verified-release-evidence"
-            /usr/bin/python3 -B tools/stage_regression_replay.py release-regression-evidence.json --root . --output "$release"
-            /usr/bin/python3 tools/regression_evidence.py verify "$release/combined-regression-evidence.json" \
+            /usr/bin/python3 -B tools/stage_regression_replay.py --main-zip "main-reference/kindle.zip" release-regression-evidence.json --root . --output "$release"
+            /usr/bin/python3 tools/regression_evidence.py verify --main-zip "$release/main-reference/kindle.zip" "$release/combined-regression-evidence.json" \
               --root "$release" --phase release --base "$base" \
               --base-zip "$release/checked-baseline/kindle.zip" --candidate-zip "$release/checked-package/kindle.zip"
             sha=$(sha256sum "$release/checked-package/kindle.zip" | cut -d ' ' -f 1)

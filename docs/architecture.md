@@ -39,17 +39,21 @@ _Рабочая сборка Kindle HF на базе KOReader v2025.10. Архи
 
 ## Модули
 
-Сборщик помещает 13 модулей в подпапку `koreader/patches/kindlehf/`. Загрузчик верхнеуровневых Lua-патчей её не обходит. Владельцы загружают модули явно из `DataStorage:getDataDir()`, поэтому один комплект поддерживает отдельный `KO_HOME`.
+[Контракты, матрицы и владельцы девяти блоков](tasks/kh1/contracts.md). Сборщик помещает 18 модулей в подпапку `koreader/patches/kindlehf/`. Загрузчик верхнеуровневых Lua-патчей её не обходит. Владельцы загружают модули явно из `DataStorage:getDataDir()`, поэтому один комплект поддерживает отдельный `KO_HOME`.
 
 | Каталог и модули | Владелец и граница |
 | --- | --- |
+| [assistant](../addons/modules/kindlehf/assistant/) · `definition.lua` | KOAssistant сохраняет исходное слово при вложенном поиске и определяет вид ответа. |
+| [lookup](../addons/modules/kindlehf/lookup/) · `source.lua` | Dictionary и Translator проверяют принадлежность документа и выделения, выбирают слово и источник. |
+| [platform](../addons/modules/kindlehf/platform/) · `library.lua` | FileManager выбирает библиотеку при запуске и формирует изменение настроек для следующего запуска. |
+| [vocabulary](../addons/modules/kindlehf/vocabulary/) · `card.lua` | Проверка позиции источника и происхождения определения перед сохранением. |
 | [selection](../addons/modules/kindlehf/selection/) · `actions.lua` | ReaderHighlight собирает видимые штатные и проектные действия. Компактное меню управляет показом и вызовом. |
 | [ui](../addons/modules/kindlehf/ui/) · `action-anchors.lua`, `action-rows.lua` | Общий расчёт размещения, размеров и раскладки. Патч 2-action-layout связывает расчёт со штатными виджетами. |
 | [ui](../addons/modules/kindlehf/ui/) · `book-note.lua` | Просмотр заметки и фрагмента книги. Патч 24 подключает модуль, а редактор 25 открывает его со своим владельцем. |
 | [ui](../addons/modules/kindlehf/ui/) · `page-preview.lua`, `source-thumbnails.lua` | Vocabulary. Номер и диапазон страницы, очередь запросов и отмена. Отрисовка страницы остаётся у ReaderThumbnail. |
 | [vocabulary](../addons/modules/kindlehf/vocabulary/) · `sqlite.lua`, `queries.lua`, `writes.lua` | Vocabulary. Подготовка и закрытие statement, чтение и команды записи. Патч 27 передаёт зависимости штатного плагина и путь к базе. |
 | [vocabulary](../addons/modules/kindlehf/vocabulary/) · `review.lua`, `viewer.lua`, `words-row.lua` | Vocabulary. Состояние сессии Review, виджет карточки и строка списка. Патч 27 связывает эти части с окнами и действиями. |
-| [pdf](../addons/modules/kindlehf/pdf/) · `note-contents.lua` | PdfDocument. Запись текста одной или нескольких PDF-аннотаций через адаптер штатного документа. Транзакционный примитив поставляется с закреплённой ARM-библиотекой MuPDF. |
+| [pdf](../addons/modules/kindlehf/pdf/) · `note-placements.lua`, `note-contents.lua` | PdfDocument проверяет геометрию всех страниц до записи. Запись текста одной или нескольких PDF-аннотаций через адаптер штатного документа. Транзакционный примитив поставляется с закреплённой ARM-библиотекой MuPDF. |
 
 ### Миграция Vocabulary W03
 
@@ -57,7 +61,7 @@ _Рабочая сборка Kindle HF на базе KOReader v2025.10. Архи
 
 ## Проектные diff
 
-Семь diff в [addons/overrides](../addons/overrides/) меняют файлы закреплённой поставки на этапе сборки. Их владельцы проверяют новый контекст при обновлении upstream. FFI и sidecar последовательно меняют один `ffi/util.lua`. PDF-заметки и обложки последовательно меняют `pdfdocument.lua`. Порядок задаёт [сборщик](../tools/build.py).
+Восемь diff в [addons/overrides](../addons/overrides/) меняют файлы закреплённой поставки на этапе сборки. Их владельцы проверяют новый контекст при обновлении upstream. FFI и sidecar последовательно меняют один `ffi/util.lua`. PDF-заметки и обложки последовательно меняют `pdfdocument.lua`. Порядок задаёт [сборщик](../tools/build.py).
 
 | Diff | Владелец и изменяемый вход |
 | --- | --- |
@@ -67,6 +71,7 @@ _Рабочая сборка Kindle HF на базе KOReader v2025.10. Архи
 | [dictionary-edit-button.patch](../addons/overrides/dictionary-edit-button.patch) | Штатный DictQuickLookup. Точка настройки размера Edit и зазора рядом с текстом найденного слова. |
 | [pdf-note-transaction.patch](../addons/overrides/pdf-note-transaction.patch) | PdfDocument и ReaderBookmark. Согласованная запись заметки в MuPDF и состояние книги при отказе. |
 | [cover-screenshot.patch](../addons/overrides/cover-screenshot.patch) | Обложки и снимки экрана. FileManagerBookInfo, Screenshoter и документные API, включая PDF и KoptInterface. |
+| [quote-background.patch](../addons/overrides/quote-background.patch) | ScrollTextWidget передаёт цвет фона цитаты при создании и обновлении. |
 | [simpleui-clock.patch](../addons/overrides/simpleui-clock.patch) | SimpleUI. Верхняя панель обновляет измеренные области часов и сохраняет таймер. Применяется к необязательному плагину полного ZIP. |
 
 Полная сборка также применяет [diff запуска и OTA](../addons/kual/project-launch.patch) к `koreader.sh` и `otamanager.lua`, устанавливает [скрипт KUAL](../addons/kual/koreader-ext.sh) и сохраняет историческую [правку комментария reader.lua](../runtime/overrides/reader.patch). Отдельно упаковывается согласованная [замена libwrap-mupdf.so](../addons/native/pdf-note/lock.json). Пин исходников и контрольные суммы связывают её с версией ядра.

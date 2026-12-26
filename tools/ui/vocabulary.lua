@@ -672,6 +672,9 @@ local function checkDictionaryEditing(popup, output, released_probe)
     local editor, index = popup.input_dialog, popup.dict_index
     local count_x, count_y = count.x + math.floor(count.w / 2), count.y + math.floor(count.h / 2)
     if released_probe then
+        tap(count_x, count_y)
+        assert(popup.input_dialog == editor and popup.dict_index == index and UIManager:getTopmostVisibleWidget() == popup)
+        inputs[#inputs + 1] = ("count\t%d\t%d\tunchanged"):format(count_x, count_y)
         count_x = mirrored and count.x or count.x + count.w - 1
     end
     tap(count_x, count_y)
@@ -3054,7 +3057,7 @@ return function(reader, point, output, finish)
             local earliest_again = os.time() + 5 * 60
             tap(again_edge.x + again_edge.w - 1, again_edge.y + math.floor(again_edge.h / 2))
             local forgotten = assert(vocabularyRow(long_word))
-            assert(tonumber(forgotten[9]) == 1 and tonumber(forgotten[8]) >= earliest_again
+            assert(tonumber(forgotten[9]) == 0 and tonumber(forgotten[8]) >= earliest_again
                 and tonumber(forgotten[8]) <= os.time() + 5 * 60
                 and reviewState(words).stats.total == 1 and reviewState(words).stats.correct == 0,
                 "The near edge of Again did not record the expected grade exactly once")

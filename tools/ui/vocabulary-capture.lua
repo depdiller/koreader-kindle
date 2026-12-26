@@ -92,7 +92,21 @@ return function(reader, _, output, finish)
         return prev_log(self, message, update, ...)
     end
 
+    -- Keep relative schedule labels stable and give successive saves distinct
+    -- creation times. UI deadlines continue to use the real monotonic clock.
+    local wall_time, save = os.time, notes.saveDefinition
+    local now = wall_time{year = 2026, month = 12, day = 26, hour = 12}
+    os.time = function(date)
+        if date then return wall_time(date) end
+        return now
+    end
+    notes.saveDefinition = function(...)
+        now = now + 1
+        return save(...)
+    end
+
     local function endTest(ok, err)
+        os.time, notes.saveDefinition = wall_time, save
         dbg.v = prev_log
         geography:close()
         headers:close()

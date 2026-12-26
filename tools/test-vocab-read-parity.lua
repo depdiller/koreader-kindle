@@ -1,5 +1,7 @@
-local install, database, mode = arg[1], arg[2], arg[3]
-assert(install and database and (mode == "current" or mode == "legacy"))
+local install, database, mode, schema = arg[1], arg[2], arg[3], arg[4]
+local by_id = schema == "id"
+assert(by_id or schema == "word")
+assert(install and database and mode)
 package.path = install .. "/common/?.lua;" .. install .. "/?.lua;" .. package.path
 
 local ffi = require("ffi")
@@ -16,6 +18,31 @@ end
 
 local SQ3 = require("lua-ljsqlite3/init")
 local Utf8Proc = require("ffi/utf8proc")
+local completeCards
+if by_id then
+    local directory = assert(database:match("^(.*)/vocabulary_builder%.sqlite3$"))
+    package.loaded.datastorage = {
+        getSettingsDir = function() return directory end,
+        getDataDir = function() return install end,
+    }
+    package.loaded.device = { canUseWAL = function() return false end }
+    package.loaded.logger = { dbg = function() end }
+    if mode == "migrate" then
+        local db = dofile(install .. "/plugins/vocabbuilder.koplugin/db.lua")
+        assert(db.path == database)
+        return
+    end
+    package.loaded["apps/reader/readerui"] = { init = function() end }
+    for _, name in ipairs({ "ui/event", "libs/libkoreader-lfs", "util" }) do
+        package.loaded[name] = {}
+    end
+    -- The evidence host has no LPeg. Use the archive's pure Lua decoder
+    -- for these JSON arrays, keeping the real source and SQL predicates.
+    package.loaded.json = require("dkjson")
+    dofile(install .. "/patches/26-vocab-notes.lua")
+    completeCards = assert(package.loaded.vocab_notes.completeCardCondition)
+end
+
 local native_open = SQ3.open
 local conn, fail_open, opened = nil, false, 0
 local function open(path, access)
@@ -34,7 +61,7 @@ if query_file then
     query_file:close()
     local SQLite = dofile(modules .. "sqlite.lua")
     query = dofile(modules .. "queries.lua").new(SQLite, open, database, Utf8Proc.lowercase,
-        function() return cutoff end)
+        function() return cutoff end, completeCards)
 else
     local patch = assert(io.open(install .. "/patches/27-vocab-anki.lua", "r"))
     local source = patch:read("*a")
@@ -42,10 +69,11 @@ else
     local first = assert(source:find("local function readVocabulary(action)", 1, true))
     local last = assert(source:find("\nlocal function writeVocabulary(", first, true))
     local functions = assert(loadstring(source:sub(first, last - 1) .. [[
-        return { getWords = getWords, getDueWords = getDueWords, getReviewCard = getReviewCard, summary = summary }
+        return { getWords = getWords, getDueWords = getDueWords, getDueCardIds = getDueCardIds,
+            getReviewCard = getReviewCard, summary = summary }
     ]], "@27-vocab-anki.lua:read-queries"))
     query = setfenv(functions, setmetatable({
-        SQ3 = { open = open }, db_location = database, Utf8Proc = Utf8Proc,
+        completeCards = completeCards, SQ3 = { open = open }, db_location = database, Utf8Proc = Utf8Proc,
         os = { time = function() return cutoff end },
     }, { __index = _G }))()
 end
@@ -69,35 +97,40 @@ local function words(label, text)
     local result, problem = measure(query.getWords, text)
     assert(result, tostring(problem))
     emit("list", label, #result)
-    for _, word in ipairs(result) do emit("word", word.word, word.due_time, word.book_title) end
+    for _, row in ipairs(result) do
+        if by_id then
+            emit("word", row.word, row.due_time, row.book_title, row.id, row.excerpt)
+        else
+            emit("word", row.word, row.due_time, row.book_title or "", row.word, "")
+        end
+    end
 end
 
 words("all")
 words("normalized", "STRASSE")
 words("russian", "МОСКВА")
 words("literal", "%_")
-local due, error_message = measure(query.getDueWords, cutoff)
+local due, error_message = measure(by_id and assert(query.getDueCardIds) or query.getDueWords, cutoff)
 assert(due, tostring(error_message))
 emit("due", #due, table.concat(due, " "))
 local summary, summary_error = measure(query.summary)
 assert(summary, tostring(summary_error))
 emit("summary", summary.count, summary.due, summary.next_due)
 
-for _, term in ipairs({ "alpha", "hidden", "future", "STRASSE", "Straße", "alpha' OR TRUE --" }) do
+for i = 5, #arg do
+    local term = arg[i]
     local record, issue = measure(query.getReviewCard, term, cutoff)
-    if mode == "legacy" and (term == "alpha" or term == "Straße") then
+    if mode == "legacy" and not by_id then
         assert(record == nil and tostring(issue):find("no such column: note", 1, true), tostring(issue))
-        emit("card", term, "missing-note-column")
-    elseif record == nil and mode == "legacy" then
-        assert(tostring(issue):find("no such column: note", 1, true), tostring(issue))
         emit("card", term, "missing-note-column")
     elseif record == false then
         emit("card", term, false)
     else
         assert(record, tostring(issue))
-        emit("card", term, record.create_time, record.review_time, record.due_time, record.review_count,
+        assert(not by_id or record.id == term)
+        emit("card", term, record.word, record.create_time, record.review_time, record.due_time, record.review_count,
             record.streak_count, record.note, record.source, record.prev_context, record.next_context,
-            record.highlight, record.book_title)
+            record.highlight, record.book_title, record.definition_kind, record.definition_word)
     end
 end
 

@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 
 
-ORACLE = "dictionary-pencil-edges-v1"
+ORACLE = "dictionary-pencil-edges-v2"
 BASE_ASSERTION = "PENCIL_HITBOX_BELOW_PROFILE_TARGET"
 ALLOWED_DELTAS = ["pencil-hitbox", "dictionary-header-spacing"]
 FILES = ["profile.json", "dictionary-pencil.tsv", "dictionary-pencil-glyph.png"]
@@ -34,8 +34,8 @@ def read_run(directory):
     for field, length in (("source", 40), ("distribution_sha256", 64), ("appimage_sha256", 64)):
         if not re.fullmatch(rf"[0-9a-f]{{{length}}}", profile.get(field, "")):
             raise ValueError(f"{directory}: missing {field}")
-    if profile["vocabulary"] != "manual":
-        raise ValueError(f"{directory}: expected the manual Vocabulary scenario")
+    if profile["vocabulary"] != "pencil":
+        raise ValueError(f"{directory}: expected the dedicated pencil scenario")
     geometry = tsv(directory / FILES[1], ["part", "x", "y", "w", "h"], ["pencil", "glyph", "count"])
     for part, values in geometry.items():
         x, y, w, h = dimensions = tuple(map(int, values))
@@ -78,11 +78,13 @@ def compare(before, after):
     x, y, w, h = candidate["pencil"]
     edges = {"left": (x, y + h // 2), "right": (x + w - 1, y + h // 2),
              "top": (x + w // 2, y), "bottom": (x + w // 2, y + h - 1)}
-    samples = tsv(after / "dictionary-pencil-input.tsv", ["sample", "x", "y", "result"], [*edges, "count"])
+    samples = tsv(after / "dictionary-pencil-input.tsv", ["sample", "x", "y", "result"], [*edges, "count", "count-near-pencil"])
     for name, (sx, sy) in edges.items():
         if samples[name] != [str(sx), str(sy), "edit"]:
             raise ValueError(f"Pencil {name} edge did not open the editor")
     x, y, w, h = candidate["count"]
+    if samples["count-near-pencil"] != [str(x + w - 1), str(y + h // 2), "unchanged"]:
+        raise ValueError("Pencil stole a tap on the last pixel of the counter")
     if samples["count"] != [str(x + w // 2), str(y + h // 2), "unchanged"]:
         raise ValueError("Dictionary counter did not preserve the current article")
     return {

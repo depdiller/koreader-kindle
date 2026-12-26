@@ -17,12 +17,12 @@ from ui.check_pencil_repair import describe
 
 
 CASES = {"actions-and-order": ("defaults",), "refresh-and-clear": ("defaults", "quiet")}
-ORACLE = "selection-parity-v1"
+ORACLE = "selection-parity-v2"
 FIXTURES = ("tools/ui_test.py", "tools/ui/highlight.lua")
-ACTIONS = ("hl.dict", "hl.translate", "hl.lighten", "hl.note", "hl.search", "hl.copy", "hl.ai")
+ACTIONS = ("hl.search", "hl.lighten", "hl.note", "hl.copy", "hl.translate", "hl.dict", "hl.ai")
 READER_PNG = ("highlight-reader-before.png", "highlight-reader-after.png")
-DISPATCH = ("lookupDict", "translate", "saveHighlightFormatted", "addNote",
-            "onHighlightSearch", "clipboard", "menu")
+DISPATCH = ("onHighlightSearch", "saveHighlightFormatted", "addNote", "clipboard",
+            "translate", "lookupDict", "menu")
 
 
 def inspect(directory, scenario):

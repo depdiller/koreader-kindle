@@ -4,11 +4,12 @@
 import argparse
 from pathlib import Path
 import shutil
+import subprocess
 
-from regression_evidence import Artifacts, read_json, safe_relative
+from regression_evidence import Artifacts, CATALOG, MAIN_CONTRACTS, checked_main, read_json, safe_relative
 
 
-def stage(report_path, root, output):
+def stage(report_path, root, output, main_zip=None):
     report = read_json(report_path)
     artifacts = Artifacts(root)
     files = {}
@@ -33,13 +34,24 @@ def stage(report_path, root, output):
             add(comparison[side])
 
     # The verifier also passes these paths to archive-specific oracles.
-    for directory in ("checked-baseline", "checked-package"):
+    directories = ["checked-baseline", "checked-package"]
+    main_option = ""
+    if main_zip is not None or any(row["contract"] in MAIN_CONTRACTS for row in report["rows"]):
+        source = artifacts.root / "main-reference/kindle.zip"
+        if main_zip is not None and main_zip.resolve(strict=True) != source.resolve(strict=True):
+            raise ValueError("Replay requires main-reference/kindle.zip under the evidence root")
+        directories.append("main-reference")
+        main_option = ' --main-zip "$replay/main-reference/kindle.zip"'
+    for directory in directories:
         for name in ("kindle.zip", "SHA256SUMS"):
             relative = Path(directory) / name
             path = (artifacts.root / relative).resolve(strict=True)
             if not path.is_relative_to(artifacts.root) or not path.is_file():
                 raise ValueError(f"Distribution file is outside the evidence root: {relative}")
             files[relative] = path
+
+    if main_option:
+        checked_main(read_json(CATALOG), source)
 
     output.mkdir()
     for relative, source in files.items():
@@ -63,7 +75,7 @@ artifact and run the command below.
 /usr/bin/python3 tools/regression_evidence.py verify "$replay/combined-regression-evidence.json" \\
   --root "$replay" --phase {report["phase"]} --base {report["base"]["commit"]} \\
   --candidate {report["candidate"]["commit"]} --harness {report["harness_commit"]} \\
-  --base-zip "$replay/checked-baseline/kindle.zip" --candidate-zip "$replay/checked-package/kindle.zip"
+  --base-zip "$replay/checked-baseline/kindle.zip" --candidate-zip "$replay/checked-package/kindle.zip"{main_option}
 ```
 """, encoding="utf-8")
     print(f"Staged {len(files)} replay inputs in {output}")
@@ -74,10 +86,11 @@ def main():
     parser.add_argument("report", type=Path)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--main-zip", type=Path)
     args = parser.parse_args()
     try:
-        stage(args.report, args.root, args.output)
-    except (OSError, ValueError, KeyError, TypeError) as error:
+        stage(args.report, args.root, args.output, args.main_zip)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Could not stage regression replay: {error}\n")
 
 

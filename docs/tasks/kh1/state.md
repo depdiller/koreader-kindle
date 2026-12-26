@@ -12,5 +12,24 @@ task-coordinator v8.1 · проект v1 · координатор проект�
 - [assistant](assistant.md) 01a2b1d5-973d-7fc3-835d-2d1b7113b04b (D 01a2b1d5-982e-7e00-ba14-e620705d5ad5) — KOAssistant plugin, 23, ffi-subprocess
 - [platform](platform.md) 01a2b1d5-a4f4-7841-b2a3-f6cd8883843e (D 01a2b1d5-a622-70a2-a8cf-fee47575e29e) — Платформа и библиотека 1,29,292, cover-screenshot, simpleui-clock
 - [delivery](delivery.md) 01a2b1d5-b0ad-7431-a1a0-8d41adebf994 (D 01a2b1d5-b194-77b3-9673-806041e93868) — Сборка, KUAL, CI и регрессионная инфраструктура tools, workflows
+## KH1-I · интеграция
+
+Проект принят в fdb2e1a. 0573ab3 объединяет результаты лидеров с 8d22a5e. 76434cc добавляет проверку реестра. Один координатор ведёт индекс и PR. Ходы реализации:
+
+- ui 01a2b1da-79df-7092-861d-3bf4e2b21761
+- reading 01a2b1da-93b5-7683-a4a9-bec99c01ab31
+- notes 01a2b1da-b3ca-72f3-b253-8b0c12a95b6d
+- lookup 01a2b1da-bdd6-7503-a3fe-98d7b1f7b65c
+- vocab 01a2b1da-6144-7cc3-af35-a3c4a961a371
+- storage 01a2b1da-7243-7dc3-ad80-fc03d2f818e5
+- assistant 01a2b1da-9aa8-7d51-a114-1666cabcf385
+- platform 01a2b1da-a997-7f43-bcb0-9a1f98de795c
+- delivery 01a2b1da-813d-7f82-9754-1d2c13f19856
+
+KH1-R storage 01a2b1dd-e4e1-7100-ad01-89a2691c63f1. KH1-V notes 01a2b1e3-4fd2-7111-a6bc-edaf45b50568, delivery 01a2b1e4-8a5e-76d2-9973-9a7d900df3af. KH1-M delivery 01a2b1e6-70fc-7a20-8707-41709b8762ee.
+
 ## Приёмка
-Проверить реальное поведение с 8d22a5e, актуализировать каталог и список изменений установки. Затем сравнить сборки и UI для трёх профилей, проверить CI по конкретной ревизии и ZIP. Результат c91add1 отдельно от кандидата.
+
+- ZIP 0573ab3, SHA-256 18a53c40c2a305edb44278f545ad37eb69235564e119c6532b7f419ef0334fac. Локально check.sh и по 12 сценариев compact, paperwhite12, paperwhite12-landscape с одним циклом меню, lifecycle 2. Сравнение capture с main на AppImage aarch64 v2025.10 после стабилизации часов — 55 кадров на профиль, 16 прямоугольников, 16 заголовков, 22 обновления. У обоих ZIP 16/16 проб PDF на QEMU ARM.
+- 32335ff сохраняется для миграции и отрицательных контролей. На compact подтверждены PENCIL_HITBOX_BELOW_PROFILE_TARGET, WORD_WINDOW_LEFT_PARTIALLY_PATCHED и WORDS_BOUNDARY_TAP_SELECTED_CHECKBOX. Для запуска используется исходный Highlight старой ревизии и для двух проб однословной базы — сценарий c91add1. Паритет с 8d22a5e отдельно от этих измерений. Для новой базы закреплены дерево и хеш ZIP в каталоге.
+- Сбой CI 51934226797 на ARM до запуска сценария воспроизведён без libgcc_s.so.1. Добавлен libgcc-s1-armhf-cross. Приёмка остаётся открытой до проверки свежего слияния в Actions и полного покрытия. 63 состояния из 74 с заявленными пробелами. Установка исключена до автоматической приёмки.
