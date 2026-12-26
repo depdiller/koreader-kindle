@@ -288,6 +288,11 @@ function TranslationView:updateDock()
         UIManager:setDirty("all", self.frame_refresh_mode, self.frame.dimen)
         return TextViewer.reinit(self)
     end
+    if dock_height ~= dock.dimen.h then
+        -- A wrapped action row moves the centered dialog. Include the old
+        -- bounds as well as the new ones queued by onShow after layout.
+        UIManager:setDirty("all", self.frame_refresh_mode, self.frame.dimen:copy())
+    end
     self.button_table:free()
     self.button_table = buttons
     dock[1] = buttons

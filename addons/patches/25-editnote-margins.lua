@@ -275,6 +275,20 @@ function ReaderHighlight:editNote(index, is_new_note, text, owner)
     return self.ui.bookmark:setBookmarkNote(index, is_new_note, text, refreshNoteMarker, owner)
 end
 
+-- Only this editor's keyboard is part of the same cancel repaint. Keep the
+-- native close event (input method, focus and visibility) and fullscreen policy.
+local function cancelEditor(dialog)
+    local keyboard = dialog._input_widget and dialog._input_widget.keyboard
+    if dialog.fullscreen or not keyboard or not keyboard._refresh or not UIManager:isWidgetShown(keyboard) then
+        return UIManager:close(dialog, "ui")
+    end
+    local previous, refresh = rawget(keyboard, "_refresh"), keyboard._refresh
+    keyboard._refresh = function(kb, _, fullscreen) return refresh(kb, false, fullscreen) end
+    local ok, err = pcall(UIManager.close, UIManager, dialog, "ui")
+    keyboard._refresh = previous
+    if not ok then error(err, 0) end
+end
+
 local orig_setBookmarkNote = ReaderBookmark.setBookmarkNote
 function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, caller_callback, owner)
     local remove_from_details = not is_new_note and getRemoveBookmarkCallback()
@@ -311,7 +325,7 @@ function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, ca
             end
             -- The temporary highlight can extend past both editor and keyboard.
             -- Repaint the full page without asking for a flashing waveform.
-            local function cancel() UIManager:close(dialog, "ui") end
+            local function cancel() cancelEditor(dialog) end
             row[1].callback = cancel
             local save_button = row[3]
             local save = save_button.callback
