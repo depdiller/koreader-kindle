@@ -68,7 +68,7 @@ function ChatActions.showTags(owner, document_path, chat_id, history, navigation
         addRow("#" .. tag .. " ✕", function() changeTag(tag, true) end)
     end
     local remaining = 5
-    for _, tag in ipairs(history:getAllTags()) do
+    for index, tag in ipairs(history:getAllTags()) do
         if remaining == 0 then break end
         if not current[tag] then
             if remaining == 5 then addRow(_("Add existing tag:")) end
