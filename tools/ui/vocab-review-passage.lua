@@ -33,7 +33,7 @@ end
 local function viewerAction(widget, label)
     for _, row in ipairs(widget.buttons_table or widget.buttons) do
         for _, button in ipairs(row) do
-            if button.text == label then return button end
+            if button.text == label or button.action_label == label then return button end
         end
     end
 end
@@ -41,7 +41,7 @@ end
 local function reviewAction(widget, label)
     for _, row in ipairs(widget.layout) do
         for _, button in ipairs(row) do
-            if button.text == label then return button end
+            if button.text == label or button.action_label == label then return button end
         end
     end
 end
@@ -52,14 +52,14 @@ local function state(view)
         item = view.review_item, revealed = view.review_revealed, stats = view.review_stats,
     }
     return {
-        queue = review.queue, index = review.index, word = review.item and review.item.word or "",
+        id = review.item and review.item.id, queue = review.queue, index = review.index, word = review.item and review.item.word or "",
         note = review.item and review.item.note or "", revealed = review.revealed == true,
         total = review.stats.total, correct = review.stats.correct,
     }
 end
 
 local function identical(a, b)
-    if a.index ~= b.index or a.word ~= b.word or a.note ~= b.note or a.revealed ~= b.revealed
+    if a.id ~= b.id or a.index ~= b.index or a.word ~= b.word or a.note ~= b.note or a.revealed ~= b.revealed
             or a.total ~= b.total or a.correct ~= b.correct or #a.queue ~= #b.queue then return false end
     for i, word in ipairs(a.queue) do
         if word ~= b.queue[i] then return false end
@@ -134,7 +134,8 @@ local function writeAndGrade(reader, point, output)
     copy:close()
     book:close()
     local highlight = reader.highlight
-    selectWord(reader, "Reader", point)
+    local selection = selectWord(reader, "Reader", point)
+    local entry = require("vocab_notes").capture("Reader", nil, reader, selection)
     gesture("hold_release", point)
     local dialog = assert(highlight.highlight_dialog)
     local dictionary
@@ -160,9 +161,9 @@ local function writeAndGrade(reader, point, output)
     snapshot(output, "failed-add")
     exec("DROP TRIGGER reject_add")
     tap(action)
-    assert(action.text == "View card")
+    assert(action.text == "Add to Vocabulary" and popup._vocabulary_card_count == 1)
     snapshot(output, "added")
-    tap(action)
+    popup:openVocabularyCards()
     local card = top()
     assert(card.title == "Reader" and card.text:find("person", 1, true))
     trace.dictionary = card.title
@@ -170,7 +171,19 @@ local function writeAndGrade(reader, point, output)
     popup:onClose()
 
     local Viewer = require("koassistant_chatgptviewer")
+    local function byKind(kind)
+        local current = top()
+        if current.item.definition_kind ~= kind then
+            tap(current.next_card)
+            current = top()
+        end
+        assert(current.item.definition_kind == kind)
+        return current
+    end
+    local history = require("koassistant_message_history"):new()
+    history:addAssistantMessage("An offline answer for the Vocabulary fixture.")
     local viewer = Viewer:new{
+        original_history = history, _vocabulary_entry = entry,
         title = "Quick Define", text = "An offline answer for the Vocabulary fixture.",
         original_highlighted_text = "AI fixture", _ui = reader,
         configuration = { features = { dictionary_view = true, minimal_buttons = true, vocab_word_auto_added = true } },
@@ -179,31 +192,34 @@ local function writeAndGrade(reader, point, output)
     local add_ai = assert(viewer.button_table:getButtonById("vocab_add"))
     assert(add_ai.text == "Add to Vocabulary")
     tap(add_ai)
-    notification("Added 'AI fixture' to vocabulary")
+    tap(assert(top().button_table:getButtonById("add_new_card")))
+    notification("Added 'Reader' to vocabulary")
+    snapshot(output, "assistant-full")
     Viewer.buildTextSelectionPopup("Offline selected AI definition", {
-        owner = viewer, ui = reader, original_highlighted_text = "AI fixture",
+        owner = viewer, ui = reader, vocabulary_entry = entry, original_highlighted_text = "AI fixture",
     })
     tap(assert(top():getButtonById("save_definition")))
+    tap(assert(byKind("ai").button_table:getButtonById("replace_card")))
     notification("Definition saved to Vocabulary.")
     snapshot(output, "assistant")
-    tap(add_ai)
-    card = top()
-    assert(card.title == "AI fixture")
+    viewer:openVocabularyCards()
+    card = byKind("ai")
+    assert(card.title == "Reader" and card.item.note == "Offline selected AI definition")
     trace.assistant = card.title
     card:onClose()
     viewer:onClose()
 
     -- A long answer exercises scrolling. The source and scheduling columns remain intact.
     local text = "The definition scrolls without grading. " .. string.rep("A longer explanation for Review. ", 75)
-    exec("UPDATE vocabulary SET due_time=1, note='" .. text .. "' WHERE word='Reader'")
-    exec("UPDATE vocabulary SET due_time=2, review_count=2, streak_count=2 WHERE word='AI fixture'")
+    exec("UPDATE vocabulary SET due_time=1, note='" .. text .. "' WHERE definition_kind='dictionary'")
+    exec("UPDATE vocabulary SET due_time=2, review_count=2, streak_count=2 WHERE definition_kind='ai'")
     local words = startReview(reader)
     assert(state(words).word == "Reader")
     tap(assert(reviewAction(words, "Show answer")))
     local original = state(words)
     trace.revealed = original
     snapshot(output, "before-grade")
-    local body = assert(words.main_content[1][1][4])
+    local body = assert(words.review_answer_widget)
     local first_line = body.text_widget.virtual_line_num
     for _, direction in ipairs({ "west", "east", "north" }) do
         gesture("swipe", center(body.dimen), direction)
@@ -223,7 +239,7 @@ local function writeAndGrade(reader, point, output)
     snapshot(output, "failed-grade")
     exec("DROP TRIGGER reject_grade")
 
-    exec("UPDATE vocabulary SET note='Revised answer' WHERE word='Reader'")
+    exec("UPDATE vocabulary SET note='Revised answer' WHERE definition_kind='dictionary'")
     tap(remembered)
     notification("This card changed. Show the answer again.")
     trace.stale = state(words)
@@ -233,7 +249,7 @@ local function writeAndGrade(reader, point, output)
     tap(assert(reviewAction(words, "Show answer")))
     tap(assert(reviewAction(words, "Remembered")))
     trace.remembered = state(words)
-    assert(trace.remembered.word == "AI fixture" and trace.remembered.total == 1 and trace.remembered.correct == 1)
+    assert(trace.remembered.word == "Reader" and trace.remembered.id ~= original.id and trace.remembered.total == 1 and trace.remembered.correct == 1)
     snapshot(output, "remembered")
     assert(remembered.callback)()
     assert(identical(trace.remembered, state(words)), "Stale button graded the following card")
@@ -245,7 +261,10 @@ local function writeAndGrade(reader, point, output)
     snapshot(output, "review-closed")
 
     assert(require("vocab_card")("Reader", reader, reader))
-    closeCard(top())
+    closeCard(byKind("dictionary"))
+    local neighbor = top()
+    assert(neighbor.item.id == trace.remembered.id)
+    neighbor:onClose()
     snapshot(output, "deleted")
 
     -- Offline provider response travels through the real Translator selection actions.
@@ -268,11 +287,12 @@ local function writeAndGrade(reader, point, output)
     gesture("hold_release", target)
     assert(viewer.selected_translation == "Fixture")
     tap(assert(viewer.button_table:getButtonById("save_definition")))
+    tap(assert(top().button_table:getButtonById("add_new_card")))
     notification("Definition saved to Vocabulary.")
     snapshot(output, "translator")
     viewer:onClose()
     assert(require("vocab_card")("Reader", reader, reader))
-    card = top()
+    card = byKind("translate")
     assert(card.title == "Reader" and card.text:find("Fixture", 1, true))
     trace.translator = card.title
     card:onClose()
@@ -349,10 +369,8 @@ local function detailCard(word, owner, reader, quote)
     assert(require("vocab_card")(word, owner, reader))
     local card = top()
     assert(card.title == word)
-    assert(viewerAction(card, "Source details")).callback()
-    local details = top()
-    assert(details.title == "Source details" and details.text == "【" .. quote .. "】", tostring(details.text))
-    return card, details
+    assert(card.quote == "Before 【" .. quote .. "】 after", tostring(card.quote))
+    return card
 end
 
 local function withMissing(path, replace, action)
@@ -392,6 +410,7 @@ local function passage(reader, path, format, word, output)
     local notes = require("vocab_notes")
     G_reader_settings:saveSetting("vocabulary_builder", { with_context = false })
     local entry = notes.capture(word, "Saved definition for " .. word, reader, captured)
+    entry.prev_context, entry.next_context = "Before ", " after"
     assert(entry.source and notes.saveDefinition(entry))
     exec("UPDATE vocabulary SET due_time=1700003600")
     exec("UPDATE vocabulary SET due_time=0 WHERE word='" .. word .. "'")
@@ -440,8 +459,8 @@ local function passage(reader, path, format, word, output)
     tap(plain.close_button)
     assert(top() == words)
 
-    local card, details = detailCard(word, words, reader, quote)
-    local view = openAndTurn(card, assert(viewerAction(details, "View in book")).callback, "card")
+    local card = detailCard(word, words, reader, quote)
+    local view = openAndTurn(card, function() tap(assert(card.source_action)) end, "card")
     tap(view.close_button)
     result.card_return = recordReturn(card, view)
     card:onClose()
@@ -455,35 +474,47 @@ local function passage(reader, path, format, word, output)
         tap(view.close_button)
         result.review_return = recordReturn(words, view)
         assert(not reviewAction(words, "View in book") or not reviewAction(words, "View in book").enabled)
-        local replaced_card, replaced_details = detailCard(word, words, reader, quote)
-        assert(not viewerAction(replaced_details, "View in book"))
-        result.replaced_quote = replaced_details.text
-        replaced_details:onClose()
+        local replaced_card = detailCard(word, words, reader, quote)
+        assert(not replaced_card.source_action and not replaced_card.open_source)
+        result.replaced_quote = replaced_card.quote
         replaced_card:onClose()
     end)
 
     withMissing(path, false, function()
-        local absent_card, absent_details = detailCard(word, words, reader, quote)
-        assert(not viewerAction(absent_details, "View in book"))
-        result.missing_quote = absent_details.text
-        absent_details:onClose()
+        local absent_card = detailCard(word, words, reader, quote)
+        assert(not absent_card.source_action and not absent_card.open_source)
+        result.missing_quote = absent_card.quote
         absent_card:onClose()
     end)
     words:onClose()
-    -- Legacy row with a quote and valid identity but no native position.
+    -- A well-formed legacy position outside the document cannot open a passage.
     local legacy = JSON.decode(entry.source)
-    legacy[3], legacy[7] = JSON.null, nil
+    legacy[3], legacy[7] = reader.paging and 999999 or "/not/a/valid/xpointer", nil
     local encoded = JSON.encode(legacy)
     exec("UPDATE vocabulary SET source='" .. encoded:gsub("'", "''") .. "' WHERE word='" .. word .. "'")
     words = startReview(reader)
     tap(assert(reviewAction(words, "Show answer")))
     assert(not reviewAction(words, "View in book"))
-    local old_card, old_details = detailCard(word, words, reader, quote)
-    assert(not viewerAction(old_details, "View in book"))
-    result.legacy_quote = old_details.text
-    old_details:onClose()
+    local old_card = detailCard(word, words, reader, quote)
+    assert(not old_card.source_action and not old_card.open_source)
+    result.legacy_quote = old_card.quote
     old_card:onClose()
     words:onClose()
+    -- A missing position makes the row incomplete. It must not be offered for review.
+    legacy[3] = JSON.null
+    exec("UPDATE vocabulary SET source='" .. JSON.encode(legacy):gsub("'", "''") .. "' WHERE word='" .. word .. "'")
+    assert(#assert(notes.getCards(word)) == 0)
+    assert(reader:handleEvent(Event:new("ShowVocabBuilder")))
+    words = top()
+    for _, row in ipairs(words._list_items or {}) do assert(row.word ~= word) end
+    local start = reviewAction(words, "Start review")
+    if start then
+        tap(start)
+        assert((words._review and words._review.status or words._review_status) == "empty")
+    end
+    assert(not reviewAction(words, "Show answer"))
+    words:onClose()
+    exec("UPDATE vocabulary SET source='" .. entry.source:gsub("'", "''") .. "' WHERE word='" .. word .. "'")
     return reader, result
 end
 

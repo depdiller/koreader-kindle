@@ -22,7 +22,7 @@ INSTALL_DELTA = CATALOG.with_name("install-delta.json")
 # historical repair controls always use the reviewed baseline.
 MAIN_CONTRACTS = frozenset({
     "selection.menus", "ui.rendered-geometry", "lookup.results", "notes.editor",
-    "runtime.resource-budget", "windows.page-preview", "vocab.storage-and-review",
+    "runtime.resource-budget", "windows.page-preview", "vocab.storage-and-review", "vocab.passage",
 })
 DISTRIBUTION_CASES = {
     ("ui.surface-inventory", "inventory-and-impact"),
@@ -142,8 +142,12 @@ def checked_main(catalog, archive):
     return ref
 
 
-def distribution_for(contract, side, digests):
-    return digests["main" if side == "base" and contract in MAIN_CONTRACTS else side]
+def uses_main(contract, case):
+    return contract in MAIN_CONTRACTS or (contract, case) == ("ui.row-layout", "review-rating-inset")
+
+
+def distribution_for(contract, side, digests, case=None):
+    return digests["main" if side == "base" and uses_main(contract, case) else side]
 
 
 def under(path, source):
@@ -417,7 +421,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
                          f"Unexpected: {sorted(rows.keys() - keys.keys())}")
 
     historical = evidence, archive_paths
-    use_main = MAIN_CONTRACTS.intersection(chosen) or "ui.surface-coverage" in chosen
+    use_main = any(uses_main(*key[:2]) for key in keys) or "ui.surface-coverage" in chosen
     if use_main or main_zip is not None:
         if not archive_paths or not zip_digests:
             raise ValueError("Main-reference verification requires both original distribution ZIPs")
@@ -427,7 +431,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
 
     for key, row in rows.items():
         # Scope the inputs to this oracle. Never mutate the report or the inventory pair.
-        evidence, archive_paths = main_inputs if key[0] in MAIN_CONTRACTS else historical
+        evidence, archive_paths = main_inputs if uses_main(*key[:2]) else historical
         mode, assertion = keys[key]
         if row["mode"] != mode:
             raise ValueError(f"Evidence mode differs from the catalog for {'/'.join(key)}")
@@ -442,9 +446,9 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             for observable in run["observables"]:
                 artifacts.check(observable)
             distribution = run.get("distribution_sha256")
-            if (zip_digests and (evidence["phase"] == "release" or key[0] in MAIN_CONTRACTS
+            if (zip_digests and (evidence["phase"] == "release" or uses_main(*key[:2])
                                  or key[:2] in DISTRIBUTION_CASES or distribution)
-                    and distribution != distribution_for(key[0], side, zip_digests)):
+                    and distribution != distribution_for(key[0], side, zip_digests, key[1])):
                 raise ValueError(f"Wrong {side} distribution SHA-256 for {'/'.join(key)}")
         if key[:2] == ("lookup.pencil-target", "usable-edges"):
             from ui import check_pencil_repair

@@ -30,7 +30,9 @@ local Quote = require("kindle_quote_style")
 local Windows = require("kindle_dialog_ownership")
 local TextMenus = require("vocab_windows")
 local DataStorage = require("datastorage")
-local Source = dofile(DataStorage:getDataDir() .. "/patches/kindlehf/lookup/source.lua")
+local lookup_dir = DataStorage:getDataDir() .. "/patches/kindlehf/lookup/"
+local Source = dofile(lookup_dir .. "source.lua")
+local Selection = dofile(lookup_dir .. "selection.lua")
 local saveVocabularySelection = package.loaded.vocab_selection
 local Screen = Device.screen
 
@@ -41,10 +43,6 @@ end
 local function copy(text)
     Device.input.setClipboardText(text)
     UIManager:show(Notification:new{ text = _("Copied to clipboard.") })
-end
-
-local function copyButton(id, label, callback)
-    return Layout.selectionIcon({ id = id, text = label, callback = callback }, "copy_selection")
 end
 
 local TranslationView = TextViewer:extend{ note_editor_owner = true, frame_refresh_mode = "ui" }
@@ -91,12 +89,11 @@ end
 function TranslationView:addBookNote(text)
     local context = self.context
     local reader = readSource(context)
-    local index = Source.annotationIndex(context, reader)
+    local index, selection = Source.noteTarget(context, reader)
     if index then
         reader.highlight:editNote(index, false, text)
         return
     end
-    local selection = not context.annotation_index and Source.resultSelection(context, reader)
     if selection then
         index = reader.highlight:saveBookNote(selection, true)
         if index then reader.highlight:editNote(index, true, text) end
@@ -147,7 +144,8 @@ function TranslationView:onShowMenu()
         }
     end
     local reader = readSource(context)
-    if Source.annotationIndex(context, reader) or (not context.annotation_index and Source.resultSelection(context, reader)) then
+    local index, selection = Source.noteTarget(context, reader)
+    if index or selection then
         actions[#actions + 1] = {
             id = "book_note", text = _("Add note…"),
             callback = function() self:addBookNote(context.translation) end,
@@ -182,78 +180,58 @@ end
 
 function TranslationView:makeDockRows()
     local context = self.context
-    local note
-    local reader = readSource(context)
-    if self.selected_translation and (Source.annotationIndex(context, reader)
-            or (not context.annotation_index and Source.resultSelection(context, reader))) then
-        note = {
-            id = "book_note",
-            text = _("Add note…"),
-            callback = function() self:addBookNote(self.selected_translation or context.translation) end,
-        }
-    end
-
     local actions = {}
-    if self.selected_translation then
-        local selected = self.selected_translation
-        if Device:hasClipboard() then
-            actions[#actions + 1] = copyButton("copy_selection", _("Copy selection"), function()
+    local selected = self.selected_translation
+    if selected then
+        local reader = readSource(context)
+        local index, selection = Source.noteTarget(context, reader)
+        local icons, labels = Selection.buttons({
+            word = context.word,
+            lookup_label = _("Look up"),
+            lookup_selection = reader and reader.dictionary and function()
+                self:clearTranslationSelection()
+                local live_reader = readSource(context)
+                if not live_reader then return end
+                local lookup_context
+                local notes = package.loaded.vocab_notes
+                local source = Source.vocabularySelection(context, live_reader)
+                if notes and context.word and source then
+                    local ok, entry = pcall(notes.capture, context.word, nil, live_reader, source)
+                    if ok then
+                        lookup_context = { entry = entry, parent = self }
+                    else
+                        logger.warn("Translate: failed to capture Vocabulary source", entry)
+                    end
+                end
+                live_reader:handleEvent(Event:new("LookupWord", selected, nil, nil, nil, nil, nil, lookup_context))
+            end,
+            book_note = (index or selection) and function()
+                self:addBookNote(self.selected_translation or context.translation)
+            end,
+            copy_selection = Device:hasClipboard() and function()
                 self:clearTranslationSelection()
                 copy(selected)
-            end)
-        end
-        if context.word and saveVocabularySelection then
-            actions[#actions + 1] = {
-                id = "save_definition", text = _("Save as definition"),
-                callback = function()
-                    local live_reader = readSource(context)
-                    saveVocabularySelection(context.word, selected, live_reader, Source.vocabularySelection(context, live_reader), {
-                        owner = self,
-                        definition_kind = "translate",
-                        on_saved = function()
-                            self.vocabulary_saved = true
-                            self:clearTranslationSelection()
-                        end,
-                    })
-                end,
-            }
-        end
-        if reader and reader.dictionary then
-            table.insert(actions, 1, Layout.selectionIcon({
-                id = "lookup_selection", text = _("Look up"),
-                callback = function()
-                    self:clearTranslationSelection()
-                    local live_reader = readSource(context)
-                    if not live_reader then return end
-                    local lookup_context
-                    local notes = package.loaded.vocab_notes
-                    local source = Source.vocabularySelection(context, live_reader)
-                    if notes and context.word and source then
-                        local ok, entry = pcall(notes.capture, context.word, nil, live_reader, source)
-                        if ok then
-                            lookup_context = { entry = entry, parent = self }
-                        else
-                            logger.warn("Translate: failed to capture Vocabulary source", entry)
-                        end
-                    end
-                    live_reader:handleEvent(Event:new("LookupWord", selected, nil, nil, nil, nil, nil, lookup_context))
-                end,
-            }))
-        end
-        if note then
-            note.text = _("Add to book note…")
-            table.insert(actions, reader and reader.dictionary and 2 or 1, Layout.selectionIcon(note))
-        end
-        actions[#actions + 1] = {
-            id = "cancel_selection", text = _("Cancel selection"), callback = function() self:clearTranslationSelection() end,
+            end,
+            save_definition = saveVocabularySelection and function()
+                local live_reader = readSource(context)
+                saveVocabularySelection(context.word, selected, live_reader, Source.vocabularySelection(context, live_reader), {
+                    owner = self,
+                    definition_kind = "translate",
+                    on_saved = function()
+                        self.vocabulary_saved = true
+                        self:clearTranslationSelection()
+                    end,
+                })
+            end,
+            cancel_selection = function() self:clearTranslationSelection() end,
+        }, Layout, _)
+        actions = icons
+        for _, label in ipairs(labels) do actions[#actions + 1] = label end
+    elseif Device:hasClipboard() then
+        actions[1] = {
+            id = "copy_translation", text = _("Copy translation"),
+            callback = function() copy(context.translation) end,
         }
-    else
-        if Device:hasClipboard() then
-            actions[#actions + 1] = {
-                id = "copy_translation", text = _("Copy translation"),
-                callback = function() copy(context.translation) end,
-            }
-        end
     end
 
     if self.original_truncated and not Device:isTouchDevice() then
@@ -268,7 +246,7 @@ function TranslationView:makeDockRows()
     end
     for _, action in ipairs(actions) do
         action.font_size = action.font_size or 18
-        action.font_bold = action.id == "save_definition"
+        action.font_bold = action.font_bold or false
         if not self.selected_translation then action.label_padding = math.ceil(Layout.target() / 4) end
     end
     local width = self.width - 2 * self.button_padding

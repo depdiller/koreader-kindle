@@ -204,6 +204,7 @@
       "sources": [
         "addons/patches/2-highlight-compact.lua",
         "addons/modules/kindlehf/selection/actions.lua",
+        "addons/modules/kindlehf/selection/lifecycle.lua",
         "addons/icons/hl.dict.svg",
         "addons/icons/hl.translate.svg",
         "addons/icons/hl.add-note.svg",
@@ -362,7 +363,7 @@
     {
       "id": "lookup.dictionary",
       "owner": "reader_ui",
-      "sources": ["addons/patches/21-tidy-dict.lua", "addons/modules/kindlehf/lookup/source.lua", "addons/overrides/dictionary-edit-button.patch"],
+      "sources": ["addons/patches/21-tidy-dict.lua", "addons/modules/kindlehf/lookup/source.lua", "addons/modules/kindlehf/lookup/selection.lua", "addons/overrides/dictionary-edit-button.patch"],
       "contracts": ["lookup.results", "lookup.pencil-target", "ui.row-layout", "ui.rendered-geometry"],
       "states": [
         {
@@ -448,7 +449,7 @@
     {
       "id": "lookup.translation",
       "owner": "reader_ui",
-      "sources": ["addons/patches/22-translator-highlight.lua", "addons/modules/kindlehf/lookup/source.lua"],
+      "sources": ["addons/patches/22-translator-highlight.lua", "addons/modules/kindlehf/lookup/source.lua", "addons/modules/kindlehf/lookup/selection.lua"],
       "contracts": ["lookup.results", "selection.menus", "windows.stack"],
       "states": [
         {
@@ -524,7 +525,7 @@
     {
       "id": "vocabulary.words",
       "owner": "vocabulary",
-      "sources": ["addons/patches/27-vocab-anki.lua", "addons/overrides/vocabbuilder.patch", "addons/modules/kindlehf/vocabulary/queries.lua", "addons/modules/kindlehf/vocabulary/sqlite.lua", "addons/modules/kindlehf/vocabulary/writes.lua", "addons/modules/kindlehf/vocabulary/words-row.lua"],
+      "sources": ["addons/patches/27-vocab-anki.lua", "addons/overrides/vocabbuilder.patch", "addons/modules/kindlehf/vocabulary/queries.lua", "addons/modules/kindlehf/vocabulary/sqlite.lua", "addons/modules/kindlehf/vocabulary/writes.lua", "addons/modules/kindlehf/vocabulary/words-row.lua", "addons/modules/kindlehf/vocabulary/words.lua"],
       "contracts": ["vocab.storage-and-review", "ui.rendered-geometry", "vocab.window-recovery", "vocab.words-touch"],
       "states": [
         {
@@ -592,7 +593,7 @@
     {
       "id": "vocabulary.review",
       "owner": "vocabulary",
-      "sources": ["addons/patches/27-vocab-anki.lua", "addons/overrides/vocabbuilder.patch", "addons/modules/kindlehf/vocabulary/queries.lua", "addons/modules/kindlehf/vocabulary/sqlite.lua", "addons/modules/kindlehf/vocabulary/writes.lua", "addons/modules/kindlehf/vocabulary/review.lua"],
+      "sources": ["addons/patches/27-vocab-anki.lua", "addons/overrides/vocabbuilder.patch", "addons/modules/kindlehf/vocabulary/queries.lua", "addons/modules/kindlehf/vocabulary/sqlite.lua", "addons/modules/kindlehf/vocabulary/writes.lua", "addons/modules/kindlehf/vocabulary/review.lua", "addons/modules/kindlehf/vocabulary/presentation.lua"],
       "contracts": ["vocab.storage-and-review", "ui.row-layout", "ui.rendered-geometry"],
       "states": [
         {
@@ -630,7 +631,7 @@
     {
       "id": "vocabulary.card",
       "owner": "vocabulary",
-      "sources": ["addons/patches/27-vocab-anki.lua", "addons/patches/26-vocab-notes.lua", "addons/modules/kindlehf/vocabulary/card.lua", "addons/modules/kindlehf/vocabulary/viewer.lua"],
+      "sources": ["addons/patches/27-vocab-anki.lua", "addons/patches/26-vocab-notes.lua", "addons/modules/kindlehf/vocabulary/card.lua", "addons/modules/kindlehf/vocabulary/viewer.lua", "addons/modules/kindlehf/vocabulary/presentation.lua"],
       "contracts": ["vocab.storage-and-review", "vocab.passage", "windows.stack"],
       "states": [
         {
@@ -662,7 +663,7 @@
     {
       "id": "vocabulary.source-and-passage",
       "owner": "vocabulary",
-      "sources": ["addons/patches/2-vocab-passage.lua", "addons/patches/27-vocab-anki.lua", "addons/patches/26-vocab-notes.lua", "addons/modules/kindlehf/vocabulary/card.lua", "addons/modules/kindlehf/vocabulary/viewer.lua"],
+      "sources": ["addons/patches/2-vocab-passage.lua", "addons/patches/27-vocab-anki.lua", "addons/patches/26-vocab-notes.lua", "addons/modules/kindlehf/vocabulary/card.lua", "addons/modules/kindlehf/vocabulary/viewer.lua", "addons/modules/kindlehf/vocabulary/presentation.lua"],
       "contracts": ["vocab.passage", "windows.page-preview", "windows.stack"],
       "states": [
         {
@@ -1692,7 +1693,7 @@
   "sharedImpact": [
     {
       "id": "action-layout-and-rows",
-      "sources": ["addons/patches/2-action-layout.lua", "addons/modules/kindlehf/ui/action-rows.lua", "addons/modules/kindlehf/ui/action-anchors.lua"],
+      "sources": ["addons/patches/2-action-layout.lua", "addons/modules/kindlehf/ui/action-rows.lua", "addons/modules/kindlehf/ui/action-anchors.lua", "addons/modules/kindlehf/ui/action-placement.lua"],
       "consumers": [
         "reader.selection",
         "reader.saved-highlight",

@@ -3,15 +3,24 @@
 set -euo pipefail
 
 output=
-if [[ $# -eq 2 && $1 == --output && -n $2 ]]; then
+if [[ $# -eq 1 && $1 == --core ]]; then
+    output=core
+elif [[ $# -eq 2 && $1 == --output && -n $2 ]]; then
     output_directory=$(cd -- "$(dirname -- "$2")" && pwd)
     output="$output_directory/$(basename -- "$2")"
 elif [[ $# -ne 0 ]]; then
-    echo "Usage: $0 [--output NEW_DIRECTORY]" >&2
+    echo "Usage: $0 [--core | --output NEW_DIRECTORY]" >&2
     exit 2
 fi
 
 cd "$(dirname "$0")/.."
+for contract in tools/test-*-contract.lua; do
+    luajit "$contract"
+done
+luajit tools/test-action-rows.lua
+luajit tools/test-action-anchors.lua
+if [[ $output == core ]]; then exit 0; fi
+
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 
@@ -40,11 +49,7 @@ sh -n "$temp/install/extensions/koreader/bin/koreader-ext.sh"
 luajit tools/test-scroll-reset.lua
 luajit tools/test-locked-pdf-release.lua
 luajit tools/test-dialog-ownership.lua --packaged "$temp/install/koreader"
-for contract in tools/test-*-contract.lua; do
-    luajit "$contract"
-done
-luajit tools/test-action-rows.lua
-luajit tools/test-action-anchors.lua
+luajit tools/test-reading-adapter.lua
 luajit tools/test-action-layout-compat.lua "$temp/install/koreader" > /dev/null
 mkdir -p "$temp/module-bootstrap/patches/kindlehf/vocabulary"
 luajit tools/test-module-bootstrap.lua "$temp/install/koreader" "$temp/module-bootstrap"

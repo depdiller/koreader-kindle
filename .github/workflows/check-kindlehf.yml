@@ -765,6 +765,12 @@ jobs:
           curl --fail --location --silent --show-error --retry 3 \
             "https://github.com/koreader/koreader/releases/download/$version/koreader-appimage-x86_64-$version.AppImage" \
             --output "$RUNNER_TEMP/KOReader.AppImage"
+      - name: Download the main reference for UI parity
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.main_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/main-reference
       - name: Check parsed images
         run: |
           sudo apt-get update
@@ -869,20 +875,25 @@ jobs:
             "${row_args[@]}" --appimage "$image" > "$layout/dictionary/row.json"
           for side in base candidate
           do
-            ref="$base"
-            archive="$base_zip"
+            ref="$MAIN_PARITY_REF"
+            archive="$RUNNER_TEMP/main-reference/kindle.zip"
             if [[ "$side" == candidate ]]; then
               ref="$GITHUB_SHA"
               archive="$candidate_zip"
             fi
             /usr/bin/python3 tools/ui_test.py --appimage "$image" --ref "$ref" --distribution-zip "$archive" \
               --profile "$PROFILE" --vocabulary definition --output "$layout/review/$side"
+            if [[ "$side" == base ]]; then
+              ref="$base"
+              archive="$base_zip"
+            fi
             /usr/bin/python3 tools/ui_test.py --appimage "$image" --ref "$ref" --distribution-zip "$archive" \
               --profile "$PROFILE" --assistant-chat en --output "$layout/quick/$side"
             cp -R "$root/assistant/$PROFILE/standalone-actions/$side" "$layout/quick/$side/fallback"
           done
           /usr/bin/python3 tools/ui/check_row_layout.py "$layout/review" --case review-rating-inset \
-            "${row_args[@]}" > "$layout/review/row.json"
+            --profile "$PROFILE" --evidence-root "$root" --base "$MAIN_PARITY_REF" --candidate "$GITHUB_SHA" \
+            --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" --candidate-zip "$candidate_zip" > "$layout/review/row.json"
           for case in vocabulary-backdrop vocabulary-review-prompt vocabulary-search-and-filter
           do
             /usr/bin/python3 tools/ui/check_rendered_geometry.py "$layout/review" "$case" \
@@ -964,14 +975,14 @@ jobs:
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
-          base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+          base="$MAIN_PARITY_REF"
           root=builds/ui-state-evidence
           for case in write-and-grade source-identity
           do
             pair="$root/vocabulary-review/$PROFILE/$case"
             /usr/bin/python3 tools/ui/check_vocab_review_passage.py "$pair" \
               --case "$case" --profile "$PROFILE" --base "$base" --candidate "$GITHUB_SHA" --evidence-root "$root" \
-              --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
               --appimage "$RUNNER_TEMP/KOReader.AppImage"
           done
       - name: Verify that an early Reader close releases the assistant and its actions

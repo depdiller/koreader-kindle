@@ -41,6 +41,12 @@ function Source.annotationIndex(context, reader)
     end
 end
 
+-- An invalidated annotation must not silently turn into a new book note.
+function Source.noteTarget(context, reader)
+    if context.annotation_index then return Source.annotationIndex(context, reader) end
+    return nil, Source.resultSelection(context, reader)
+end
+
 function Source.vocabularySelection(context, reader)
     return Source.resultSelection(context, reader) or (Source.annotationIndex(context, reader) and context.annotation)
 end

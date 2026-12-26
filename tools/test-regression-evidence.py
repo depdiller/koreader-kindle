@@ -225,11 +225,13 @@ class EvidenceTest(unittest.TestCase):
             name = contract["id"]
             expected = "main" if name in {
                 "selection.menus", "ui.rendered-geometry", "lookup.results", "notes.editor",
-                "runtime.resource-budget", "windows.page-preview", "vocab.storage-and-review",
+                "runtime.resource-budget", "windows.page-preview", "vocab.storage-and-review", "vocab.passage",
             } else "base"
             self.assertEqual(evidence.distribution_for(name, "base", digests), digests[expected])
             self.assertEqual(evidence.distribution_for(name, "candidate", digests), digests["candidate"])
 
+        self.assertTrue(evidence.uses_main("ui.row-layout", "review-rating-inset"))
+        self.assertFalse(evidence.uses_main("ui.row-layout", "assistant-quick-grid"))
         refs = {side: self.catalog["reviewedBase"] for side in ("base", "candidate")}
         registry = evidence.read_json(evidence.REGISTRY)
         assurance = evidence.read_json(ui_scope.ASSURANCE)

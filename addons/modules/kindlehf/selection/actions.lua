@@ -21,43 +21,70 @@ local ICON_ACTIONS = {
     { "05_dict", "lookup_selection" },
 }
 
-function Actions.collect(highlight, index, ai_labels, selectionIcon, orderedPairs)
-    local primary, tools, ai, extra_ai, controls = {}, {}, {}, {}, {}
-    for id, factory in orderedPairs(highlight._highlight_buttons) do
-        if not EXCLUDED_BUTTONS[id] and (id ~= "01_select" or index) then
-            local button = factory(highlight, index)
-            if button and (not button.show_in_highlight_dialog_func or button.show_in_highlight_dialog_func()) then
-                if id == "01_select" then button.id = "extend_book_selection" end
-                button.font_size = button.font_size or 18
-                button.font_bold = false
-                local role = getAssistantRole(id)
-                if role then
-                    if button.enabled ~= false then
-                        button.text = ai_labels[role]
-                        ai[role] = button
-                    end
-                elseif id:match("^90_%d+_koassistant_") then
-                    if button.enabled ~= false then
-                        button.text = button.text and button.text:gsub(" %(KOA%)$", "")
-                        table.insert(extra_ai, button)
-                    end
-                else
-                    controls[id] = button
+-- Snapshot keys before running plugin factories. Excluded factories must never run.
+function Actions.candidates(registry, saved)
+    local ids = {}
+    for id in pairs(registry) do
+        if not EXCLUDED_BUTTONS[id] and (saved or id ~= "01_select") then
+            ids[#ids + 1] = id
+        end
+    end
+    table.sort(ids)
+    return ids
+end
+
+-- The layout and callback wrappers mutate their inputs. A plugin may reuse its spec.
+local function copyButton(spec)
+    local button = {}
+    for key, value in pairs(spec) do button[key] = value end
+    return button
+end
+
+-- Missing entries represent hidden or unavailable commands. Keep plugin order
+-- within each group, except for the fixed book toolbar and the three AI roles.
+function Actions.group(ids, visible, labels)
+    local icons, tools, ai = {}, {}, {}
+    local controls, roles, extras = {}, {}, {}
+    for _, id in ipairs(ids) do
+        local spec = visible[id]
+        if spec then
+            local role = getAssistantRole(id)
+            if role then
+                if spec.enabled ~= false then
+                    local button = copyButton(spec)
+                    button.text = labels[role]
+                    roles[role] = button
                 end
+            elseif id:match("^90_%d+_koassistant_") then
+                if spec.enabled ~= false then
+                    local button = copyButton(spec)
+                    button.text = button.text and button.text:gsub(" %(KOA%)$", "")
+                    extras[#extras + 1] = button
+                end
+            else
+                controls[id] = copyButton(spec)
             end
         end
     end
-
     for _, action in ipairs(ICON_ACTIONS) do
         local id, role = unpack(action)
-        local button = controls[id]
-        if button then
-            table.insert(primary, selectionIcon(button, role))
+        if controls[id] then
+            icons[#icons + 1] = { role = role, button = controls[id] }
             controls[id] = nil
         end
     end
-    for _, button in orderedPairs(controls) do table.insert(tools, button) end
-    return primary, tools, ai, extra_ai
+    for _, id in ipairs(ids) do
+        local button = controls[id]
+        if button then
+            if id == "01_select" then button.id = "extend_book_selection" end
+            tools[#tools + 1] = button
+        end
+    end
+    for _, role in ipairs({ "definition", "explain", "ask" }) do
+        if roles[role] then ai[#ai + 1] = roles[role] end
+    end
+    for _, button in ipairs(extras) do ai[#ai + 1] = button end
+    return icons, tools, ai
 end
 
 return Actions

@@ -11,13 +11,14 @@ local Device = require("device")
 local Screen = Device.screen
 local Size = require("ui/size")
 local Geom = require("ui/geometry")
-local ffiUtil = require("ffi/util")
 local DataStorage = require("datastorage")
 local ButtonDialog = require("ui/widget/buttondialog")
 local TextViewer = require("ui/widget/textviewer")
 local Layout = require("kindle_action_layout")
 local Windows = require("kindle_dialog_ownership")
-local Actions = dofile(DataStorage:getDataDir() .. "/patches/kindlehf/selection/actions.lua")
+local selection = DataStorage:getDataDir() .. "/patches/kindlehf/selection/"
+local Actions = dofile(selection .. "actions.lua")
+local Lifecycle = dofile(selection .. "lifecycle.lua")
 
 local orig_init = ReaderHighlight.init
 local orig_clear = ReaderHighlight.clear
@@ -43,9 +44,8 @@ local function closeMenuForAction(highlight)
     local ok, err = pcall(Windows.close, dialog)
     if not ok then
         -- A child may have failed before UIManager removed the parent from the stack.
-        if not highlight.highlight_dialog and UIManager:isWidgetShown(dialog) then
-            highlight.highlight_dialog = dialog
-        end
+        highlight.highlight_dialog = Lifecycle.afterCloseFailure(
+            highlight.highlight_dialog, dialog, UIManager:isWidgetShown(dialog))
         error(err, 0)
     end
 end
@@ -61,19 +61,13 @@ function ReaderHighlight:onHighlightSearch()
 end
 
 function ReaderHighlight:clear(clear_id)
-    if self.highlight_dialog then
-        -- A dictionary close may deliver a delayed clear while the source menu is still open.
-        if clear_id and clear_id == self.clear_id then
-            self.clear_id = nil
-        end
-        return
-    end
-    if not clear_id or clear_id == self.clear_id then
-        self.hold_screen_pos = nil
-        self.released_hold_pos = nil
-        self.selected_link = nil
-        self.selected_text = nil
-    end
+    local decision = Lifecycle.clear(self.highlight_dialog, self.clear_id, clear_id)
+    if decision == "consume" then self.clear_id = nil end
+    if decision ~= "clear" then return end
+    self.hold_screen_pos = nil
+    self.released_hold_pos = nil
+    self.selected_link = nil
+    self.selected_text = nil
     return orig_clear(self, clear_id)
 end
 
@@ -286,6 +280,30 @@ local function showFullActionName(owner, text, run)
     Windows.show(owner, viewer, "highlight_submenu")
 end
 
+local function menuActions(highlight, index, labels)
+    local factories = highlight._highlight_buttons
+    local ids = Actions.candidates(factories, index)
+    local visible = {}
+    for _, id in ipairs(ids) do
+        local button = factories[id](highlight, index)
+        if button and (not button.show_in_highlight_dialog_func or button.show_in_highlight_dialog_func()) then
+            visible[id] = button
+        end
+    end
+    local icons, tools, ai = Actions.group(ids, visible, labels)
+    local primary = {}
+    for _, item in ipairs(icons) do
+        primary[#primary + 1] = Layout.selectionIcon(item.button, item.role)
+    end
+    for _, group in ipairs({ primary, tools, ai }) do
+        for _, button in ipairs(group) do
+            button.font_size = button.font_size or 18
+            button.font_bold = false
+        end
+    end
+    return primary, tools, ai
+end
+
 function ReaderHighlight:onShowHighlightMenu(index)
     if not self.selected_text then return end
     closeMenuForAction(self)
@@ -298,7 +316,7 @@ function ReaderHighlight:onShowHighlightMenu(index)
     local mirrored = Bidi.mirroredUILayout()
     local forward = mirrored and " ←" or " →"
     local ai_labels = { definition = _("Quick Define"), explain = _("Explain"), ask = _("Ask AI…") .. forward }
-    local primary, tools, ai, extra_ai = Actions.collect(self, index, ai_labels, Layout.selectionIcon, ffiUtil.orderedPairs)
+    local primary, tools, ai_actions = menuActions(self, index, ai_labels)
 
     local function runAI(callback)
         local panel = self.highlight_dialog
@@ -447,16 +465,10 @@ function ReaderHighlight:onShowHighlightMenu(index)
         showPage(1)
     end
 
-    local ai_actions = {}
-    local function addAI(action)
+    for _, action in ipairs(ai_actions) do
         local callback = action.callback
         action.callback = function() runAI(callback) end
-        ai_actions[#ai_actions + 1] = action
     end
-    for _, role in ipairs({ "definition", "explain", "ask" }) do
-        if ai[role] then addAI(ai[role]) end
-    end
-    for _, action in ipairs(extra_ai) do addAI(action) end
     local ai_button = Layout.actionOrMenu(ai_actions, Layout.compactTrigger{
         id = "highlight_ai", text = _("AI…"),
         font_size = #tools == 0 and 24 or 18,

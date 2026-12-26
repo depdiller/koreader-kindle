@@ -1,9 +1,7 @@
-local Blitbuffer = require("ffi/blitbuffer")
 local DataStorage = require("datastorage")
 local Device = require("device")
 local Screen = Device.screen
 local Size = require("ui/size")
-local Geom = require("ui/geometry")
 local Font = require("ui/font")
 local TextWidget = require("ui/widget/textwidget")
 local TextBoxWidget = require("ui/widget/textboxwidget")
@@ -14,8 +12,7 @@ local UIManager = require("ui/uimanager")
 
 local modules = DataStorage:getDataDir() .. "/patches/kindlehf/ui/"
 local Rows = dofile(modules .. "action-rows.lua")
-local Anchors = dofile(modules .. "action-anchors.lua")
-local Layout = {}
+local Layout = dofile(modules .. "action-placement.lua")
 
 local function labelPadding(action)
     return action.label_padding or (action.align == "left" and Size.padding.large or Size.padding.button)
@@ -105,22 +102,29 @@ function Layout.styleToolbar(row)
     end
 end
 
--- ButtonTable takes explicit pixel widths and puts padding outside its height override.
-function Layout.fit(actions, width, show_separators)
-    local target = Layout.target()
-    local measured = {}
+-- Measure each action once. The planner only sees numeric bounds and flags.
+local function measureCells(actions)
+    local target, cells = Layout.target(), {}
     for i, action in ipairs(actions) do
-        local minimum, height = Layout.measure(action, target)
+        local width, height = Layout.measure(action, target)
         action.height = height
-        measured[i] = { width = minimum, height = height, compact = usesCompactSlot(action) }
+        cells[i] = { width = width, height = height, compact = usesCompactSlot(action) }
     end
-    local widths, row_height = Rows.fit(measured, width, Size.line.medium)
+    return cells
+end
+
+local function applyWidths(row, widths, height, show_separators)
     if not widths then return end
-    for i, action in ipairs(actions) do
-        action.width, action.height = widths[i], row_height
+    for i, action in ipairs(row) do
+        action.width, action.height = widths[i], height
     end
-    if not show_separators then Layout.styleToolbar(actions) end
-    return actions
+    if not show_separators then Layout.styleToolbar(row) end
+    return row
+end
+
+function Layout.fit(actions, width, show_separators)
+    local widths, height = Rows.fit(measureCells(actions), width, Size.line.medium)
+    return applyWidths(actions, widths, height, show_separators)
 end
 
 function Layout.target(touch_mm)
@@ -210,67 +214,44 @@ function Layout.iconRows(actions, width, height, columns, fill_last_row, show_se
     return rows
 end
 
--- Keep the compact cells at their measured width and wrap long toolbars by action.
 function Layout.toolbarRows(actions, width)
-    local rows, row, used = {}, {}, 0
-    local target = Layout.target()
-    local separator = Size.line.medium
-    for _, action in ipairs(actions) do
-        local minimum = Layout.measure(action, target)
-        if #row > 0 and used + separator + minimum > width then
-            Layout.fit(row, width)
-            rows[#rows + 1] = row
-            row, used = {}, 0
-        end
-        used = used + (#row > 0 and separator or 0) + minimum
-        row[#row + 1] = action
-    end
-    if #row > 0 then
-        Layout.fit(row, width)
-        rows[#rows + 1] = row
+    local plans = Rows.toolbarRows(measureCells(actions), width, Size.line.medium)
+    local rows, index = {}, 1
+    for i, plan in ipairs(plans) do
+        local row = { unpack(actions, index, index + plan.count - 1) }
+        applyWidths(row, plan.widths, plan.height)
+        rows[i], index = row, index + plan.count
     end
     return rows
 end
 
 function Layout.selectionRows(icons, labels, max_width, on_label_overflow, show_separators)
-    local target = Layout.target()
     local frame = 2 * (Size.border.window + Size.padding.button)
     local available = max_width - frame
-    local inner, icon_height, columns = Layout.iconRowSize(icons, available)
-    local widths, multiline, label_rows = {}, {}, {}
+    local icon_width, icon_height, columns = Layout.iconRowSize(icons, available)
+    local target, cells = Layout.target(), {}
     for i, action in ipairs(labels) do
         action.font_size = action.font_size or 16
         action.font_bold = action.font_bold == true
         action.label_padding = action.label_padding or Size.padding.default
-        widths[i], action.height = Layout.measure(action, target)
-        multiline[i] = not action.icon and action.text and action.text:find("\n", 1, true)
+        local width, height = Layout.measure(action, target)
+        action.height = height
+        cells[i] = { width = width, icon = not not action.icon,
+            multiline = not action.icon and action.text and action.text:find("\n", 1, true) ~= nil }
     end
-    local i = 1
-    while i <= #labels do
-        local row, width = { labels[i] }, widths[i]
-        if widths[i + 1] and not multiline[i] and not multiline[i + 1] then
-            local pair_width = 2 * math.max(width, widths[i + 1]) + Size.line.medium
-            if pair_width <= available then
-                row[2], width = labels[i + 1], pair_width
-            end
-        end
-        label_rows[#label_rows + 1] = row
-        inner = math.max(inner, math.min(available, width))
-        i = i + #row
-    end
+    local plans, inner = Rows.selectionRows(cells, icon_width, available, Size.line.medium)
     local rows = Layout.iconRows(icons, inner, icon_height, columns, true, show_separators)
-    i = 1
-    for _, row in ipairs(label_rows) do
-        local height = 0
-        for column, action in ipairs(row) do
-            action.width = Layout.equalColumnWidth(inner, #row, column)
-            if not action.icon and (widths[i] > action.width or multiline[i]) then
-                if Layout.wrapLabel(action, 3) and on_label_overflow then
-                    on_label_overflow(action)
-                end
+    local index = 1
+    for _, plan in ipairs(plans) do
+        local row, height = {}, 0
+        for column, width in ipairs(plan.widths) do
+            local action = labels[index]
+            action.width = width
+            if plan.wrap and Layout.wrapLabel(action, 3) and on_label_overflow then
+                on_label_overflow(action)
             end
-            i = i + 1
             height = math.max(height, action.height)
+            row[column], index = action, index + 1
         end
         for _, action in ipairs(row) do action.height = height end
         rows[#rows + 1] = row
@@ -296,143 +277,6 @@ function Layout.selectionMenu(actions, width)
         end
     end
     return Layout.selectionRows(icons, labels, width, nil, true)
-end
-
--- Menus use screen-space anchors and hit regions. A changed viewport invalidates both.
-function Layout.dismissOnViewportChange(dialog)
-    local width, height = Screen:getWidth(), Screen:getHeight()
-    local rotation = Screen:getRotationMode()
-    local function dismiss()
-        if UIManager:isWidgetShown(dialog) and (width ~= Screen:getWidth()
-                or height ~= Screen:getHeight() or rotation ~= Screen:getRotationMode()) then
-            UIManager:close(dialog)
-        end
-    end
-    local function watch(event)
-        local handler = dialog[event]
-        dialog[event] = function(self, ...)
-            UIManager:unschedule(dismiss)
-            UIManager:nextTick(dismiss)
-            if handler then return handler(self, ...) end
-        end
-    end
-    watch("onSetRotationMode")
-    watch("onScreenResize")
-end
-
-local function useOpaqueBackdrop(dialog)
-    -- A viewport with no clear placement can show the menu on its own surface.
-    local paint, show, close = dialog.paintTo, dialog.onShow, dialog.onCloseWidget
-    dialog.covers_fullscreen = true
-    function dialog:paintTo(bb, x, y)
-        bb:fill(Blitbuffer.COLOR_WHITE)
-        paint(self, bb, x, y)
-    end
-    function dialog:onShow()
-        if show then show(self) end
-        UIManager:setDirty(self, "ui")
-    end
-    function dialog:onCloseWidget()
-        if close then close(self) end
-        UIManager:setDirty(nil, "ui")
-    end
-    if UIManager:isWidgetShown(dialog) then UIManager:setDirty(dialog, "ui") end
-end
-
-function Layout.attachAt(dialog, position, use_backdrop)
-    if use_backdrop then useOpaqueBackdrop(dialog) end
-    -- Matching the popup width keeps this screen position in both layout directions.
-    dialog.movable.anchor = function() return position, true end
-    -- Keep it attached to the trigger while allowing its own buttons to receive taps.
-    dialog.movable.ges_events = {}
-    dialog.movable.key_events = {}
-    Layout.dismissOnViewportChange(dialog)
-end
-
-Layout.overlapArea = Anchors.overlapArea
-
-function Layout.selectionSideMargin()
-    return math.ceil(Screen:getWidth() * 0.03)
-end
-
-function Layout.selectionAnchor(box, boxes, position)
-    local bounds
-    if position ~= "center" and position ~= "top" and position ~= "bottom" and #boxes > 0 then
-        bounds = Geom.boundingBox(boxes)
-    end
-    return Anchors.selection(box, boxes, bounds, position, Screen:getWidth(), Screen:getHeight(),
-        Size.padding.small, Layout.selectionSideMargin())
-end
-
-function Layout.frameClearance()
-    return Size.border.window + math.max(Size.padding.button, Screen:scaleBySize(3))
-end
-
-function Layout.anchor(box, trigger, options)
-    options = options or {}
-    local viewport = options.viewport or { x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
-    local gap = Size.padding.small
-    local trigger_gap = gap + Size.border.window + math.max(Size.padding.button, Size.span.vertical_default)
-    return Anchors.place(box, trigger, options, viewport, gap, trigger_gap, Layout.frameClearance())
-end
-
-function Layout.textSelection(widget)
-    local rects = {}
-    if widget and widget.dimen then
-        for i, rect in ipairs(widget.highlight_rects or {}) do
-            rects[i] = { x = widget.dimen.x + rect.x, y = widget.dimen.y + rect.y, w = rect.w, h = rect.h }
-        end
-    end
-    return rects
-end
-
-local function ownerFrame(owner)
-    return owner and (owner.frame or owner.dict_frame or owner.dialog_frame
-        or (owner.movable and owner.movable[1]) or (owner.title_bar and owner[1]))
-end
-
-function Layout.attach(dialog, trigger, options, owner)
-    local frame = ownerFrame(owner)
-    if frame and frame.dimen then
-        local placement = {}
-        for key, value in pairs(options or {}) do placement[key] = value end
-        placement.frames = { frame.dimen }
-        for _, ancestor in ipairs(options and options.frames or {}) do
-            placement.frames[#placement.frames + 1] = ancestor
-        end
-        options = placement
-    end
-    local position, blocked, _, _, use_backdrop = Layout.anchor(dialog.movable[1]:getSize(), trigger, options)
-    Layout.attachAt(dialog, position, use_backdrop)
-    return position, blocked
-end
-
-function Layout.attachTitleMenu(dialog, titlebar, owner, selection, options)
-    -- Match the native Dictionary: the icon padding supplies the visible gap.
-    local button = titlebar.left_button
-    local icon = button.image.dimen
-    if not (icon and titlebar.dimen) then return end
-    local width = Screen:getWidth()
-    local bottom = options and options.viewport_bottom or Screen:getHeight()
-    local box = dialog.movable[1]:getSize()
-    local x = Bidi.mirroredUILayout() and icon.x + icon.w - box.w or icon.x
-    x = math.max(0, math.min(width - box.w, x))
-    local below = icon.y + icon.h
-    local above = icon.y - box.h
-    if below + box.h <= bottom then
-        Layout.attachAt(dialog, { x = x, y = below, w = box.w, h = 0 })
-        return
-    elseif above >= 0 and icon.y <= bottom then
-        Layout.attachAt(dialog, { x = x, y = above, w = box.w, h = 0 })
-        return
-    end
-    Layout.attach(dialog, icon, {
-        parents = { titlebar.dimen, button.dimen },
-        selection = selection,
-        keep_selection_visible = selection ~= nil,
-        prefer_down = true,
-        viewport = { x = 0, y = 0, w = width, h = bottom },
-    }, owner)
 end
 
 package.loaded.kindle_action_layout = Layout

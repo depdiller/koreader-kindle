@@ -42,4 +42,53 @@ function Rows.iconShape(count, cell_width, available, separator)
     return columns * (cell_width + separator) - separator, columns
 end
 
+-- Each plan consumes count consecutive actions. An oversized singleton keeps
+-- its original width (possibly nil for ButtonTable to choose) and measured height.
+function Rows.toolbarRows(cells, width, separator)
+    local plans, row, used = {}, {}, 0
+    local function finish()
+        local widths, height = Rows.fit(row, width, separator)
+        plans[#plans + 1] = { count = #row, widths = widths, height = height }
+    end
+    for _, cell in ipairs(cells) do
+        if #row > 0 and used + separator + cell.width > width then
+            finish()
+            row, used = {}, 0
+        end
+        used = used + (#row > 0 and separator or 0) + cell.width
+        row[#row + 1] = cell
+    end
+    if #row > 0 then finish() end
+    return plans
+end
+
+-- Labels may widen the icon grid. Decide which labels can share a row
+-- before distributing the final inner width, including any odd pixel.
+function Rows.selectionRows(labels, icon_width, available, separator)
+    local plans, inner, i = {}, icon_width, 1
+    while i <= #labels do
+        local first, second = labels[i], labels[i + 1]
+        local count, width = 1, first.width
+        if second and not first.multiline and not second.multiline then
+            local pair = 2 * math.max(width, second.width) + separator
+            if pair <= available then count, width = 2, pair end
+        end
+        plans[#plans + 1] = { count = count }
+        inner = math.max(inner, math.min(available, width))
+        i = i + count
+    end
+    i = 1
+    for _, plan in ipairs(plans) do
+        plan.widths = {}
+        for column = 1, plan.count do
+            plan.widths[column] = Rows.columnWidth(inner, plan.count, column, separator)
+        end
+        -- A pair always fits. Only single labels can need a multiline widget.
+        local label = labels[i]
+        plan.wrap = plan.count == 1 and not label.icon and (label.multiline or label.width > inner)
+        i = i + plan.count
+    end
+    return plans, inner
+end
+
 return Rows

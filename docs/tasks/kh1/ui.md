@@ -1,6 +1,19 @@
-# KH1-D · Общие UI · v1
+# KH1 · Общие UI · v1
 
-[KH1-D](state.md), ui 01a2b1d5-3f1e-7dc2-8829-8fe3a3a04c70, ход 1, руководитель KindleHF (01a2b1d3-e74a-7450-a352-fcf7b487e7d2), task-coordinator v8.1. Только проект. Сохраняем локальное владение окнами. Для повтора после ошибки reading должен удержать ссылку на незакрытую панель.
+[KH1-D](state.md), ui 01a2b1d5-3f1e-7dc2-8829-8fe3a3a04c70, руководитель KindleHF (01a2b1d3-e74a-7450-a352-fcf7b487e7d2), task-coordinator v8.1.
+
+## KH1-C · v1 · итоговый API
+
+Ход 3, вход c05d390 с интеграцией 8d22a5e. [Решения](contracts.md) заменяют открытые предложения этапа KH1-D. Публичная таблица `kindle_action_layout` сохраняет имена и сигнатуры. Один экземпляр адаптера `action-placement.lua` получает методы строк при загрузке `2-action-layout.lua`. Потребители продолжают использовать require. Обязанности распределены по модулям.
+
+- `Layout.toolbarRows(actions,width)` измеряет каждое действие один раз. `Rows.toolbarRows(cells,width,separator)` в `action-rows.lua` принимает width,height,compact и возвращает последовательные планы {count,widths,height}. Использует Rows.fit. Избыточно широкое действие остаётся одно со своей исходной шириной и измеренной высотой, widths отсутствует.
+- `Layout.selectionRows(icons,labels,max_width,on_label_overflow,show_separators)` возвращает rows,outerWidth. `Rows.selectionRows(labels,icon_width,available,separator)` получает width,icon,multiline и возвращает планы {count,widths,wrap} и inner. Порог пары равен двум максимумам ширины плюс разделитель. После выбора общей ширины Rows.columnWidth делит остаток тем же способом, что для иконок. Только адаптер измеряет высоту после переноса и вызывает обработчик переполнения.
+- `action-placement.lua` владеет метриками экрана, attachAt, attach, attachTitleMenu, подложкой и отложенным закрытием. `Anchors.title(box,icon,width,bottom,mirrored)` выбирает координаты под иконкой или над ней. При отсутствии места адаптер вызывает общий поиск. Восстановлены selectionSideMargin() с округлением 3% вверх, options.side_margin и dictionaryEditInset(icon_size) из main. Для чистых rows и anchors достаточно чисел, флагов и таблиц.
+
+Локально прошли test-action-rows и test-action-anchors без среды, test-action-layout-contract и test-action-layout-compat с подстановкой исходных путей вместо ZIP (140 строк, PASSED 7/120/6/6). Дополнительно сравнение с c05d390 на заданных численных метриках подтвердило совпадение состава API и 3000 раскладок каждого вида. Это проверка вычислений. ZIP, снимки, refresh и CI остаются у координатора. Новый action-placement.lua нужен в install-delta, ui-surfaces и OVERLAY в tools/ui/check_row_layout.py.
+
+## Архив KH1-D · проектирование
+ Сохраняем локальное владение окнами. Для повтора после ошибки reading должен удержать ссылку на незакрытую панель.
 
 ## Основание и границы
 

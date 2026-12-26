@@ -174,7 +174,8 @@
       ],
       "sources": [
         "addons/patches/27-vocab-anki.lua",
-        "addons/modules/kindlehf/vocabulary/words-row.lua"
+        "addons/modules/kindlehf/vocabulary/words-row.lua",
+        "addons/modules/kindlehf/vocabulary/words.lua"
       ],
       "cases": [
         {
@@ -205,6 +206,7 @@
       "sources": [
         "addons/patches/2-highlight-compact.lua",
         "addons/modules/kindlehf/selection/actions.lua",
+        "addons/modules/kindlehf/selection/lifecycle.lua",
         "addons/patches/2-action-layout.lua",
         "tools/ui/highlight.lua"
       ],

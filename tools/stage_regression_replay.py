@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from regression_evidence import Artifacts, CATALOG, MAIN_CONTRACTS, checked_main, read_json, safe_relative
+from regression_evidence import Artifacts, CATALOG, uses_main, checked_main, read_json, safe_relative
 
 
 def stage(report_path, root, output, main_zip=None):
@@ -36,7 +36,7 @@ def stage(report_path, root, output, main_zip=None):
     # The verifier also passes these paths to archive-specific oracles.
     directories = ["checked-baseline", "checked-package"]
     main_option = ""
-    if main_zip is not None or any(row["contract"] in MAIN_CONTRACTS for row in report["rows"]):
+    if main_zip is not None or any(uses_main(row["contract"], row["case"]) for row in report["rows"]):
         source = artifacts.root / "main-reference/kindle.zip"
         if main_zip is not None and main_zip.resolve(strict=True) != source.resolve(strict=True):
             raise ValueError("Replay requires main-reference/kindle.zip under the evidence root")

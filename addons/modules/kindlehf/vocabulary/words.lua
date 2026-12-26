@@ -1,0 +1,61 @@
+local Words = {}
+
+-- A draft only replaces the applied search after a successful read with matches.
+-- Clearing a search can legitimately lead to an empty list.
+function Words.search(applied, draft, getWords)
+    if draft == "" then draft = nil end
+    if draft == applied then return "unchanged" end
+    local items, problem = getWords(draft)
+    if not items then return nil, problem end
+    if draft and #items == 0 then return "no_matches" end
+    return "applied", { query = draft, items = items, page = 1, selected = {} }
+end
+
+-- Refresh the counts even when the visible rows are cached. A reload invalidates
+-- rows, but keeps selection across pages for IDs still in the filtered result.
+function Words.load(list, summary, getWords)
+    local counts = summary()
+    if not list.items then
+        list.items = getWords(list.query)
+        if list.items then
+            local selected = {}
+            for _, item in ipairs(list.items) do
+                if list.selected[item.id] then selected[item.id] = true end
+            end
+            list.selected = selected
+        end
+    end
+    if list.query and list.items and #list.items == 0 then
+        -- A filter or deletion removed the last match. Retry the full list if
+        -- the fallback read fails, without restoring a now-obsolete query.
+        list.query, list.page, list.selected = nil, 1, {}
+        list.items = getWords(nil)
+    end
+    if not counts or not list.items then return "error" end
+    if #list.items == 0 then return counts.count == 0 and "empty" or "filtered" end
+    return "ready", counts.due
+end
+
+function Words.toggle(selected, id)
+    if selected[id] then selected[id] = nil else selected[id] = true end
+end
+
+-- Freeze the IDs at confirmation time. Two equal spellings are independent.
+function Words.selectedIds(selected)
+    local ids = {}
+    for id in pairs(selected) do ids[#ids + 1] = id end
+    return ids
+end
+
+function Words.pageRange(count, capacity, requested)
+    local pages = math.max(1, math.ceil(count / capacity))
+    local page = math.max(1, math.min(pages, requested))
+    local first = (page - 1) * capacity + 1
+    return pages, page, first, math.min(first + capacity - 1, count)
+end
+
+function Words.step(page, pages, direction)
+    return (page - 1 + direction) % pages + 1
+end
+
+return Words

@@ -42,6 +42,22 @@ function Anchors.selection(box, boxes, bounds, position, screen_w, screen_h, pad
     return at(x, y_max)
 end
 
+-- Align the leading edge with the title icon. If neither side fits,
+-- let the caller use the full placement search with protected controls.
+function Anchors.title(box, icon, width, bottom, mirrored)
+    local x = mirrored and icon.x + icon.w - box.w or icon.x
+    local below, above = icon.y + icon.h, icon.y - box.h
+    local y
+    if below + box.h <= bottom then
+        y = below
+    elseif above >= 0 and icon.y <= bottom then
+        y = above
+    else
+        return
+    end
+    return { x = math.max(0, math.min(width - box.w, x)), y = y, w = box.w, h = 0 }
+end
+
 local function frameBands(frames, gap)
     local bands = {}
     for _, frame in ipairs(frames) do

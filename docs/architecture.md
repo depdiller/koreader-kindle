@@ -39,25 +39,31 @@ _Рабочая сборка Kindle HF на базе KOReader v2025.10. Архи
 
 ## Модули
 
-[Контракты, матрицы и владельцы девяти блоков](tasks/kh1/contracts.md). Сборщик помещает 18 модулей в подпапку `koreader/patches/kindlehf/`. Загрузчик верхнеуровневых Lua-патчей её не обходит. Владельцы загружают модули явно из `DataStorage:getDataDir()`, поэтому один комплект поддерживает отдельный `KO_HOME`.
+[Контракты, матрицы и владельцы девяти блоков](tasks/kh1/contracts.md). Сборщик помещает 23 модуля в подпапку `koreader/patches/kindlehf/`. Загрузчик верхнеуровневых Lua-патчей её не обходит. Владельцы загружают модули явно из `DataStorage:getDataDir()`, поэтому один комплект поддерживает отдельный `KO_HOME`.
 
 | Каталог и модули | Владелец и граница |
 | --- | --- |
 | [assistant](../addons/modules/kindlehf/assistant/) · `definition.lua` | KOAssistant сохраняет исходное слово при вложенном поиске и определяет вид ответа. |
-| [lookup](../addons/modules/kindlehf/lookup/) · `source.lua` | Dictionary и Translator проверяют принадлежность документа и выделения, выбирают слово и источник. |
+| [lookup](../addons/modules/kindlehf/lookup/) · `source.lua`, `selection.lua` | Dictionary и Translator проверяют принадлежность документа и выделения, выбирают слово и источник. |
 | [platform](../addons/modules/kindlehf/platform/) · `library.lua` | FileManager выбирает библиотеку при запуске и формирует изменение настроек для следующего запуска. |
 | [vocabulary](../addons/modules/kindlehf/vocabulary/) · `card.lua` | Проверка позиции источника и происхождения определения перед сохранением. |
-| [selection](../addons/modules/kindlehf/selection/) · `actions.lua` | ReaderHighlight собирает видимые штатные и проектные действия. Компактное меню управляет показом и вызовом. |
-| [ui](../addons/modules/kindlehf/ui/) · `action-anchors.lua`, `action-rows.lua` | Общий расчёт размещения, размеров и раскладки. Патч 2-action-layout связывает расчёт со штатными виджетами. |
+| [selection](../addons/modules/kindlehf/selection/) · `actions.lua`, `lifecycle.lua` | ReaderHighlight собирает видимые штатные и проектные действия. Компактное меню управляет показом и вызовом. |
+| [ui](../addons/modules/kindlehf/ui/) · `action-anchors.lua`, `action-placement.lua`, `action-rows.lua` | Общий расчёт размещения, размеров и раскладки. Патч 2-action-layout связывает расчёт со штатными виджетами. |
 | [ui](../addons/modules/kindlehf/ui/) · `book-note.lua` | Просмотр заметки и фрагмента книги. Патч 24 подключает модуль, а редактор 25 открывает его со своим владельцем. |
 | [ui](../addons/modules/kindlehf/ui/) · `page-preview.lua`, `source-thumbnails.lua` | Vocabulary. Номер и диапазон страницы, очередь запросов и отмена. Отрисовка страницы остаётся у ReaderThumbnail. |
 | [vocabulary](../addons/modules/kindlehf/vocabulary/) · `sqlite.lua`, `queries.lua`, `writes.lua` | Vocabulary. Подготовка и закрытие statement, чтение и команды записи. Патч 27 передаёт зависимости штатного плагина и путь к базе. |
-| [vocabulary](../addons/modules/kindlehf/vocabulary/) · `review.lua`, `viewer.lua`, `words-row.lua` | Vocabulary. Состояние сессии Review, виджет карточки и строка списка. Патч 27 связывает эти части с окнами и действиями. |
+| [vocabulary](../addons/modules/kindlehf/vocabulary/) · `review.lua`, `presentation.lua`, `viewer.lua`, `words-row.lua`, `words.lua` | Vocabulary. Состояние сессии Review, виджет карточки и строка списка. Патч 27 связывает эти части с окнами и действиями. |
 | [pdf](../addons/modules/kindlehf/pdf/) · `note-placements.lua`, `note-contents.lua` | PdfDocument проверяет геометрию всех страниц до записи. Запись текста одной или нескольких PDF-аннотаций через адаптер штатного документа. Транзакционный примитив поставляется с закреплённой ARM-библиотекой MuPDF. |
 
 ### Миграция Vocabulary W03
 
 Штатный Vocabulary Builder вызывает `prepareVocabularyWidget` перед показом собственного окна. Патч 27 привязывает подготовку к экземпляру плагина и при сбое восстанавливает исходное окно до следующей попытки. Автоматические проверки точных ZIP отдельно подтверждают подключение патча, повтор после сбоя, запись Review и открытие источника. [Контракты регрессий](../tools/regression/catalog.json).
+
+### Подключение нового действия
+
+Владелец API — UI. Экран получает `package.loaded.kindle_action_layout` после загрузки патча 2. Словарь и переводчик передают доступные обработчики в `lookup/selection.buttons`. Варианты оформления используют `selectionRows` для выделения и `toolbarRows` для панели. Ширину отдельной колонки задаёт `equalColumnWidth(width, count, column)`. Измерения шрифта, DPI, зеркальность и привязка окна остаются у адаптера UI. Экран отвечает за результат команды и срок жизни данных.
+
+Запусти `bash tools/check.sh --core` без ZIP. Внутри этой проверки `test-core-contract.lua` исполняет примеры 14 модулей в изоляции. Для новой команды добавь в тест её владельца набор доступных операций и ожидаемое действие. Новое правило распределения места проверяй один раз в `test-action-rows.lua`, привязку к KOReader — в `test-action-layout-contract.lua`. Для экрана проверь реальное нажатие, состояние и закрытие в UI-сценарии.
 
 ## Проектные diff
 

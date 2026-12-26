@@ -1,4 +1,39 @@
+local Selection = dofile("addons/modules/kindlehf/lookup/selection.lua")
 local Source = dofile("addons/modules/kindlehf/lookup/source.lua")
+
+-- Command order and availability are independent of widget geometry.
+for _, case in ipairs({
+    {
+        name = "dictionary fragment",
+        available = { lookup_selection = true, book_note = true, copy_selection = true,
+            word = "run", save_definition = true },
+        icons = "lookup_selection book_note copy_selection", labels = "save_definition",
+    },
+    {
+        name = "translation without clipboard or note source",
+        available = { lookup_selection = true, word = "run", save_definition = true, cancel_selection = true },
+        icons = "lookup_selection", labels = "save_definition cancel_selection",
+    },
+    {
+        name = "phrase without dictionary",
+        available = { book_note = true, copy_selection = true, save_definition = true, cancel_selection = true },
+        icons = "book_note copy_selection", labels = "cancel_selection",
+    },
+    {
+        name = "empty query",
+        available = { lookup_selection = true, word = "", save_definition = true },
+        icons = "lookup_selection", labels = "",
+    },
+    {
+        name = "vocabulary unavailable",
+        available = { word = "run", cancel_selection = true },
+        icons = "", labels = "cancel_selection",
+    },
+}) do
+    local icons, labels = Selection.plan(case.available)
+    assert(table.concat(icons, " ") == case.icons, case.name)
+    assert(table.concat(labels, " ") == case.labels, case.name)
+end
 
 -- The lookup query, dictionary headword and original selection can all differ.
 local entry = { word = "running", source = "book range" }
@@ -11,12 +46,14 @@ assert(word == "running" and captured == nil and headword == "run")
 word, captured, headword = Source.dictionaryDefinition({}, "running", nil, {})
 assert(word == "running" and captured == nil and headword == "running")
 
+-- Translation accepts a single lexical token.
 assert(Source.translationWord("running") == "running")
 assert(Source.translationWord("бежать") == "бежать")
 for _, text in ipairs({ "", "run fast", "run\nfast", "123!?" }) do
     assert(not Source.translationWord(text))
 end
 
+-- Existing notes prefer the annotation. Definitions prefer the selected range.
 local selection = { pos0 = "start", pos1 = "end" }
 local annotation = { text = "running" }
 local reader = {
@@ -30,6 +67,8 @@ local request = {
 }
 assert(Source.liveReader(request, reader) == reader)
 assert(Source.activeHighlight(request, reader) == reader.highlight)
+local index, target = Source.noteTarget(request, reader)
+assert(index == 1 and not target)
 assert(Source.vocabularySelection(request, reader) == selection)
 
 -- A matching range or recycled annotation index does not establish ownership.
@@ -41,6 +80,11 @@ assert(not Source.vocabularySelection(request, reader))
 
 -- After a Wi-Fi prompt, the snapshot may be saved but the new highlight must survive.
 request.detached_selection = true
+index, target = Source.noteTarget(request, reader)
+assert(not index and not target, "stale annotation must not create another note")
+request.annotation_index = nil
+index, target = Source.noteTarget(request, reader)
+assert(not index and target == selection)
 assert(Source.vocabularySelection(request, reader) == selection)
 assert(not Source.activeHighlight(request, reader))
 selection.pos1 = nil
@@ -49,4 +93,4 @@ selection.pos1 = "end"
 assert(not Source.liveReader(request, { document = reader.document }))
 reader.document = {}
 assert(not Source.vocabularySelection(request, Source.liveReader(request, reader)))
-print("Lookup source contract passed")
+print("Lookup selection and source contracts passed")

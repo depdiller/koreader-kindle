@@ -121,6 +121,10 @@ stage("words-row.lua", 'error("injected nested Words row load error")\n')
 applyAndVerify("injected nested Words row load error")
 print("Packaged Vocabulary rejects a missing or failing module before activating hooks")
 stage("words-row.lua")
+for _, name in ipairs({ "presentation.lua", "words.lua" }) do
+    applyAndVerify(name)
+    stage(name)
+end
 native_dofile(install .. "/patches/2-quote-style.lua")
 warnings, notices, checked, expect_ready = {}, {}, false, true
 userpatch.applyPatches(userpatch.late)

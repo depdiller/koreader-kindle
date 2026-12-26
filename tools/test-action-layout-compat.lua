@@ -20,6 +20,9 @@ local function loadFromOverlay(path)
         require = function(name) return native[name] or {} end,
         package = { loaded = {} },
     }, { __index = _G })
+    function env.dofile(file)
+        return setfenv(assert(loadfile(file)), env)()
+    end
     setfenv(chunk, env)
     return chunk() or env.package.loaded.kindle_action_layout
 end

@@ -48,6 +48,8 @@ local Writes = dofile(modules .. "writes.lua")
 local Review = dofile(modules .. "review.lua")
 local Viewer = dofile(modules .. "viewer.lua")
 local WordsRow = dofile(modules .. "words-row.lua")
+local Presentation = dofile(modules .. "presentation.lua")
+local Words = dofile(modules .. "words.lua")
 local function openVocabulary(...)
     return SQ3.open(...)
 end
@@ -73,12 +75,12 @@ local list_info_face = Font:getFace("cfont", 14)
 local FLOAT_MARGIN = Screen:scaleBySize(16)
 
 local function formatTimeUntil(future_time)
-    local diff = future_time - os.time()
-    if diff <= 0 then return _("now") end
-    if diff < 60 then return T(_("%1s"), diff) end
-    if diff < 3600 then return T(_("%1m"), math.floor(diff / 60)) end
-    if diff < 86400 then return T(_("%1h"), math.floor(diff / 3600)) end
-    return T(_("%1d"), math.ceil(diff / 86400))
+    local unit, n = Presentation.interval(future_time - os.time())
+    if unit == "seconds" then return T(_("%1s"), n) end
+    if unit == "minutes" then return T(_("%1m"), n) end
+    if unit == "hours" then return T(_("%1h"), n) end
+    if unit == "days" then return T(_("%1d"), n) end
+    return _("now")
 end
 
 local function writeVocabulary(message, write, ...)
@@ -130,10 +132,9 @@ end
 
 local function actionRow(width, height, specs)
     local group, buttons = HorizontalGroup:new{ align = "center" }, {}
-    local available = width - (#specs - 1) * action_rule_height
     for i, spec in ipairs(specs) do
         local bold = spec[3] == true
-        local w = math.floor(i * available / #specs) - math.floor((i - 1) * available / #specs)
+        local w = Layout.equalColumnWidth(width, #specs, i)
         local button = ActionButton:new{
             text = spec[1], detail = spec.detail, callback = spec[2], width = w, height = height,
             padding_v = 0, padding_h = Size.padding.button, margin = 0, bordersize = 0,
@@ -151,23 +152,8 @@ local function actionRow(width, height, specs)
     return group, buttons
 end
 
-local function nonempty(value)
-    return value and value ~= "" and value or nil
-end
-
 local function citation(item)
-    local source = package.loaded.vocab_notes.decodeSource(item)
-    local title = (source and nonempty(source[5])) or nonempty(item.book_title)
-    local before, after = item.prev_context, item.next_context
-    if before and not before:find("%S") then before = nil end
-    if after and not after:find("%S") then after = nil end
-    if not (before or after) then return nil, title, source end
-    local selected = (source and nonempty(source[4])) or nonempty(item.highlight)
-    local quote = Quote.mark(selected or item.word)
-    -- Capture includes its own boundary whitespace, but older rows can lack it.
-    if before then quote = before .. (before:match("%s$") and "" or " ") .. quote end
-    if after then quote = quote .. (after:match("^%s") and "" or " ") .. after end
-    return quote, title, source
+    return Presentation.citation(item, package.loaded.vocab_notes.decodeSource(item), Quote.mark)
 end
 
 local function passagePage(item, reader)
@@ -401,7 +387,7 @@ local function showCard(item, owner, reader, words, navigation, comparison)
         or T(_("Due in %1"), formatTimeUntil(item.due_time))) or _("No review scheduled")
     local quote, book_title, source = citation(item)
     local book = { book_title or "" }
-    if source and nonempty(source[6]) then table.insert(book, source[6]) end
+    if source and source[6] and source[6] ~= "" then table.insert(book, source[6]) end
     if source and type(source[3]) == "number" then table.insert(book, T(_("Page %1"), source[3])) end
     local function hideUnavailableAction()
         viewer.open_source = nil
@@ -473,13 +459,7 @@ local function openCard(word, owner, reader, comparison)
             return
         end
 
-        local index = math.min(previous_index, #cards)
-        for i, card in ipairs(cards) do
-            if card.id == previous_id then
-                index = math.max(1, math.min(i + step, #cards))
-                break
-            end
-        end
+        local index = Presentation.position(cards, previous_id, previous_index, step)
         local item = cards[index]
         local id = item.id
         if not owner then Ownership.close(standalone) end
@@ -815,8 +795,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function(plugin)
             end
             local usable_h = total_h - self._action_bar_h
             self._list_items_per_page = math.max(1, math.floor(usable_h / (row_h + sep_h)))
-            self._list_pages = math.max(1, math.ceil(#self._list_items / self._list_items_per_page))
-            self._list_page = math.max(1, math.min(self._list_pages, self._list_page))
+            return Words.pageRange(#self._list_items, self._list_items_per_page, self._list_page)
         end
 
         function vbw:_buildListItem(item, content_w)
@@ -860,29 +839,25 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function(plugin)
             Windows.show(self, dialog)
         end
 
+        local function applyList(widget, list)
+            widget._search_query, widget._list_items = list.query, list.items
+            widget._list_page, widget._list_selected = list.page, list.selected
+        end
+
         function vbw:_setWordsSearch(query, dialog)
-            if query == "" then query = nil end
-            local items
-            if query ~= self._search_query then
-                local err
-                items, err = getWords(query)
-                if not items then
-                    logger.warn("Vocab Words: unable to search", err)
-                    UIManager:show(Notification:new{ text = _("Couldn’t load your cards") })
-                    return
-                end
-            end
-            if dialog then UIManager:close(dialog) end
-            if not items then return end
-            if query and #items == 0 then
-                self:_showNoMatchingWords(query)
+            local status, result = Words.search(self._search_query, query, getWords)
+            if not status then
+                logger.warn("Vocab Words: unable to search", result)
+                UIManager:show(Notification:new{ text = _("Couldn’t load your cards") })
                 return
             end
-            self._search_query = query
-            self._list_items = items
-            self._list_page = 1
-            self._list_selected = {}
-            self:_populateItems()
+            if dialog then UIManager:close(dialog) end
+            if status == "no_matches" then
+                self:_showNoMatchingWords(query)
+            elseif status == "applied" then
+                applyList(self, result)
+                self:_populateItems()
+            end
         end
 
         function vbw:_showWordsSearch(draft)
@@ -901,40 +876,27 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function(plugin)
         end
 
         function vbw:_populateListView()
-            local counts = summary()
-            if not self._list_items then
-                self._list_items = getWords(self._search_query)
-                if self._list_items then
-                    local visible_selection = {}
-                    for _, item in ipairs(self._list_items) do
-                        if self._list_selected[item.id] then visible_selection[item.id] = true end
-                    end
-                    self._list_selected = visible_selection
-                end
-            end
-            if self._search_query and self._list_items and #self._list_items == 0 then
-                -- The book filter or the database may remove an applied search's last result.
-                self._search_query = nil
-                self._list_page = 1
-                self._list_selected = {}
-                self._list_items = getWords(nil)
-            end
-            if not counts or not self._list_items then
+            local list = {
+                query = self._search_query, items = self._list_items,
+                page = self._list_page, selected = self._list_selected,
+            }
+            local status, due = Words.load(list, summary, getWords)
+            applyList(self, list)
+            if status == "error" then
                 self:_showState(_("Couldn’t load your cards"), nil, {{ _("Retry"), function() self:reloadItems() end }})
                 return
-            end
-            if #self._list_items == 0 then
-                if counts.count == 0 then
-                    self:_showState(_("No saved words yet"), _("Look up a word while reading and choose Add to Vocabulary."),
-                        {{ _("Return"), function() self:onClose() end }})
-                else
-                    self:_showState(_("No words in these books"), nil, {
-                        { _("Filter books"), function() self:onShowFilter() end },
-                    })
-                end
+            elseif status == "empty" then
+                self:_showState(_("No saved words yet"), _("Look up a word while reading and choose Add to Vocabulary."),
+                    {{ _("Return"), function() self:onClose() end }})
+                return
+            elseif status == "filtered" then
+                self:_showState(_("No words in these books"), nil, {
+                    { _("Filter books"), function() self:onShowFilter() end },
+                })
                 return
             end
-            self:_setupListLayout()
+            local idx_start, idx_end
+            self._list_pages, self._list_page, idx_start, idx_end = self:_setupListLayout()
 
             local search_label = self._search_query and _("Search active") or _("Search words")
             self:_appendButtons({
@@ -943,9 +905,6 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function(plugin)
             }, touchTarget(), true)
 
             local content_w = self.item_width
-            local idx_start = (self._list_page - 1) * self._list_items_per_page + 1
-            local idx_end = math.min(idx_start + self._list_items_per_page - 1, #self._list_items)
-
             local center_w = self._float_w
             for idx = idx_start, idx_end do
                 local item = self._list_items[idx]
@@ -990,7 +949,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function(plugin)
             else
                 self:_appendButtons({
                     { _("Start review"), function() self:_startReview() end, true,
-                        detail = T(_.ngettext("%1 card due", "%1 cards due", counts.due), counts.due) },
+                        detail = T(_.ngettext("%1 card due", "%1 cards due", due), due) },
                 }, self._action_btn_h)
             end
 
@@ -1083,18 +1042,13 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function(plugin)
         end
 
         function vbw:_toggleListSelection(item)
-            if self._list_selected[item.id] then
-                self._list_selected[item.id] = nil
-            else
-                self._list_selected[item.id] = true
-            end
+            Words.toggle(self._list_selected, item.id)
             local ok, err = pcall(self._populateItems, self)
             if not ok then logger.warn("Vocab anki: toggle selection error:", err) end
         end
 
         function vbw:_deleteSelectedItems()
-            local ids = {}
-            for id in pairs(self._list_selected) do table.insert(ids, id) end
+            local ids = Words.selectedIds(self._list_selected)
             if #ids == 0 then return end
             Windows.show(self, ConfirmBox:new{
                 text = T(_.ngettext("Delete %1 selected card?", "Delete %1 selected cards?", #ids), #ids),
@@ -1127,7 +1081,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function(plugin)
         function vbw:nextPage()
             if self._view_mode == "list" then
                 if self._list_pages > 1 then
-                    self._list_page = self._list_page >= self._list_pages and 1 or self._list_page + 1
+                    self._list_page = Words.step(self._list_page, self._list_pages, 1)
                     self:_populateItems()
                 end
             elseif orig_nextPage then
@@ -1139,7 +1093,7 @@ userpatch.registerPatchPluginFunc("vocabbuilder", function(plugin)
         function vbw:prevPage()
             if self._view_mode == "list" then
                 if self._list_pages > 1 then
-                    self._list_page = self._list_page <= 1 and self._list_pages or self._list_page - 1
+                    self._list_page = Words.step(self._list_page, self._list_pages, -1)
                     self:_populateItems()
                 end
             elseif orig_prevPage then

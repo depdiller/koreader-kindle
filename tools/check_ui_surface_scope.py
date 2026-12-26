@@ -70,7 +70,7 @@ def measure(catalog, registry, assurance, refs, zip_digests, rows, profiles=PROF
     states = sorted(state for state in registered if state.split("/")[0] in affected["surfaces"])
     recorded = {(row["contract"] + "/" + row["case"], row["profile"]): row for row in rows
                 if row["contract"] != CONTRACT and all(
-                    (row[side] or {}).get("distribution_sha256") == distribution_for(row["contract"], side, zip_digests) for side in SIDES)}
+                    (row[side] or {}).get("distribution_sha256") == distribution_for(row["contract"], side, zip_digests, row["case"]) for side in SIDES)}
     findings = {profile: {} for profile in profiles}
     for profile in profiles:
         for state in states:
@@ -127,7 +127,7 @@ def build_row(directory, root, archives, refs, rows, profile, *, main_zip, write
     for side in SIDES:
         renderers = {row[side]["appimage_sha256"] for row in rows
                      if row["contract"] != CONTRACT and row["profile"] == profile and row[side]
-                     and row[side].get("appimage_sha256") and row[side].get("distribution_sha256") == distribution_for(row["contract"], side, digests)}
+                     and row[side].get("appimage_sha256") and row[side].get("distribution_sha256") == distribution_for(row["contract"], side, digests, row["case"])}
         if len(renderers) != 1:
             raise ValueError(f"{profile}: ambiguous {side} renderer in archive evidence")
         with ZipFile(archives[side]) as package:

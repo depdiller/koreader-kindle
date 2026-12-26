@@ -1,6 +1,13 @@
-# KH1-D · Lookup · v1
+# KH1-C · Lookup · v1
 
-[KH1-D](state.md), ход 1. Владелец lookup 01a2b1d5-6294-7480-9d78-a5e6d9a1ca28, руководитель KindleHF (01a2b1d3-e74a-7450-a352-fcf7b487e7d2), task-coordinator 8.1. Статический проект по git show. Сборку и тесты не запускал. Следующий шаг — согласовать семантику замены с vocab и storage.
+[KH1-D](state.md), ход 1. Владелец lookup 01a2b1d5-6294-7480-9d78-a5e6d9a1ca28, руководитель KindleHF (01a2b1d3-e74a-7450-a352-fcf7b487e7d2), task-coordinator 8.1. KH1-C, ход 3. Согласовано с vocab и storage по [контрактам KH1](contracts.md). Ниже сохранён разбор KH1-D.
+
+## KH1-C · реализация на c05d390
+
+* [Selection.plan(available)](../../../addons/modules/kindlehf/lookup/selection.lua) возвращает два упорядоченных массива ID. Иконки идут в порядке lookup_selection, book_note, copy_selection. Для save_definition нужны обработчик и непустое word. Последним идёт cancel_selection, его даёт только перевод. Пропущенные команды не оставляют пустых ячеек. Вход — признаки доступности или сами обработчики, план их не вызывает.
+* Selection.buttons(handlers, Layout, _) применяет план, lookup_label, общие переводы, Layout.selectionIcon и жирное начертание для сохранения. Возвращает icons, labels с обработчиками. [21](../../../addons/patches/21-tidy-dict.lua) вызывает Layout.selectionRows(icons,labels,max_width,nil,true), [22](../../../addons/patches/22-translator-highlight.lua) соединяет массивы для постоянной панели с Layout.fit. Окна сохраняют собственную очистку и on_saved.
+* [Source](../../../addons/modules/kindlehf/lookup/source.lua). dictionaryDefinition(context,query,lookup_word,article) возвращает слово книги либо запрос, entry и заголовок статьи. translationWord(cleaned) выбирает одиночное слово. После liveReader(context,current) проверяем activeHighlight для очистки. noteTarget(context,reader) возвращает индекс существующей аннотации либо nil и диапазон для новой. Устаревший индекс запрещает создание. vocabularySelection предпочитает диапазон и допускает сохранённый после Wi-Fi снимок. Перед действием проверка повторяется.
+* Прошли [luajit tools/test-lookup-contract.lua](../../../tools/test-lookup-contract.lua), синтаксис 21/22 и git diff --check. Отдельно проверены 64 комбинации доступности команд по порядку прежней панели. Нет прогона UI и упаковки. Координатору добавить новый patches/kindlehf/lookup/selection.lua в install-delta и реестр, сверить три профиля.
 
 ## Граница поведения
 

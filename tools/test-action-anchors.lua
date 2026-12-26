@@ -41,4 +41,14 @@ assert(Anchors.selection(box, {}, nil, nil, 300, 400, 4) == nil)
 local tall = { x = 30, y = 24, w = 100, h = 350 }
 assertPosition(Anchors.selection(box, { tall }, tall, nil, 300, 400, 4), 134, 179)
 
+-- A title menu fits exactly below or above. One pixel less triggers the fallback.
+local icon = { x = 110, y = 40, w = 20, h = 20 }
+assertPosition(Anchors.title(box, icon, 300, 100, false), 110, 60)
+assertPosition(Anchors.title(box, icon, 300, 100, true), 30, 60)
+assertPosition(Anchors.title(box, icon, 300, 99, true), 30, 0)
+assert(Anchors.title(box, icon, 300, 39, false) == nil)
+assert(Anchors.title(box, { x = 0, y = 39, w = 20, h = 20 }, 300, 98, false) == nil)
+assertPosition(Anchors.title(box, { x = 0, y = 0, w = 20, h = 20 }, 300, 60, true), 0, 20)
+assertPosition(Anchors.title(box, { x = 280, y = 0, w = 20, h = 20 }, 300, 60, false), 200, 20)
+
 print("Action anchor placement passed")

@@ -20,7 +20,9 @@ local IconWidget = require("ui/widget/iconwidget")
 local Layout = require("kindle_action_layout")
 local Windows = require("kindle_dialog_ownership")
 local DataStorage = require("datastorage")
-local Source = dofile(DataStorage:getDataDir() .. "/patches/kindlehf/lookup/source.lua")
+local lookup_dir = DataStorage:getDataDir() .. "/patches/kindlehf/lookup/"
+local Source = dofile(lookup_dir .. "source.lua")
+local Selection = dofile(lookup_dir .. "selection.lua")
 local saveVocabularySelection = package.loaded.vocab_selection
 local _ = require("gettext")
 local T = require("ffi/util").template
@@ -422,64 +424,46 @@ function DictQuickLookup:init()
 
         local can_add_note = book_highlight and book_highlight.saveBookNote
         local popup
-        local actions = {}
-        if can_add_note and getBookSource() then
-            actions[#actions + 1] = {
-                id = "book_note",
-                text = _("Add to book note…"),
-                callback = function()
-                    UIManager:close(popup)
-                    local selection = getBookSource()
-                    if not selection then return end
-                    local index = can_add_note(book_highlight, selection, true)
-                    if index then book_highlight:editNote(index, true, text) end
-                end,
-            }
-        end
-        if Device:hasClipboard() then
-            actions[#actions + 1] = {
-                id = "copy_selection",
-                text = _("Copy selection"),
-                callback = function()
-                    UIManager:close(popup)
-                    Device.input.setClipboardText(text)
-                    UIManager:show(Notification:new{ text = _("Copied to clipboard.") })
-                end,
-            }
-        end
-        actions[#actions + 1] = {
-            id = "lookup_selection",
-            text = _("Dictionary"),
-            callback = function()
+        local word, entry, definition_word = Source.dictionaryDefinition(
+            dict_self.vocabulary_lookup_context, dict_self.word, dict_self.lookupword,
+            dict_self.results[dict_self.dict_index])
+        local icons, labels = Selection.buttons({
+            word = word,
+            lookup_label = _("Dictionary"),
+            lookup_selection = function()
                 -- The nested Dictionary clears its parent's selection when it closes.
                 popup.keep_selection = true
                 UIManager:close(popup)
                 lookup_selection(text, 0)
             end,
-        }
-        local word, entry, definition_word = Source.dictionaryDefinition(
-            dict_self.vocabulary_lookup_context, dict_self.word, dict_self.lookupword,
-            dict_self.results[dict_self.dict_index])
-        if saveVocabularySelection and word and word ~= "" then
-            actions[#actions + 1] = {
-                id = "save_definition",
-                text = _("Save as definition"),
-                callback = function()
-                    saveVocabularySelection(word, text, ui, getBookSource(), {
-                        entry = entry,
-                        definition_kind = "dictionary",
-                        definition_word = definition_word,
-                        owner = popup,
-                        on_saved = function()
-                            UIManager:close(popup)
-                            if dict_self.refreshVocabularyAction then dict_self:refreshVocabularyAction() end
-                        end,
-                    })
-                end,
-            }
-        end
+            book_note = can_add_note and getBookSource() and function()
+                UIManager:close(popup)
+                local selection = getBookSource()
+                if not selection then return end
+                local index = can_add_note(book_highlight, selection, true)
+                if index then book_highlight:editNote(index, true, text) end
+            end,
+            copy_selection = Device:hasClipboard() and function()
+                UIManager:close(popup)
+                Device.input.setClipboardText(text)
+                UIManager:show(Notification:new{ text = _("Copied to clipboard.") })
+            end,
+            save_definition = saveVocabularySelection and function()
+                saveVocabularySelection(word, text, ui, getBookSource(), {
+                    entry = entry,
+                    definition_kind = "dictionary",
+                    definition_word = definition_word,
+                    owner = popup,
+                    on_saved = function()
+                        UIManager:close(popup)
+                        if dict_self.refreshVocabularyAction then dict_self:refreshVocabularyAction() end
+                    end,
+                })
+            end,
+        }, Layout, _)
         local frame = dict_self.dict_frame.dimen
-        local rows, width = Layout.selectionMenu(actions, math.min(Screen:scaleBySize(356), frame.w - 2 * Layout.frameClearance()))
+        local max_width = math.min(Screen:scaleBySize(356), frame.w - 2 * Layout.frameClearance())
+        local rows, width = Layout.selectionRows(icons, labels, max_width, nil, true)
 
         popup = ButtonDialog:new{
             width = width,

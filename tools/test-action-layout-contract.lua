@@ -28,10 +28,12 @@ local native = {
 local env = setmetatable({
     package = { loaded = {} },
     require = function(name) return native[name] or {} end,
-    dofile = function(path) return dofile((path:gsub("^addons/patches/", "addons/modules/"))) end,
 }, { __index = _G })
 local function loadSource(path)
     return setfenv(assert(loadfile(path)), env)()
+end
+function env.dofile(path)
+    return loadSource((path:gsub("^addons/patches/kindlehf/", "addons/modules/kindlehf/")))
 end
 loadSource("addons/patches/2-action-layout.lua")
 local Layout = assert(env.package.loaded.kindle_action_layout)

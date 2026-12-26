@@ -23,7 +23,7 @@ SIDECAR = "addons/overrides/sidecar-copy.patch"
 FFI = "koreader/ffi/util.lua"
 OVERRIDES = (
     "vocabbuilder.patch", "ffi-subprocess.patch", "sidecar-copy.patch", "reader-menu-widgets.patch",
-    "dictionary-edit-button.patch", "pdf-note-transaction.patch", "cover-screenshot.patch",
+    "dictionary-edit-button.patch", "quote-background.patch", "pdf-note-transaction.patch", "cover-screenshot.patch",
 )
 VARIANTS = {
     "full": (),

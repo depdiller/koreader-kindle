@@ -1,104 +1,68 @@
 -- Run from the repository root with luajit tools/test-reading-contract.lua.
--- Exercise the real highlight, layout and ownership patches with a synchronous window stack.
-local function noop() end
-local function translate(_, text) return text end
-local Screen = { rotation = 0 }
-function Screen:getWidth() return self.rotation == 0 and 600 or 800 end
-function Screen:getHeight() return self.rotation == 0 and 800 or 600 end
-function Screen:getRotationMode() return self.rotation end
+local Actions = dofile("addons/modules/kindlehf/selection/actions.lua")
+local Lifecycle = dofile("addons/modules/kindlehf/selection/lifecycle.lua")
 
-local shown, pending = {}, {}
-local UIManager = { setDirty = noop }
-function UIManager:show(widget) shown[widget] = true end
-function UIManager:isWidgetShown(widget) return shown[widget] end
-function UIManager:close(widget)
-    assert(shown[widget], "attempt to close a stale widget")
-    if widget.onFlushSettings then widget:onFlushSettings() end
-    if widget.onCloseWidget then widget:onCloseWidget() end
-    shown[widget] = nil
-end
-function UIManager:unschedule(fn) pending[fn] = nil end
-function UIManager:nextTick(fn) pending[fn] = true end
-
-local searches, clears = 0, 0
-local ReaderHighlight = {
-    init = function(self) self._highlight_buttons = {} end,
-    onHighlightSearch = function() searches = searches + 1 end,
-    clear = function() clears = clears + 1 end,
+local registry = {
+    ["01_select"] = true, ["05_wikipedia"] = true, ["09_view_html"] = true,
+    ["12_generate_qr_code"] = true, ["02_highlight"] = true,
 }
-local native = {
-    ["apps/reader/modules/readerhighlight"] = ReaderHighlight,
-    ["ui/uimanager"] = UIManager,
-    ["ui/bidi"] = { mirroredUILayout = noop },
-    ["ui/widget/button"] = { icon_width = 32, icon_height = 32 },
-    ["ui/widget/buttondialog"] = { new = function(_, dialog)
-        dialog.movable = {}
-        return dialog
-    end },
-    ["ui/size"] = {
-        border = { window = 3 }, line = { medium = 2 },
-        padding = { button = 8, buttontable = 5, default = 6 },
-    },
-    ["ffi/util"] = { orderedPairs = pairs },
-    device = { screen = Screen, getDeviceScreenDPI = function() return 160 end,
-        hasClipboard = function() return true end },
-    gettext = setmetatable({ pgettext = translate }, { __call = translate }),
-    datastorage = { getDataDir = function() return "addons" end },
+assert(table.concat(Actions.candidates(registry, nil), ",") == "02_highlight")
+assert(table.concat(Actions.candidates(registry, 3), ",") == "01_select,02_highlight")
+
+local visible = {
+    ["01_select"] = { id = "select" },
+    ["02_highlight"] = {}, ["04_note"] = {}, ["06_search"] = {},
+    ["80_copy"] = { enabled = false }, ["03_translate"] = {}, ["05_dict"] = {},
+    ["91_plugin"] = { id = "plugin" }, ["08_tool"] = { id = "tool" },
+    ["koassistant_dialog"] = { id = "ask" },
+    ["90_01_koassistant_custom"] = { text = "Custom (KOA)" },
+    ["90_02_koassistant_explain"] = { id = "explain" },
+    ["90_03_koassistant_quick_define"] = { id = "first" },
+    ["90_04_koassistant_quick_define"] = { id = "last" },
+    ["90_05_koassistant_quick_define"] = { enabled = false },
+    ["90_06_koassistant_other"] = { text = "Other", enabled = false },
+    ["90_07_koassistant_more"] = { text = "More" },
 }
-local env = setmetatable({
-    package = { loaded = native },
-    require = function(name) return native[name] or {} end,
-    dofile = function(path)
-        return dofile((path:gsub("^addons/patches/kindlehf/", "addons/modules/kindlehf/")))
-    end,
-    G_reader_settings = { isTrue = function() return true end },
-}, { __index = _G })
-for _, patch in ipairs({ "action-layout", "dialog-ownership", "highlight-compact" }) do
-    setfenv(assert(loadfile("addons/patches/2-" .. patch .. ".lua")), env)()
-end
-local Windows, Layout = native.kindle_dialog_ownership, native.kindle_action_layout
+local ids = Actions.candidates(visible, 2)
+local labels = { definition = "Define", explain = "Explain", ask = "Ask ←" }
+local icons, tools, ai = Actions.group(ids, visible, labels)
+local roles = {}
+for i, item in ipairs(icons) do roles[i] = item.role end
+assert(table.concat(roles, ",") ==
+    "search_selection,save_book_highlight,book_note,copy_selection,translate_selection,lookup_selection")
+assert(icons[4].button.enabled == false)
+assert(#tools == 3 and tools[1].id == "extend_book_selection")
+assert(tools[2].id == "tool" and tools[3].id == "plugin")
+assert(#ai == 5 and ai[1].id == "last" and ai[1].text == "Define")
+assert(ai[2].text == "Explain" and ai[3].text == "Ask ←")
+assert(ai[4].text == "Custom" and ai[5].text == "More")
 
-for _, event in ipairs({ "onFlushSettings", "onCloseWidget" }) do
-    local source, failure = {}, {}
-    local highlight = setmetatable({ selected_text = source }, { __index = ReaderHighlight })
-    highlight:init()
-    highlight:onShowHighlightMenu()
-    local root = highlight.highlight_dialog
-    local icons = {}
-    for i, button in ipairs(root.buttons[1]) do icons[i] = button.icon end
-    assert(table.concat(icons, ",") == "hl.search,hl.lighten,hl.note,hl.copy,hl.translate,hl.dict",
-        table.concat(icons, ","))
-    local child, viewer = {}, {}
-    local fail = true
-    viewer[event] = function() if fail then error(failure) end end
-    Windows.show(root, child, "highlight_submenu")
-    Windows.show(child, viewer, "highlight_submenu")
-    for _, widget in ipairs({ root, child, viewer }) do
-        if widget ~= root then Layout.dismissOnViewportChange(widget) end
-        widget:onSetRotationMode()
-    end
-    Screen.rotation = 1 - Screen.rotation
-    local before = searches
-    local ok, err = pcall(highlight.onHighlightSearch, highlight)
-    assert(not ok and err == failure and searches == before)
-    assert(highlight.highlight_dialog == root and root.highlight_submenu == child)
-    assert(child.highlight_submenu == viewer and highlight.selected_text == source)
-    for _, widget in ipairs({ root, child, viewer }) do
-        assert(shown[widget] and not Windows.isClosing(widget))
-    end
+-- A second show cannot inherit widths, callback overrides or labels from the first.
+icons[1].button.width, tools[1].id, ai[4].callback = 123, "changed", "wrapped"
+assert(visible["01_select"].id == "select")
+assert(visible["90_01_koassistant_custom"].text == "Custom (KOA)")
+visible["05_dict"] = nil
+icons, tools, ai = Actions.group(ids, visible, labels)
+assert(#icons == 5 and not icons[1].button.width and tools[1].id == "extend_book_selection")
+assert(not ai[4].callback)
+local only = { koassistant_dialog = { enabled = false } }
+icons, tools, ai = Actions.group(ids, only, labels)
+assert(#icons == 0 and #tools == 0 and #ai == 0)
+only.koassistant_dialog.enabled = true
+icons, tools, ai = Actions.group(ids, only, labels)
+assert(#ai == 1 and ai[1].text == labels.ask)
 
-    fail = false
-    highlight:onHighlightSearch()
-    assert(searches == before + 1 and not next(shown) and not highlight.highlight_dialog)
-    assert(not root.highlight_submenu and not child.highlight_submenu)
-    highlight:onShowHighlightMenu()
-    local replacement = highlight.highlight_dialog
-    assert(replacement ~= root and next(pending))
-    for fn in pairs(pending) do fn() end
-    pending = {}
-    assert(shown[replacement] and highlight.highlight_dialog == replacement)
-    assert(highlight.selected_text == source and clears == before)
-    UIManager:close(replacement)
-    assert(clears == before + 1 and not highlight.highlight_dialog and not next(shown))
-end
-print("Reading menu order, failed close, retry and rotation passed")
+-- A failed child close keeps the original owner available for retry unless it
+-- already left the stack or a reentrant callback installed a replacement.
+assert(Lifecycle.afterCloseFailure(nil, "root", true) == "root")
+assert(Lifecycle.afterCloseFailure(nil, "root", false) == nil)
+assert(Lifecycle.afterCloseFailure("new", "root", true) == "new")
+assert(Lifecycle.afterCloseFailure("new", "root", false) == "new")
+assert(Lifecycle.clear("root", 2, 2) == "consume")
+assert(Lifecycle.clear("root", 2, 1) == "ignore")
+assert(Lifecycle.clear("root", 2, nil) == "ignore")
+assert(Lifecycle.clear(nil, 2, 1) == "ignore")
+assert(Lifecycle.clear(nil, nil, 2) == "ignore")
+assert(Lifecycle.clear(nil, 2, 2) == "clear")
+assert(Lifecycle.clear(nil, 2, nil) == "clear")
+print("Reading action order, grouping, ownership and delayed clear passed")
