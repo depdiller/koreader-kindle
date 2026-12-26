@@ -23,7 +23,7 @@ INSTALL_DELTA = CATALOG.with_name("install-delta.json")
 MAIN_CONTRACTS = frozenset({
     "selection.menus", "ui.rendered-geometry", "lookup.results", "notes.editor",
     "runtime.resource-budget", "windows.page-preview", "vocab.storage-and-review", "vocab.passage",
-    "ui.vocab-sync-settings",
+    "ui.vocab-sync-settings", "platform.reader",
 })
 DISTRIBUTION_CASES = {
     ("ui.surface-inventory", "inventory-and-impact"),

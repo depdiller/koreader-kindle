@@ -978,8 +978,8 @@ jobs:
           for profile in "${profiles[@]}"
           do
             /usr/bin/python3 tools/ui/check_platform_reader.py "$root/platform-reader/$profile" \
-              --profile "$profile" --base "$base" --candidate "$GITHUB_SHA" \
-              --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --profile "$profile" --base "$MAIN_PARITY_REF" --candidate "$GITHUB_SHA" \
+              --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
               --appimage "$RUNNER_TEMP/KOReader.AppImage" --evidence-root "$root"
             /usr/bin/python3 tools/ui/check_data_overrides.py "$root/data-overrides/$profile" \
               --profile "$profile" --base "$base" --candidate "$GITHUB_SHA" \
