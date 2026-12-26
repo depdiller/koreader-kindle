@@ -674,6 +674,9 @@ The word can be discussed as an example of compounding even when the law itself 
         db:close()
         assert(reader:handleEvent(Event:new("ShowVocabBuilder")))
         local review = top()
+        local start_review = action(review, "Start review")
+        assert(start_review.detail == "2 cards due",
+            "Words must use the same clock as Review, got " .. tostring(start_review.detail))
         local list_frame
         for index, item in ipairs(review._list_items) do
             if item.id == dictionary_card_id then

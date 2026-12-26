@@ -41,8 +41,11 @@ local function completeCards(conn)
     return package.loaded.vocab_notes.completeCardCondition(conn)
 end
 
-local vocabulary = Queries.new(SQLite, openVocabulary, db_location, Utf8Proc.lowercase, os.time, completeCards)
-local writes = Writes.new(SQLite, openVocabulary, db_location, os.time, completeCards)
+-- Resolve the clock at the same time as the view, including after a clock change.
+local function now() return os.time() end
+
+local vocabulary = Queries.new(SQLite, openVocabulary, db_location, Utf8Proc.lowercase, now, completeCards)
+local writes = Writes.new(SQLite, openVocabulary, db_location, now, completeCards)
 local getDueCardIds = vocabulary.getDueCardIds
 
 local function formatTimeUntil(future_time)
