@@ -115,7 +115,7 @@ def vocabulary_command(scenario, side):
 
 def vocabulary_fixtures(measured, scenario, read_harness):
     """Bind the two staged probe sets to their actual revisions, including the legacy Lua files."""
-    from ui_test import HISTORICAL, VOCABULARY_PROBES, git
+    from ui_test import HISTORICAL, VOCABULARY_PROBES, git, historical_vocabulary_probe
 
     current = {path: {"revision": "harness_commit", "sha256": hashlib.sha256(read_harness(path)).hexdigest()}
                for path in FIXTURES}
@@ -128,7 +128,9 @@ def vocabulary_fixtures(measured, scenario, read_harness):
                 pinned["tools/ui/vocabulary.lua"] = VOCABULARY_PROBES
                 pinned["tools/ui/action-geometry.lua"] = VOCABULARY_PROBES
             for path, ref in pinned.items():
-                files[path] = {"revision": ref, "sha256": hashlib.sha256(git("show", f"{ref}:{path}")).hexdigest()}
+                content = (historical_vocabulary_probe(scenario) if path == "tools/ui/vocabulary.lua"
+                           else git("show", f"{ref}:{path}"))
+                files[path] = {"revision": ref, "sha256": hashlib.sha256(content).hexdigest()}
         fixtures[side] = files
     measured["fixtures"] = fixtures
     return hashlib.sha256(json.dumps(fixtures, sort_keys=True).encode()).hexdigest()

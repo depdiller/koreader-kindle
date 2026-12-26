@@ -120,26 +120,43 @@ def run(args):
     digests = {key: ui_test.checked_distribution(path) for key, path in archives.items()}
     if digests["base"] != catalog["mainZipSha256"]:
         raise ValueError("Unexpected released ZIP")
-    for group in args.group or GROUPS:
-        pair = args.output / group
-        # PathChooser displays a canonical path. Both homes see the same empty, private export root.
-        with tempfile.TemporaryDirectory(prefix="kh1-export-") as scratch:
-            for side in ("base", "candidate"):
-                mode = ["--assistant-standalone"] if group == "history-standalone" else []
-                if group in ("lookup", "vocab"):
-                    mode = ["--vocabulary", "capture"]
-                print(args.profile, group, side, flush=True)
-                subprocess.run([sys.executable, "-B", str(HERE / "ui_test.py"), "--appimage", args.appimage,
-                                "--profile", args.profile, "--ref", refs[side], "--cycles", "1",
-                                "--timeout", "420" if group == "history" else "180",
-                                "--distribution-zip", archives[side], "--output", pair / side, *mode],
-                               env=dict(os.environ, KINDLE_ACCEPT_GROUP=group, KINDLE_ACCEPT_SIDE=side,
-                                        KINDLE_ACCEPT_SCRATCH=scratch), check=True)
-        _, data = compare(pair, args.profile, refs, digests)
-        changes = repairs(pair, group, args.profile)
-        display = check_display.verify(pair, group, ui_test.PROFILES[args.profile][:2], data, changes)
-        print(f"{group} display: {display}")
-        print(f"{group}: {len(data)} matching observations and frames in {len(set(v[0] for v in data.values()))} states")
+    run_groups(args.profile, args.group or GROUPS,
+               lambda group: run_group(args, group, refs, archives, digests))
+
+
+def run_groups(profile, groups, execute):
+    """Report each independent module failure, then reject the whole profile."""
+    failures = []
+    for group in groups:
+        try:
+            execute(group)
+        except (ValueError, OSError, subprocess.CalledProcessError) as error:
+            print(f"{profile}/{group}: {error}", file=sys.stderr, flush=True)
+            failures.append(group)
+    if failures:
+        raise ValueError(f"{profile}: failed acceptance groups: {', '.join(failures)}")
+
+
+def run_group(args, group, refs, archives, digests):
+    pair = args.output / group
+    # PathChooser displays a canonical path. Both homes see the same empty, private export root.
+    with tempfile.TemporaryDirectory(prefix="kh1-export-") as scratch:
+        for side in ("base", "candidate"):
+            mode = ["--assistant-standalone"] if group == "history-standalone" else []
+            if group in ("lookup", "vocab"):
+                mode = ["--vocabulary", "capture"]
+            print(args.profile, group, side, flush=True)
+            subprocess.run([sys.executable, "-B", str(HERE / "ui_test.py"), "--appimage", args.appimage,
+                            "--profile", args.profile, "--ref", refs[side], "--cycles", "1",
+                            "--timeout", "420" if group == "history" else "180",
+                            "--distribution-zip", archives[side], "--output", pair / side, *mode],
+                           env=dict(os.environ, KINDLE_ACCEPT_GROUP=group, KINDLE_ACCEPT_SIDE=side,
+                                    KINDLE_ACCEPT_SCRATCH=scratch), check=True)
+    _, data = compare(pair, args.profile, refs, digests)
+    changes = repairs(pair, group, args.profile)
+    display = check_display.verify(pair, group, ui_test.PROFILES[args.profile][:2], data, changes)
+    print(f"{group} display: {display}")
+    print(f"{group}: {len(data)} matching observations and frames in {len(set(v[0] for v in data.values()))} states")
 
 
 if __name__ == "__main__":

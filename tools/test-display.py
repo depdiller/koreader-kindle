@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """A good final PNG cannot excuse an extra flash or a stale intermediate pixel."""
+from contextlib import redirect_stderr
 from dataclasses import replace
+from io import StringIO
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
 
 import check_display
+from run_acceptance import run_groups
 from display_trace import Frame, Update, Window
 
 TRACE = """update\t1\t0\t600\t800\tui\t0\t0\t100\t40\tfalse\tfalse
@@ -26,6 +30,22 @@ class DisplayTest(unittest.TestCase):
                 (pair / side).mkdir()
                 (pair / side / "display.tsv").write_text(content)
             return check_display.verify(pair, group, (600, 800), labels, {})
+
+    def test_mixed_results_reject_profile_and_keep_independent_diagnostics(self):
+        completed = []
+        def check(group):
+            if group == "ui":
+                raise ValueError("unexpected flash")
+            if group == "vocab":
+                raise subprocess.CalledProcessError(1, ["reader.lua"])
+            completed.append(group)
+
+        output = StringIO()
+        with redirect_stderr(output), self.assertRaisesRegex(ValueError, "compact: failed acceptance groups: ui, vocab"):
+            run_groups("compact", ("ui", "notes", "vocab", "lookup"), check)
+        self.assertEqual(completed, ["notes", "lookup"])
+        self.assertIn("compact/ui: unexpected flash", output.getvalue())
+        self.assertIn("compact/vocab: ", output.getvalue())
 
     def test_only_clock_can_vary(self):
         info = self.compare(TRACE.replace("\t10\t", "\t33\t"))
@@ -76,6 +96,11 @@ class DisplayTest(unittest.TestCase):
         def valid(candidate):
             return check_display.rotated_preview(old, candidate, (600, 800), stale.crc)
         self.assertTrue(valid(new))
+        note = Window((stale, page), 0, page.crc)
+        restored = Window((first,), 0, page.crc)
+        for candidate in (note, restored, new):
+            self.assertEqual(check_display.rotated_preview(note, candidate, (600, 800), stale.crc, reopen=False),
+                             candidate == restored)
         for frames in (old.frames, (stale, current), (page, current), (first, page, current),
                        (replace(first, residual=1), current), (first, stale)):
             self.assertFalse(valid(replace(new, frames=frames)))

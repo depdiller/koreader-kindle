@@ -41,6 +41,19 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=build.ROOT)
 
 
+def historical_vocabulary_probe(scenario):
+    content = git("show", f"{VOCABULARY_PROBES}:tools/ui/vocabulary.lua")
+    if scenario != "words-boundary":
+        return content
+    # Match the live X-Ray weak-reference check. A compiled LuaJIT trace
+    # can retain a widget after the event loop has released its last owner.
+    check = (b'                collectgarbage("collect")\n' * 2
+             + b'                if not windows[key] then')
+    if content.count(check) != 1:
+        raise ValueError("Expected one X-Ray lifetime check in the historical Vocabulary probe")
+    return content.replace(check, b'                require("jit").flush()\n' + check)
+
+
 def write_selection_pdf(path):
     pages = ("Anchorage begins the range.", "", "Midway continues the range.", "Harbour ends the range.")
     kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(len(pages)))
@@ -491,7 +504,7 @@ def exercise(args, output, core, source, digest, distribution_digest, *, install
                 env["KINDLE_DESIGN_BASELINE"] = "1"
             if historical and args.vocabulary in ("words-boundary", "bootstrap"):
                 fixture_path = workspace / fixture_name
-                fixture_path.write_bytes(git("show", probes + fixture_name))
+                fixture_path.write_bytes(historical_vocabulary_probe(args.vocabulary))
                 (workspace / "action-geometry.lua").write_bytes(git("show", probes + "action-geometry.lua"))
             env["KINDLE_VOCABULARY_SCENARIO"] = str(fixture_path)
         if args.menu_design:
