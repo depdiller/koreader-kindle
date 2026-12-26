@@ -87,13 +87,14 @@ local function applyAndVerify(problem)
     verify(userpatch, problem)
 end
 
-local function stage(name, contents)
+local function stage(name, contents, folder)
+    local path = "/kindlehf/" .. (folder or "vocabulary") .. "/" .. name
     if not contents then
-        local shipped = assert(io.open(install .. "/patches/kindlehf/vocabulary/" .. name, "rb"))
+        local shipped = assert(io.open(install .. "/patches" .. path, "rb"))
         contents = shipped:read("*a")
         shipped:close()
     end
-    local output = assert(io.open(root .. "/kindlehf/vocabulary/" .. name, "wb"))
+    local output = assert(io.open(root .. path, "wb"))
     output:write(contents)
     output:close()
 end
@@ -124,6 +125,17 @@ stage("words-row.lua")
 for _, name in ipairs({ "presentation.lua", "words.lua" }) do
     applyAndVerify(name)
     stage(name)
+end
+local function verifyDependency(name, folder)
+    applyAndVerify(name)
+    local message = "injected load failure " .. name
+    stage(name, 'error("' .. message .. '")', folder)
+    applyAndVerify(message)
+    stage(name, nil, folder)
+end
+verifyDependency("action-strip.lua", "ui")
+for _, name in ipairs({ "card-dialog.lua", "review-panel.lua", "words-panel.lua", "window.lua", "menu.lua" }) do
+    verifyDependency(name)
 end
 native_dofile(install .. "/patches/2-quote-style.lua")
 warnings, notices, checked, expect_ready = {}, {}, false, true

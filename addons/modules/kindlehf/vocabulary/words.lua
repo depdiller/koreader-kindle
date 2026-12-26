@@ -58,4 +58,20 @@ function Words.step(page, pages, direction)
     return (page - 1 + direction) % pages + 1
 end
 
+-- Input is already mirrored by the host. Diagonals keep their system action.
+function Words.navigation(mode, direction)
+    if direction == "northwest" or direction == "northeast"
+            or direction == "southwest" or direction == "southeast" then
+        return "system"
+    end
+    if direction == "south" or direction == "back" then
+        return mode == "list" and "close" or "words"
+    end
+    if mode == "list" then
+        if direction == "west" then return "next" end
+        if direction == "east" then return "previous" end
+    end
+    return "consume"
+end
+
 return Words

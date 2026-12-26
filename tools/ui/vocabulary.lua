@@ -1358,6 +1358,7 @@ local function checkVocabularyBootstrap(widget, output)
     end
     local original = {}
     for key, value in pairs(probe) do original[key] = value end
+    local gestures, swipe = probe.ges_events, probe.ges_events.Swipe
     local key_events = probe.key_events
     local close, back = key_events.Close, key_events.Back
     local footer = probe.refreshFooter
@@ -1391,6 +1392,8 @@ local function checkVocabularyBootstrap(widget, output)
     showProbe()
     assert(calls == 2 and probe._anki_patched and probe._view_mode == "list"
         and UIManager:getTopmostVisibleWidget() == probe, "Vocabulary did not patch the same window on retry")
+    assert(probe.ges_events ~= gestures and gestures.Swipe == swipe and probe.ges_events.Swipe ~= swipe,
+        "Binding Vocabulary mutated the original swipe map")
     probe.refreshFooter = original.refreshFooter
     UIManager:forceRePaint()
     Device.screen:shot(output .. "/vocabulary-bootstrap-retry.png")

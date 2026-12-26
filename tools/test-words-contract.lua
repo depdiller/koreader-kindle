@@ -83,3 +83,16 @@ pages, page, first, last = Words.pageRange(5, 5, 3)
 assert(pages == 1 and page == 1 and first == 1 and last == 5)
 assert(Words.step(page, pages, -1) == 1)
 print("Words search, selection, reload and pagination verified")
+
+local function navigation()
+    for _, case in ipairs({
+        {"back", "close", "words"}, {"south", "close", "words"},
+        {"north", "consume", "consume"}, {"west", "next", "consume"}, {"east", "previous", "consume"},
+        {"northwest", "system", "system"}, {"northeast", "system", "system"},
+        {"southwest", "system", "system"}, {"southeast", "system", "system"},
+    }) do
+        assert(Words.navigation("list", case[1]) == case[2], case[1])
+        assert(Words.navigation("card", case[1]) == case[3], case[1])
+    end
+end
+navigation()
