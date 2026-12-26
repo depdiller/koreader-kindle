@@ -3028,7 +3028,14 @@ return function(reader, point, output, finish)
             assert(tonumber(vocabularyRow("Next Review fixture")[9]) == 0 and reviewState(words).stats.total == 1
                 and reviewState(words).status == "done", "A concurrently rescheduled card was graded again")
             widgetAction(words, "Back to Words").callback()
-            widgetAction(words, "Start review").callback()
+            -- Replay the empty queue at the grading instant already verified above.
+            -- One second of rendering latency otherwise turns 30m into 29m.
+            local start = widgetAction(words, "Start review").callback
+            local clock, graded_at = os.time, tonumber(reviewed[8]) - 30 * 60
+            os.time = function(date) if date then return clock(date) end return graded_at end
+            local opened, problem = pcall(start)
+            os.time = clock
+            if not opened then error(problem, 0) end
             assert(reviewState(words).status == "empty" and words.title_bar.title_widget.text == "No cards due")
             UIManager:forceRePaint()
             Device.screen:shot(output .. "/vocabulary-no-due.png")

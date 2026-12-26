@@ -184,7 +184,7 @@ def install_profile_overlay(home, staged, previous=None):
         shutil.copytree(staged / directory, home / directory, dirs_exist_ok=True)
 
 
-def exercise(args, output, core, source, digest, distribution_digest):
+def exercise(args, output, core, source, digest, distribution_digest, *, install_probe=None):
     width, height, dpi = PROFILES[args.profile]
     legacy_russian_ui = args.legacy_russian_ui or args.assistant_chat == "ru"
     metadata = {
@@ -382,7 +382,9 @@ def exercise(args, output, core, source, digest, distribution_digest):
         # single-card schema. Replay its probes from the reviewed merge.
         historical = source == "32335ffe8b81827dc6cb5f74f382a474c0b8328d"
         probes = "c91add1874456875a6acd9b3b4e2595e84b1b757:tools/ui/"
-        if historical and script == "highlight.lua":
+        if install_probe is not None:
+            install_probe(test_patch)
+        elif historical and script == "highlight.lua":
             test_patch.write_bytes(git("show", f"{source}:tools/ui/{script}"))
         else:
             shutil.copyfile(ASSETS / script, test_patch)
@@ -699,7 +701,7 @@ def argument_parser():
     return parser
 
 
-def main():
+def main(*, install_probe=None):
     parser = argument_parser()
     args = parser.parse_args()
     if args.cycles < 1 or args.timeout < 1:
@@ -742,7 +744,7 @@ def main():
                 raise ValueError("Upgrade test requires the same KindleHF runtime package for both ZIPs")
             args.upgrade_digest = checked_distribution(args.upgrade_zip)
         output.mkdir(parents=True, exist_ok=False)
-        exercise(args, output, core, source, digest, distribution_digest)
+        exercise(args, output, core, source, digest, distribution_digest, install_probe=install_probe)
         if args.assistant_chat:
             # Settings and artifact lists use a separate English profile, with no saved chat state.
             settings = argparse.Namespace(**vars(args))

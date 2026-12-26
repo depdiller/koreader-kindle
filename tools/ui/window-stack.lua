@@ -106,21 +106,45 @@ local function dictionary(reader, point)
     local selection = assert(reader.highlight.selected_text)
     assert(selection.text == "Reader", selection.text)
     local dictionary = reader.dictionary
-    replaceDuring(dictionary, "stardictLookup", function(self, word)
-        self:showDict(word, { { dict = "Fixture", word = word, definition = answer } })
+    replaceDuring(dictionary, "stardictLookup", function(self, word, _, _, boxes, link, close, context)
+        self:showDict(word, { { dict = "Fixture", word = word, definition = answer } }, boxes, link, close, context)
     end, function() dictionary:onLookupWord("Reader", true, nil, reader.highlight) end)
     local result = assert(dictionary.dict_window)
     assert(result._book_selection == selection)
     if not result._vocabulary_saved then click(result, "vocabulary") end
-    click(result, "vocabulary")
-    local card = top()
-    assert(card.title == "Reader" and card._kindle_dialog_owner == result)
-    clickLabel(card, "Source details")
-    local source = top()
-    assert(source.title == "Source details")
-    clickLabel(source, "View in book")
+    assert(result._vocabulary_saved, "Dictionary did not save the selected word")
+    local source, card
+    if result.openVocabularyCards then
+        -- Add stays a write action. The badge opens the saved cards for this word.
+        UIManager:forceRePaint()
+        tap{ dimen = assert(result._vocabulary_status_hit) }
+        local count = assert(result._vocabulary_card_count)
+        for index = 1, count do
+            card = top()
+            assert(card.title == "Reader" and card._kindle_dialog_owner == result and result._vocab_card == card)
+            assert(card.navigation.count == count and card.navigation.index == index)
+            if card.item.note == answer and card.item.definition_kind == "dictionary" then break end
+            assert(index < count, "Saved dictionary definition missing from Reader cards")
+            tap(assert(card.next_card))
+            assert(not UIManager:isWidgetShown(card), "Previous card remained on the stack")
+        end
+        local action = assert(card.source_action, "Saved card has no passage")
+        assert(action.action_label == "View in book")
+        action.callback()
+    else
+        -- The historical single-card UI opens an intermediate source dialog.
+        assert(result.button_table:getButtonById("vocabulary").text == "View card")
+        click(result, "vocabulary")
+        card = top()
+        assert(card.title == "Reader" and card._kindle_dialog_owner == result)
+        clickLabel(card, "Source details")
+        source = top()
+        assert(source.title == "Source details")
+        clickLabel(source, "View in book")
+        assert(not UIManager:isWidgetShown(source))
+    end
     local passage = assert(card._book_passage)
-    assert(top() == passage and pendingPageRequest(passage) and not UIManager:isWidgetShown(source))
+    assert(top() == passage and passage._kindle_dialog_owner == card and pendingPageRequest(passage))
     local function inspect()
         return #DictQuickLookup.window_list, dictionary.dict_window == nil, card._book_passage == nil,
             not pendingPageRequest(passage) and not passage.page_timeout, passage.image == nil

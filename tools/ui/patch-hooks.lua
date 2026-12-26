@@ -12,9 +12,20 @@ metrics:write("stage\trss_kib\tlua_kib\n")
 local show, prepare
 local expected = {
     ["23-koa-popup.lua"] = "koassistant",
-    ["26-vocab-notes.lua"] = "vocabbuilder",
     ["27-vocab-anki.lua"] = "vocabbuilder",
 }
+
+-- The single-card distribution migrated the database after plugin construction.
+-- Later releases expose the notes API directly and have no callback in patch 26.
+local profile = assert(io.open(output .. "/profile.json", "r"))
+local source = require("json").decode(profile:read("*a")).source
+profile:close()
+if source == "32335ffe8b81827dc6cb5f74f382a474c0b8328d" then
+    expected["26-vocab-notes.lua"] = "vocabbuilder"
+end
+for file, plugin in pairs(audit.registration) do
+    assert(expected[file] == plugin, "Unexpected plugin registration for " .. file)
+end
 
 local function expect(what, lookup, ready)
     local deadline = time.now() + time.s(15)
@@ -46,6 +57,8 @@ local function verify_owner(owner)
         assert(callbacks[name] == plugin.class and plugin.instance.ui == owner,
             "The callback did not reach the plugin for the current window")
     end
+    local notes = assert(package.loaded.vocab_notes, "Missing Vocabulary notes API")
+    assert(type(notes.resolveSource) == "function", "Missing Vocabulary source resolver")
     local vocabulary = created.vocabbuilder.class
     if vocabulary.showVocabularyWidget then
         prepare = prepare or vocabulary.prepareVocabularyWidget

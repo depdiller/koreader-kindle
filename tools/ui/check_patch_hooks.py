@@ -26,23 +26,26 @@ NEIGHBORS = ("2--local-check.lua", "298-local-check.lua")
 TAIL = "299-ui-test.lua"
 MODES = ("clean", "legacy")
 OWNERS = ("book-a", "library", "book-b")
+HISTORICAL = "32335ffe8b81827dc6cb5f74f382a474c0b8328d"
 REGISTRATIONS = (
     ("koassistant", "23-koa-popup.lua"),
-    ("vocabbuilder", "26-vocab-notes.lua"),
     ("vocabbuilder", "27-vocab-anki.lua"),
 )
 
 
-def expected_trace():
+def expected_trace(source):
+    registrations = list(REGISTRATIONS)
+    if source == HISTORICAL:
+        registrations.insert(1, ("vocabbuilder", "26-vocab-notes.lua"))
     trace = [("local", "book-a", "patch", NEIGHBORS[0])]
-    trace.extend(("register", "book-a", plugin, file) for plugin, file in REGISTRATIONS)
+    trace.extend(("register", "book-a", plugin, file) for plugin, file in registrations)
     trace.append(("local", "book-a", "patch", NEIGHBORS[1]))
     for owner in OWNERS:
         if owner == "library":
             trace.append(("close", owner, "reader", "nil"))
         for plugin in ("koassistant", "vocabbuilder"):
             trace.append(("construct", owner, plugin, "original-once"))
-            trace.extend(("callback", owner, plugin, file) for name, file in REGISTRATIONS if name == plugin)
+            trace.extend(("callback", owner, plugin, file) for name, file in registrations if name == plugin)
         trace.append(("ready", owner, "window", "correct-owner"))
     trace.append(("close", "cleanup", "reader", "false"))
     return trace
@@ -97,7 +100,7 @@ def measure(directory, profile, archives):
                 raise ValueError(f"{folder}: wrong patch order or failed scenario")
             with (folder / "patch-hooks.tsv").open(newline="", encoding="utf-8") as file:
                 header, *rows = [tuple(row) for row in csv.reader(file, delimiter="\t")]
-            if header != ("event", "stage", "owner", "detail") or rows != expected_trace():
+            if header != ("event", "stage", "owner", "detail") or rows != expected_trace(metadata["source"]):
                 raise ValueError(f"{folder}: wrong plugin registration, construction, or ownership trace")
             with (folder / "memory.tsv").open(newline="", encoding="utf-8") as file:
                 table = csv.DictReader(file, delimiter="\t")

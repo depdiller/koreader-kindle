@@ -200,6 +200,12 @@ jobs:
           artifact-ids: ${{ needs.package.outputs.main_id }}
           merge-multiple: true
           path: ${{ runner.temp }}/main-reference
+      - name: Install image comparison dependencies
+        # Keep independent regressions visible after a failed scenario.
+        id: prepared
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pil
       - name: Verify the highlight scenario and screenshot repeatability
         env:
           PROFILE: ${{ matrix.profile }}
@@ -219,6 +225,7 @@ jobs:
           python3 tools/ui/compare_renders.py builds/ui-ci/highlight-baseline builds/ui-ci/attempt-1 \
             > builds/ui-ci/highlight-comparison.json
       - name: Measure default selection commands and quiet refreshes against both ZIPs
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -251,6 +258,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Record actual patch order and plugin ownership across reopened books
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -280,6 +288,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Verify the manual dictionary action and nested lookup
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -287,6 +296,7 @@ jobs:
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --vocabulary manual --output builds/ui-ci/vocabulary-manual
       - name: Record the Dictionary pencil repair against both ZIPs
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -327,6 +337,7 @@ jobs:
             --profile paperwhite12 --vocabulary manual-legacy --legacy-russian-ui \
             --output builds/ui-ci/vocabulary-manual-legacy
       - name: Measure Vocabulary window repair and row input for both ZIPs
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -375,6 +386,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Verify the first definition and compare Review with the checked baseline
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -388,11 +400,8 @@ jobs:
           python3 tools/ui/compare_renders.py --scene review \
             builds/ui-ci/vocabulary-definition-baseline builds/ui-ci/vocabulary-definition \
             > builds/ui-ci/vocabulary-review-comparison.json
-      - name: Install image comparison dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-pil
       - name: Compare nested Vocabulary capture and independent cards against main
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -415,6 +424,7 @@ jobs:
             --base "$MAIN_PARITY_REF" --base-zip "$base_zip" \
             --candidate "$GITHUB_SHA" --candidate-zip "$candidate_zip"
       - name: Verify the KOAssistant stream with offline responses
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -422,6 +432,7 @@ jobs:
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --assistant-stream --legacy-russian-ui --output builds/ui-ci/assistant-stream
       - name: Verify the full KOAssistant chat with the virtual keyboard
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -462,6 +473,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Open Quick Settings and Quick Actions in the packaged standalone plugin
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -469,6 +481,7 @@ jobs:
             --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --assistant-standalone --output builds/ui-ci/assistant-standalone
       - name: Verify the note editor, navigation and bookmark actions
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -476,6 +489,7 @@ jobs:
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --notes --output builds/ui-ci/notes
       - name: Verify window ownership across rotation and reader reload
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -483,6 +497,7 @@ jobs:
             --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --lifecycle 100 --output builds/ui-ci/lifecycle
       - name: Replay AI Book note ownership on both archives
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -535,6 +550,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Compare Book note, Vocabulary and stock page previews
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -564,6 +580,7 @@ jobs:
           /usr/bin/python3 tools/ui/check_page_preview.py "$pair" \
             --profile "$PROFILE" --evidence-root "$root" > "$pair/row.json"
       - name: Verify the note editor and stacked lookup results from both ZIPs
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -610,6 +627,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Verify Simple UI and protected PDF entry
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -620,6 +638,7 @@ jobs:
             --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --library --library-layout legacy-manual --output builds/ui-ci/library-legacy
       - name: Verify translation, original passage and selection actions
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -627,6 +646,7 @@ jobs:
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --profile "$PROFILE" --translation --output builds/ui-ci/translation
       - name: Verify EPUB, PDF and X-Ray selection
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -637,6 +657,7 @@ jobs:
               --profile "$PROFILE" "--$scenario" --output "builds/ui-ci/$scenario"
           done
       - name: Prove PDF note rollback and retry with both checked ZIPs
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -671,6 +692,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Compare PDF note persistence across both checked ZIPs
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -692,6 +714,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Check fresh reading, update and rollback on both archived revisions
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -772,6 +795,8 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/main-reference
       - name: Check parsed images
+        # Keep independent regressions visible after a failed scenario.
+        id: prepared
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends luajit python3-pil
@@ -822,6 +847,7 @@ jobs:
             done
           done
       - name: Verify locale migration, library recovery and window stacks
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -844,6 +870,7 @@ jobs:
             --base "$base" --candidate "$GITHUB_SHA" --base-zip "$base_zip" --candidate-zip "$candidate_zip" \
             --appimage "$image" --evidence-root "$root"
       - name: Verify standalone assistant settings, export and rotation from the ZIPs
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -902,6 +929,7 @@ jobs:
           /usr/bin/python3 tools/ui/check_row_layout.py "$layout/quick" --case assistant-quick-grid \
             "${row_args[@]}" > "$layout/quick/row.json"
       - name: Verify native reader variants and integrated assistant flows
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -931,6 +959,7 @@ jobs:
               --evidence-root "$root" --appimage "$image" --run > "$pair/row.json"
           done
       - name: Verify reader wake, locking, locale and refresh
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -952,6 +981,7 @@ jobs:
               --appimage "$RUNNER_TEMP/KOReader.AppImage" --evidence-root "$root"
           done
       - name: Verify the first Reader gesture after an input reset
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -962,6 +992,7 @@ jobs:
             --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --appimage "$RUNNER_TEMP/KOReader.AppImage"
       - name: Compare stock dialogs, titles and text widgets against the ZIPs
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -972,6 +1003,7 @@ jobs:
             --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
             --appimage "$RUNNER_TEMP/KOReader.AppImage"
       - name: Verify Vocabulary grades and source identity against the ZIPs
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -986,6 +1018,7 @@ jobs:
               --appimage "$RUNNER_TEMP/KOReader.AppImage"
           done
       - name: Verify that an early Reader close releases the assistant and its actions
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -1004,6 +1037,7 @@ jobs:
             --evidence-root "$root" --base-ref "$base" --base-zip "$base_zip" \
             --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" > "$pair/row.json"
       - name: Verify provider and assistant configuration editors and Vocabulary Sync dialogs
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -1041,6 +1075,7 @@ jobs:
           /usr/bin/python3 tools/ui/check_vocab_sync_settings.py compare "$pair" --profile "$PROFILE" \
             --evidence-root "$root" --base-zip "$base_zip" --candidate-zip "$candidate_zip" > "$pair/row.json"
       - name: Verify that renaming an action preserves its request settings across restart
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
