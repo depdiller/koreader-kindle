@@ -3809,7 +3809,42 @@ function ChatGPTViewer:askAnotherQuestion()
   self._restore_reply_keyboard = nil
 end
 
+function ChatGPTViewer:_cancelPendingScroll()
+  if self._pending_scroll then
+    UIManager:unschedule(self._pending_scroll)
+    self._pending_scroll = nil
+  end
+end
+
+-- A queued task may have already been taken off the scheduler by the time
+-- the viewer is closed, rebuilt or given a newer answer.
+function ChatGPTViewer:_scheduleScroll(to_question)
+  self:_cancelPendingScroll()
+  local widget = self.scroll_text_w
+  if not widget then return end
+  local function scroll()
+    if self._pending_scroll ~= scroll then return end
+    self._pending_scroll = nil
+    if widget ~= self.scroll_text_w or not UIManager:isWidgetShown(self) then return end
+    if to_question then
+      local ratio = self:calculateLastQuestionRatio()
+      if widget.scrollToRatio then
+        widget:scrollToRatio(ratio)
+      elseif widget.scrollToBottom and ratio >= 0.9 then
+        widget:scrollToBottom()
+      end
+    elseif self.render_markdown then
+      widget:scrollToRatio(1)
+    elseif widget.scrollToBottom then
+      widget:scrollToBottom()
+    end
+  end
+  self._pending_scroll = scroll
+  UIManager:scheduleIn(0.1, scroll)
+end
+
 function ChatGPTViewer:onCloseWidget()
+  self:_cancelPendingScroll()
   local parent = self._vocabulary_parent
   if _G.ActiveChatViewer == self and not self._recreating then
     local ownership = package.loaded.kindle_dialog_ownership
@@ -3959,28 +3994,8 @@ function ChatGPTViewer:onShow()
     return "ui", self.frame.dimen
   end)
 
-  -- Schedule scroll after widget renders
-  if self.scroll_to_last_question then
-    UIManager:scheduleIn(0.1, function()
-      if self.scroll_text_w then
-        local ratio = self:calculateLastQuestionRatio()
-        if self.scroll_text_w.scrollToRatio then
-          self.scroll_text_w:scrollToRatio(ratio)
-        elseif self.scroll_text_w.scrollToBottom and ratio >= 0.9 then
-          self.scroll_text_w:scrollToBottom()
-        end
-      end
-    end)
-  elseif self.scroll_to_bottom then
-    UIManager:scheduleIn(0.1, function()
-      if self.scroll_text_w then
-        if self.render_markdown then
-          self.scroll_text_w:scrollToRatio(1)
-        else
-          self.scroll_text_w:scrollToBottom()
-        end
-      end
-    end)
+  if self.scroll_to_last_question or self.scroll_to_bottom then
+    self:_scheduleScroll(self.scroll_to_last_question)
   end
 
   return true
@@ -4475,6 +4490,7 @@ function ChatGPTViewer:appendSelectionToNotebook(text)
 end
 
 function ChatGPTViewer:update(new_text, scroll_to_bottom)
+  self:_cancelPendingScroll()
   self.text = new_text
   
   -- Default to true for backward compatibility
@@ -4511,15 +4527,6 @@ function ChatGPTViewer:update(new_text, scroll_to_bottom)
     -- Update the frame container with the new scroll widget
     self.textw:clear()
     self.textw[1] = self.scroll_text_w
-
-    -- Only scroll to bottom if requested
-    if scroll_to_bottom then
-      UIManager:scheduleIn(0.1, function()
-        if self.scroll_text_w then
-          self.scroll_text_w:scrollToRatio(1)
-        end
-      end)
-    end
   else
     -- For plain text, optionally strip markdown and recreate widget
     local display_text = self._display_override == nil and self.strip_markdown_in_text_mode
@@ -4549,17 +4556,9 @@ function ChatGPTViewer:update(new_text, scroll_to_bottom)
     -- Update the frame container with the new scroll widget
     self.textw:clear()
     self.textw[1] = self.scroll_text_w
-
-    -- Only scroll to bottom if requested
-    if scroll_to_bottom then
-      UIManager:scheduleIn(0.1, function()
-        if self.scroll_text_w and type(self.scroll_text_w.scrollToBottom) == "function" then
-          self.scroll_text_w:scrollToBottom()
-        end
-      end)
-    end
   end
 
+  if scroll_to_bottom then self:_scheduleScroll(false) end
   UIManager:setDirty(self, function()
     return "ui", self.frame.dimen
   end)

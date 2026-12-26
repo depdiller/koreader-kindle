@@ -243,7 +243,7 @@ local function testNotes()
         return annotation.note and "note" or "highlight"
     end
     local chat_env = { ChatGPTViewer = ChatGPTViewer, UIManager = UIManager, ActionMenu = ActionMenu, _ = identity }
-    for _, method in ipairs({ "saveToNote", "onCloseWidget", "_handleScreenChange", "onScreenResize" }) do
+    for _, method in ipairs({ "saveToNote", "_cancelPendingScroll", "onCloseWidget", "_handleScreenChange", "onScreenResize" }) do
         loadMethod(plugin, "ChatGPTViewer", method, chat_env)
     end
     dofile(addons .. "/patches/25-editnote-margins.lua")

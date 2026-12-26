@@ -74,6 +74,7 @@
     "koreader/plugins/koassistant.koplugin/koassistant_ui/prompts_manager.lua",
     "koreader/plugins/koassistant.koplugin/koassistant_xray_browser.lua",
     "koreader/plugins/koassistant.koplugin/main.lua",
+    "koreader/plugins/koassistant.koplugin/stream_handler.lua",
     "koreader/plugins/vocabbuilder.koplugin/db.lua",
     "koreader/plugins/vocabbuilder.koplugin/main.lua"
   ],
@@ -154,6 +155,7 @@
     "koreader/plugins/koassistant.koplugin/koassistant_ui/prompts_manager.lua",
     "koreader/plugins/koassistant.koplugin/koassistant_xray_browser.lua",
     "koreader/plugins/koassistant.koplugin/main.lua",
+    "koreader/plugins/koassistant.koplugin/stream_handler.lua",
     "koreader/plugins/vocabbuilder.koplugin/db.lua",
     "koreader/plugins/vocabbuilder.koplugin/main.lua"
   ],

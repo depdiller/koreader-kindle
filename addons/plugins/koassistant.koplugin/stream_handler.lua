@@ -562,6 +562,21 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             local inner = input_widget.text_widget
             if not inner then return end
 
+            -- Manual scrolling belongs to this stream, not to the reader's
+            -- periodic page-cleaning cycle. Leave the counter for the next page.
+            local update = inner.updateScrollBar
+            if update then
+                inner.updateScrollBar = function(widget, partial, ...)
+                    if partial and UIManager:isWidgetShown(streamDialog) then
+                        local low, high = widget.text_widget:getVisibleHeightRatios()
+                        if low ~= widget.prev_low or high ~= widget.prev_high then
+                            UIManager:avoidFlashOnNextRepaint()
+                        end
+                    end
+                    return update(widget, partial, ...)
+                end
+            end
+
             local orig_scrollText = inner.scrollText
             if orig_scrollText then
                 inner.scrollText = function(self_w, ...)

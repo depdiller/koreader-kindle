@@ -308,9 +308,11 @@ function ReaderBookmark:setBookmarkNote(item_or_index, is_new_note, new_note, ca
                         end
                     end
                 end
-                row[1].callback = function() UIManager:close(dialog, "flashui") end
             end
-            local cancel = row[1].callback
+            -- The temporary highlight can extend past both editor and keyboard.
+            -- Repaint the full page without asking for a flashing waveform.
+            local function cancel() UIManager:close(dialog, "ui") end
+            row[1].callback = cancel
             local save_button = row[3]
             local save = save_button.callback
             local previous = annotation.note
