@@ -44,6 +44,7 @@ local function open()
     }, { __index = Pdf })
 end
 local targets = { { page = 1, pboxes = { { x = 1, y = 2, w = 3, h = 4 } } } }
+targets[2] = { page = 2, pboxes = { { x = 10, y = 12, w = 3, h = 4 } } }
 local function save(doc) doc:updateHighlightContentsBatch(targets, "lighten", "new") end
 local function trace(expected)
     local actual = table.concat(events, ",")
@@ -54,8 +55,11 @@ end
 local doc = open()
 local ok, err = pcall(save, doc)
 assert(not ok and err:find("rollback failed", 1, true))
-trace("begin,update,commit,restore,drop")
+trace("begin,update,update,commit,restore,drop")
 assert(not pcall(save, doc))
+assert(doc:saveHighlight(1, targets[1]) == false)
+assert(doc:deleteHighlight(1, targets[1]) == false)
+assert(doc:updateHighlightContents(1, targets[1], "again") == false)
 doc:writeDocument()
 doc:close()
 trace("close")
@@ -64,9 +68,9 @@ assert(doc:_checkIfWritable() == false, "Non-batch writes still allowed after ro
 local reopened = open()
 restore = 1
 assert(not pcall(save, reopened))
-trace("begin,update,commit,restore,drop")
+trace("begin,update,update,commit,restore,drop")
 commit = 1
 save(reopened)
 reopened:close()
-trace("begin,update,commit,drop,refresh,persist,close")
+trace("begin,update,update,commit,drop,refresh,persist,close")
 print("PDF rollback failure, write lock, reopen and retry passed")

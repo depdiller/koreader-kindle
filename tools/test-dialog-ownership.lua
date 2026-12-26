@@ -116,6 +116,12 @@ local function testLifecycle()
 end
 
 local function testShow()
+    local parent, nested = widget(), widget()
+    Windows.track(parent, nested, "active")
+    assert(not pcall(Windows.track, nested, parent))
+    assert(not pcall(Windows.track, parent, parent))
+    assert(parent.active == nested and not Windows.lastChild(nested))
+    Windows.detach(nested)
     for _, stage in ipairs({ "before", "after", "close-error", "transfer" }) do
         local owner, other, child = widget(), widget(), widget()
         local original_error, fail, closes = {}, true, 0

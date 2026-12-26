@@ -331,6 +331,16 @@ class EvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "executable"):
             evidence.verify_inventory_delta({}, before, {"file"}, "distribution")
 
+    def test_only_the_addons_native_library_can_gain_execute_bits(self):
+        path = "koreader/libs/libwrap-mupdf.so"
+        for mode in (0o755, 0o775):
+            evidence.verify_inventory_delta({}, {path: ["a" * 64, mode]}, {path}, "addons-only")
+        for mode in (0o644, 0o4755, 0o777):
+            with self.assertRaisesRegex(ValueError, "library mode"):
+                evidence.verify_inventory_delta({}, {path: ["a" * 64, mode]}, {path}, "addons-only")
+        with self.assertRaisesRegex(ValueError, "executable"):
+            evidence.verify_inventory_delta({}, {path: ["a" * 64, 0o755]}, {path}, "full")
+
     def test_zip_inventory_detects_a_new_nested_path_and_mode_change(self):
         zips = {}
         for name in ("base", "candidate"):

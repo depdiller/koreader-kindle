@@ -107,13 +107,14 @@ end
 -- Each factory may reuse the same scratch table. Disabled commands stay hidden.
 local highlight = setmetatable({ selected_text = {} }, { __index = ReaderHighlight })
 highlight:init()
-local shared = {}
+local shared, explanations = {}, 0
+local function explain() explanations = explanations + 1 end
 highlight._highlight_buttons["90_01_koassistant_quick_define"] = function()
     shared.enabled = false
     return shared
 end
 highlight._highlight_buttons["90_02_koassistant_explain"] = function()
-    shared.enabled, shared.id, shared.callback = true, "explain", noop
+    shared.enabled, shared.id, shared.callback = true, "explain", explain
     return shared
 end
 local measure = Layout.measure
@@ -125,7 +126,7 @@ highlight:onShowHighlightMenu()
 Layout.measure = measure
 local row = highlight.highlight_dialog.buttons[1]
 assert(row[#row].id == "explain", "Disabled Define must not turn Explain into an AI submenu")
-assert(shared.text == nil and shared.callback == noop)
+assert(shared.text == nil and shared.callback == explain)
 local oldAction = row[#row].callback
 local panel = highlight.highlight_dialog
 Layout.measure = function() return 60, 60 end
@@ -134,6 +135,25 @@ Layout.measure = measure
 local current = highlight.highlight_dialog
 assert(current ~= panel and not shown[panel] and shown[current])
 oldAction()
+assert(explanations == 0, "Stale action started a request")
 assert(highlight.highlight_dialog == current and shown[current], "Stale AI action closed a newer selection")
-UIManager:close(highlight.highlight_dialog)
+-- A child's close callback can synchronously ask for the next selection.
+local child = {}
+local fail = true
+function child:onCloseWidget()
+    highlight:onShowHighlightMenu()
+    if fail then error("close failed") end
+end
+Windows.show(current, child, "highlight_submenu")
+Layout.measure = function() return 60, 60 end
+assert(not pcall(highlight.onHighlightSearch, highlight))
+assert(highlight.highlight_dialog == current and shown[current] and shown[child])
+local before = searches
+fail = false
+highlight:onHighlightSearch()
+Layout.measure = measure
+local latest = highlight.highlight_dialog
+assert(latest and latest ~= current and shown[latest] and searches == before)
+UIManager:close(latest)
+assert(not next(shown), "Reentrant close left a panel on the stack")
 print("Reading menu order, factory snapshots, failed close, retry and rotation passed")

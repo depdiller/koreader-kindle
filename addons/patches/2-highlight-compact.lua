@@ -37,26 +37,35 @@ if not G_reader_settings:isTrue("kindle_highlight_position_migrated") then
 end
 
 local function closeMenuForAction(highlight)
+    if highlight._closing_selection_menu then return true end
     local dialog = highlight.highlight_dialog
     if not dialog then return end
     -- Suppress onCloseWidget's clear while handing the selection to an action.
     highlight.highlight_dialog = nil
+    local closing = {}
+    highlight._closing_selection_menu = closing
     local ok, err = pcall(Windows.close, dialog)
+    highlight._closing_selection_menu = nil
     if not ok then
         -- A child may have failed before UIManager removed the parent from the stack.
         highlight.highlight_dialog = Lifecycle.afterCloseFailure(
             highlight.highlight_dialog, dialog, UIManager:isWidgetShown(dialog))
         error(err, 0)
     end
+    -- Only install a successor after the old stack has closed successfully.
+    if closing.reopen then
+        highlight:onShowHighlightMenu(closing.index)
+        return true
+    end
 end
 
 function ReaderHighlight:onClose(keep_highlight)
-    closeMenuForAction(self)
+    if closeMenuForAction(self) then return end
     return orig_onClose(self, keep_highlight)
 end
 
 function ReaderHighlight:onHighlightSearch()
-    closeMenuForAction(self)
+    if closeMenuForAction(self) then return end
     return orig_onHighlightSearch(self)
 end
 
@@ -328,7 +337,12 @@ end
 
 function ReaderHighlight:onShowHighlightMenu(index)
     if not self.selected_text then return end
-    closeMenuForAction(self)
+    local closing = self._closing_selection_menu
+    if closing then
+        closing.reopen, closing.index = true, index
+        return
+    end
+    if closeMenuForAction(self) then return end
 
     if index then self.selected_link = nil end
     local target = Layout.target()
@@ -610,7 +624,7 @@ local function getSelectionBoxes(highlight, index)
 end
 
 function ReaderHighlight:lookupDict(index)
-    closeMenuForAction(self)
+    if closeMenuForAction(self) then return end
     self:highlightFromHoldPos()
     if self.selected_text then
         local dictionary = self.ui.dictionary

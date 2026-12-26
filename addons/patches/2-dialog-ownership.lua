@@ -103,6 +103,11 @@ end
 -- Track dialogs opened by native widgets as well as dialogs created by the caller.
 function Windows.track(owner, child, slot)
     if not owner then return end
+    local ancestor = owner
+    while ancestor do
+        if ancestor == child then error("Circular dialog ownership", 0) end
+        ancestor = ancestor._kindle_dialog_owner
+    end
     if slot and owner[slot] ~= child then
         local previous = owner[slot]
         if Windows.isClosing(previous) then error("Dialog slot is closing", 0) end

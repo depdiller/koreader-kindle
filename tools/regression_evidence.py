@@ -318,7 +318,10 @@ def verify_inventory_delta(before, after, allowed, label):
             raise ValueError(f"Unexpected removal from {label}: {name}")
         if name in before and before[name][1] != after[name][1]:
             raise ValueError(f"Unexpected mode change in {label}: {name}")
-        if name not in before and name in after and after[name][1] & 0o7111:
+        if name not in before and name in after and label == "addons-only" and name == "koreader/libs/libwrap-mupdf.so":
+            if after[name][1] not in (0o755, 0o775):
+                raise ValueError(f"Unexpected library mode in {label}: {name}")
+        elif name not in before and name in after and after[name][1] & 0o7111:
             raise ValueError(f"Unexpected executable or special mode in {label}: {name}")
     if actual != allowed:
         raise ValueError(f"Wrong inventory delta for {label}. "

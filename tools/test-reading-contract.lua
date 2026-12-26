@@ -10,6 +10,7 @@ local registry = {
 assert(table.concat(Actions.candidates(registry, nil), ",") == "02_highlight")
 assert(table.concat(Actions.candidates(registry, 3), ",") == "01_select,02_highlight")
 
+local inherited = { callback = function() end, hold_callback = function() end }
 local visible = {
     ["01_select"] = { id = "select" },
     ["02_highlight"] = {}, ["04_note"] = {}, ["06_search"] = {},
@@ -17,7 +18,7 @@ local visible = {
     ["91_plugin"] = { id = "plugin" }, ["08_tool"] = { id = "tool" },
     ["koassistant_dialog"] = { id = "ask" },
     ["90_01_koassistant_custom"] = { text = "Custom (KOA)" },
-    ["90_02_koassistant_explain"] = { id = "explain" },
+    ["90_02_koassistant_explain"] = setmetatable({ id = "explain" }, { __index = inherited }),
     ["90_03_koassistant_quick_define"] = { id = "first" },
     ["90_04_koassistant_quick_define"] = { id = "last" },
     ["90_05_koassistant_quick_define"] = { enabled = false },
@@ -37,6 +38,7 @@ assert(#tools == 3 and tools[1].id == "extend_book_selection")
 assert(tools[2].id == "tool" and tools[3].id == "plugin")
 assert(#ai == 5 and ai[1].id == "last" and ai[1].text == "Define")
 assert(ai[2].text == "Explain" and ai[3].text == "Ask ←")
+assert(ai[2].callback == inherited.callback and ai[2].hold_callback == inherited.hold_callback)
 assert(ai[4].text == "Custom" and ai[5].text == "More")
 
 -- A second show cannot inherit widths, callback overrides or labels from the first.
