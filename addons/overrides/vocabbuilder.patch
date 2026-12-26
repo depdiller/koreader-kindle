@@ -13,7 +13,7 @@
  local util = require("util")
  local _ = require("gettext")
  local C_ = _.pgettext
-@@ -57,10 +57,46 @@
+@@ -57,10 +57,49 @@
  local subtitle_italic_face = Font:getFace("NotoSans-Italic.ttf", 12)
  local subtitle_color = Blitbuffer.COLOR_DARK_GRAY
  local dim_color = Blitbuffer.COLOR_GRAY_3
@@ -40,12 +40,15 @@
 +    elseif conflict then
 +        UIManager:nextTick(function()
 +            UIManager:show(InfoMessage:new{
-+                text = kind == "schedule"
++                text = kind == "delete-edit"
++                    and T(_("The card for \"%1\" was edited on one device and deleted on another. Sync stopped. Keep a copy of the edit before resolving the deletion."), conflict)
++                    or kind == "schedule"
 +                    and T(_("The review schedule for \"%1\" differs between devices. Both schedules were kept."), conflict)
 +                    or T(_("The definition for \"%1\" differs between devices. Make the definitions match, then sync again."), conflict),
 +            })
 +        end)
 +    end
++    if conflict or kind == "legacy" then return false, "conflict-reported" end
 +    return ok
 +end
 +
@@ -61,7 +64,7 @@
  end
  
  --[[--
-@@ -105,54 +141,6 @@
+@@ -105,54 +144,6 @@
      local size = Screen:getSize()
      local width = math.floor(size.w * 0.9)
  
@@ -116,7 +119,7 @@
      local filter_button = {
          text = _("Filter books"),
          callback = function()
-@@ -209,81 +197,10 @@
+@@ -209,81 +200,10 @@
          end,
      }
  
@@ -199,7 +202,7 @@
          end
      }
      local search_button = {
-@@ -297,6 +214,7 @@
+@@ -297,6 +217,7 @@
      local buttons = ButtonTable:new{
          width = width,
          buttons = {
@@ -207,7 +210,7 @@
              {reverse_button},
              {sync_button},
              {search_button},
-@@ -317,65 +235,29 @@
+@@ -317,65 +238,29 @@
              background = Blitbuffer.COLOR_WHITE,
              bordersize = Size.border.window,
              radius = Size.radius.window,
@@ -282,7 +285,7 @@
                  if item == sort_item then
                      if not item.checked_func() then
                          item.callback() -- toggle checkmark
-@@ -384,68 +266,86 @@
+@@ -384,68 +269,86 @@
                      item.callback()
                  end
              end
@@ -404,7 +407,7 @@
  end
  
  function MenuDialog:onShow()
-@@ -474,29 +374,6 @@
+@@ -474,29 +377,6 @@
          self.tap_close_callback()
      end
      return true
@@ -434,7 +437,7 @@
  end
  
  --[[--
-@@ -575,8 +452,7 @@
+@@ -575,8 +455,7 @@
      local update_button = {
          text = _("Overwrite"),
          callback = function()
@@ -444,7 +447,7 @@
          end
      }
  
-@@ -632,6 +508,7 @@
+@@ -632,6 +511,7 @@
      self:mergeLayoutInVertical(focus_button)
  
      local has_context = self.prev_context or self.next_context
@@ -452,7 +455,7 @@
      self[1] = CenterContainer:new{
          dimen = Screen:getSize(),
          MovableContainer:new{
-@@ -667,7 +544,14 @@
+@@ -667,7 +547,14 @@
                                  alignment = self.title_align or "left",
                              }
                              or VerticalSpan:new{ width = Size.padding.default },
@@ -468,7 +471,7 @@
                              TextBoxWidget:new{
                                  text = self.dates,
                                  width = width,
-@@ -1062,6 +946,8 @@
+@@ -1062,6 +949,8 @@
      local date_str = T(_("Added on %1"), os.date("%Y-%m-%d", self.item.create_time))
      -- @translators Used in vocabbuilder: %1 time
      local time_str = T(_("Review scheduled at %1"), os.date("%Y-%m-%d %H:%M", self.item.due_time))
@@ -477,7 +480,7 @@
      local dialogue = WordInfoDialog:new{
          title = self.item.word,
          highlighted_word = self.item.highlight,
-@@ -1069,6 +955,7 @@
+@@ -1069,6 +958,7 @@
          dates = date_str .. " | " .. time_str,
          prev_context = self.item.prev_context,
          next_context = self.item.next_context,
@@ -485,7 +488,7 @@
          remove_callback = function()
              self:remover()
          end,
-@@ -1243,7 +1130,7 @@
+@@ -1243,7 +1133,7 @@
          callback = function()
              if book ~= self.item.book_title then
                  self.item.book_title = book
@@ -494,7 +497,7 @@
                  self:initItemWidget()
                  if title_changed_cb then title_changed_cb(book) end
              end
-@@ -1254,7 +1141,8 @@
+@@ -1254,7 +1144,8 @@
  end
  
  function VocabItemWidget:onDictButtonsReady(dict_popup, buttons)
@@ -504,7 +507,7 @@
          return false
      end
      if self.item.due_time > os.time() then
-@@ -1269,7 +1157,7 @@
+@@ -1269,7 +1160,7 @@
                      id = "got_it",
                      text = _("Got it"),
                      callback = function()
@@ -513,7 +516,7 @@
                          dict_popup:onClose()
                      end
                  }
-@@ -1283,7 +1171,7 @@
+@@ -1283,7 +1174,7 @@
                      id = "forgot",
                      text = _("Forgot"),
                      callback = function()
@@ -522,7 +525,7 @@
                          dict_popup:onClose()
                      end
                  }
-@@ -1502,26 +1390,10 @@
+@@ -1502,26 +1393,10 @@
          margin = 0,
          show_parent = self,
          callback = function()
@@ -552,7 +555,7 @@
              end
          end
      }
-@@ -1749,18 +1621,18 @@
+@@ -1749,18 +1624,18 @@
      end)
  end
  
@@ -575,7 +578,7 @@
              vocabItem:onForgot(true)
              return
          end
-@@ -1777,6 +1649,82 @@
+@@ -1777,6 +1652,82 @@
      end
      self.reload_time = os.time()
      self:_populateItems()
@@ -658,7 +661,7 @@
  end
  
  function VocabularyBuilderWidget:onShowMenu()
-@@ -1808,30 +1756,32 @@
+@@ -1808,30 +1759,32 @@
  
  
  function VocabularyBuilderWidget:onShowFilter()
@@ -702,7 +705,7 @@
              end,
          })
      end
-@@ -1840,13 +1790,16 @@
+@@ -1840,13 +1793,16 @@
          title = _("Filter words from books"),
          item_table = sort_items,
          sort_disabled = true,
@@ -724,7 +727,7 @@
          end,
          show_parent = self
      }
-@@ -1861,10 +1814,11 @@
+@@ -1861,10 +1817,11 @@
          end
      end
  
@@ -740,7 +743,7 @@
      local dialog
      dialog = InputDialog:new {
          title = _("Change book title to:"),
-@@ -1882,31 +1836,26 @@
+@@ -1882,31 +1839,26 @@
                      text = _("Change title"),
                      is_enter_default = true,
                      callback = function()
@@ -785,7 +788,7 @@
      dialog:onShowKeyboard()
  end
  
-@@ -2011,8 +1960,10 @@
+@@ -2011,8 +1963,10 @@
      for _ = 1, DB:selectCount(self) do
          table.insert(vocab_items, {
              callback = function(item)
@@ -798,7 +801,7 @@
              end
          })
      end
-@@ -2046,44 +1997,58 @@
+@@ -2046,44 +2000,58 @@
  end
  
  function VocabBuilder:onDictButtonsReady(dict_popup, buttons)
@@ -890,7 +893,7 @@
      }})
  end
  
-@@ -2093,57 +2058,26 @@
+@@ -2093,57 +2061,26 @@
  end
  
  function VocabBuilder:onShowVocabBuilder()
@@ -1486,7 +1489,7 @@
  end
  
  function VocabularyBuilder:resetProgress()
-@@ -414,105 +440,369 @@
+@@ -414,105 +440,395 @@
  end
  
  
@@ -1651,6 +1654,27 @@
 +    return "(" .. prefix .. table.concat(schedule_columns, ", " .. prefix) .. ")"
 +end
 +
++-- Deletion propagates only while the other copy still agrees with the
++-- confirmed ancestor. Numeric book IDs are local to each database.
++local function deletionConflict(conn)
++    local function content(side)
++        local fields = {}
++        for _, name in ipairs(vocabulary_fields) do
++            if name ~= "title_id" and name ~= "id" then fields[#fields + 1] = side .. "." .. name end
++        end
++        return "(" .. table.concat(fields, ", ") .. ")"
++    end
++    local function changed(survivor, missing)
++        return conn:rowexec("SELECT card.word FROM cached_vocabulary AS base "
++            .. "JOIN " .. survivor .. " AS card ON card.id = base.id "
++            .. "LEFT JOIN " .. missing .. " AS gone ON gone.id = base.id "
++            .. "WHERE gone.id IS NULL AND " .. content("card") .. " IS NOT " .. content("base")
++            .. " ORDER BY card.word, card.id LIMIT 1")
++    end
++    return changed("main.vocabulary", "incoming_vocabulary")
++        or changed("incoming_vocabulary", "main.vocabulary")
++end
++
 +local function reconcileSchedules(conn, cached)
 +    local base_join, local_is_base, remote_is_base = "", "false", "false"
 +    local local_schedule = scheduleTuple("existing")
@@ -1772,6 +1796,11 @@
 +            stageVocabulary(conn, "incoming_vocabulary", "income_db", incoming_columns, incoming_title)
 +            if cached then
 +                stageVocabulary(conn, "cached_vocabulary", "cached_db", cached_columns)
++                conflict = deletionConflict(conn)
++                if conflict then
++                    conflict_kind = "delete-edit"
++                    return
++                end
 +                conn:exec([[
 +                    DELETE FROM main.vocabulary WHERE id IN (SELECT id FROM cached_vocabulary)
 +                        AND id NOT IN (SELECT id FROM incoming_vocabulary)
@@ -2121,9 +2150,9 @@
 +                    return
 +                end
 +            end
-+            local ok, cb_return = pcall(merge, upload_path, base, income_file_path, publish and received)
++            local ok, cb_return, result = pcall(merge, upload_path, base, income_file_path, publish and received)
 +            if not ok or not cb_return then
-+                show_msg()
++                if not (ok and publish and result == "conflict-reported") then show_msg() end
 +                if not ok then require("logger").err("sync service callback failed:", cb_return) end
 +                return
 +            end

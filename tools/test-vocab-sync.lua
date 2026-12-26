@@ -663,6 +663,64 @@ assert(gets == 1 and puts == 0)
 assert(readFile(live_conflict) == conflict_local_before)
 assert(readFile(live_conflict .. ".sync") == conflict_cache_before)
 
+-- Three-way delete versus edit, both directions, including a sibling with
+-- the same spelling. Drive the real staged transport and permit no upload.
+local function deleteVersusEdit(field, change, deleted_here)
+    local prefix = "remove-" .. field .. (deleted_here and "-here" or "-there")
+    local function cards(suffix)
+        local file = fixture(prefix .. suffix, {}, false, false, true)
+        withDatabase(file, function(conn)
+            conn:exec([[INSERT INTO vocabulary (id, word, title_id, create_time, due_time, note, source)
+                VALUES ('river','bank',1,5,50,'shore','A'), ('money','bank',1,6,60,'finance','B')]])
+        end)
+        return file
+    end
+    local here, there = cards("-local"), cards("-remote")
+    seedCache(here, cards("-base"))
+    withDatabase(deleted_here and here or there, function(conn)
+        conn:exec("DELETE FROM vocabulary WHERE id='river'")
+    end)
+    withDatabase(deleted_here and there or here, function(conn)
+        conn:exec("UPDATE vocabulary SET " .. change .. " WHERE id='river'")
+    end)
+    local cache = here .. ".sync"
+    local a, b, c = readFile(here), readFile(there), readFile(cache)
+    local requests = transport(here, { { remote = there, upload_status = 200 } })
+    local main = readFile(install .. "/plugins/vocabbuilder.koplugin/main.lua")
+    local merge = assert(main:match("(local function mergeVocabulary%(.-)\nlocal function syncVocabulary"))
+    local callback = assert(loadstring([[
+        local DB, UIManager, InfoMessage, _, T = ...
+    ]] .. merge .. "\nreturn mergeVocabulary", "@assembled-vocabulary-merge"))(
+        DB, {nextTick = function(_, fn) fn() end, show = require("ui/uimanager").show},
+        require("ui/widget/infomessage"), require("gettext"),
+        function(msg, word) return (msg:gsub("%%1", word)) end)
+    local before = #messages
+    local synced = run(here, callback)
+    local reads, writes = requests()
+    assert(not synced and reads == 1 and writes == 0, prefix .. " did not stop the merge before upload")
+    assert(#messages == before + 1 and messages[#messages]:find('"bank" was edited on one device and deleted', 1, true),
+        prefix .. " missing or duplicate notification: " .. tostring(messages[#messages]))
+    assert(readFile(here) == a and readFile(there) == b and readFile(cache) == c,
+        prefix .. " modified the surviving card, its sibling or the confirmed ancestor")
+    -- Resolve by restoring the shared version on the edited device. Deletion
+    -- must now propagate for just the one ID, without a permanent conflict.
+    withDatabase(deleted_here and there or here, function(conn)
+        conn:exec("UPDATE vocabulary SET note='shore', source='A', due_time=50, definition_kind=NULL, "
+            .. "highlight=NULL WHERE id='river'")
+    end)
+    transport(here, { { remote = there, upload_status = 200, expected = {bank="finance"} } })
+    assert(run(here))
+    expect(here, {bank="finance"})
+    expect(cache, {bank="finance"})
+end
+for _, direction in ipairs({true, false}) do
+    deleteVersusEdit("note", "note='river edge'", direction)
+    deleteVersusEdit("source", "source='new book'", direction)
+    deleteVersusEdit("review", "due_time=51", direction)
+    deleteVersusEdit("metadata", "definition_kind='translation'", direction)
+    deleteVersusEdit("context", "highlight='river bank'", direction)
+end
+
 local fail = withCache("http-fail", { word = "base" }, { word = "base" })
 local fail_before = readFile(fail)
 local fail_cache = readFile(fail .. ".sync")
