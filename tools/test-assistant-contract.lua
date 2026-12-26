@@ -32,4 +32,43 @@ reader.document = {}
 assert(not second(reader))
 local from_manager = start({}, nil)
 assert(from_manager(nil))
-print("KOAssistant definition and late response contracts passed")
+-- Retain a real popup command across two selections on the same viewer.
+local Viewer, writes = {}, {}
+local function noop() end
+local function spec(_, opts) return opts end
+local function install(_, init) init() end
+local function getDataDir() return "addons" end
+local windows = {
+    show = function(owner, popup, slot) owner[slot], popup.owner = popup, owner end,
+    close = function(popup) popup.owner._text_selection_popup = nil end,
+    isActive = function(popup) return popup.owner._text_selection_popup == popup end,
+}
+local modules = {
+    logger = { info = noop }, gettext = function(s) return s end,
+    userpatch = { registerPatchPluginFunc = install }, koassistant_chatgptviewer = Viewer,
+    device = { screen = { getWidth = function() return 600 end, scaleBySize = spec }, hasClipboard = noop },
+    datastorage = { getDataDir = getDataDir }, kindle_dialog_ownership = windows,
+    ["ui/widget/buttondialog"] = { new = spec },
+    kindle_action_layout = {
+        selectionMenu = function(actions, width) return actions, width end,
+        textSelection = function() return {} end, installWrappedLabels = noop,
+    },
+    vocab_selection = function(_, text, _, _, options)
+        assert(options.current())
+        writes[#writes + 1] = text
+    end,
+}
+local env = setmetatable({
+    package = { loaded = modules }, require = function(name) return modules[name] or {} end,
+    dofile = function() return Definition end,
+}, { __index = _G })
+setfenv(assert(loadfile("addons/patches/23-koa-popup.lua")), env)()
+local options = { owner = {}, original_highlighted_text = "book" }
+local old = Viewer.buildTextSelectionPopup("one", options)
+local active = Viewer.buildTextSelectionPopup("two", options)
+old.buttons[1].callback()
+active.buttons[1].callback()
+windows.close(active)
+active.buttons[1].callback()
+assert(#writes == 1 and writes[1] == "two")
+print("KOAssistant definition, stale selection and late response contracts passed")

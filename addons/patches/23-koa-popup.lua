@@ -95,6 +95,10 @@ userpatch.registerPatchPluginFunc("koassistant", function()
         local dialog
         if owner then ChatGPTViewer.closeTextSelectionPopup(owner) end
 
+        local function current()
+            return Windows.isActive(dialog)
+        end
+
         local function closeMenu()
             if UIManager:isWidgetShown(dialog) then UIManager:close(dialog) end
         end
@@ -154,7 +158,7 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                     local kind = Definition.kind(owner and owner.translate_view,
                         owner and owner.isDefinitionView and owner:isDefinitionView(), action)
                     saveVocabularySelection(word, text, highlight and opts.ui, highlight and opts.selection, {
-                        owner = dialog,
+                        owner = dialog, current = current,
                         entry = opts.vocabulary_entry,
                         definition_kind = kind,
                         definition_word = query,
@@ -207,6 +211,12 @@ userpatch.registerPatchPluginFunc("koassistant", function()
         if #actions == 0 then
             if clear_highlight then clear_highlight() end
             return
+        end
+        for _, action in ipairs(actions) do
+            local run = action.callback
+            action.callback = function(...)
+                if current() then return run(...) end
+            end
         end
         local screen_w = Screen:getWidth()
         local buttons, width = Layout.selectionMenu(actions, math.min(Screen:scaleBySize(356), math.floor(screen_w * 0.9)))
