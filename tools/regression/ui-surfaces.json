@@ -265,6 +265,7 @@
         "addons/patches/2-highlight-compact.lua",
         "addons/modules/kindlehf/selection/actions.lua",
         "addons/modules/kindlehf/selection/lifecycle.lua",
+        "addons/modules/kindlehf/selection/refresh.lua",
         "addons/icons/hl.dict.svg",
         "addons/icons/hl.translate.svg",
         "addons/icons/hl.add-note.svg",

@@ -19,6 +19,7 @@ local Windows = require("kindle_dialog_ownership")
 local selection = DataStorage:getDataDir() .. "/patches/kindlehf/selection/"
 local Actions = dofile(selection .. "actions.lua")
 local Lifecycle = dofile(selection .. "lifecycle.lua")
+local SelectionRefresh = dofile(selection .. "refresh.lua")
 
 local orig_init = ReaderHighlight.init
 local orig_clear = ReaderHighlight.clear
@@ -181,18 +182,21 @@ function ReaderHighlight:init()
     end
 end
 
+SelectionRefresh.install(ReaderHighlight)
+
 local function newHighlightDialog(rows, width)
     local dialog = ButtonDialog:new{
         width = width,
         buttons = rows,
+        getRefreshRegion = function(panel) return panel:getContentSize() end,
         onShow = function(shown)
             UIManager:setDirty(shown, function()
-                return "[ui]", shown:getContentSize()
+                return "[ui]", shown:getRefreshRegion()
             end)
         end,
         onCloseWidget = function(closing)
             UIManager:setDirty(nil, function()
-                return "ui", closing:getContentSize()
+                return "ui", closing:getRefreshRegion()
             end)
         end,
     }
@@ -243,6 +247,7 @@ local function showHighlightDialog(highlight, index, dialog)
         end
     end
     dialog.movable.anchor = function() return highlight:_getHighlightAnchor(dialog, index) end
+    if highlight.ui and highlight.ui.paging and highlight.document.is_pdf then SelectionRefresh.menu(dialog) end
     local close = dialog.onCloseWidget
     function dialog:onCloseWidget()
         if highlight.highlight_dialog == self then

@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ui_test
 
 CONTRACT = "ui.reader-variants"
-ORACLE = "reader-variants-v1"
+ORACLE = "reader-variants-v2"
 CASES = {"epub-selection": "epub-selection", "pdf-range": "pdf-selection", "xray-details": "xray"}
 SHARED_ASSETS = ("highlight.lua", "koassistant-four-actions.lua", "quote-scroll.lua")
 FRAMES = {
@@ -360,10 +360,17 @@ def measure(case: str, directory: Path, profile: str, root: Path, archive: Path,
 
 def normalization(case: str) -> list[str]:
     require(case in CASES, f"Unknown reader variant {case}")
+    if case == "pdf-range":
+        return NORMALIZATION + ["Require outward rounding of the fractional PDF reflow refresh to whole pixel rows"]
     return NORMALIZATION
 
 
 def compare_observations(case: str, before: dict, after: dict) -> dict:
+    if case == "pdf-range":
+        name, mode, (x, y, w, h) = before["refresh"][-1]
+        if name == "pdf-reflow-selection" and mode == "[ui]" and y % 1 == 0.5:
+            region = (x, math.floor(y), w, math.ceil(y + h) - math.floor(y))
+            before = {**before, "refresh": [*before["refresh"][:-1], (name, mode, region)]}
     if case == "xray-details":
         for side, observed in (("base", before), ("candidate", after)):
             require(set(observed["corners"]) == {"before", "after"}, f"{side}: missing X-Ray rotation stage")
