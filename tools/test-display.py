@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """A good final PNG cannot excuse an extra flash or a stale intermediate pixel."""
+from dataclasses import replace
 from pathlib import Path
 import tempfile
 import unittest
 
 import check_display
+from display_trace import Frame, Update, Window
 
 TRACE = """update\t1\t0\t600\t800\tui\t0\t0\t100\t40\tfalse\tfalse
 frame\t1\t0\t00000001
@@ -36,6 +38,18 @@ class DisplayTest(unittest.TestCase):
                        TRACE.splitlines(keepends=True)[0] + TRACE):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.compare(change)
+
+    def test_pdf_covers_only_the_missing_row(self):
+        def window(y, height, residual, crc):
+            update = Update((600, 800), "ui", (30, y, 540, height), False, False)
+            return Window((Frame((update,), residual, crc),), residual, crc)
+
+        old = window(389.5, 93, 532, "1e0a9031")
+        new = window(389, 94, 0, "18b5d3dd")
+        self.assertTrue(check_display.fractional_rows(old, new))
+        for bad in (old, window(389, 95, 0, new.crc), window(390, 94, 0, new.crc),
+                    window(389, 94, 1, new.crc), replace(new, frames=new.frames * 2)):
+            self.assertFalse(check_display.fractional_rows(old, bad))
 
     def test_symmetric_bad_traces(self):
         for broken in (TRACE.rsplit("probe", 1)[0], TRACE.replace("end", "menu"),

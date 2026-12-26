@@ -246,7 +246,11 @@ local function dictionaries(reader, probe, replace)
     UI:close(popup)
     assert(top() == reader and not UI:isWidgetShown(reopened) and not popup._assistant_actions_menu
         and not dictionary.dict_window)
+    -- The closed RTL lookup has already repainted the reader. Restore its
+    -- LTR footer before opening the next lookup, whose refresh is local.
     BD.setup("en")
+    UI:setDirty(reader, "ui")
+    UI:forceRePaint()
     local title = ("DictionaryName"):rep(6)
     local long = ("headword"):rep(9)
     popup = open({htmlResult("run",false,title), htmlResult(long,true,title),htmlResult("run",false,"Other")})

@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import zlib
 
 import check_display
 import check_kual_commands
@@ -62,14 +63,21 @@ def routes(registered, manifest):
     return actual
 
 
-def validate_frame(path):
+def validate_frame(path, label, windows):
     from PIL import Image
 
     with Image.open(path, formats=["PNG"]) as frame:
         frame.load()
-        low, high = frame.convert("L").getextrema()
+        pixels = frame.convert("L")
+        low, high = pixels.getextrema()
         if low == high:
             raise ValueError(f"{path}: blank frame")
+        if label in run_acceptance.ROTATED:
+            pixels = pixels.transpose(Image.Transpose.ROTATE_90)
+        checksum = f"{zlib.crc32(pixels.tobytes()):08x}"
+        for window in windows:
+            if (checksum == window.crc) != (window.residual == 0):
+                raise ValueError(f"{path}: captured pixels contradict the delivered panel")
 
 
 def verify_previous_xray(root, profile, ref, archive, files, renderer):
@@ -120,14 +128,14 @@ def verify(directory, profile, refs, digests, archives, registered, renderer):
             raise ValueError(f"{group}: renderer differs from the archived scenarios")
         require_observations(manifest, group, profile, data)
         changes = run_acceptance.repairs(pair, group, profile)
-        display[group] = check_display.verify(pair, group, run_acceptance.ui_test.PROFILES[profile][:2], data, changes)
+        display[group] = check_display.verify(
+            pair, group, run_acceptance.ui_test.PROFILES[profile][:2], data, changes, validate_frame)
         if changes:
             repairs[group] = changes
         for side in SIDES:
             source = pair / side
             for key in changes:
                 frame = source / f"repair-{key}.png"
-                validate_frame(frame)
                 files[side].extend((source / f"repair-{key}.txt", frame))
             stamp = read_json(source / "profile.json")
             if stamp["acceptance_group"] != group or stamp["acceptance_side"] != side:
@@ -135,8 +143,6 @@ def verify(directory, profile, refs, digests, archives, registered, renderer):
             files[side].extend(source / f for f in ("profile.json", "run.log", "observations.tsv", "display.tsv"))
             for label in sorted(data):
                 frame = source / f"probe-{label}.png"
-                if side == "base":  # compare() already requires byte-identical PNGs.
-                    validate_frame(frame)
                 files[side].append(frame)
         for state in manifest[group]:
             receipts[state]["acceptance-" + group] = fingerprint(

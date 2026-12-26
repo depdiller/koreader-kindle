@@ -12,7 +12,7 @@ QUIETER = {
                                            "pdf-reopened-after-cancel", "repair-cache-cancel")}},
     "lookup": {"dictionary-disabled-small": (0, 0), "dictionary-direct-large": (4, 0),
                "dictionary-russian-wrap": (0, 0), "dictionary-mirrored-many": (0, 0),
-               "picker-long-columns": (10, 0), "html-short-to-short": (2, 0),
+               "picker-long-columns": (11, 0), "html-short-to-short": (2, 0),
                "html-long-to-short": (0, 0), "wiki-image-offline": (2, 0),
                "dictionary-saved-first-book": (0, 1), "translate-error-dialog": (0, 0),
                "dictionary-update-failure": (0, 1)},
@@ -105,8 +105,44 @@ def history(key, old, new, size):
     return new == replace(old, frames=(replace(old.frames[0], updates=(Update(size, "ui", (x,y,width,h), False, False),)),))
 
 
+def fractional_rows(old, new, prior_residual=0):
+    # The release requests fractional PDF menu rows. Cover the last pixel
+    # without moving the widget, changing any waveform or adding a paint.
+    if len(new.frames) != len(old.frames):
+        return False
+    adjusted = 0
+    for before, after in zip(old.frames, new.frames):
+        expected = []
+        for u in before.updates:
+            x, y, w, h = u.rect
+            if y % 1 == 0.5:
+                adjusted += 1
+                u = replace(u, rect=(x, y - 0.5, w, h + 1))
+            expected.append(u)
+        if tuple(expected) != after.updates:
+            return False
+        if before.updates == after.updates or before.residual == 0:
+            if (before.residual, before.crc) != (after.residual, after.crc):
+                return False
+        elif after.residual != prior_residual:
+            return False
+    if not adjusted:
+        return old == new
+    return new.residual == 0 and (old.residual > 0 or new.crc == old.crc)
+
+
 def matches(group, key, base, candidate, size):
     old, new = quieter(group, key, base[key]), candidate[key]
+    if ((group == "reading" and re.fullmatch(r"pdf-page-((choose|style|more)-(invert|strikeout|underscore|lighten)|color-red)", key))
+            or (group == "notes" and key == "pdf-reflow")):
+        return fractional_rows(old, new)
+    mixed = re.fullmatch(r"mixed-(?:note|highlight)-(9|1[0-6])", key)
+    if group == "reading" and mixed and size == (600, 800):
+        # The clipped chooser retains its rounded corners from the previous
+        # paint. Row feedback must cover the last row without touching them.
+        row = base["mixed-row-" + mixed[1]]
+        return (old.frames[0].residual > row.residual and new.frames[0].residual == row.residual
+                and fractional_rows(old, new, row.residual))
     if group == "history":
         return history(key, old, new, size)
     if group == "lookup" and key in ("translate-wrapped-selection", "translate-nbsp"):
@@ -127,7 +163,7 @@ def matches(group, key, base, candidate, size):
     return old == new
 
 
-def verify(pair, group, size, labels, repairs):
+def verify(pair, group, size, labels, repairs, validate=None):
     base, candidate = [read(pair / side / "display.tsv", size, labels, repairs) for side in ("base", "candidate")]
     if list(base) != list(candidate):
         raise ValueError(f"{pair}: display probe order changed")
@@ -135,4 +171,12 @@ def verify(pair, group, size, labels, repairs):
         if not matches(group, key, base, candidate, size):
             raise ValueError(f"{pair}/{key}: update, intermediate panel or uncovered pixels differ "
                              f"{modes(base[key])} -> {modes(candidate[key])}")
+    if validate:
+        for label in labels:
+            # PNG equality has been checked already. Decode each pair once.
+            validate(pair / "base" / f"probe-{label}.png", label, (base[label], candidate[label]))
+        for side, windows in (("base", base), ("candidate", candidate)):
+            for name in repairs:
+                key = "repair-" + name
+                validate(pair / side / f"{key}.png", key, (windows[key],))
     return {"base": summary(base), "candidate": summary(candidate)}

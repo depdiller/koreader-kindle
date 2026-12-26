@@ -58,17 +58,38 @@ return function(output)
         pending = {}
     end
 
+    local function submit(mode, r, dither)
+        if #pending == 0 then number = number + 1 end
+        pending[#pending + 1] = r
+        write("update", number, time.to_ms(time.now() - start), Screen:getWidth(), Screen:getHeight(),
+            mode, r.x, r.y, r.w, r.h, tostring(dither == true),
+            tostring(G_reader_settings:isTrue("avoid_flashing_ui")))
+    end
+
     function dbg:v(message, update, ...)
         if message == "triggering refresh" then
-            if #pending == 0 then number = number + 1 end
-            local r = update.region
-            pending[#pending + 1] = r:copy()
-            write("update", number, time.to_ms(time.now() - start), Screen:getWidth(), Screen:getHeight(),
-                update.mode, r.x, r.y, r.w, r.h, tostring(update.dither == true),
-                tostring(G_reader_settings:isTrue("avoid_flashing_ui")))
+            submit(update.mode, update.region:copy(), update.dither)
         end
         return verbose(self, message, update, ...)
     end
+
+    -- UIManager caches these functions at module load. Direct calls such as
+    -- ReaderRolling's temporary bookmark marker bypass its queue entirely.
+    local direct = {}
+    local function observe(name, mode)
+        local refresh = assert(Screen[name])
+        direct[name] = { original = rawget(Screen, name) }
+        Screen[name] = function(self, x, y, w, h, dither)
+            submit(mode, { x = x, y = y, w = w, h = h }, dither)
+            commit()
+            return refresh(self, x, y, w, h, dither)
+        end
+    end
+    observe("refreshFast", "fast")
+    observe("refreshUI", "ui")
+    observe("refreshFlashUI", "flashui")
+    observe("refreshPartial", "partial")
+    observe("refreshFull", "full")
 
     function UI:_repaint()
         paint(self)
@@ -81,6 +102,7 @@ return function(output)
     end
     local function finish()
         UI._repaint, dbg.v = paint, verbose
+        for name, entry in pairs(direct) do Screen[name] = entry.original end
         mark("end")
         panel:free()
         trace:close()
