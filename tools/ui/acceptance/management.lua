@@ -70,6 +70,11 @@ end
 local function row(menu, match)
     for i, item in ipairs(menu.item_table) do
         if match(item) then
+            -- Rebuilding an already visible page can overwrite the new title
+            -- and merge a synthetic refresh with the preceding real tap.
+            for _, r in ipairs(menu.item_group) do
+                if r.idx == i then return r end
+            end
             menu:switchItemTable(menu.title, menu.item_table, i)
             for _, r in ipairs(menu.item_group) do
                 if r.idx == i then return r end
@@ -492,6 +497,9 @@ return function(reader, point, probe, finish)
         assert(top() == reader)
     end)
     local function step()
+        -- nextTick callbacks can share an event-loop iteration on fast hosts.
+        -- Finish their pending paint before the next simulated user action.
+        ui:forceRePaint()
         local ok, delay = coroutine.resume(task)
         if not ok then return finish(false, debug.traceback(task, delay)) end
         if coroutine.status(task) == "dead" then return finish(true) end

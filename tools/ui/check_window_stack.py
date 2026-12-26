@@ -145,7 +145,8 @@ def check_trace(path: Path, width: int, height: int, startup_probe: bool = False
                    "callback": {"closed_reader": True, "already_registered": True, "returned_success": True}}
     else:
         require(other_tasks == after_tasks == "" and late[1] == "false",
-                f"Scheduled work or another owner retained the closed Reader: {other_tasks}, {late}")
+                f"{path}: Scheduled work or another owner retained the closed Reader: "
+                f"at close {other_tasks!r}, after deadline {after_tasks!r}, state {late}")
     reopened = single("reopened")
     require(reopened == restored[2:], f"Reopening the book lost position or navigation history: {reopened}")
     require(not trace, f"Unexpected stack observations: {sorted(trace)}")

@@ -174,6 +174,9 @@ local function assistant(reader)
 end
 
 local function collect()
+    -- A compiled LuaJIT trace can root a widget even after every Lua owner
+    -- detached it. Keep real owners (including queued tasks) intact.
+    require("jit").flush()
     collectgarbage("collect")
     collectgarbage("collect")
 end

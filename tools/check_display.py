@@ -195,8 +195,13 @@ def verify(pair, group, size, labels, repairs, validate=None):
         raise ValueError(f"{pair}: display probe order changed")
     for key in base:
         if not matches(group, key, base, candidate, size):
+            old, new = quieter(group, key, base[key]), candidate[key]
+            mismatch = next((f"frame {i}: {a} -> {b}" for i, (a, b) in
+                             enumerate(zip(old.frames, new.frames)) if a != b),
+                            f"frames {len(old.frames)} -> {len(new.frames)}, "
+                            f"end {(old.residual, old.crc)} -> {(new.residual, new.crc)}")
             raise ValueError(f"{pair}/{key}: update, intermediate panel or uncovered pixels differ "
-                             f"{modes(base[key])} -> {modes(candidate[key])}")
+                             f"{modes(old)} -> {modes(new)}. First difference: {mismatch}")
     if validate:
         for label in labels:
             # PNG equality has been checked already. Decode each pair once.
