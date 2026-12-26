@@ -2586,6 +2586,9 @@ return function(reader, point, output, finish)
             assert(#reader.annotation.annotations == annotations, "Vocabulary created a book note")
             assert(button.text == "Add to Vocabulary" and popup._vocabulary_saved
                 and row[11] == "dictionary" and row[12] == "Reader")
+            UIManager:forceRePaint()
+            checkDictionaryToolbar(popup, output, "saved", true)
+            assert(button.dimen.w == vocab_width and ai.dimen.x == ai_x, "Definition save moved Dictionary actions")
 
             selectDefinition(popup):getButtonById("save_definition").callback()
             local comparison = UIManager:getTopmostVisibleWidget()
