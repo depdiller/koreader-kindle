@@ -10,8 +10,9 @@ function Anchors.overlapArea(x, y, box, rectangles)
     return area
 end
 
-function Anchors.selection(box, boxes, bounds, position, screen_w, screen_h, padding)
-    local x_min, x_max = padding, screen_w - padding - box.w
+function Anchors.selection(box, boxes, bounds, position, screen_w, screen_h, padding, side_margin)
+    side_margin = side_margin or padding
+    local x_min, x_max = side_margin, screen_w - side_margin - box.w
     local y_min, y_max = padding, screen_h - padding - box.h
     local center = math.floor((screen_w - box.w) / 2)
     local function at(x, y)
@@ -60,8 +61,9 @@ function Anchors.place(box, trigger, options, viewport, gap, trigger_gap, frame_
     local protected = options.protected or {}
     local borders = frameBands(options.frames or {}, frame_clearance)
     local parent = parents[#parents] or trigger
-    local xmin, ymin = viewport.x + gap, viewport.y + gap
-    local xmax = math.max(xmin, viewport.x + viewport.w - box.w - gap)
+    local side_margin = options.side_margin or gap
+    local xmin, ymin = viewport.x + side_margin, viewport.y + gap
+    local xmax = math.max(xmin, viewport.x + viewport.w - box.w - side_margin)
     local ymax = math.max(ymin, viewport.y + viewport.h - box.h - gap)
     local xc = math.floor(trigger.x + (trigger.w - box.w) / 2)
     local yc = math.floor(trigger.y + (trigger.h - box.h) / 2)

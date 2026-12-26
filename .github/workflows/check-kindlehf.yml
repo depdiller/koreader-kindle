@@ -20,9 +20,14 @@ on:
 permissions:
   contents: read
 
+env:
+  # Independent of the regression catalog's historical repair control.
+  MAIN_PARITY_REF: 8d22a5eab309f27c028b3b543b36137b335de08f
+
 jobs:
   package:
     outputs:
+      main_id: ${{ steps.main-artifact.outputs.artifact-id }}
       artifact_id: ${{ steps.package-artifact.outputs.artifact-id }}
       baseline_id: ${{ steps.baseline-artifact.outputs.artifact-id }}
     runs-on: ubuntu-24.04
@@ -60,6 +65,18 @@ jobs:
             kindlehf-verify python3 /test-kindle-launch.py \
             /package/kindle.zip --sha256-file /package/SHA256SUMS \
             > "$RUNNER_TEMP/checked-package/launcher.json"
+      - name: Build the main reference for Vocabulary capture
+        run: |
+          TZ=UTC python3 tools/build.py --ref "$MAIN_PARITY_REF" --distribution --package kindle.zip --output "$RUNNER_TEMP/main-reference"
+      - name: Save the exact main reference
+        id: main-artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kindlehf-main-reference-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/main-reference/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
       - name: Build the reviewed baseline for upgrade replay
         run: |
           baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
@@ -362,6 +379,38 @@ jobs:
           python3 tools/ui/compare_renders.py --scene review \
             builds/ui-ci/vocabulary-definition-baseline builds/ui-ci/vocabulary-definition \
             > builds/ui-ci/vocabulary-review-comparison.json
+      - name: Download the main reference for capture
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.main_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/main-reference
+      - name: Install image comparison dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pil
+      - name: Compare nested Vocabulary capture and independent cards against main
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          pair=builds/ui-ci/vocabulary-capture
+          base_zip="$RUNNER_TEMP/main-reference/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          for side in base candidate
+          do
+            ref="$MAIN_PARITY_REF"
+            archive="$base_zip"
+            if [[ "$side" == candidate ]]; then
+              ref="$GITHUB_SHA"
+              archive="$candidate_zip"
+            fi
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --ref "$ref" --distribution-zip "$archive" --profile "$PROFILE" \
+              --cycles 1 --vocabulary capture --output "$pair/$side"
+          done
+          /usr/bin/python3 tools/check_main_parity.py "$pair" --profile "$PROFILE" \
+            --base "$MAIN_PARITY_REF" --base-zip "$base_zip" \
+            --candidate "$GITHUB_SHA" --candidate-zip "$candidate_zip"
       - name: Verify the KOAssistant stream with offline responses
         env:
           PROFILE: ${{ matrix.profile }}
@@ -384,8 +433,6 @@ jobs:
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-pil
           baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
           root=builds/rendered-geometry-evidence
           pair="$root/$PROFILE"

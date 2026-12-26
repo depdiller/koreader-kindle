@@ -19,6 +19,7 @@ local Notification = require("ui/widget/notification")
 local Event = require("ui/event")
 local Device = require("device")
 local Font = require("ui/font")
+local logger = require("logger")
 local Size = require("ui/size")
 local Trapper = require("ui/trapper")
 local T = require("ffi/util").template
@@ -28,42 +29,13 @@ local Layout = require("kindle_action_layout")
 local Quote = require("kindle_quote_style")
 local Windows = require("kindle_dialog_ownership")
 local TextMenus = require("vocab_windows")
+local DataStorage = require("datastorage")
+local Source = dofile(DataStorage:getDataDir() .. "/patches/kindlehf/lookup/source.lua")
 local saveVocabularySelection = package.loaded.vocab_selection
 local Screen = Device.screen
 
-local function sourceWord(text)
-    local word = util.cleanupSelectedText(text)
-    if word ~= "" and not word:find("%s") and not word:match("^[%p%d]+$") then return word end
-end
-
 local function readSource(context)
-    local reader = context.reader
-    if not reader or require("apps/reader/readerui").instance ~= reader
-            or reader.document ~= context.document then return end
-    return reader
-end
-
-local function sourceSelection(context, reader)
-    local highlight = context.selection and reader and reader.highlight
-    if highlight and highlight.selected_text == context.selection then
-        return highlight
-    end
-end
-
-local function resultSelection(context, reader)
-    local selection = context.selection
-    if selection and selection.pos0 and selection.pos1
-            and (sourceSelection(context, reader) or (reader and context.detached_selection)) then
-        return selection
-    end
-end
-
-local function sourceAnnotation(context, reader)
-    local index = context.annotation_index
-    if reader and index and context.annotation
-            and reader.annotation.annotations[index] == context.annotation then
-        return index
-    end
+    return Source.liveReader(context, context.reader and require("apps/reader/readerui").instance)
 end
 
 local function copy(text)
@@ -119,12 +91,12 @@ end
 function TranslationView:addBookNote(text)
     local context = self.context
     local reader = readSource(context)
-    local index = sourceAnnotation(context, reader)
+    local index = Source.annotationIndex(context, reader)
     if index then
         reader.highlight:editNote(index, false, text)
         return
     end
-    local selection = not context.annotation_index and resultSelection(context, reader)
+    local selection = not context.annotation_index and Source.resultSelection(context, reader)
     if selection then
         index = reader.highlight:saveBookNote(selection, true)
         if index then reader.highlight:editNote(index, true, text) end
@@ -175,7 +147,7 @@ function TranslationView:onShowMenu()
         }
     end
     local reader = readSource(context)
-    if sourceAnnotation(context, reader) or (not context.annotation_index and resultSelection(context, reader)) then
+    if Source.annotationIndex(context, reader) or (not context.annotation_index and Source.resultSelection(context, reader)) then
         actions[#actions + 1] = {
             id = "book_note", text = _("Add note…"),
             callback = function() self:addBookNote(context.translation) end,
@@ -212,8 +184,8 @@ function TranslationView:makeDockRows()
     local context = self.context
     local note
     local reader = readSource(context)
-    if self.selected_translation and (sourceAnnotation(context, reader)
-            or (not context.annotation_index and resultSelection(context, reader))) then
+    if self.selected_translation and (Source.annotationIndex(context, reader)
+            or (not context.annotation_index and Source.resultSelection(context, reader))) then
         note = {
             id = "book_note",
             text = _("Add note…"),
@@ -235,10 +207,9 @@ function TranslationView:makeDockRows()
                 id = "save_definition", text = _("Save as definition"),
                 callback = function()
                     local live_reader = readSource(context)
-                    local source = resultSelection(context, live_reader)
-                        or (sourceAnnotation(context, live_reader) and context.annotation)
-                    saveVocabularySelection(context.word, selected, live_reader, source, {
+                    saveVocabularySelection(context.word, selected, live_reader, Source.vocabularySelection(context, live_reader), {
                         owner = self,
+                        definition_kind = "translate",
                         on_saved = function()
                             self.vocabulary_saved = true
                             self:clearTranslationSelection()
@@ -253,7 +224,19 @@ function TranslationView:makeDockRows()
                 callback = function()
                     self:clearTranslationSelection()
                     local live_reader = readSource(context)
-                    if live_reader then live_reader:handleEvent(Event:new("LookupWord", selected)) end
+                    if not live_reader then return end
+                    local lookup_context
+                    local notes = package.loaded.vocab_notes
+                    local source = Source.vocabularySelection(context, live_reader)
+                    if notes and context.word and source then
+                        local ok, entry = pcall(notes.capture, context.word, nil, live_reader, source)
+                        if ok then
+                            lookup_context = { entry = entry, parent = self }
+                        else
+                            logger.warn("Translate: failed to capture Vocabulary source", entry)
+                        end
+                    end
+                    live_reader:handleEvent(Event:new("LookupWord", selected, nil, nil, nil, nil, nil, lookup_context))
                 end,
             }))
         end
@@ -486,7 +469,7 @@ end
 function TranslationView:onCloseWidget()
     self:closeChild()
     local live_reader = readSource(self.context)
-    local highlight = sourceSelection(self.context, live_reader)
+    local highlight = Source.activeHighlight(self.context, live_reader)
     if highlight and not highlight.highlight_dialog then highlight:clear() end
     return TextViewer.onCloseWidget(self)
 end
@@ -497,7 +480,7 @@ local function captureSource(text, from_highlight, index)
     local selection = highlight and highlight.selected_text
     local context = {
         original = text,
-        word = sourceWord(text),
+        word = Source.translationWord(util.cleanupSelectedText(text)),
         reader = reader,
         document = reader and reader.document,
         from_book = from_highlight or index ~= nil,
@@ -509,7 +492,7 @@ local function captureSource(text, from_highlight, index)
 end
 
 local function hideSourceMenu(context)
-    local highlight = sourceSelection(context, readSource(context))
+    local highlight = Source.activeHighlight(context, readSource(context))
     if highlight and highlight.highlight_dialog then
         highlight:onClose(true)
         highlight.clear_id = nil
@@ -596,7 +579,7 @@ local function showDetailed(translator, context, source_lang, target_lang)
     local translated, details, display_text
     if completed then translated, details, display_text = formatTranslation(result) end
     if not translated then
-        local highlight = sourceSelection(context, reader)
+        local highlight = Source.activeHighlight(context, reader)
         if highlight then highlight:onClose() end
         UIManager:show(InfoMessage:new{ text = completed and _("Translation failed.") or _("Translation interrupted.") })
         return
@@ -636,7 +619,7 @@ function Translator:showTranslation(text, detailed_view, source_lang, target_lan
         run()
     elseif not started then
         -- The Wi-Fi prompt can be cancelled without ever calling run.
-        local highlight = sourceSelection(context, readSource(context))
+        local highlight = Source.activeHighlight(context, readSource(context))
         if highlight then
             context.detached_selection = true
             highlight:onClose()

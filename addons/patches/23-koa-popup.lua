@@ -13,6 +13,8 @@ local _ = require("gettext")
 
 local Layout = require("kindle_action_layout")
 local Windows = require("kindle_dialog_ownership")
+local Definition = saveVocabularySelection and dofile(
+    require("datastorage"):getDataDir() .. "/patches/kindlehf/assistant/definition.lua")
 
 userpatch.registerPatchPluginFunc("koassistant", function()
     local ok, ChatGPTViewer = pcall(require, "koassistant_chatgptviewer")
@@ -134,22 +136,28 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                 text = _("Look up"),
                 callback = function()
                     closeMenu()
-                    local ui = opts.ui
-                    ui:handleEvent(Event:new("LookupWord", text))
+                    local context = owner and opts.vocabulary_entry
+                        and { entry = opts.vocabulary_entry, parent = owner }
+                    opts.ui:handleEvent(Event:new("LookupWord", text, nil, nil, nil, nil, nil, context))
                 end,
             }
         end
-        -- Use the same key as the answer's Vocabulary button, including multiword lookups.
-        local word = opts.original_highlighted_text
-        if saveVocabularySelection and word and word:find("%S") then
+        local query = opts.original_highlighted_text
+        local word = Definition and Definition.word(opts.vocabulary_entry, query)
+        if word then
             actions[#actions + 1] = {
                 id = "save_definition",
                 text = _("Save as definition"),
                 callback = function()
                     local highlight = getBookHighlight(opts)
+                    local action = opts.configuration and opts.configuration._rerun_action
+                    local kind = Definition.kind(owner and owner.translate_view,
+                        owner and owner.isDefinitionView and owner:isDefinitionView(), action)
                     saveVocabularySelection(word, text, highlight and opts.ui, highlight and opts.selection, {
                         owner = dialog,
-                        source_entry = opts.vocabulary_entry,
+                        entry = opts.vocabulary_entry,
+                        definition_kind = kind,
+                        definition_word = query,
                         on_saved = function()
                             closeMenu()
                             if owner and owner.refreshVocabularyAction then owner:refreshVocabularyAction() end
@@ -173,7 +181,11 @@ userpatch.registerPatchPluginFunc("koassistant", function()
                     end
                     config.features._no_context_available = true
                     config.features.is_full_page_translate = nil
-                    require("koassistant_dialogs").executeDirectAction(opts.ui, action, text, config, opts.plugin)
+                    config.features.compact_view = nil
+                    config.features.dictionary_view = nil
+                    config.features.minimal_buttons = nil
+                    require("koassistant_dialogs").executeDirectAction(
+                        opts.ui, action, text, config, opts.plugin, nil, opts.vocabulary_entry, owner)
                 end,
             }
         end

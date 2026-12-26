@@ -33,6 +33,7 @@ load("datastorage", {
     getSettingsDir = function() return data end,
 })
 load("device", {screen = {scaleBySize = function(_, value) return value end}})
+load("util", {UTF8_CHAR_PATTERN = '[%z\1-\127\194-\253][\128-\191]*'})
 load("ui/size", {line = {medium = 1}})
 load("ui/widget/button", {extend = function(_, class) return class end})
 load("ui/font", {getFace = function() return {} end})
@@ -57,9 +58,11 @@ function dofile(path)
     elseif path == root .. "/299-neighbor.lua" then
         if expect_ready then
             assert(loader.createPluginInstance ~= original and type(package.loaded.vocab_card) == "function")
+            assert(package.loaded.vocab_compare == package.loaded.vocab_card, "Comparison must use the card viewer")
             assert(ui.show == native_show, "Vocabulary installed a window hook before plugin creation")
         else
-            assert(loader.createPluginInstance == original and package.loaded.vocab_card == nil and ui.show == native_show)
+            assert(loader.createPluginInstance == original and package.loaded.vocab_card == nil
+                and package.loaded.vocab_compare == nil and ui.show == native_show)
         end
         checked = true
         return

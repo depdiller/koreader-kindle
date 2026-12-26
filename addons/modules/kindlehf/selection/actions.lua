@@ -1,5 +1,3 @@
-local ffiUtil = require("ffi/util")
-
 local Actions = {}
 
 local EXCLUDED_BUTTONS = {
@@ -15,17 +13,17 @@ local function getAssistantRole(id)
 end
 
 local ICON_ACTIONS = {
-    { "05_dict", "lookup_selection" },
-    { "03_translate", "translate_selection" },
+    { "06_search", "search_selection" },
     { "02_highlight", "save_book_highlight" },
     { "04_note", "book_note" },
-    { "06_search", "search_selection" },
     { "80_copy", "copy_selection" },
+    { "03_translate", "translate_selection" },
+    { "05_dict", "lookup_selection" },
 }
 
-function Actions.collect(highlight, index, ai_labels, selectionIcon)
+function Actions.collect(highlight, index, ai_labels, selectionIcon, orderedPairs)
     local primary, tools, ai, extra_ai, controls = {}, {}, {}, {}, {}
-    for id, factory in ffiUtil.orderedPairs(highlight._highlight_buttons) do
+    for id, factory in orderedPairs(highlight._highlight_buttons) do
         if not EXCLUDED_BUTTONS[id] and (id ~= "01_select" or index) then
             local button = factory(highlight, index)
             if button and (not button.show_in_highlight_dialog_func or button.show_in_highlight_dialog_func()) then
@@ -58,7 +56,7 @@ function Actions.collect(highlight, index, ai_labels, selectionIcon)
             controls[id] = nil
         end
     end
-    for _, button in ffiUtil.orderedPairs(controls) do table.insert(tools, button) end
+    for _, button in orderedPairs(controls) do table.insert(tools, button) end
     return primary, tools, ai, extra_ai
 end
 

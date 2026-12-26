@@ -1,3 +1,5 @@
+local DataStorage = require("datastorage")
+local Library = dofile(DataStorage:getDataDir() .. "/patches/kindlehf/platform/library.lua")
 local PluginLoader = require("pluginloader")
 local UIManager = require("ui/uimanager")
 local sha256 = require("ffi/sha2").sha256
@@ -115,10 +117,9 @@ local function makeLibraryMenu(filemanager)
     local browser = PluginLoader:getPluginInstance("coverbrowser")
     local active = filemanager._simpleui_plugin and "simpleui" or "standard"
     local function selectedLayout()
-        local settings = G_reader_settings:readSetting("plugins_disabled") or {}
-        if installed.simpleui and not settings.simpleui
-                and G_reader_settings:nilOrTrue("simpleui_enabled") then return "simpleui" end
-        return "standard"
+        local disabled = G_reader_settings:readSetting("plugins_disabled") or {}
+        return Library.selected(installed.simpleui, disabled.simpleui,
+            G_reader_settings:readSetting("simpleui_enabled"))
     end
     local function confirmRestart(label)
         local dialog
@@ -165,11 +166,11 @@ local function makeLibraryMenu(filemanager)
                 radio = true,
                 checked_func = function() return active == layout.key end,
                 callback = function(menu)
-                    local changed = selectedLayout() ~= layout.key
-                    if changed then
+                    local change = Library.choose(selectedLayout(), layout.key)
+                    if change then
                         local settings = G_reader_settings:readSetting("plugins_disabled") or {}
-                        if installed.simpleui then settings.simpleui = layout.key ~= "simpleui" or nil end
-                        if layout.key == "simpleui" then G_reader_settings:makeTrue("simpleui_enabled") end
+                        if installed.simpleui then settings.simpleui = change.disable_simpleui end
+                        if change.enable_simpleui then G_reader_settings:makeTrue("simpleui_enabled") end
                         G_reader_settings:saveSetting("plugins_disabled", settings)
                         G_reader_settings:flush()
                         PluginLoader.all_plugins = nil

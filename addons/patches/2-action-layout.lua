@@ -127,6 +127,10 @@ function Layout.target(touch_mm)
     return Rows.touchTarget(Device:getDeviceScreenDPI() or Screen:getDPI(), touch_mm)
 end
 
+function Layout.dictionaryEditInset(icon_size)
+    return math.max(0, math.floor((Layout.target() - icon_size + Size.padding.small - Size.padding.default) / 2))
+end
+
 function Layout.buttonHeight()
     return Layout.target() - 2 * Size.padding.buttontable
 end
@@ -347,12 +351,17 @@ end
 
 Layout.overlapArea = Anchors.overlapArea
 
+function Layout.selectionSideMargin()
+    return math.ceil(Screen:getWidth() * 0.03)
+end
+
 function Layout.selectionAnchor(box, boxes, position)
     local bounds
-    if position ~= "center" and position ~= "top" and position ~= "bottom" then
+    if position ~= "center" and position ~= "top" and position ~= "bottom" and #boxes > 0 then
         bounds = Geom.boundingBox(boxes)
     end
-    return Anchors.selection(box, boxes, bounds, position, Screen:getWidth(), Screen:getHeight(), Size.padding.small)
+    return Anchors.selection(box, boxes, bounds, position, Screen:getWidth(), Screen:getHeight(),
+        Size.padding.small, Layout.selectionSideMargin())
 end
 
 function Layout.frameClearance()

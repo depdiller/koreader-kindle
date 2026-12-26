@@ -4,6 +4,7 @@ logger.info("Applying tidy dictionary patch")
 local DictQuickLookup = require("ui/widget/dictquicklookup")
 local ReaderDictionary = require("apps/reader/modules/readerdictionary")
 local ButtonTable = require("ui/widget/buttontable")
+local Blitbuffer = require("ffi/blitbuffer")
 local UIManager = require("ui/uimanager")
 local Device = require("device")
 local Screen = Device.screen
@@ -12,12 +13,17 @@ local Notification = require("ui/widget/notification")
 local BD = require("ui/bidi")
 local Size = require("ui/size")
 local Font = require("ui/font")
+local Geom = require("ui/geometry")
 local util = require("util")
 local TextWidget = require("ui/widget/textwidget")
+local IconWidget = require("ui/widget/iconwidget")
 local Layout = require("kindle_action_layout")
 local Windows = require("kindle_dialog_ownership")
+local DataStorage = require("datastorage")
+local Source = dofile(DataStorage:getDataDir() .. "/patches/kindlehf/lookup/source.lua")
 local saveVocabularySelection = package.loaded.vocab_selection
 local _ = require("gettext")
+local T = require("ffi/util").template
 
 local REMOVE_BUTTON_IDS = {
     highlight = true,
@@ -32,14 +38,14 @@ function DictQuickLookup:adjustLookupEditButtonSpec(spec)
     local outer_inset = Size.padding.small
     local extra_width = math.max(0, target - spec.width)
     -- Account for the count's trailing whitespace when balancing the two visible gaps.
-    spec.padding_left = math.max(spec.padding, math.floor((extra_width + outer_inset - Size.padding.default) / 2))
+    spec.padding_left = math.max(spec.padding, Layout.dictionaryEditInset(spec.width))
     spec.padding_right = math.max(spec.padding, extra_width - spec.padding_left)
     spec.padding_bottom = math.max(spec.padding, target - spec.height)
     local close = self.dict_title.right_button
     -- TitleBar allows Close to extend below its painted row. Gesture ranges include the far edge.
     local clearance = close and close:getSize().h - self.dict_title:getHeight() + 1
     -- Use the outer margin for the touch target while keeping the word aligned with the definition.
-    return clearance, outer_inset
+    return clearance, outer_inset, math.max(1, Size.padding.large - math.floor(spec.padding_bottom / 2))
 end
 
 local function menuViewport(frame)
@@ -142,7 +148,7 @@ local function compactDictButtons(dict, buttons, width)
     if vocab then
         vocab.font_bold = true
         -- Reserve room for both labels so saving a word cannot move the adjacent actions.
-        local vocab_label_width = math.max(labelWidth(_("Add to Vocabulary"), true), labelWidth(_("View card"), true))
+        local vocab_label_width = labelWidth(_("Add to Vocabulary"), true)
         vocab_width = math.max(target, vocab_label_width + 2 * label_padding)
         if navigation_width + vocab_width + assistant_width > width then
             add(vocab)
@@ -227,10 +233,24 @@ function DictQuickLookup:onClose(keep_selection)
     return result
 end
 
+function ReaderDictionary:captureVocabularyLookup(word, highlight)
+    local notes = package.loaded.vocab_notes
+    local reader = self.ui
+    local selection = highlight and highlight.selected_text
+    if not (notes and selection and reader.document and highlight == reader.highlight and not self.is_wiki) then
+        return
+    end
+    local selected_word = selection.text and util.trim(selection.text:gsub("%s+", " "))
+    if selected_word and selected_word ~= "" then word = selected_word end
+    local ok, entry = pcall(notes.capture, word, nil, reader, selection)
+    if ok then return { entry = entry } end
+    logger.warn("Dictionary: failed to capture Vocabulary source", entry)
+end
+
 local original_showDict = ReaderDictionary.showDict
-function ReaderDictionary:showDict(...)
+function ReaderDictionary:showDict(word, results, boxes, link, close_callback, lookup_context)
     local previous = self.dict_window
-    original_showDict(self, ...)
+    original_showDict(self, word, results, boxes, link, close_callback, lookup_context)
     local window = self.dict_window
     if window and window ~= previous then
         window._kindle_lookup_source = self
@@ -260,6 +280,7 @@ function DictQuickLookup:onCloseWidget()
         self.dict_close_callback = nil
     end
     if self._vocabulary_status then self._vocabulary_status:free() end
+    if self._vocabulary_chevron then self._vocabulary_chevron:free() end
     local result = orig_onCloseWidget(self)
     local source = self._kindle_lookup_source
     if source and source.dict_window == self then source.dict_window = nil end
@@ -268,19 +289,38 @@ function DictQuickLookup:onCloseWidget()
         local ok, err = pcall(close_callback)
         if not ok then logger.warn("Dictionary close callback failed:", err) end
     end
+    local context = self.vocabulary_lookup_context
+    local parent = context and context.parent
+    if parent and parent.refreshVocabularyAction and UIManager:isWidgetShown(parent) then
+        parent:refreshVocabularyAction()
+    end
     return result
 end
 
-function DictQuickLookup:updateVocabularyStatus(saved)
-    self._vocabulary_saved = saved
-    local word = self.lookup_word_text
-    if not word or not self._vocabulary_status then return end
-    local changed = saved ~= self._vocabulary_badge_visible
-    self._vocabulary_badge_visible = saved
-    local status = self._vocabulary_status
+function DictQuickLookup:updateVocabularyStatus(count)
+    count = count or 0
+    self._vocabulary_saved = count > 0
+    local word, status = self.lookup_word_text, self._vocabulary_status
+    if not word or not status then return end
+    local changed = count ~= self._vocabulary_badge_count
+    self._vocabulary_badge_count = count
+    self._vocabulary_badge_visible = count > 0
+    status:setText(count > 1 and T(_("%1 in Vocabulary"), count) or _("In Vocabulary"))
     local reserve = status:getSize().w + self._vocabulary_status_gap
-    word:setMaxWidth(saved and math.max(1, self._vocabulary_word_width - reserve) or self._vocabulary_word_width)
+        + self._vocabulary_chevron.width + Size.padding.small
+    word:setMaxWidth(count > 0 and math.max(1, self._vocabulary_word_width - reserve) or self._vocabulary_word_width)
+    if count == 0 then self._vocabulary_status_hit = nil end
     if changed and UIManager:isWidgetShown(self) then UIManager:setDirty(self, "ui", self.dict_frame[1][3].dimen) end
+end
+
+local orig_onTap = DictQuickLookup.onTap
+function DictQuickLookup:onTap(arg, ges)
+    if self.openVocabularyCards and self._vocabulary_status_hit
+            and ges.pos:intersectWith(self._vocabulary_status_hit) then
+        self:openVocabularyCards()
+        return true
+    end
+    return orig_onTap(self, arg, ges)
 end
 
 local orig_update = DictQuickLookup.update
@@ -309,8 +349,18 @@ function DictQuickLookup:init()
     self.note_editor_owner = true
 
     local word = self.lookup_word_text
-    local status = TextWidget:new{ text = _("In Vocabulary"), face = Font:getFace("cfont", 15) }
+    local status = TextWidget:new{
+        text = _("In Vocabulary"), face = Font:getFace("cfont", 15), fgcolor = Blitbuffer.COLOR_GRAY_6,
+    }
+    local icon_size = status.face.size
+    -- The stock left and right chevrons end at y=40 in a 48-unit viewBox.
+    local chevron_bottom = math.floor(icon_size * 40 / 48 + 0.5)
+    local chevron = IconWidget:new{
+        icon = BD.mirroredUILayout() and "chevron.left" or "chevron.right",
+        width = icon_size, height = icon_size, alpha = true,
+    }
     self._vocabulary_status = status
+    self._vocabulary_chevron = chevron
     local status_gap = Screen:scaleByDPI(11)
     self._vocabulary_status_gap = status_gap
     self._vocabulary_word_width = word.max_width
@@ -318,12 +368,25 @@ function DictQuickLookup:init()
     word.paintTo = function(widget, bb, x, y)
         paintWord(widget, bb, x, y)
         if self._vocabulary_badge_visible then
-            local status_x = BD.mirroredUILayout() and x - status:getSize().w - status_gap
-                or x + widget:getSize().w + status_gap
-            status:paintTo(bb, status_x, y + math.floor((widget:getSize().h - status:getSize().h) / 2))
+            local mirrored = BD.mirroredUILayout()
+            local status_size = status:getSize()
+            local chevron_span = icon_size + Size.padding.small
+            local badge_width = status_size.w + chevron_span
+            local badge_x = mirrored and x - badge_width - status_gap or x + widget:getSize().w + status_gap
+            local status_x = mirrored and badge_x + chevron_span or badge_x
+            local chevron_x = mirrored and badge_x or status_x + status_size.w + Size.padding.small
+            local baseline = y + widget:getBaseline()
+            status:paintTo(bb, status_x, baseline - status:getBaseline())
+            chevron:paintTo(bb, chevron_x, baseline - chevron_bottom)
+            local heading = self.dict_frame[1][3].dimen
+            local hit_width = math.max(badge_width, Layout.target())
+            self._vocabulary_status_hit = Geom:new{
+                x = mirrored and badge_x or badge_x + badge_width - hit_width,
+                y = heading.y, w = hit_width, h = heading.h,
+            }
         end
     end
-    self:updateVocabularyStatus(self._vocabulary_saved)
+    self:updateVocabularyStatus(self._vocabulary_card_count)
 
     local lookup_selection = hold_release.args
     local dict_self = self
@@ -394,13 +457,18 @@ function DictQuickLookup:init()
                 lookup_selection(text, 0)
             end,
         }
-        local word = dict_self.lookupword or dict_self.word
+        local word, entry, definition_word = Source.dictionaryDefinition(
+            dict_self.vocabulary_lookup_context, dict_self.word, dict_self.lookupword,
+            dict_self.results[dict_self.dict_index])
         if saveVocabularySelection and word and word ~= "" then
             actions[#actions + 1] = {
                 id = "save_definition",
                 text = _("Save as definition"),
                 callback = function()
                     saveVocabularySelection(word, text, ui, getBookSource(), {
+                        entry = entry,
+                        definition_kind = "dictionary",
+                        definition_word = definition_word,
                         owner = popup,
                         on_saved = function()
                             UIManager:close(popup)

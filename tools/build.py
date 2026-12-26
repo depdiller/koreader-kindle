@@ -23,9 +23,14 @@ LEGACY_OPTIONAL_PLUGINS = ("projecttitle.koplugin", "simpleui.koplugin")
 VOCAB_BUILDER_FILES = (
     Path("koreader/plugins/vocabbuilder.koplugin/main.lua"),
     Path("koreader/plugins/vocabbuilder.koplugin/db.lua"),
+    Path("koreader/frontend/apps/cloudstorage/cloudstorage.lua"),
+    Path("koreader/frontend/apps/cloudstorage/dropbox.lua"),
+    Path("koreader/frontend/apps/cloudstorage/webdav.lua"),
     Path("koreader/frontend/apps/cloudstorage/syncservice.lua"),
     Path("koreader/frontend/apps/cloudstorage/webdavapi.lua"),
     Path("koreader/frontend/apps/cloudstorage/dropboxapi.lua"),
+    Path("koreader/frontend/ui/widget/button.lua"),
+    Path("koreader/frontend/ui/widget/buttontable.lua"),
 )
 RUNTIME_OVERRIDES = {
     "vocabbuilder.patch": VOCAB_BUILDER_FILES,
@@ -40,7 +45,10 @@ RUNTIME_OVERRIDES = {
         Path("koreader/frontend/ui/widget/dictquicklookup.lua"),
         Path("koreader/frontend/ui/widget/sortwidget.lua"),
     ),
-    "dictionary-edit-button.patch": (Path("koreader/frontend/ui/widget/dictquicklookup.lua"),),
+    "dictionary-edit-button.patch": (
+        Path("koreader/frontend/ui/widget/dictquicklookup.lua"),
+        Path("koreader/frontend/apps/reader/modules/readerdictionary.lua"),
+    ),
     "quote-background.patch": (
         Path("koreader/frontend/ui/widget/scrollhtmlwidget.lua"),
         Path("koreader/frontend/ui/widget/scrolltextwidget.lua"),

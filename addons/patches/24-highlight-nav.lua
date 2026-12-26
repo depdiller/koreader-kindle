@@ -58,22 +58,14 @@ function ReaderHighlight:getExtendedHighlightPage(pos0, pos1, page)
     return { text = text, pboxes = selected.pboxes, pos0 = start, pos1 = finish }
 end
 
+local notePlacements = dofile(DataStorage:getDataDir() .. "/patches/kindlehf/pdf/note-placements.lua")
 local orig_writePdfAnnotation = ReaderHighlight.writePdfAnnotation
 
 function ReaderHighlight:writePdfAnnotation(action, item, content)
     if item.drawer == "none" then return end -- Note-only items have no markup in the PDF.
     if action == "content" and self.document.is_pdf and self.highlight_write_into_pdf and not self.ui.rolling then
-        local placements = {}
-        local first_page, last_page = item.pos0.page, item.pos1.page
-        for page = first_page, last_page do
-            local part = first_page == last_page and item or item.ext and item.ext[page]
-            if not part or type(part.pboxes) ~= "table" then
-                error("Missing saved PDF note placement geometry on page " .. page, 0)
-            end
-            if #part.pboxes > 0 then
-                placements[#placements + 1] = { page = page, pboxes = part.pboxes }
-            end
-        end
+        local placements, problem = notePlacements(item)
+        if not placements then error(problem, 0) end
         if #placements > 0 then
             -- MuPDF requires a C string when clearing the annotation contents.
             return self.document:updateHighlightContentsBatch(placements, item.drawer, content or "")

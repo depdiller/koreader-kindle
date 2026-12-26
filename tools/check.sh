@@ -31,7 +31,7 @@ find "$temp/install/koreader/patches" "$temp/install/koreader/plugins/koassistan
 for name in main.lua db.lua; do
     luajit -b "$temp/install/koreader/plugins/vocabbuilder.koplugin/$name" "$temp/compiled"
 done
-for name in syncservice.lua webdavapi.lua dropboxapi.lua; do
+for name in cloudstorage.lua dropbox.lua webdav.lua syncservice.lua webdavapi.lua dropboxapi.lua; do
     luajit -b "$temp/install/koreader/frontend/apps/cloudstorage/$name" "$temp/compiled"
 done
 luajit -b "$temp/install/koreader/frontend/ui/otamanager.lua" "$temp/compiled"
@@ -40,6 +40,9 @@ sh -n "$temp/install/extensions/koreader/bin/koreader-ext.sh"
 luajit tools/test-scroll-reset.lua
 luajit tools/test-locked-pdf-release.lua
 luajit tools/test-dialog-ownership.lua --packaged "$temp/install/koreader"
+for contract in tools/test-*-contract.lua; do
+    luajit "$contract"
+done
 luajit tools/test-action-rows.lua
 luajit tools/test-action-anchors.lua
 luajit tools/test-action-layout-compat.lua "$temp/install/koreader" > /dev/null

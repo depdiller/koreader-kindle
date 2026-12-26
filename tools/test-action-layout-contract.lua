@@ -1,0 +1,114 @@
+-- Run from the repository root with luajit tools/test-action-layout-contract.lua.
+local width, height, dpi, mirrored
+local screen = {
+    getWidth = function() return width end,
+    getHeight = function() return height end,
+    getRotationMode = function() return 0 end,
+    scaleBySize = function(_, pixels) return pixels end,
+}
+local container = { extend = function(_, class) return class end }
+local native = {
+    datastorage = { getDataDir = function() return "addons" end },
+    device = { screen = screen, getDeviceScreenDPI = function() return dpi end },
+    ["ui/bidi"] = { mirroredUILayout = function() return mirrored end },
+    ["ui/geometry"] = { boundingBox = function(boxes) assert(#boxes == 1) return boxes[1] end },
+    ["ui/size"] = {
+        line = { medium = 2 }, border = { window = 3 }, span = { vertical_default = 5 },
+        padding = { small = 4, default = 7, button = 8 },
+    },
+    ["ui/widget/container/inputcontainer"] = container,
+    ["ui/widget/container/widgetcontainer"] = container,
+    util = { arrayReverse = function(items)
+        for i = 1, math.floor(#items / 2) do
+            local j = #items + 1 - i
+            items[i], items[j] = items[j], items[i]
+        end
+    end },
+}
+local env = setmetatable({
+    package = { loaded = {} },
+    require = function(name) return native[name] or {} end,
+    dofile = function(path) return dofile((path:gsub("^addons/patches/", "addons/modules/"))) end,
+}, { __index = _G })
+local function loadSource(path)
+    return setfenv(assert(loadfile(path)), env)()
+end
+loadSource("addons/patches/2-action-layout.lua")
+local Layout = assert(env.package.loaded.kindle_action_layout)
+local widgets = "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/"
+local Movable = loadSource(widgets .. "container/movablecontainer.lua")
+local Horizontal = loadSource(widgets .. "horizontalgroup.lua")
+
+-- ButtonTable reserves the same two pixels even when it paints the divider white.
+local function checkRow(visible)
+    local a, b, c = { icon = "a" }, { icon = "b" }, { icon = "c" }
+    local row = Layout.iconRows({ a, b, c }, 197, 50, 3, true, visible)[1]
+    assert(row[1] == a and row[2] == b and row[3] == c)
+    assert(a.width == 64 and b.width == 64 and c.width == 65)
+    assert((not a.no_vertical_sep) == visible and (not b.no_vertical_sep) == visible)
+    local group = setmetatable({}, { __index = Horizontal })
+    local function add(cell)
+        function cell:getSize() return { w = self.width, h = 50 } end
+        function cell:paintTo(_, x) self.x = x end
+        group[#group + 1] = cell
+    end
+    local left, right = { width = 2 }, { width = 2 }
+    add(a)
+    add(left)
+    add(b)
+    add(right)
+    add(c)
+    assert(group:getSize().w == 197)
+    group:paintTo(nil, 0, 0)
+    if mirrored then
+        assert(c.x == 0 and right.x == 65 and b.x == 67 and left.x == 131 and a.x == 133)
+    else
+        assert(a.x == 0 and left.x == 64 and b.x == 66 and right.x == 130 and c.x == 132)
+    end
+end
+
+local box = { w = 197, h = 50 }
+local function checkAnchor(anchor, x, y)
+    local movable = { dimen = box, anchor = anchor }
+    Movable.ensureAnchor(movable, 0, 0)
+    assert(movable._moved_offset_x == x and movable._moved_offset_y == y,
+        ("Expected %d,%d, got %d,%d"):format(x, y, movable._moved_offset_x, movable._moved_offset_y))
+end
+
+for _, profile in ipairs({
+    { 600, 800, 160, 18, 61, 13 },
+    { 1272, 1696, 300, 39, 114, 40 },
+    { 1696, 1272, 300, 51, 114, 40 },
+}) do
+    local margin, target, inset
+    width, height, dpi, margin, target, inset = unpack(profile)
+    assert(Layout.target() == target and Layout.selectionSideMargin() == margin)
+    assert(Layout.dictionaryEditInset(31) == inset and Layout.dictionaryEditInset(120) == 0)
+    assert(Layout.selectionAnchor(box, {}, "gesture") == nil)
+    for _, rtl in ipairs({ false, true }) do
+        mirrored = rtl
+        checkRow(true)
+        checkRow(false)
+        local trigger = { x = rtl and width - 80 or 0, y = 100, w = 80, h = 20 }
+        local function edge(gap) return rtl and width - box.w - gap or gap end
+        checkAnchor(function() return Layout.selectionAnchor(box, { trigger }, "gesture") end, edge(margin), 124)
+        for _, gap in ipairs({ 4, margin, 0 }) do
+            local options = { prefer_down = true }
+            if gap ~= 4 then options.side_margin = gap end
+            local position = Layout.anchor(box, trigger, options)
+            local dialog = { movable = {} }
+            Layout.attachAt(dialog, position)
+            if width == 1696 and gap == margin then
+                -- At 51 px the popup center misses the trigger, so main places it beside the button.
+                checkAnchor(dialog.movable.anchor, edge(84), 85)
+            else
+                checkAnchor(dialog.movable.anchor, edge(gap), 124)
+            end
+        end
+        local icon = { x = rtl and width - 72 or 40, y = 60, w = 32, h = 32 }
+        local dialog = { movable = { { getSize = function() return box end } } }
+        Layout.attachTitleMenu(dialog, { dimen = {}, left_button = { image = { dimen = icon } } })
+        checkAnchor(dialog.movable.anchor, edge(40), 92)
+    end
+end
+print("Action layout margins, dividers and mirrored placement passed")

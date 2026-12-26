@@ -417,8 +417,9 @@ def exercise(args, output, core, source, digest, distribution_digest):
         )
         fixture = workspace / "test-book.txt"
         fixture.write_text(
-            "A Reader opens a book to check how the highlight menu looks.\n\n"
-            "Anchorage marks the beginning of a longer passage.\n"
+            ("A Reader went home. They run the inn. We march at dawn.\n\n"
+             if args.vocabulary == "capture" else "A Reader opens a book to check how the highlight menu looks.\n\n")
+            + "Anchorage marks the beginning of a longer passage.\n"
             + "The old navigation chart records the currents and rocks along the coast.\n" * 7
             + "Harbour marks the end of the passage.\n"
             + ("\nThe lighthouse keeper records the weather and checks the lamp.\n" * 24
@@ -448,6 +449,25 @@ def exercise(args, output, core, source, digest, distribution_digest):
                     (b"by and large", b"<b>Mostly</b> &amp; generally.<br/>On the whole."),
                 ]),
             )
+            if args.vocabulary == "capture":
+                long_article = (
+                    b"<p>A long reference article with several paragraphs.</p>"
+                    + b"<p>Journeys follow rivers, roads, and coastlines. Boats travel with the tide.</p>" * 45
+                    + b"<p>End of the reference article.</p>"
+                )
+                fixtures += (
+                    ("capture-links", "Travel dictionary", "h", [
+                        (b"glossary", long_article),
+                        (b"go", b'<p>To move from one place to <a href="bword://glossary">another</a>.</p>'),
+                        (b"went", b'<p>Past tense of <a href="bword://go">go</a>.</p>'),
+                    ]),
+                    ("capture-selection", "Usage dictionary", "m", [
+                        (b"advance", b"To move forward."),
+                        (b"march", b"To advance on foot."),
+                        (b"run", b"Operate a business. Move quickly on foot."),
+                        (b"travel", b"To make a trip or journey."),
+                    ]),
+                )
             for stem, title, article_type, definitions in fixtures:
                 index = bytearray()
                 data = bytearray()
@@ -469,7 +489,8 @@ def exercise(args, output, core, source, digest, distribution_digest):
                     'LookupHistoryEntry{lookup_history={{word="Historical", book_title="Old book", time=1}}}\n'
                 )
             env["KINDLE_VOCABULARY_MODE"] = args.vocabulary
-            env["KINDLE_VOCABULARY_SCENARIO"] = str(ASSETS / "vocabulary.lua")
+            fixture_name = "vocabulary-capture.lua" if args.vocabulary == "capture" else "vocabulary.lua"
+            env["KINDLE_VOCABULARY_SCENARIO"] = str(ASSETS / fixture_name)
         if args.menu_design:
             env["KINDLE_MENU_DESIGN"] = args.menu_design
             env["KINDLE_MENU_DESIGN_SCENARIO"] = str(ASSETS / "menu-design.lua")
@@ -648,7 +669,7 @@ def argument_parser():
     scenario.add_argument("--first-book-open", choices=("epub", "pdf"),
                           help="open a book from the library and resume it after restarting")
     scenario.add_argument("--vocabulary",
-                          choices=("manual", "manual-legacy", "definition", "pencil", "bootstrap", "words-boundary"),
+                          choices=("manual", "manual-legacy", "definition", "pencil", "bootstrap", "words-boundary", "capture"),
                           help="follow the highlight test with a Dictionary or Vocabulary Builder scenario")
     parser.add_argument("--lifecycle-budget", action="store_true",
                         help="measure 10 warmup and 100 shared window cycles on an archived distribution")

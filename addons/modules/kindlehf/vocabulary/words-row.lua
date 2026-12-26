@@ -5,6 +5,7 @@ local Font = require("ui/font")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
+local HorizontalSpan = require("ui/widget/horizontalspan")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local Screen = require("device").screen
@@ -13,7 +14,6 @@ local TextWidget = require("ui/widget/textwidget")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local _ = require("gettext")
-local T = require("ffi/util").template
 
 local Row = {}
 local word_face = Font:getFace("cfont", 18)
@@ -45,20 +45,45 @@ function Row.new(spec)
     local pad = Size.padding.default
     local text_width = spec.width - spec.check_width
     local word_width = text_width - 2 * pad
-    local book = (spec.book_title or ""):gsub("[\r\n]+", " ")
-    if spec.due then book = book == "" and _("Due") or T(_("Due · %1"), book) end
-    local text_group = VerticalGroup:new{
-        align = "left",
-        TextWidget:new{
-            text = spec.word:gsub("[\r\n]+", " "), face = word_face,
-            bold = true, max_width = word_width,
-        },
-        VerticalSpan:new{ width = Screen:scaleBySize(2) },
-        TextWidget:new{
-            text = book, face = info_face, fgcolor = Blitbuffer.COLOR_GRAY_6,
-            max_width = word_width,
-        },
+    local word_widget = TextWidget:new{
+        text = spec.word:gsub("[\r\n]+", " "),
+        face = word_face,
+        bold = true,
+        padding = 0,
+        max_width = word_width,
     }
+
+    local due_widget
+    local book_max_w = word_width
+    if spec.due then
+        due_widget = TextWidget:new{
+            text = _("Due"), face = info_face, bold = true,
+            fgcolor = Blitbuffer.COLOR_GRAY_3,
+            padding = 0,
+            max_width = math.floor(word_width / 2),
+        }
+        book_max_w = book_max_w - due_widget:getWidth() - pad
+    end
+    local book_widget = TextWidget:new{
+        text = (spec.book_title or ""):gsub("[\r\n]+", " "),
+        face = info_face, fgcolor = Blitbuffer.COLOR_GRAY_6, padding = 0, max_width = book_max_w,
+    }
+    local details = HorizontalGroup:new{ align = "center", book_widget }
+    if due_widget then
+        table.insert(details, HorizontalSpan:new{
+            width = word_width - book_widget:getWidth() - due_widget:getWidth(),
+        })
+        table.insert(details, due_widget)
+    end
+    local text_group = VerticalGroup:new{
+        align = "left", word_widget, VerticalSpan:new{ width = Screen:scaleBySize(2) }, details,
+    }
+    if spec.excerpt and spec.excerpt ~= "" then
+        table.insert(text_group, 3, TextWidget:new{
+            text = spec.excerpt:gsub("%s+", " "):match("^%s*(.-)%s*$"),
+            face = info_face, padding = 0, max_width = word_width,
+        })
+    end
     local text_y = math.floor((spec.height - text_group:getSize().h) / 2)
     local check = CenterContainer:new{
         dimen = Geom:new{ w = spec.check_width, h = spec.height },

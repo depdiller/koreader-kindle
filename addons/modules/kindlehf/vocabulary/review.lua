@@ -5,8 +5,8 @@ function Review.new()
     return setmetatable({ index = 0, revealed = false, stats = { total = 0, correct = 0 } }, Review)
 end
 
-function Review:start(cutoff, getDueWords)
-    local queue, problem = getDueWords(cutoff)
+function Review:start(cutoff, getDueCardIds)
+    local queue, problem = getDueCardIds(cutoff)
     self.cutoff = cutoff
     self.index = 1
     self.revealed = false
@@ -17,9 +17,14 @@ function Review:start(cutoff, getDueWords)
     return problem
 end
 
-function Review:clear()
-    self.queue = nil
+function Review:invalidate()
     self.item = nil
+    self.revealed = false
+end
+
+function Review:clear()
+    self:invalidate()
+    self.queue = nil
     self.status = nil
 end
 
@@ -42,17 +47,29 @@ end
 
 function Review:advance()
     self.index = self.index + 1
-    self.revealed = false
-    self.item = nil
+    self:invalidate()
 end
 
-function Review:canGrade(item)
-    return self.revealed and item and self.item == item and item.note and item.note ~= ""
+function Review:reveal(item)
+    if not item or self.item ~= item or self.revealed then return false end
+    self.revealed = true
+    return true
 end
 
-function Review:recordGrade(remembered)
+-- A stale callback and a failed write both leave the current frame in place.
+-- Only a rejected snapshot requires reading the same queue position again.
+function Review:grade(item, remembered, save)
+    if not self.revealed or not item or self.item ~= item or not item.note or item.note == "" then return end
+    local saved, problem = save(item, remembered)
+    if saved == nil then return nil, problem end
+    if not saved then
+        self:invalidate()
+        return false
+    end
     self.stats.total = self.stats.total + 1
     if remembered then self.stats.correct = self.stats.correct + 1 end
+    self:advance()
+    return true
 end
 
 return Review

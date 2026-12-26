@@ -146,4 +146,3 @@ for _, threshold in ipairs({ narrow + wide + divider, 2 * wide + divider }) do
     end
 end
 print(("PASSED\t%d\t%d\t%d\t%d"):format(seen.fit, seen.icons, seen.labels, seen.quick))
-

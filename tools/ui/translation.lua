@@ -430,6 +430,22 @@ return function(reader, point, output, finish)
                     "Translator selection actions need visible dividers")
             end
         end
+        local dictionary = reader.dictionary
+        local native_lookup = rawget(dictionary, "onLookupWord")
+        local lookup_word, lookup_context
+        dictionary.onLookupWord = function(_, word, _, _, _, _, _, context)
+            lookup_word, lookup_context = word, context
+            return true
+        end
+        local lookup = assert(viewer.button_table:getButtonById("lookup_selection"))
+        local ok, err = pcall(lookup.callback)
+        dictionary.onLookupWord = native_lookup
+        assert(ok, err)
+        assert(lookup_word == "Fixture" and lookup_context and lookup_context.parent == viewer
+            and lookup_context.entry.word == "Reader"
+            and require("vocab_notes").resolveSource(lookup_context.entry, reader) == viewer.context.selection.pos0,
+            "Translate did not pass the source word and selection to Dictionary")
+        selectWord(viewer)
         local save = assert(viewer.button_table:getButtonById("save_definition"))
         local cancel = assert(viewer.button_table:getButtonById("cancel_selection"))
         local save_label, cancel_label = save.label_widget, cancel.label_widget
@@ -450,6 +466,8 @@ return function(reader, point, output, finish)
         viewCard()
         local card = UIManager:getTopmostVisibleWidget()
         assert(card ~= viewer and card._kindle_dialog_owner == viewer)
+        assert(card.item.definition_kind == "translate"
+            and card.scroll_text_w.text_widget.definition_source.text == "Definition source: Translate")
         stage("translation-card")
         local outer, inner = viewer.frame.dimen, card.frame.dimen
         local inset = Size.padding.large
@@ -457,9 +475,10 @@ return function(reader, point, output, finish)
             and inner.y >= outer.y + inset and inner.y + inner.h <= outer.y + outer.h - inset,
             "The card and translation frames touch")
         local reader_position = reader.rolling.xpointer
-        assert(findButton(card.button_table, "Source details")).callback()
-        local source = UIManager:getTopmostVisibleWidget()
-        assert(findButton(source.button_table, "View in book")).callback()
+        local quote = assert(card.source_quote)[1].dimen
+        UIManager:sendEvent(Event:new("Gesture", { ges = "tap", time = time.now(), pos = Geom:new{
+            x = quote.x + math.floor(quote.w / 2), y = quote.y + math.floor(quote.h / 2),
+        } }))
         local passage = assert(card._book_passage)
         assert(UIManager:getTopmostVisibleWidget() == passage and UIManager:isWidgetShown(viewer))
         UIManager:forceRePaint()
@@ -467,7 +486,7 @@ return function(reader, point, output, finish)
         UIManager:sendEvent(Event:new("Gesture", { ges = "tap", time = time.now(), pos = Geom:new{
             x = close_page.x + math.floor(close_page.w / 2), y = close_page.y + math.floor(close_page.h / 2),
         } }))
-        assert(UIManager:getTopmostVisibleWidget() == card and not UIManager:isWidgetShown(source)
+        assert(UIManager:getTopmostVisibleWidget() == card and not UIManager:isWidgetShown(passage)
             and reader.rolling.xpointer == reader_position,
             "Closing the passage did not return to the same Translate card")
         local close = card.titlebar.right_button.dimen
