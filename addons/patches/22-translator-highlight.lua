@@ -298,7 +298,11 @@ function TranslationView:updateDock()
     dock[1] = buttons
     dock.dimen.h = dock_height
     group:resetLayout()
-    if self.movable.dimen then self.movable.dimen.h = self.frame:getSize().h end
+    -- FrameContainer:paintTo updates the position but retains the first
+    -- painted height. The last wrapped rows need both paint and tap coverage.
+    local height = self.frame:getSize().h
+    if self.frame.dimen then self.frame.dimen.h = height end
+    if self.movable.dimen then self.movable.dimen.h = height end
     self:onShow()
 end
 
