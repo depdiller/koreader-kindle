@@ -134,6 +134,7 @@ local function run(reader)
         username = "fixture-user", password = "fixture-password",
     }}):flush()
     assert(package.loaded.vocab_notes.saveDefinition{
+        source = JSON.encode{"/books/fixture.epub", "fixture-id", 1, "harbour", "Sync fixture", ""},
         word = "harbour", book_title = "Sync fixture", note = "A safe place for ships.", time = 1700000000,
     })
     reader:handleEvent(Event:new("ShowVocabBuilder"))

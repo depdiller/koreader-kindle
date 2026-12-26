@@ -253,6 +253,7 @@ class EvidenceTest(unittest.TestCase):
             expected = "main" if name in {
                 "selection.menus", "ui.rendered-geometry", "lookup.results", "notes.editor",
                 "runtime.resource-budget", "windows.page-preview", "vocab.storage-and-review", "vocab.passage",
+                "ui.vocab-sync-settings",
             } else "base"
             self.assertEqual(evidence.distribution_for(name, "base", digests), digests[expected])
             self.assertEqual(evidence.distribution_for(name, "candidate", digests), digests["candidate"])

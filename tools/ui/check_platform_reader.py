@@ -247,8 +247,9 @@ def stream(folder, width, height, archive):
     regions = ((28, 336, 1216, 1024), (58, 470, 1156, 732)) if width < height else (
                (38, 251, 1619, 770), (68, 385, 1559, 478))
     updates, commands = ["swipe\tmode\tx\ty\tw\th"], []
-    for index, (mode, wave) in enumerate((("partial", 4), ("flashui", 257)), 1):
-        x, y, w, h = regions[index - 1]
+    # The stream fixture resets refresh_count before the two swipes.
+    for index, (x, y, w, h) in enumerate(regions, 1):
+        mode, wave = "partial", 4
         updates.append(f"{index}\t{mode}\t{x}\t{y}\t{w}\t{h}")
         if width > height:
             x, y, w, h = height - y - h, x, h, w

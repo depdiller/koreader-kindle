@@ -10,9 +10,6 @@ import platform
 import sqlite3
 import subprocess
 import sys
-from unittest.mock import patch
-
-from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ui_test
@@ -37,9 +34,10 @@ STAGES = {
     "configured-after-edit": "http://sync-fixture.invalid/second/",
 }
 DATABASES = ("before", "after-failure", "uploaded", "committed", "after-success", "after-delete")
-DATABASE_NAME = "/first/vocabulary_builder.sqlite3"
+DATABASE_NAME = "/first/vocabulary_builder-v2.sqlite3"
+LEGACY_NAME = "/first/vocabulary_builder.sqlite3"
 REQUESTS = [["PROPFIND", "/", 207], ["PROPFIND", "/first/", 207], ["GET", DATABASE_NAME, 503],
-            ["GET", DATABASE_NAME, 404], ["PUT", DATABASE_NAME, 204], ["PROPFIND", "/", 207],
+            ["GET", DATABASE_NAME, 404], ["GET", LEGACY_NAME, 404], ["PUT", DATABASE_NAME, 204], ["PROPFIND", "/", 207],
             ["PROPFIND", "/second/", 207]]
 
 
@@ -63,19 +61,13 @@ def exercise(output, profile, source, archive, image):
         "--ref", source, "--distribution-zip", str(archive), "--appimage", str(image),
         "--profile", profile, "--cycles", "1", "--output", str(output),
     ])
-    launch = subprocess.run
-
-    def audit(command, *args, **kwargs):
-        if isinstance(command, list) and command[0] == "./reader.lua":
-            driver = Path(kwargs["env"]["KO_HOME"]) / "patches/299-ui-test.lua"
-            driver.write_bytes((ui_test.ASSETS / "vocab-sync-settings.lua").read_bytes())
-        return launch(command, *args, **kwargs)
+    def install_probe(driver):
+        driver.write_bytes((ui_test.ASSETS / "vocab-sync-settings.lua").read_bytes())
 
     core = json.loads(ui_test.git("show", f"{source}:{ui_test.dependencies.LOCK.as_posix()}"))["kindlehf"]
     image_digest = ui_test.APPIMAGE_SHA256[core["version"]][platform.machine()]
     zip_digest = ui_test.checked_distribution(archive)
-    with patch.object(subprocess, "run", audit):
-        ui_test.exercise(args, output, core, source, image_digest, zip_digest)
+    ui_test.exercise(args, output, core, source, image_digest, zip_digest, install_probe=install_probe)
     if fixture_digest() != fixture:
         raise ValueError("Vocabulary sync fixture changed during SDL replay")
     (output / "runner.json").write_text(json.dumps({"source": source, "profile": profile,
@@ -83,6 +75,7 @@ def exercise(output, profile, source, archive, image):
 
 
 def measure(folder, archive, profile):
+    from PIL import Image
     metadata = json.loads((folder / "profile.json").read_bytes())
     stamp = json.loads((folder / "runner.json").read_bytes())
     zip_digest = ui_test.checked_distribution(archive)
@@ -116,6 +109,9 @@ def measure(folder, archive, profile):
         db = (folder / f"{name}.sqlite3").resolve(strict=True)
         with closing(sqlite3.connect(db.as_uri() + "?mode=ro&immutable=1", uri=True)) as conn:
             require(conn.execute("PRAGMA quick_check").fetchall() == [("ok",)], f"{name}: invalid SQLite content")
+            source, = conn.execute("SELECT source FROM vocabulary").fetchone()
+            require(json.loads(source) == ["/books/fixture.epub", "fixture-id", 1, "harbour", "Sync fixture", ""],
+                    f"{name}: the saved Vocabulary source changed")
             cards[name] = [list(row) for row in conn.execute("""
                 SELECT word, title.name, note, create_time, due_time, review_time
                 FROM vocabulary LEFT JOIN title ON title_id = title.id

@@ -1073,6 +1073,8 @@ jobs:
               --profile "$PROFILE" --evidence-root "$root" --base "$base" --base-zip "$base_zip" \
               --candidate "$GITHUB_SHA" --candidate-zip "$candidate_zip" --appimage "$image"
           fi
+          base="$MAIN_PARITY_REF"
+          base_zip="$RUNNER_TEMP/main-reference/kindle.zip"
           pair="$root/vocab-sync-settings/$PROFILE"
           /usr/bin/python3 tools/ui/check_vocab_sync_settings.py run --profile "$PROFILE" \
             --ref "$base" --archive "$base_zip" --appimage "$image" --output "$pair/base"
