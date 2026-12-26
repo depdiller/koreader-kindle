@@ -3,8 +3,13 @@
 
 import argparse
 import hashlib
+import os
 from pathlib import Path, PurePosixPath
 import zipfile
+
+
+ARCHIVE_ONLY = {"README-KINDLE.md", "KOReader-UPDATE.sha256"}
+UPDATE_MARKER = PurePosixPath("koreader/update_once.marker")
 
 
 def sha256(file):
@@ -24,7 +29,7 @@ def read_references(archives):
                 path = PurePosixPath(info.filename)
                 if path.is_absolute() or ".." in path.parts or path.as_posix() != info.filename:
                     raise ValueError(f"{archive}: invalid file path {info.filename!r}")
-                if path.parts[0] == "optional-plugins" or path == PurePosixPath("README-KINDLE.md"):
+                if path.parts[0] == "optional-plugins" or info.filename in ARCHIVE_ONLY:
                     continue
                 with source.open(info) as file:
                     digest = sha256(file)
@@ -36,11 +41,16 @@ def read_references(archives):
 
 
 def compare(installation, expected):
-    missing = changed = 0
+    compared = missing = changed = 0
     for relative, digest in sorted(expected.items()):
-        path = (installation / relative).resolve()
+        entry = installation / relative
+        path = entry.resolve()
         if not path.is_relative_to(installation):
             raise ValueError(f"File resolves outside the installation: {relative}")
+        # KUAL skips the marker. After a manual copy KOReader consumes it on startup.
+        if relative == UPDATE_MARKER and not os.path.lexists(entry):
+            continue
+        compared += 1
         if not path.is_file():
             print(f"MISSING   {relative}")
             missing += 1
@@ -50,7 +60,9 @@ def compare(installation, expected):
         if actual != digest:
             print(f"CHANGED   {relative}\n          installed {actual}\n          reference {digest}")
             changed += 1
-    print(f"Compared {len(expected)} files: {len(expected) - missing - changed} match, "
+    if not compared:
+        raise ValueError("The reference archives contain no files to compare")
+    print(f"Compared {compared} files: {compared - missing - changed} match, "
           f"{changed} changed, {missing} missing")
     return bool(missing or changed)
 
