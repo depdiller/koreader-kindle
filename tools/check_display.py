@@ -1,5 +1,6 @@
 """Compare every submitted frame. Only named, measured repairs may change it."""
 from dataclasses import replace
+import math
 import re
 
 from display_trace import Update, Window, read, summary
@@ -131,6 +132,29 @@ def fractional_rows(old, new, prior_residual=0):
     return new.residual == 0 and (old.residual > 0 or new.crc == old.crc)
 
 
+def html_popup(old, new):
+    # The popup adds a missing bottom row. Feedback paints within the popup,
+    # leaving exactly the same change to the panel in both frames (CRC is affine).
+    if len(old.frames) != 7 or len(new.frames) != 7:
+        return False
+    menu, pressed = old.frames[4:6]
+    shown, feedback = new.frames[4:6]
+    prior = old.frames[3].residual
+    if len(menu.updates) != 1 or modes(old)[4:6] != ["ui", "fast"]:
+        return False
+    update = menu.updates[0]
+    x, y, w, h = update.rect
+    top = math.floor(y)
+    covered_box = (x, top, w, math.ceil(y + h) - top)
+    def delta(frame, corrected):
+        return int(frame.crc, 16) ^ int(corrected.crc, 16)
+    return (top != y and menu.residual == pressed.residual > prior
+            and delta(menu, shown) == delta(pressed, feedback) != 0
+            and shown.updates == (replace(update, rect=covered_box),)
+            and pressed.updates == feedback.updates and shown.residual == feedback.residual == prior
+            and new == replace(old, frames=old.frames[:4] + (shown, feedback) + old.frames[6:]))
+
+
 def matches(group, key, base, candidate, size):
     old, new = quieter(group, key, base[key]), candidate[key]
     if ((group == "reading" and re.fullmatch(r"pdf-page-((choose|style|more)-(invert|strikeout|underscore|lighten)|color-red)", key))
@@ -145,6 +169,8 @@ def matches(group, key, base, candidate, size):
                 and fractional_rows(old, new, row.residual))
     if group == "history":
         return history(key, old, new, size)
+    if group == "lookup" and key in ("html-short-to-short", "html-long-to-short"):
+        return html_popup(old, new)
     if group == "lookup" and key in ("translate-wrapped-selection", "translate-nbsp"):
         return translation(key, old, new, size)
     if group == "assistant":

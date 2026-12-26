@@ -1472,6 +1472,8 @@ jobs:
         run: |
           set -euo pipefail
           jq -e 'length == 4 and all(. == "success")' <<<"$RESULTS"
-          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
-          [[ "$SHA256" =~ ^[a-f0-9]{64}$ ]]
+          if ! [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$SHA256" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "::error::Missing verified KindleHF package or SHA-256"
+            exit 1
+          fi
           printf 'artifact_id=%s\ninstallable_sha256=%s\n' "$ARTIFACT_ID" "$SHA256" >> "$GITHUB_OUTPUT"

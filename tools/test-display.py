@@ -51,6 +51,20 @@ class DisplayTest(unittest.TestCase):
                     window(389, 94, 1, new.crc), replace(new, frames=new.frames * 2)):
             self.assertFalse(check_display.fractional_rows(old, bad))
 
+    def test_html_popup_and_feedback_cover_the_same_row(self):
+        action = Update((600, 800), "ui", (45, 329.86, 160, 135), False, False)
+        prior = Frame((), 36, "50f38f7b")
+        menu = Frame((action,), 188, "9a4d6073")
+        pressed = Frame((replace(action, mode="fast"),), 188, "ceec03cb")
+        old = Window((prior,) * 4 + (menu, pressed, prior), 0, "f1168d29")
+        fixed = Frame((replace(action, rect=(45, 329, 160, 136)),), 36, "334d1f4f")
+        fast = replace(pressed, residual=36, crc="67ec7cf7")
+        new = replace(old, frames=(prior,) * 4 + (fixed, fast, prior))
+        self.assertTrue(check_display.html_popup(old, new))
+        for bad in (pressed, replace(fast, residual=37), replace(fast, crc="67ec7cf8"),
+                    replace(fast, updates=fixed.updates)):
+            self.assertFalse(check_display.html_popup(old, replace(new, frames=new.frames[:5] + (bad, prior))))
+
     def test_symmetric_bad_traces(self):
         for broken in (TRACE.rsplit("probe", 1)[0], TRACE.replace("end", "menu"),
                        TRACE.replace("\t10\t", "\t-1\t"), TRACE.replace("\t40\t", "\t0\t"),
