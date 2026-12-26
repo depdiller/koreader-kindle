@@ -324,7 +324,8 @@
         "addons/plugins/koassistant.koplugin/koassistant_ui/action_grid.lua",
         "tools/test-action-layout-compat.lua",
         "tools/ui/dictionary-navigation.lua",
-        "tools/ui/check_row_layout.py"
+        "tools/ui/check_row_layout.py",
+        "tools/ui/row_allocations.py"
       ],
       "cases": [
         {

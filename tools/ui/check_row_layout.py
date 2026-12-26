@@ -11,7 +11,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from zipfile import ZipFile
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -19,6 +18,7 @@ import ui_test
 from ui import check_assistant_integration as assistant
 from ui import check_rendered_geometry as geometry
 from ui.check_pencil_repair import describe
+from ui.row_allocations import FIXTURE as ROW_FIXTURE, replay_allocations
 
 
 CONTRACT = "ui.row-layout"
@@ -27,7 +27,7 @@ HOST, DICTIONARY, REVIEW, QUICK = CASES = (
     "allocations-and-thresholds", "dictionary-navigation", "review-rating-inset", "assistant-quick-grid",
 )
 FIXTURES = {
-    HOST: ("tools/test-action-layout-compat.lua",),
+    HOST: (ROW_FIXTURE,),
     DICTIONARY: ("tools/ui_test.py", "tools/ui/dictionary-navigation.lua", "tools/ui/action-geometry.lua"),
     REVIEW: geometry.VOCABULARY,
     QUICK: (*assistant.FIXTURES, "tools/ui/assistant-chat.lua", "tools/ui/menu-design.lua"),
@@ -38,27 +38,6 @@ SIDES = ("base", "candidate")
 ROOT = ui_test.ASSETS.parents[1]
 DICTIONARY_SCENES = ("ltr", "direct", "russian", "rtl")
 RATINGS = ("review-ratings", "review-ratings-long")
-OVERLAY = (
-    "patches/2-action-layout.lua", "patches/kindlehf/ui/action-rows.lua",
-    "patches/kindlehf/ui/action-anchors.lua", "patches/kindlehf/ui/action-placement.lua",
-    "plugins/koassistant.koplugin/koassistant_ui/action_grid.lua",
-)
-
-
-def replay_allocations(archive):
-    with tempfile.TemporaryDirectory(prefix="kindlehf-allocations-") as work, ZipFile(archive) as zip_file:
-        destination = Path(work)
-        for relative in OVERLAY:
-            name = "koreader/" + relative
-            if name in zip_file.namelist():
-                path = destination / relative
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(zip_file.read(name))
-        raw = subprocess.check_output(["luajit", str(ROOT / FIXTURES[HOST][0]), work], cwd=ROOT)
-    rows = raw.decode().splitlines()
-    if rows[-1] != "PASSED\t7\t120\t6\t6" or len(rows) != 140:
-        raise ValueError("The allocation thresholds, packing and fallback cases did not all execute")
-    return raw
 
 
 def dictionary_rows(directory, profile):

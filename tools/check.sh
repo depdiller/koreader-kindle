@@ -51,7 +51,9 @@ luajit tools/test-locked-pdf-release.lua
 luajit tools/test-pdf-write-block.lua "$temp/install/koreader"
 luajit tools/test-dialog-ownership.lua --packaged "$temp/install/koreader"
 luajit tools/test-reading-adapter.lua
-luajit tools/test-action-layout-compat.lua "$temp/install/koreader" > /dev/null
+luajit tools/test-action-layout-compat.lua "$temp/install/koreader" > "$temp/installed-rows.tsv"
+python3 -B tools/ui/row_allocations.py "$temp/first/kindle.zip" > "$temp/replayed-rows.tsv"
+cmp "$temp/installed-rows.tsv" "$temp/replayed-rows.tsv"
 mkdir -p "$temp/module-bootstrap/patches/kindlehf/"{vocabulary,ui}
 luajit tools/test-module-bootstrap.lua "$temp/install/koreader" "$temp/module-bootstrap"
 luajit tools/test-ffi-subprocess.lua "$temp/install/koreader/ffi/util.lua" "$temp/install/koreader/frontend/util.lua"
