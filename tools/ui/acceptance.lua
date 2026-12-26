@@ -7,10 +7,12 @@ local output = assert(os.getenv("KINDLE_TEST_OUTPUT"))
 return function(reader, point, path, finish)
     if type(path) == "function" then finish, point = path, nil end -- standalone plugin
     local trace = assert(io.open(output .. "/observations.tsv", "w"))
+    local mark, stop = dofile(directory .. "/../display-trace.lua")(output)
     local seen, closed = {}, false
     local function complete(ok, problem)
         assert(not closed, "Duplicate acceptance completion")
         closed = true
+        stop()
         trace:close()
         finish(ok, problem)
     end
@@ -20,6 +22,7 @@ return function(reader, point, path, finish)
         assert(value ~= nil and not tostring(value):find("[\t\r\n]"), label)
         seen[label] = true
         UIManager:forceRePaint()
+        mark(label)
         Screen:shot(output .. "/probe-" .. label .. ".png")
         trace:write(state, "\t", label, "\t", tostring(value), "\t",
             Screen:getWidth(), "\t", Screen:getHeight(), "\n")
@@ -30,6 +33,7 @@ return function(reader, point, path, finish)
         seen[label] = true
         local prefix = output .. "/repair-" .. label
         UIManager:forceRePaint()
+        mark("repair-" .. label)
         Screen:shot(prefix .. ".png")
         local outcome = assert(io.open(prefix .. ".txt", "w"))
         outcome:write(result, "\n")

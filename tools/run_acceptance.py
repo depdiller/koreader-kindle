@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 
+import check_display
 import ui_test
 
 HERE = Path(__file__).resolve().parent
@@ -34,7 +35,11 @@ REPAIRS = {
                         "after retry/cache retry/cache retry/cache retry"),
     },
     "vocab": {"words-orphan": ("dialog=true keyboard=true", "dialog=false keyboard=false")},
-    "assistant": {"late-first-reply": ("Old document", "Current document")},
+    "assistant": {
+        "late-first-reply": ("Old document", "Current document"),
+        **{"closed-scroll-" + fmt: ("queued=true calls=1", "queued=false calls=0")
+           for fmt in ("markdown", "plain")},
+    },
     "history": {
         "existing-tag": ("chat_actions.lua:74: attempt to call local '_' (a number value)", "south saved"),
         **{"align-" + direction: ("koassistant_chatgptviewer.lua:5612: attempt to call local '_' (a table value)",
@@ -131,7 +136,9 @@ def run(args):
                                env=dict(os.environ, KINDLE_ACCEPT_GROUP=group, KINDLE_ACCEPT_SIDE=side,
                                         KINDLE_ACCEPT_SCRATCH=scratch), check=True)
         _, data = compare(pair, args.profile, refs, digests)
-        repairs(pair, group, args.profile)
+        changes = repairs(pair, group, args.profile)
+        display = check_display.verify(pair, group, ui_test.PROFILES[args.profile][:2], data, changes)
+        print(f"{group} display: {display}")
         print(f"{group}: {len(data)} matching observations and frames in {len(set(v[0] for v in data.values()))} states")
 
 

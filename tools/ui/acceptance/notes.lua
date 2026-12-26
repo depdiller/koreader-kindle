@@ -85,6 +85,19 @@ end
 local function editNotes(reader, point, probe)
     local items = reader.annotation.annotations
     assert(#items == 0)
+    for _, action in ipairs({"cancel", "hide-cancel", "empty-save"}) do
+        local draft = newNote(reader, point)
+        local kb = draft._input_widget.keyboard
+        assert(UI:isWidgetShown(kb))
+        if action == "hide-cancel" then
+            draft:onCloseKeyboard()
+            assert(not draft:isKeyboardVisible())
+        end
+        local tap_box = action == "empty-save" and save(draft) or tap(key(draft, "close"))
+        assert(#items == 0 and not UI:isWidgetShown(draft) and not UI:isWidgetShown(kb)
+            and top() == reader, "Dismissed draft retained an annotation or a window")
+        probe("notes.editor/new-edit-and-keyboard", "draft-" .. action, tap_box)
+    end
     local edit, trace = newNote(reader, point)
     assert(edit:getInputText() == "")
     probe("notes.editor/new-edit-and-keyboard", "note-empty", trace .. "/" .. keyboard(edit))

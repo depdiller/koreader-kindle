@@ -73,6 +73,16 @@ end
 local function actions(h, point, probe)
     local original = h._highlight_buttons
     local old_flash = G_reader_settings:readSetting("avoid_flashing_ui")
+    local function setLocale(lang, catalog)
+        local mirrored = Bidi.mirroredUILayout()
+        Bidi.setup(lang)
+        gettext.changeLang(catalog or lang)
+        -- Switching direction in a live reader also moves its footer.
+        if mirrored ~= Bidi.mirroredUILayout() then
+            UI:setDirty(h.ui, "ui")
+            UI:forceRePaint()
+        end
+    end
     local verbose = dbg.v
     local updates = {}
     function dbg:v(message, update, ...)
@@ -194,8 +204,7 @@ local function actions(h, point, probe)
             ar = "حلل هذا الحوار الطويل وقارن نبرة الشخصيات مع الفصول السابقة واحدة بعد الأخرى ",
         }
         for _, lang in ipairs({"en", "de", "ru", "zh", "ar"}) do
-            Bidi.setup(lang)
-            gettext.changeLang(lang == "zh" and "zh_CN" or lang)
+            setLocale(lang, lang == "zh" and "zh_CN")
             for _, size in ipairs({18, 24}) do
                 local tag = lang .. "-" .. size
                 local label = samples[lang]:rep(35) .. "END"
@@ -229,8 +238,7 @@ local function actions(h, point, probe)
     end, debug.traceback)
     dbg.v = verbose
     h._highlight_buttons = original
-    Bidi.setup("en")
-    gettext.changeLang("C")
+    setLocale("en", "C")
     if old_flash == nil then G_reader_settings:delSetting("avoid_flashing_ui")
     else G_reader_settings:saveSetting("avoid_flashing_ui", old_flash) end
     assert(ok, err)

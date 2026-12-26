@@ -21,10 +21,11 @@ from validate_ui_registry import CHECKS
 ASSURANCE = REGISTRY.with_name("ui-assurance.json")
 CONTRACT = "ui.surface-coverage"
 CASE = "all-surfaces"
-ORACLE = "ui-surface-scope-v4"
+ORACLE = "ui-surface-scope-v5"
 SIDES = ("base", "candidate")
 PROFILES = ("compact", "paperwhite12", "paperwhite12-landscape")
 FIXTURES = ("tools/regression/ui-surfaces.json", "tools/regression/ui-assurance.json",
+            "tools/display_trace.py", "tools/check_display.py", "tools/ui/display-trace.lua",
             "tools/check_ui_surface_scope.py", "tools/run_acceptance.py", "tools/check_acceptance.py",
             "tools/check_kual_commands.py", "tools/check_main_parity.py", "tools/regression/acceptance.json",
             "tools/ui_test.py", "tools/ui/acceptance.lua", "tools/ui/highlight.lua", "tools/ui/assistant-standalone.lua",

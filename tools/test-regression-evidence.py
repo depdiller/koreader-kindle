@@ -87,6 +87,11 @@ class EvidenceTest(unittest.TestCase):
             (dest / "repair-late-first-reply.png").write_bytes(
                 b"\x89PNG\r\n\x1a\n" + bytes(8) + struct.pack(">II", w, h))
             (dest / "repair-late-first-reply.txt").write_text("Old document\n")
+            for kind in ("markdown", "plain"):
+                prefix = dest / f"repair-closed-scroll-{kind}"
+                prefix.with_suffix(".png").write_bytes((dest / "repair-late-first-reply.png").read_bytes())
+                prefix.with_suffix(".txt").write_text("queued=true calls=1\n" if side == "base"
+                                                     else "queued=false calls=0\n")
         with self.assertRaisesRegex(ValueError, "unexpected result"):
             windows.repairs(self.root, "assistant", "compact")
         (dest / "repair-late-first-reply.txt").write_text("Current document\n")

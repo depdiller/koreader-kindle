@@ -51,7 +51,7 @@ fb.getWidth, fb.getHeight, fb.getRotationMode = bb.getWidth, bb.getHeight, bb.ge
 fb:init()
 if arg[2] then
     axis = assert(tonumber(arg[2]))
-    local methods = { partial = "refreshPartialImp", flashui = "refreshFlashUIImp" }
+    local methods = { partial = "refreshPartialImp", flashui = "refreshFlashUIImp", ui = "refreshUIImp" }
     for line in io.lines(arg[1]) do
         if not line:match("^swipe\t") then
             local mode, x, y, w, h = line:match("^%d+\t(%w+)\t(%d+)\t(%d+)\t(%d+)\t(%d+)$")

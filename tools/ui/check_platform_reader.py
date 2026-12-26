@@ -21,7 +21,8 @@ from ui.check_pencil_repair import describe
 
 CONTRACT = "platform.reader"
 INPUT, LOCKED, WAVE = CASES = ("input-and-wake", "locked-and-library", "waveform-contract")
-ORACLE = "platform-reader-mtk-sdl-v1"
+ORACLE = "platform-reader-mtk-sdl-v2"
+FLASHING_STREAM_BASE = "8d22a5eab309f27c028b3b543b36137b335de08f"
 FIXTURES = (*locale.FIXTURES, "tools/test-scroll-reset.lua", "tools/test-locked-pdf-release.lua",
             "tools/ui/assistant-stream.lua", "tools/ui/platform-reader.lua", "tools/ui/platform-framebuffer.lua",
             "tools/ui/check_platform_reader.py")
@@ -32,6 +33,12 @@ HOST = ("ui/event", "ui/geometry", "ui/hook_container", "ui/uimanager", "ui/scre
         "document/pdfdocument", "ui/widget/inputdialog")
 PATCHES = ("28-reset-scroll-on-input-reset", "29-refresh-after-kindle-screensaver", "291-locked-pdf-lifecycle")
 SAVED = ("choose-standard", "choose-simpleui", "verify-simpleui")
+STREAM_REGIONS = {
+    "compact": ((13, 159, 574, 481), (27, 221, 546, 339)),
+    "paperwhite12": ((28, 336, 1216, 1024), (58, 470, 1156, 732)),
+    "paperwhite12-landscape": ((38, 251, 1619, 770), (68, 385, 1559, 478)),
+}
+MTK_PROFILES = ("paperwhite12", "paperwhite12-landscape")
 
 
 def cases(profile):
@@ -116,18 +123,36 @@ def exercise(directory, profile, source, archive, appimage):
         with patch.object(subprocess, "run", audit):
             for mode in ("ru-array", "library", "library-legacy"):
                 locale.run(directory / mode, mode, source, archive, appimage, profile)
-            if WAVE in cases(profile):
-                argv = ["ui_test.py", "--ref", source, "--distribution-zip", str(archive), "--appimage",
-                        str(appimage), "--profile", profile, "--output", str(directory / "stream"),
-                        "--assistant-stream", "--cycles", "1"]
-                with patch.object(sys, "argv", argv):
-                    ui_test.main()
+            argv = ["ui_test.py", "--ref", source, "--distribution-zip", str(archive), "--appimage",
+                    str(appimage), "--profile", profile, "--output", str(directory / "stream"),
+                    "--assistant-stream", "--cycles", "1"]
+            with patch.object(sys, "argv", argv):
+                ui_test.main()
+            if profile in MTK_PROFILES:
                 trace = directory / "stream/stream-manual-refresh.tsv"
                 saved = host(archive, False, trace, profile.endswith("-landscape"))
                 (directory / "stream/stream-ioctl.tsv").write_text(saved["stream-ioctl.tsv"])
     require(fixture_digest() == fixture, "Fixtures changed during the platform run")
     (directory / "runner.json").write_text(json.dumps({"source": source, "profile": profile,
             "distribution_sha256": ui_test.checked_distribution(archive), "fixture_sha256": fixture}) + "\n")
+
+
+def mtk_commands(requests):
+    """Expected waveform, marker order and waits, independent of the extracted adapter."""
+    modes = {"Fast": (1, 0, 2), "Partial": (4, 1, 0), "Full": (2, 1, 0), "UI": (257, 0, 0), "FlashUI": (257, 1, 0)}
+    expected = []
+    pending = False
+    for marker, (mode, rect) in enumerate(requests, 1):
+        wave, update, flags = modes[mode]
+        if pending and mode in ("Full", "FlashUI", "UI"):
+            expected.append(f"submit\t{marker-1}")
+        if pending and mode in ("Full", "Partial", "FlashUI"):
+            expected.append(f"complete\t{marker-1}")
+        expected.append("\t".join(map(str, ("send", marker, wave, update, *rect, flags))))
+        pending = not update
+        if update:
+            expected.append(f"complete\t{marker}")
+    return expected
 
 
 def verify_host(directory, archive, case):
@@ -146,25 +171,13 @@ def verify_host(directory, archive, case):
     result = {"events": lines}
     if case == WAVE:
         # Derive the expected MTK ioctl sequence independently from each measured frontend request.
-        modes = {"Fast": (1, 0, 2), "Partial": (4, 1, 0), "Full": (2, 1, 0), "UI": (257, 0, 0), "FlashUI": (257, 1, 0)}
         full = (0, 0, 1272, 1696)
         requests = [(line.split("\t")[-1], full) for line in lines
                     if line.startswith("refresh\t") and not line.endswith("\tnil")]
         require(len(requests) == 116, "Missing refresh requests")
         for clipped, rotated in (((0, 24, 104, 80), (300, 41, 98, 121)), ((1168, 0, 80, 104), (1110, 300, 121, 98))):
             requests.extend([("UI", clipped), ("Partial", rotated), ("Full", full)])
-        expected = []
-        pending = False
-        for marker, (mode, rect) in enumerate(requests, 1):
-            wave, update, flags = modes[mode]
-            if pending and mode in ("Full", "FlashUI", "UI"):
-                expected.append(f"submit\t{marker-1}")
-            if pending and mode in ("Full", "Partial", "FlashUI"):
-                expected.append(f"complete\t{marker-1}")
-            expected.append("\t".join(map(str, ("send", marker, wave, update, *rect, flags))))
-            pending = not update
-            if update:
-                expected.append(f"complete\t{marker}")
+        expected = mtk_commands(requests)
         require(actual["ioctl.tsv"].splitlines() == expected, "MTK waveform, marker order, region or rotation changed")
         result["ioctl"] = expected
     return result
@@ -232,34 +245,50 @@ def library(folder, mode, width, height):
     return result
 
 
-def stream(folder, width, height, archive):
+def stream(folder, width, height):
     completed(folder)
     names = ("before-stream", "after-stream", "returned")
     position = (folder / "reader.tsv").read_text().splitlines()
     require(position == [f"{name}\t1\t/FictionBook/body/pre[1]/text().0\t{width}\t{height}" for name in names],
             "Reading position or orientation changed")
     frames = {name: screenshot(folder / (name + ".png"), width, height)
-              for name in (*names, "first-gesture", "stream-manual-latest", "stream-manual-scrolled")}
+              for name in (*names, "first-gesture", "stream-manual-latest", "stream-manual-scrolled",
+                           "stream-threshold", "stream-avoid")}
     frames["stream-actions-rotated"] = screenshot(folder / "stream-actions-rotated.png", height, width)
     require(len({frames[name] for name in names}) == 1 and frames["first-gesture"] != frames["returned"]
             and frames["stream-manual-latest"] != frames["stream-manual-scrolled"], "Stream left stale pixels or blocked input")
+    return {"frames": frames, "positions": position, "settings": {"saved": settings(folder / "saved.lua", "stream")}}
+
+
+def verify_swipes(folder, profile, archive, legacy):
+    # With the default limit of 6, 4 is the last count before promotion. 8d22a5e
+    # consumes the reader's counter and flashes on swipe 3. New streams leave it alone.
+    cycles = [(0, 1), (1, 2), (4, 5), (5, 0)] if legacy else [(0, 0), (0, 0), (4, 4), (4, 4)]
+    cycles.extend([(4, 4), (4, 4)])
+    counts = ["swipe\tavoid_flashing_ui\tlimit\tbefore\tafter"]
+    counts.extend(f"{i}\t{str(i > 4).lower()}\t6\t{before}\t{after}" for i, (before, after) in enumerate(cycles, 1))
+    require((folder / "stream-manual-cycle.tsv").read_text().splitlines() == counts,
+            f"{folder}: wrong avoidance setting, starting count or counter after manual scroll")
     trace = folder / "stream-manual-refresh.tsv"
-    regions = ((28, 336, 1216, 1024), (58, 470, 1156, 732)) if width < height else (
-               (38, 251, 1619, 770), (68, 385, 1559, 478))
-    updates, commands = ["swipe\tmode\tx\ty\tw\th"], []
-    # The stream fixture resets refresh_count before the two swipes.
-    for index, (x, y, w, h) in enumerate(regions, 1):
-        mode, wave = "partial", 4
-        updates.append(f"{index}\t{mode}\t{x}\t{y}\t{w}\t{h}")
-        if width > height:
-            x, y, w, h = height - y - h, x, h, w
-        commands.extend([f"send\t{index}\t{wave}\t1\t{x}\t{y}\t{w}\t{h}\t0", f"complete\t{index}"])
+    regions = STREAM_REGIONS[profile] * 3
+    modes = ("Partial", "Partial", "FlashUI" if legacy else "Partial", "Partial", "UI", "UI")
+    updates = ["swipe\tmode\tx\ty\tw\th"]
+    for index, (mode, (x, y, w, h)) in enumerate(zip(modes, regions, strict=True), 1):
+        updates.append(f"{index}\t{mode.lower()}\t{x}\t{y}\t{w}\t{h}")
     require(trace.read_text().splitlines() == updates, f"{trace}: wrong swipe order, mode or region")
-    replay = host(archive, False, trace, width > height)["stream-ioctl.tsv"]
-    require((folder / "stream-ioctl.tsv").read_text() == replay and replay.splitlines() == commands,
-            "Stream update disagrees with the extracted MTK adapter")
-    return {"frames": frames, "positions": position, "refresh": updates, "ioctl": commands,
-            "settings": {"saved": settings(folder / "saved.lua", "stream")}}
+    observed = {"cycle": counts, "refresh": updates}
+    # Compact is an SDL viewport. Only Paperwhite profiles model a Kindle MTK panel.
+    if profile in MTK_PROFILES:
+        landscape = profile.endswith("-landscape")
+        if landscape:
+            height = ui_test.PROFILES[profile][1]
+            regions = tuple((height - y - h, x, h, w) for x, y, w, h in regions)
+        commands = mtk_commands(zip(modes, regions, strict=True))
+        replay = host(archive, False, trace, landscape)["stream-ioctl.tsv"]
+        require((folder / "stream-ioctl.tsv").read_text() == replay and replay.splitlines() == commands,
+                "Stream update disagrees with the extracted MTK adapter")
+        observed["ioctl"] = commands
+    return observed
 
 
 def measure(directory, profile, archives, case):
@@ -277,7 +306,11 @@ def measure(directory, profile, archives, case):
             results["host"] = verify_host(folder, archives[side], case)
         if profile != "host":
             width, height, dpi = ui_test.PROFILES[profile]
-            modes = ("stream",) if case == WAVE else ("ru-array", *locale.LIBRARIES)
+            modes = ("ru-array", *locale.LIBRARIES) if case == LOCKED else ()
+            # Compact has one SDL evidence row. Include its stream here because
+            # the separate waveform contract models Kindle hardware.
+            if profile == "compact" or case == WAVE:
+                modes += ("stream",)
             for mode in modes:
                 path = folder / mode
                 metadata = json.loads((path / "profile.json").read_bytes())
@@ -293,7 +326,7 @@ def measure(directory, profile, archives, case):
                         f"{path}: mixed renderers, profiles or sources")
                 environment = identity
                 if mode == "stream":
-                    results[mode] = stream(path, width, height, archives[side])
+                    results[mode] = stream(path, width, height)
                 else:
                     results[mode] = library(path, mode, width, height)
                     if mode == "ru-array":
@@ -302,6 +335,10 @@ def measure(directory, profile, archives, case):
                         require((path / "run.log").read_text().count("Tearing down UIManager with exit code: 85") == 2,
                                 "Wrong number of restarts")
         runs[side] = {"source": stamp["source"], "distribution_sha256": digest, "results": results}
+        if "stream" in results:
+            # Keep each exact trace alongside the cross-version frame and reader checks.
+            legacy = side == "base" and stamp["source"] == FLASHING_STREAM_BASE
+            runs[side]["swipes"] = verify_swipes(folder / "stream", profile, archives[side], legacy)
     for mode, old in runs["base"]["results"].items():
         new = runs["candidate"]["results"][mode]
         if mode in locale.LIBRARIES:
@@ -339,7 +376,9 @@ def build_row(directory, profile, root, archives, case, write=False):
             if not mode.endswith("/initial"):
                 paths.add(path / "profile.json")
             if mode == "stream":
-                paths.update(path / file for file in ("reader.tsv", "stream-manual-refresh.tsv", "stream-ioctl.tsv"))
+                paths.update(path / file for file in ("reader.tsv", "stream-manual-refresh.tsv", "stream-manual-cycle.tsv"))
+                if profile in MTK_PROFILES:
+                    paths.add(path / "stream-ioctl.tsv")
             else:
                 paths.add(path / "state.tsv")
             paths.update(path / (frame + ".png") for frame in result["frames"])
@@ -355,11 +394,15 @@ def build_row(directory, profile, root, archives, case, write=False):
             info.update(environment=f"Linux {env['arch']} SDL {profile}", appimage_sha256=env["appimage_sha256"],
                         koreader_version=env["core"])
         return info
+    normalization = []
+    if case == LOCKED:
+        normalization.append("clock, paths and file times in browser backgrounds: compare state at each frame")
+    if "swipes" in data["runs"]["base"]:
+        normalization.append("stream:revision-specific-refresh-cycle-and-mode")
     return {"contract": CONTRACT, "case": case, "profile": profile, "mode": "parity",
             "input": {"fixture_sha256": data["fixture_sha256"]}, "base": evidence("base"),
             "candidate": evidence("candidate"), "comparison": describe(comparison, root), "oracle_version": ORACLE,
-            "normalization": ["clock, paths and file times in browser backgrounds: compare state at each frame"]
-            if case == LOCKED else [], "allowed_deltas": []}
+            "normalization": normalization, "allowed_deltas": []}
 
 
 def main():

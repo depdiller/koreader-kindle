@@ -24,7 +24,7 @@ if [[ $# -eq 0 ]]; then set -- compact paperwhite12 paperwhite12-landscape; fi
 for profile; do
     docker run --rm --tmpfs /tmp:exec,size=650m --network none --user "$(id -u):$(id -g)" \
         -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
-        -v "$PWD:/repo:ro" -v "$common:$common:ro" -v "$image:/appimage:ro" \
+        -v "$PWD:/repo:ro" -v "$common:/git:ro" -e GIT_DIR=/git -e GIT_WORK_TREE=/repo -v "$image:/appimage:ro" \
         -v "$pair:/zips:ro" -v "$tmp:/out" -w /repo koreader-ui-test \
         python3 -B tools/run_acceptance.py --group "$group" --profile "$profile" \
         --base-zip /zips/base/kindle.zip --candidate-zip /zips/candidate/kindle.zip \

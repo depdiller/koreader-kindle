@@ -245,7 +245,32 @@ local function popupCases(reader, point, probe, repair)
     assert(ok, err)
 end
 
-local function viewerCases(reader, probe)
+local function checkScroll(viewer, markdown, repair)
+    local schedule, task = UIManager.scheduleIn
+    function UIManager:scheduleIn(delay, callback, ...)
+        if delay == 0.1 then
+            assert(not task, "Duplicate delayed scroll")
+            task = callback
+        end
+        return schedule(self, delay, callback, ...)
+    end
+    local ok, err = pcall(viewer.update, viewer, viewer.text, true)
+    UIManager.scheduleIn = schedule
+    if not ok then error(err, 0) end
+    assert(task, "No delayed scroll")
+    top()
+    UIManager:close(viewer)
+    local queued = UIManager:unschedule(task)
+    -- Simulate a callback already dequeued at close and a replacement scroll widget.
+    local calls = 0
+    local function called() calls = calls + 1 end
+    viewer.scroll_text_w = { scrollToRatio = called, scrollToBottom = called }
+    task()
+    repair("closed-scroll-" .. (markdown and "markdown" or "plain"),
+        "queued=" .. tostring(queued) .. " calls=" .. calls)
+end
+
+local function viewerCases(reader, probe, repair)
     local Viewer = require("koassistant_chatgptviewer")
     local url = "https://example.org/ocean"
     local text = "A **current** and a [source](" .. url .. ")."
@@ -292,6 +317,9 @@ local function viewerCases(reader, probe)
     UIManager:close(v)
 
     local body = (text .. "\n\n"):rep(60)
+    for _, markdown in ipairs({false, true}) do
+        checkScroll(show(body, markdown), markdown, repair)
+    end
     v = show(body, false)
     assert(v.scroll_text_w.text_widget and v.scroll_text_w.v_scroll_bar.high < 1)
     v.scroll_text_w:scrollToBottom()
@@ -422,6 +450,9 @@ local function panels(reader, probe)
 end
 
 local function streams(reader, probe, finish)
+    -- The repaired stale viewer emits fewer partials. Start this independent
+    -- stream sequence at the same point of the periodic reader refresh cycle.
+    UIManager.refresh_count = 0
     local ffiutil = require("ffi/util")
     local body = ("A streamed line of the fixture.\n"):rep(140) .. "Last streamed line."
     local response = "data: " .. require("json").encode({
@@ -616,6 +647,6 @@ end
 return function(reader, point, probe, finish, repair)
     panels(reader, probe)
     popupCases(reader, point, probe, repair)
-    viewerCases(reader, probe)
+    viewerCases(reader, probe, repair)
     composer(reader, probe, finish)
 end

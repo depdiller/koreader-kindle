@@ -465,6 +465,9 @@
   },
   "notes": {
     "notes.editor/new-edit-and-keyboard": [
+      "draft-cancel",
+      "draft-hide-cancel",
+      "draft-empty-save",
       "note-empty",
       "note-layout-ar",
       "note-layout-bg-bg",

@@ -328,10 +328,19 @@ end
 
 return function(reader, point, probe, finish)
     local language = gettext.current_lang
+    local function setLocale(lang, catalog)
+        local mirrored = Bidi.mirroredUILayout()
+        Bidi.setup(lang)
+        gettext.changeLang(catalog or lang)
+        -- Switching direction in a live reader also moves its footer.
+        if mirrored ~= Bidi.mirroredUILayout() then
+            UI:setDirty(reader, "ui")
+            UI:forceRePaint()
+        end
+    end
     local ok, err = pcall(function()
         for _, lang in ipairs({ "en", "ru", "de", "zh", "ar" }) do
-            Bidi.setup(lang)
-            gettext.changeLang(lang == "zh" and "zh_CN" or lang)
+            setLocale(lang, lang == "zh" and "zh_CN")
             assert(Bidi.mirroredUILayout() == (lang == "ar"))
             local dialog, metrics = grid(lang)
             probe("native.button-controls/button-and-button-table-with-overlay", "native-grid-" .. lang, metrics)
@@ -340,8 +349,7 @@ return function(reader, point, probe, finish)
             quotes(reader, point, lang, probe)
         end
     end)
-    gettext.changeLang(language)
-    Bidi.setup(language)
+    setLocale(language)
     assert(ok, err)
     rotate(reader, probe, finish)
 end

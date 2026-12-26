@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 
+import check_display
 import check_kual_commands
 import check_main_parity
 from regression_evidence import read_json
@@ -105,7 +106,7 @@ def verify(directory, profile, refs, digests, archives, registered, renderer):
     manifest = read_json(MANIFEST)
     proofs = routes(registered, manifest)
     receipts = defaultdict(dict)
-    repairs = {}
+    repairs, display = {}, {}
     files = {side: [] for side in SIDES}
     menus = [check_kual_commands.verify(archives[side]) for side in SIDES]
     if menus[0] != menus[1]:
@@ -119,6 +120,7 @@ def verify(directory, profile, refs, digests, archives, registered, renderer):
             raise ValueError(f"{group}: renderer differs from the archived scenarios")
         require_observations(manifest, group, profile, data)
         changes = run_acceptance.repairs(pair, group, profile)
+        display[group] = check_display.verify(pair, group, run_acceptance.ui_test.PROFILES[profile][:2], data, changes)
         if changes:
             repairs[group] = changes
         for side in SIDES:
@@ -130,7 +132,7 @@ def verify(directory, profile, refs, digests, archives, registered, renderer):
             stamp = read_json(source / "profile.json")
             if stamp["acceptance_group"] != group or stamp["acceptance_side"] != side:
                 raise ValueError(f"{source}: wrong acceptance scenario")
-            files[side].extend(source / f for f in ("profile.json", "run.log", "observations.tsv"))
+            files[side].extend(source / f for f in ("profile.json", "run.log", "observations.tsv", "display.tsv"))
             for label in sorted(data):
                 frame = source / f"probe-{label}.png"
                 if side == "base":  # compare() already requires byte-identical PNGs.
@@ -153,4 +155,4 @@ def verify(directory, profile, refs, digests, archives, registered, renderer):
         raise ValueError(f"{profile}: released Vocabulary capture differs")
     extra = {state: {"receipts": items, "checks": sorted({c for route in items for c in proofs[state, route]})}
              for state, items in receipts.items()}
-    return extra, files, {"vocabulary_capture": fingerprint(captures[0]), "kual": menus[0], "repairs": repairs}
+    return extra, files, {"vocabulary_capture": fingerprint(captures[0]), "kual": menus[0], "repairs": repairs, "display": display}

@@ -79,6 +79,8 @@ end
 
 
 local BD = require("ui/bidi")
+local BB = require("ffi/blitbuffer")
+local Size = require("ui/size")
 local notes = require("vocab_notes")
 local screen = Device.screen
 local capture = "vocabulary.capture/compare-save-and-conflict"
@@ -106,6 +108,115 @@ local function buttons(a, b)
     UIManager:forceRePaint()
     assert(a.dimen:notIntersectWith(b.dimen))
     return geometry(a) .. "/" .. geometry(b)
+end
+
+-- Check the painted rule and its white margins on the actual Words/Review window.
+local function rule(x, y, w, h)
+    for py = y - 1, y + h do
+        for px = x - 1, x + w do
+            local inside = px >= x and px < x + w and py >= y and py < y + h
+            local color = inside and BB.COLOR_GRAY or BB.COLOR_WHITE
+            if screen.bb:getPixel(px, py):getColor8().a ~= color.a then
+                error(("Wrong Vocabulary separator pixel at %d,%d"):format(px, py))
+            end
+        end
+    end
+end
+
+local function checkLabel(button, text, bold, detail)
+    local box, label, content = button.dimen, button.label_widget, button.label_container[1]
+    assert(button.text == text and button.detail == detail and button.text_font_bold == bold, text)
+    assert(button.enabled and not button.did_truncation_tweaks and button.frame.bordersize == 0
+        and button.frame.background == BB.COLOR_WHITE, text)
+    local size = content:getSize()
+    assert(size.w <= button.label_container.dimen.w and size.h <= box.h, text)
+    local y = box.y + math.floor((box.h - size.h) / 2)
+    local function visible(line, value, color)
+        assert(line.text == value and not line:isTruncated() and line.fgcolor == color, value)
+        local d = line:getSize()
+        local x = box.x + math.floor((box.w - size.w) / 2) + math.floor((size.w - d.w) / 2)
+        local left, right = x + d.w, x - 1
+        for py = y, y + d.h - 1 do
+            for px = x, x + d.w - 1 do
+                if screen.bb:getPixel(px, py):getColor8().a < BB.COLOR_GRAY.a then
+                    left, right = math.min(left, px), math.max(right, px)
+                end
+            end
+        end
+        assert(left < x + d.w / 4 and right >= x + 3 * d.w / 4, "Missing visible text: " .. value)
+        y = y + d.h
+    end
+    visible(label, text, BB.COLOR_BLACK)
+    if detail then
+        assert(#content == 2 and content[1] == label, text)
+        visible(content[2], detail, BB.COLOR_GRAY_6)
+    else
+        assert(content == label, text)
+    end
+end
+
+-- Keep real dispatch and feedback, intercept only the final actions (including Delete).
+local function checkEdges(view, left, right)
+    local hits = {}
+    local function press(x, expected)
+        hits = {}
+        gesture("tap", Geom:new{x = x, y = center(left.dimen).y})
+        assert(top() == view and #hits == (expected and 1 or 0) and hits[1] == expected,
+            "Unexpected Vocabulary action at x=" .. x)
+    end
+    local function exercise()
+        local a = left.dimen
+        press(a.x, left)
+        press(a.x + a.w - 1, left)
+        if not right then return end
+        -- A zero-area tap includes the left button's trailing edge.
+        press(a.x + a.w, left)
+        for x = a.x + a.w + 1, right.dimen.x - 1 do press(x, nil) end
+        press(right.dimen.x, right)
+        press(right.dimen.x + right.dimen.w - 1, right)
+    end
+    override(left, "callback", function() hits[#hits + 1] = left end, function()
+        if not right then return exercise() end
+        override(right, "callback", function() hits[#hits + 1] = right end, exercise)
+    end)
+end
+
+local function strip(view, position, specs, edges)
+    UIManager:forceRePaint()
+    local header = position == "top"
+    local row = view.layout[header and 1 or #view.layout]
+    assert(top() == view and #row == #specs, specs[1][1])
+    local minimum = math.ceil(9.6 * (Device:getDeviceScreenDPI() or screen:getDPI()) / 25.4)
+    for i, button in ipairs(row) do
+        geometry(button)
+        assert(button.dimen.h >= minimum and button.dimen.w >= minimum)
+        checkLabel(button, unpack(specs[i]))
+    end
+    local left, right = row[1], row[2]
+    if right and BD.mirroredUILayout() then left, right = right, left end
+    local a, b = left.dimen, (right or left).dimen
+    local width, line = view.item_width, Size.line.medium
+    local inset = screen:scaleBySize(16) + Size.border.window
+    assert(a.x == inset + Size.padding.large and b.x + b.w == screen:getWidth() - a.x)
+    assert(width == b.x + b.w - a.x)
+    if right then
+        assert(a.y == b.y and a.h == b.h and math.abs(a.w - b.w) <= 1 and b.x - a.x - a.w == line)
+        rule(a.x + a.w, a.y + Size.padding.small, line, a.h - 2 * Size.padding.small)
+    end
+    if header then
+        assert(a.y == inset + view._title_height)
+        rule(a.x, a.y + a.h, width, line)
+    else
+        local bottom = screen:getHeight() - inset - Size.padding.default
+        if view._view_mode == "list" and (view._list_pages or 1) > 1 then
+            bottom = bottom - view._nav_row_h - Size.padding.default
+            rule(a.x, bottom + math.floor((Size.padding.default - line) / 2), width, line)
+        end
+        assert(a.y + a.h == bottom, specs[1][1])
+        rule(a.x, a.y - line, width, line)
+    end
+    if edges then checkEdges(view, left, right) end
+    return row
 end
 
 local function find(dialog, label)
@@ -330,9 +441,11 @@ end
 local function bootstrap(reader, probe)
     local first = openWords(reader)
     local class, plugin = getmetatable(first), first.vocabbuilder
-    assert(reviewAction(first, "Return"))
-    probe("vocabulary.words/empty-one-page-and-multipage", "empty-list", geometry(reviewAction(first, "Return")))
-    first:onClose()
+    assert(#first.layout == 1)
+    local back = strip(first, "bottom", {{"Return", true}}, true)[1]
+    probe("vocabulary.words/empty-one-page-and-multipage", "empty-list", geometry(back))
+    gesture("tap", Geom:new{x = back.dimen.x, y = center(back.dimen).y})
+    assert(top() == reader and not UIManager:isWidgetShown(first))
     -- Count direct calls in the window builder, excluding nested native widget construction.
     for _, spec in ipairs({
         {"titlebar", 1}, {"verticalspan", 2}, {"linewidget", 2}, {"horizontalgroup", 1},
@@ -428,7 +541,9 @@ end
 
 local function wordsCases(reader, probe, repair)
     local words = openWords(reader)
-    assert(#words._list_items == 1 and words._list_pages == 1)
+    assert(#words._list_items == 1 and words._list_pages == 1 and #words.layout == 2)
+    strip(words, "top", {{"Search words", false}, {"Filter books", false}}, true)
+    strip(words, "bottom", {{"Start review", true, "0 cards due"}}, true)
     probe("vocabulary.words/empty-one-page-and-multipage", "one-page", geometry(reviewAction(words, "Start review")))
     tap(words.main_content[2][1][1][2])
     edit(probe, words, "words")
@@ -447,12 +562,16 @@ local function wordsCases(reader, probe, repair)
         probe("vocabulary.words/empty-one-page-and-multipage", label, row[3].text .. "/" .. buttons(row[1], row[5]))
         return row
     end
-    local check = words.main_content[2][1][1][1]
-    tap(check)
-    local clear = reviewAction(words, "Clear selection")
-    assert(clear.detail == "1 selected")
-    probe("vocabulary.words/empty-one-page-and-multipage", "long-selected", buttons(reviewAction(words, "Delete"), clear))
-    tap(clear)
+    local due = {{"Start review", true, "80 cards due"}}
+    strip(words, "bottom", due)
+    tap(words.main_content[2][1][1][1])
+    assert(#words.layout == 2 and not reviewAction(words, "Start review"))
+    local selected = strip(words, "bottom", {{"Delete", false}, {"Clear selection", false, "1 selected"}}, true)
+    probe("vocabulary.words/empty-one-page-and-multipage", "long-selected", buttons(selected[1], selected[2]))
+    local clear = selected[2].dimen
+    gesture("tap", Geom:new{x = clear.x, y = center(clear).y})
+    assert(#words.layout == 2 and not next(words._list_selected))
+    strip(words, "bottom", due)
     tap(nav(1, "first-page")[4])
     tap(nav(2, "middle-page")[5])
     tap(nav(words._list_pages, "last-page")[1])
@@ -511,13 +630,18 @@ end
 local function startReview(reader)
     exec("UPDATE vocabulary SET due_time=0, review_count=0, streak_count=0, review_time=NULL")
     local words = openWords(reader)
-    tap(reviewAction(words, "Start review"))
+    local start = strip(words, "bottom", {{"Start review", true, "1 card due"}})[1].dimen
+    gesture("tap", Geom:new{x = start.x + start.w - 1, y = center(start).y})
     assert(words._view_mode == "card" and state(words).word == "Reader")
     return words
 end
 
 local function grade(reader, probe, label, size)
     local words = startReview(reader)
+    local prompt = {{"Show answer", true}}
+    local grades = {{"Again", true, "5m"}, {"Remembered", true, "30m"}}
+    assert(not state(words).revealed and not reviewAction(words, "Again"))
+    strip(words, "bottom", prompt, true)
     local Scroll = require("ui/widget/scrolltextwidget")
     local create = Scroll.new
     local face = require("ui/font"):getFace("cfont", size)
@@ -536,39 +660,31 @@ local function grade(reader, probe, label, size)
     end)
     local original = state(words)
     assert(original.revealed and words.review_answer_widget.face == face)
-    local again, remembered = reviewAction(words, "Again"), reviewAction(words, "Remembered")
-    assert((again.dimen.x > remembered.dimen.x) == BD.mirroredUILayout())
+    assert(not reviewAction(words, "Show answer"))
+    local again, remembered = unpack(strip(words, "bottom", grades, true))
     local a, b = again.dimen, remembered.dimen
-    assert(a.y == b.y and a.h == b.h and math.abs(a.w - b.w) <= 1)
     for _, button in ipairs({again, remembered}) do
         assert(button.text_font_size == (size == 16 and 16 or 20))
-        local labels = button.label_container[1]
-        assert(not button.did_truncation_tweaks and not labels[2]:isTruncated()
-            and labels:getSize().h <= button.dimen.h)
     end
     probe(ratings, label .. "-ratings", buttons(again, remembered) .. "/" .. face.size .. "/" .. again.text_font_size)
-    local left = a.x < b.x and a or b
-    -- GestureRange contains the right edge. Record the dispatch without grading.
-    local hit = 0
-    override(a.x < b.x and again or remembered, "callback", function() hit = hit + 1 end, function()
-        gesture("tap", Geom:new{x = left.x + left.w, y = left.y + math.floor(left.h / 2)})
-    end)
-    assert(hit == 1)
     assert(identical(original, state(words)))
     reject("BEFORE UPDATE OF review_count ON vocabulary")
     gesture("tap", Geom:new{x = b.x + (a.x < b.x and 0 or b.w - 1), y = b.y + math.floor(b.h / 2)})
     exec("DROP TRIGGER reject")
     assert(identical(original, state(words)))
     notice(probe, ratings, label .. "-failure", "Unable to save review progress.")
+    strip(words, "bottom", grades)
     exec("UPDATE vocabulary SET note='Revised answer'")
     tap(remembered)
     local stale = state(words)
     assert(not stale.revealed and stale.total == 0 and stale.note == "Revised answer")
     notice(probe, ratings, label .. "-changed", "This card changed. Show the answer again.")
-    tap(reviewAction(words, "Show answer"))
-    tap(reviewAction(words, "Remembered"))
+    assert(not reviewAction(words, "Again") and not reviewAction(words, "Remembered"))
+    tap(strip(words, "bottom", prompt)[1])
+    tap(strip(words, "bottom", grades)[2])
     local done = state(words)
-    assert(done.total == 1 and done.correct == 1)
+    assert(done.total == 1 and done.correct == 1 and #words.layout == 1)
+    strip(words, "bottom", {{"Back to Words", true}})
     probe(ratings, label .. "-remembered", tostring(done.correct))
     words:onClose()
     exec("UPDATE vocabulary SET note='Original definition'")

@@ -5,13 +5,15 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
   workflow_call:
     outputs:
       package_artifact_id:
-        value: ${{ jobs.package.outputs.artifact_id }}
+        value: ${{ jobs.acceptance.outputs.artifact_id }}
       installable_sha256:
-        value: ${{ jobs.measured-repair-evidence.outputs.installable_sha256 }}
+        value: ${{ jobs.acceptance.outputs.installable_sha256 }}
 
 permissions:
   contents: read
@@ -49,6 +51,8 @@ jobs:
           /usr/bin/python3 tools/test-regression-evidence.py
           /usr/bin/python3 tools/test-evidence-artifacts.py
           /usr/bin/python3 tools/test-native-pdf-evidence.py
+          /usr/bin/python3 tools/test-display.py
+          /usr/bin/python3 tools/test-compare-install.py
       - name: Verify the full installation archive
         run: bash tools/check.sh --output "$RUNNER_TEMP/checked-package"
       - name: Verify native PDF rollback and retry from the checked ARM archive
@@ -1448,3 +1452,26 @@ jobs:
           include-hidden-files: true
           compression-level: 1
           retention-days: 30
+
+  acceptance:
+    name: KindleHF acceptance
+    if: always()
+    needs: [package, ui, ui-state, measured-repair-evidence]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      artifact_id: ${{ steps.gate.outputs.artifact_id }}
+      installable_sha256: ${{ steps.gate.outputs.installable_sha256 }}
+    steps:
+      - name: Require every matrix and the verified release archive
+        id: gate
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+          ARTIFACT_ID: ${{ needs.package.outputs.artifact_id }}
+          SHA256: ${{ needs.measured-repair-evidence.outputs.installable_sha256 }}
+        run: |
+          set -euo pipefail
+          jq -e 'length == 4 and all(. == "success")' <<<"$RESULTS"
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$SHA256" =~ ^[a-f0-9]{64}$ ]]
+          printf 'artifact_id=%s\ninstallable_sha256=%s\n' "$ARTIFACT_ID" "$SHA256" >> "$GITHUB_OUTPUT"

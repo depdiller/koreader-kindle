@@ -478,9 +478,10 @@ local function checkXray(reader, probe)
     local path = book("Harbor")
     local text = ("Reader watches the ships cross the narrow harbour. "):rep(75)
     local json = require("json").encode({type = "fiction", current_state = {summary = text}})
-    local now = os.time
-    replace(os, "time", function(t) if t then return now(t) end return 1700000000 end, function()
+    local now, created = os.time, 1700000000
+    replace(os, "time", function(t) if t then return now(t) end return created end, function()
         assert(Cache.setXrayCache(path, json, 1, {model = "local"}))
+        created = created + 1
         assert(Cache.setXrayCache(reader.document.file, json, 1, {model = "local"}))
         plugin:viewCache()
     end)
@@ -522,6 +523,11 @@ local function checkXray(reader, probe)
         end, action)
         assert(#refresh > 0, label)
         assert(corners() == initial, label .. " outer corners changed: " .. initial .. " to " .. corners())
+        if label:match("^xray%-word%-") then
+            local expected = os.getenv("KINDLE_ACCEPT_SIDE") == "base" and "flashui:" or "ui:"
+            assert(#refresh == 1 and refresh[1]:sub(1, #expected) == expected, label)
+            refresh[1] = refresh[1]:sub(#expected + 1)
+        end
         probe(details, label, table.concat(refresh, ";"))
     end
     for _, pos in ipairs({{"left",1}, {"right-two",2}, {"right-three",3}, {"right-four",4},

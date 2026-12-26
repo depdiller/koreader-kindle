@@ -22,12 +22,12 @@ CHAT = "chat-and-stream"
 DOCUMENT = "document-lifetime"
 CONTRACT = "assistant.flows"
 CASES = (CHAT, DOCUMENT)
-ORACLE = "integrated-assistant-flows-v2"
+ORACLE = "integrated-assistant-flows-v3"
 SINGLE_CARD_BASE = "32335ffe8b81827dc6cb5f74f382a474c0b8328d"
 SCENARIOS = ("en", "ru", "stream")
 DOCUMENT_SCENARIO = "tools/ui/assistant-document-lifetime.lua"
 CASE_NORMALIZATIONS = {
-    CHAT: ["history:creation-minute", "more:revision-specific-close-mode"],
+    CHAT: ["more:revision-specific-close-mode"],
     DOCUMENT: ["book-text:pagination-whitespace"],
 }
 ALLOWED_DELTAS: dict[str, list[str]] = {case: [] for case in CASES}
@@ -47,7 +47,7 @@ EPUB_HIDDEN = "The Reader can skip this nonlinear page."
 EPUB_LAST = "The Reader counts the lamps as the harbour goes dark."
 DRAFT = "Сохранённый черновик. Draft text."
 ENTRY = "界" * 15
-MINUTE = r"\d{4}-\d\d-\d\d \d\d:\d\d"
+MINUTE = "2024-01-01 10:00"
 
 
 class Metadata(TypedDict):
@@ -159,7 +159,6 @@ def inspect_chat(directory: Path, profile: str, language: str) -> dict[str, obje
     entry = actual[-1].get("entry")
     if not isinstance(entry, str) or not re.fullmatch(f"{ENTRY} · {MINUTE}", entry):
         raise ValueError(f"{directory}: wrong reopened history entry")
-    actual[-1]["entry"] = ENTRY
     expected = [
         {"event": "connection-failure", "message": "Simulated connection error\n\nIncomplete analysis",
          "previous": "Previous definition\n\n"},
@@ -172,21 +171,21 @@ def inspect_chat(directory: Path, profile: str, language: str) -> dict[str, obje
          "answer": "▶ User:\n\nOriginal question\n\n---\n\n◉ KOAssistant:\n\nOriginal answer before rotation.\n\n"
                    "---\n\n▶ User:\n\nSingle reply during rotation\n\n---\n\n◉ KOAssistant:\n\n"
                    "Reply arrived while rotating.\n\n"},
-        {"event": "saved-history", "entry": ENTRY, "book_count": 2, "general_same": True},
+        {"event": "saved-history", "entry": f"{ENTRY} · {MINUTE}", "book_count": 2, "general_same": True},
     ]
     if actual != expected:
         raise ValueError(f"{directory}: chat events changed: {actual}")
     content = (directory / "assistant-chat-history.md").read_text(encoding="utf-8")
-    history, dates = re.subn(r"(?m)^\*\*Date:\*\* " + MINUTE + "$", "**Date:**", content)
+    dates = content.splitlines().count(f"**Date:** {MINUTE}")
     required = (f"# {ENTRY}", '**Books:**', '1. "The First Harbour" by First Author',
                 '2. "The Second Harbour" by Second Author', "### Highlighted", "### User",
                 "How do the two descriptions differ?", "### KOAssistant",
                 "Both books describe the same harbour from different perspectives.")
-    ordered_text(history, required, directory)
+    ordered_text(content, required, directory)
     if dates != 1:
         raise ValueError(f"{directory}: history did not export its creation date")
     frames = {name: frame(directory / name, width, height) for name in CHAT_FRAMES}
-    return {"events": actual, "history": history, "refresh": refresh(directory / "more-refresh.tsv", "phase",
+    return {"events": actual, "history": content, "refresh": refresh(directory / "more-refresh.tsv", "phase",
                                                                   ("open", "close"), profile), "frames": frames}
 
 
@@ -325,8 +324,7 @@ def measure(directory: Path, case: str, profile: str) -> dict[str, object]:
     for route, base_frames in frames["base"].items():
         candidate_frames = frames["candidate"][route]
         for name, digest in base_frames.items():
-            # The History PNG contains the exported chat's actual creation minute.
-            if name != "chat-multi-book-history-export.png" and digest != candidate_frames[name]:
+            if digest != candidate_frames[name]:
                 raise ValueError(f"{directory}: {route}/{name} changed across the exact packages")
     return {"oracle": ORACLE, "revisions": revisions, "frames": frames, "observed": observations["base"],
             "more_close_modes": close_modes}

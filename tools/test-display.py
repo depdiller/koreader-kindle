@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""A good final PNG cannot excuse an extra flash or a stale intermediate pixel."""
+from pathlib import Path
+import tempfile
+import unittest
+
+import check_display
+
+TRACE = """update\t1\t0\t600\t800\tui\t0\t0\t100\t40\tfalse\tfalse
+frame\t1\t0\t00000001
+probe\t1\tmenu\t0\t00000001
+update\t2\t10\t600\t800\tpartial\t0\t0\t600\t800\tfalse\tfalse
+frame\t2\t0\t00000002
+probe\t2\tbook\t0\t00000002
+probe\t2\tend\t0\t00000002
+"""
+
+
+class DisplayTest(unittest.TestCase):
+    def compare(self, candidate, base=TRACE, group="ui", labels=("menu", "book")):
+        with tempfile.TemporaryDirectory() as root:
+            pair = Path(root)
+            for side, content in (("base", base), ("candidate", candidate)):
+                (pair / side).mkdir()
+                (pair / side / "display.tsv").write_text(content)
+            return check_display.verify(pair, group, (600, 800), labels, {})
+
+    def test_only_clock_can_vary(self):
+        info = self.compare(TRACE.replace("\t10\t", "\t33\t"))
+        self.assertEqual(info["candidate"]["submissions"], 2)
+
+    def test_extra_flash_or_one_pixel(self):
+        for change in (TRACE.replace("\tui\t", "\tflashui\t"), TRACE.replace("\t100\t", "\t99\t"),
+                       TRACE.replace("00000001", "00000004"), TRACE.replace("menu\t0", "menu\t1"),
+                       TRACE.replace("frame\t1\t0", "frame\t1\t1"),
+                       TRACE.splitlines(keepends=True)[0] + TRACE):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.compare(change)
+
+    def test_symmetric_bad_traces(self):
+        for broken in (TRACE.rsplit("probe", 1)[0], TRACE.replace("end", "menu"),
+                       TRACE.replace("\t10\t", "\t-1\t"), TRACE.replace("\t40\t", "\t0\t"),
+                       TRACE.replace("ui\t0", "ghost\t0"), TRACE.replace("600", "601"),
+                       TRACE.replace("ui\t0", "flashui\t0").replace("false\n", "true\n"),
+                       TRACE.replace("menu\t0\t00000001", "menu\t0\t00000002"),
+                       TRACE.replace("frame\t1", "frame\t3"), TRACE.replace("\tbook\t", "\tother\t"),
+                       TRACE.split("\n", 1)[1]):
+            with self.subTest(broken=broken), self.assertRaises(ValueError):
+                self.compare(broken, broken)
+
+    def test_named_removal_is_mandatory_and_exact(self):
+        new = TRACE.replace("menu", "dictionary-disabled-small")
+        old = new.replace("\tui\t", "\tflashui\t")
+        labels = ("dictionary-disabled-small", "book")
+        self.compare(new, old, "lookup", labels)
+        for bad in (old, new.replace("\t40\t", "\t41\t"), new.replace("ui\t", "fast\t")):
+            with self.assertRaises(ValueError):
+                self.compare(bad, old, "lookup", labels)
+
+
+if __name__ == "__main__":
+    unittest.main()

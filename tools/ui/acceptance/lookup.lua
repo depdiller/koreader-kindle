@@ -11,6 +11,7 @@ local Trapper = require("ui/trapper")
 local Network = require("ui/network/manager")
 local Wiki = require("ui/wikipedia")
 local BB = require("ffi/blitbuffer")
+local Size = require("ui/size")
 local gettext = require("gettext")
 local Info = require("ui/widget/infomessage")
 local Confirm = require("ui/widget/confirmbox")
@@ -47,32 +48,65 @@ local function ink(box)
     return count
 end
 
-local function toolbar(bar)
-    local measurements = {}
-    for _, row in ipairs(bar.buttons_layout) do
-        local boxes = {}
-        for _, button in ipairs(row) do
-            local b = button.dimen
-            local n = ink{x=b.x+3, y=b.y+3, w=b.w-6, h=b.h-6}
-            assert(n > 0, "Blank command: " .. tostring(button.text or button.icon))
-            measurements[#measurements+1] = n
-            boxes[#boxes+1] = b
-        end
-        table.sort(boxes, function(a,b) return a.x < b.x end)
-        for i = 2, #boxes do
-            local left, right = boxes[i-1], boxes[i]
-            local start = left.x + left.w
-            assert(start <= right.x, "Overlapping dock buttons")
-            local n = ink{x=start, y=left.y+2, w=right.x-start, h=left.h-4}
-            assert(n >= math.floor(left.h/3), "Missing separator")
-            measurements[#measurements+1] = n
+local function divider(x, y, w, h)
+    for py = y, y + h - 1 do
+        for px = x, x + w - 1 do
+            assert(screen.bb:getPixel(px, py):getColor8().a == BB.COLOR_GRAY.a,
+                "Broken dock separator at " .. px .. "," .. py)
         end
     end
-    return table.concat(measurements, ",")
+end
+
+local function toolbar(bar)
+    local box = bar.dimen
+    local sep, pad = Size.line.medium, Size.span.vertical_default
+    local target = math.ceil(9.6 * (Device:getDeviceScreenDPI() or screen:getDPI()) / 25.4)
+    assert(bar.zero_sep and bar.sep_width == sep and box.w == bar.width and #bar.buttons > 0)
+    assert(box.x >= 0 and box.y >= 0 and box.x + box.w <= screen:getWidth()
+        and box.y + box.h <= screen:getHeight(), "Offscreen dock")
+    local y = box.y
+    local measurements = {}
+    -- TextViewer may prepend a titlebar focus target to buttons_layout on D-pad devices.
+    for _, row in ipairs(bar.buttons) do
+        assert(#row > 0, "Empty dock row")
+        divider(box.x, y, box.w, sep)
+        y = y + sep + pad
+        -- A solitary icon retains its square target when wrapped labels occupy separate rows.
+        local first = assert(bar:getButtonById(row[1].id)).dimen
+        local width = #row == 1 and row[1].icon and target or box.w
+        local left = box.x + math.floor((box.w - width) / 2)
+        local x, height = left, first.h
+        for j = 1, #row do
+            local column = BD.mirroredUILayout() and #row + 1 - j or j
+            local id = assert(row[column].id)
+            local cell = assert(bar:getButtonById(id), id)
+            local b = cell.dimen
+            assert(cell.ges_events.TapSelectButton[1].range == b, "Wrong tap range: " .. id)
+            assert(b.x == x and b.y == y and b.h == height,
+                string.format("%s at %d,%d, expected %d,%d", id, b.x, b.y, x, y))
+            assert(b.w >= target and b.h >= target, "Small dock button: " .. id .. " " .. b.w .. "x" .. b.h)
+            local n = ink{x=b.x+3, y=b.y+3, w=b.w-6, h=b.h-6}
+            assert(n > 0, "Blank command: " .. id)
+            measurements[#measurements+1] = string.format("%s=%d,%d,%d,%d,%d", id, b.x, b.y, b.w, b.h, n)
+            x = x + b.w
+            if j < #row then
+                divider(x, y, sep, height)
+                x = x + sep
+            end
+        end
+        assert(x == left + width, "Unexpected dock row width")
+        y = y + height + pad
+    end
+    assert(y == box.y + box.h, "Unexpected dock height")
+    return table.concat(measurements, "|")
 end
 
 local function button(view, id)
     return assert(view.button_table:getButtonById(id), id)
+end
+
+local function tapCorner(box, right, bottom)
+    gesture("tap", box.x + (right and box.w - 1 or 0), box.y + (bottom and box.h - 1 or 0))
 end
 
 local function await(predicate, reason)
@@ -116,7 +150,18 @@ local function dictionaries(reader, probe, replace)
     end
     local popup, marks = variant(16, {}, "disabled")
     probe("lookup.dictionary/single-saved-and-multiple-actions", "dictionary-disabled-small", marks)
+    local prev, next = button(popup,"prev_dict"), button(popup,"next_dict")
+    tapCorner(prev.dimen, false, false)
+    assert(top() == popup and popup.dict_index == 1 and not prev.enabled)
+    tapCorner(next.dimen, false, true)
+    assert(top() == popup and popup.dict_index == 2 and prev.enabled and not next.enabled)
+    tapCorner(next.dimen, true, true)
+    assert(top() == popup and popup.dict_index == 2)
+    -- KOReader's Geom:contains includes the first pixel of the divider to the right.
+    press(prev.dimen, prev.dimen.w)
+    assert(top() == popup and popup.dict_index == 1)
     popup:onClose()
+    assert(not UI:isWidgetShown(popup) and not dictionary.dict_window)
     popup, marks = variant(24, {"dictionary"}, "direct")
     probe("lookup.dictionary/single-saved-and-multiple-actions", "dictionary-direct-large", marks)
     popup:onClose()
@@ -171,7 +216,36 @@ local function dictionaries(reader, probe, replace)
     gesture("tap", rect.x+rect.w+1, rect.y+math.floor(rect.h/2))
     assert(top()==popup and popup.dict_index==index and popup.input_dialog==editor)
     probe("lookup.dictionary/pencil-and-count", "pencil-rtl-count-edge", tostring(index))
-    popup:onClose()
+    local trigger = button(popup,"koa_dictionary_more").dimen
+    next = button(popup,"next_dict")
+    assert(next.dimen.x + next.dimen.w + Size.line.medium == trigger.x)
+    press(next.dimen, next.dimen.w)
+    assert(top() == popup and popup.dict_index == 2)
+    tapCorner(button(popup,"prev_dict").dimen, false, true)
+    assert(popup.dict_index == 1)
+    local function actionsMenu(right)
+        tapCorner(trigger, right, right)
+        local menu = assert(popup._assistant_actions_menu)
+        assert(top() == menu and popup.menu_opened[menu] and popup.dict_index == 1)
+        local count = 0
+        for _, row in ipairs(menu.buttons) do
+            for _, item in ipairs(row) do
+                count = count + 1
+                assert(item.id == "koa_dictionary_" .. many[count] and menu:getButtonById(item.id))
+            end
+        end
+        assert(count == #many)
+        return menu
+    end
+    local first = actionsMenu(false)
+    gesture("tap", 0, 0)
+    assert(top() == popup and not UI:isWidgetShown(first) and not popup._assistant_actions_menu
+        and not popup.menu_opened[first])
+    local reopened = actionsMenu(true)
+    assert(first ~= reopened)
+    UI:close(popup)
+    assert(top() == reader and not UI:isWidgetShown(reopened) and not popup._assistant_actions_menu
+        and not dictionary.dict_window)
     BD.setup("en")
     local title = ("DictionaryName"):rep(6)
     local long = ("headword"):rep(9)
@@ -399,17 +473,46 @@ local function translations(reader, point, probe, replace)
     replace(Device.input,"setClipboardText",function(s) copied=s end)
     local short = open("Reader","Fixture text.")
     assert(not short.original_truncated)
-    probe("lookup.translation/result-dock-short-and-long","translate-short-ink",toolbar(short.button_table))
-    press(button(short,"copy_translation").dimen)
-    assert(copied=="Fixture text.")
-    if top()~=short then UI:close(top()) end
-    top()
+    local unselected = toolbar(short.button_table)
+    probe("lookup.translation/result-dock-short-and-long","translate-short-ink",unselected)
+    local function expectCopy(text)
+        local notice = top()
+        assert(copied == text and notice.text == "Copied to clipboard.")
+        UI:close(notice)
+        assert(top() == short and not short.child and not short.selected_translation)
+        assert(toolbar(short.button_table) == unselected, "Copy changed the original dock")
+    end
+    tapCorner(button(short,"copy_translation").dimen, true, true)
+    expectCopy("Fixture text.")
     selectText(short)
     assert(button(short,"save_definition"))
-    probe("lookup.translation/result-dock-short-and-long","translate-selected-ink",toolbar(short.button_table))
-    press(button(short,"cancel_selection").dimen)
-    assert(not short.selected_translation)
+    local selected = toolbar(short.button_table)
+    probe("lookup.translation/result-dock-short-and-long","translate-selected-ink",selected)
+    tapCorner(button(short,"cancel_selection").dimen, false, false)
+    assert(not short.selected_translation and toolbar(short.button_table) == unselected)
+    selectText(short)
+    assert(toolbar(short.button_table) == selected)
+    tapCorner(button(short,"copy_selection").dimen, true, false)
+    expectCopy("Fixture")
+    local function openMenu()
+        press(short.titlebar.left_button.dimen, 0)
+        local menu = assert(short.child)
+        assert(top() == menu and menu.buttons[1][1].text == "Copy original")
+        return menu
+    end
+    local menu = openMenu()
+    tapCorner(menu.buttontable.buttons_layout[1][1].dimen, false, true)
+    expectCopy("Reader")
+    assert(not UI:isWidgetShown(menu))
+    local reopened = openMenu()
+    assert(reopened ~= menu)
     short:onClose()
+    assert(top() == reader and not short.child and not UI:isWidgetShown(reopened))
+    local again = open("Reader","Fixture text.")
+    assert(again ~= short and not again.child and not again.selected_translation)
+    assert(toolbar(again.button_table) == unselected)
+    tapCorner(again.titlebar.right_button.dimen, true, false)
+    assert(top() == reader and not UI:isWidgetShown(again))
     BD.setup("ar")
     local original = ("Reader in the harbour. "):rep(70)
     local long = open(original,("Fixture passage. "):rep(90))
@@ -418,7 +521,8 @@ local function translations(reader, point, probe, replace)
     selectText(long)
     assert(not long.button_table:getButtonById("save_definition"))
     probe("lookup.translation/result-dock-short-and-long","translate-rtl-selection",toolbar(long.button_table))
-    press(button(long,"cancel_selection").dimen)
+    tapCorner(button(long,"cancel_selection").dimen, true, true)
+    assert(not long.selected_translation and button(long,"copy_translation"))
     long:onClose()
     BD.setup("en")
     assert(gettext.changeLang("ru"))
@@ -429,6 +533,8 @@ local function translations(reader, point, probe, replace)
     probe("lookup.translation/result-dock-short-and-long","translate-long-labels",toolbar(localized.button_table))
     selectText(localized)
     probe("lookup.translation/result-dock-short-and-long","translate-wrapped-selection",toolbar(localized.button_table))
+    tapCorner(button(localized,"cancel_selection").dimen, true, true)
+    assert(not localized.selected_translation and button(localized,"copy_translation"))
     localized:onClose()
     gettext.changeLang("en")
     for _, word in ipairs({"two words","123!?"}) do

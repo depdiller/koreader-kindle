@@ -348,7 +348,12 @@ local function backups(plugin, probe)
         plugin.settings:flush()
     end
     mark("archive")
-    plugin:_performBackup(manager, { include_settings=true })
+    local date = os.date
+    replace(os, "date", function(fmt, t) return date(fmt, t or 1704103200) end, function()
+        replace(os, "time", function() return 1704103200 end, function()
+            plugin:_performBackup(manager, { include_settings=true })
+        end)
+    end)
     dismiss("Backup created successfully!")
     local archive = assert(manager:listBackups()[1])
     assert(archive.manifest.contents.settings and not archive.manifest.contents.api_keys)

@@ -2031,6 +2031,8 @@ local function checkMultiBookSave(reader, output, finish)
                 history_action.callback()
                 assert(not viewer._actions_menu, "Chat History opened a one-item Save menu")
                 local general_same = #history:getGeneralChats() == general_count
+                -- Keep the visible creation date identical across isolated runs.
+                assert(history:updateMultiBookChat(id, { timestamp = 1704103200 }))
                 local saved = assert(history:getChatById(key, id))
                 assert(#saved.metadata.books_info == 2, "Manual Save removed the book list")
                 local title = ("界"):rep(15)

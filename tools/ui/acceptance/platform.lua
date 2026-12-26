@@ -62,8 +62,11 @@ local function reading(reader, probe)
     local map = UI:getTopmostVisibleWidget()
     assert(map ~= reader and map.ui == reader)
     probe("reader.first-book-and-native-shell/open-resume-and-first-render", "reader-book-map", UI:isWidgetShown(map))
-    UI:close(map)
+    -- The book map restores the reader and its footer in its own close handler.
+    map:onClose()
     handmade:onToggleHandmadeToc()
+    UI:forceRePaint()
+    assert(UI:getTopmostVisibleWidget() == reader and not UI:isWidgetShown(map))
 end
 
 local function keyboards(probe)
@@ -86,6 +89,7 @@ local function keyboards(probe)
                 "keyboard-" .. lang:lower() .. "-" .. layout, title .. "/" .. kb:getKeyboardLayout())
         end
         UI:close(dialog)
+        UI:forceRePaint()
     end
     translate.changeLang("C")
 end
