@@ -6,11 +6,22 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from regression_evidence import Artifacts, CATALOG, uses_main, checked_main, read_json, safe_relative
+from regression_evidence import Artifacts, CATALOG, catalog_keys, uses_main, checked_main, read_json, safe_relative
+
+
+def require_combined_rows(catalog, report):
+    # Coverage is computed from this bundle and only appended to release evidence.
+    expected = set(catalog_keys(catalog, []))
+    if report["phase"] != "release":
+        expected = {key for key in expected if key[0] != "ui.surface-coverage"}
+    actual = {(row["contract"], row["case"], row["profile"]) for row in report["rows"]}
+    if expected != actual:
+        raise ValueError(f"Incomplete replay. Missing {sorted(expected - actual)}, unexpected {sorted(actual - expected)}")
 
 
 def stage(report_path, root, output, main_zip=None):
     report = read_json(report_path)
+    require_combined_rows(read_json(CATALOG), report)
     artifacts = Artifacts(root)
     files = {}
 

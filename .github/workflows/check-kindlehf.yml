@@ -1291,6 +1291,7 @@ jobs:
             evidence-ui-state/platform-reader/*/row-*.json evidence-ui-state/scroll-reset/*/row-*.json \
             evidence-ui-state/data-overrides/*/row-*.json evidence-ui-state/native-primitives/*/row-*.json \
             evidence-ui-state/assistant-startup/*/row.json evidence-ui-state/vocabulary-review/*/source-identity/row.json \
+            evidence-ui-state/vocabulary-review/*/write-and-grade/row.json \
             evidence-ui-state/assistant-configuration/*/row-*.json evidence-ui-state/vocab-sync-settings/*/row.json \
             evidence-ui-state/assistant-book-picker/*/row.json evidence-ui-state/file-manager-actions/*/row-*.json \
             evidence-ui-state/local-provider/*/row-*.json \
@@ -1317,7 +1318,6 @@ jobs:
             evidence-vocabulary-reset/row.json evidence-statistics-sync/row.json evidence-patch-hooks/*/row.json
             evidence-vocabulary-compatibility/*/row.json evidence-ui-row-allocations/row.json
             evidence-vocabulary-reads/row.json evidence-ui-inventory/row.json
-            evidence-ui-state/vocabulary-review/*/write-and-grade/row.json
             --group evidence-first-book/first-book.json
             --group evidence-window-ownership/ai-note.json
             --group evidence-window-budget/window-budget.json

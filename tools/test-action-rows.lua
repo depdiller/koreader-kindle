@@ -55,6 +55,7 @@ local function checkToolbar()
     end
     local small = Rows.toolbarRows(cells, 5, 2)
     assert(#small == 3 and small[1].count == 1 and not small[1].widths)
+    assert(small[1].height == 5 and small[3].height == 4)
     assert(small[2].widths[1] == 5 and not small[3].widths)
     assert(#Rows.toolbarRows({}, 0, 2) == 0 and cells[1].width == 6 and cells[3].height == 4)
 end

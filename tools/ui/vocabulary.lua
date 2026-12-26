@@ -2037,7 +2037,7 @@ local function checkDictionaryToolbar(popup, output, scene, saved)
     assert(math.abs(center - (vocab.dimen.x + vocab.dimen.w / 2)) <= 1,
         "Vocabulary label is off the center of its button")
     assert(not not popup._vocabulary_badge_visible == not not saved, "In Vocabulary visibility is incorrect")
-    if action_geometry and scene ~= "saved" then
+    if action_geometry then
         local row_index = #toolbar.buttons
         local ids = {}
         for i, spec in ipairs(toolbar.buttons[row_index]) do ids[i] = assert(spec.id) end

@@ -283,11 +283,10 @@ end
 local function menuActions(highlight, index, labels)
     local factories = highlight._highlight_buttons
     local ids = Actions.candidates(factories, index)
-    local visible = {}
-    for _, id in ipairs(ids) do
+    local function visible(id)
         local button = factories[id](highlight, index)
         if button and (not button.show_in_highlight_dialog_func or button.show_in_highlight_dialog_func()) then
-            visible[id] = button
+            return button
         end
     end
     local icons, tools, ai = Actions.group(ids, visible, labels)

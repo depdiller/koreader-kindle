@@ -1,6 +1,7 @@
 -- Run from the repository root with luajit tools/test-platform-contract.lua.
 local module = "addons/modules/kindlehf/platform/library.lua"
 local Library = dofile(module)
+assert(not Library.choose("simpleui", "invalid"))
 assert(Library.selected(nil, nil, nil) == "standard")
 assert(Library.selected(true, nil, nil) == "simpleui")
 assert(Library.selected(true, false, true) == "simpleui")

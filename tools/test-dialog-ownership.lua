@@ -23,9 +23,8 @@ loadMethod(core .. "ui/uimanager.lua", "UIManager", "close",
 loadMethod(core .. "ui/uimanager.lua", "UIManager", "isWidgetShown", { UIManager = UIManager })
 loadMethod(core .. "ui/uimanager.lua", "UIManager", "getTopmostVisibleWidget", { UIManager = UIManager })
 
-function UIManager:show(widget)
-    self._window_stack[#self._window_stack + 1] = { widget = widget }
-end
+loadMethod(core .. "ui/uimanager.lua", "UIManager", "show",
+    { UIManager = UIManager, logger = logger, Event = Event, Input = {} })
 
 local function widget(opts)
     opts = opts or {}
@@ -114,6 +113,55 @@ local function testLifecycle()
     UIManager:close(parent)
     assertStack()
     print("Dialog ownership close and retry passed")
+end
+
+local function testShow()
+    for _, stage in ipairs({ "before", "after", "close-error", "transfer" }) do
+        local owner, other, child = widget(), widget(), widget()
+        local original_error, fail, closes = {}, true, 0
+        setmetatable(child, { __index = function(_, key)
+            -- UIManager checks modal before inserting the widget.
+            if fail and stage == "before" and key == "modal" then error(original_error) end
+        end })
+        function child:onShow()
+            if not fail then return end
+            if stage == "transfer" then Windows.track(other, self, "active") end
+            error(original_error)
+        end
+        function child:onCloseWidget()
+            closes = closes + 1
+            if fail and stage == "close-error" then error("cleanup failed") end
+        end
+        UIManager:show(owner)
+        UIManager:show(other)
+        local ok, err = pcall(Windows.show, owner, child, "active")
+        assert(not ok and err == original_error, "lost original show error")
+        fail = false
+        if stage == "close-error" or stage == "transfer" then
+            local current = stage == "transfer" and other or owner
+            assertStack(owner, other, child)
+            assert(current.active == child and Windows.lastChild(current) == child)
+            assert(child._kindle_dialog_owner == current and not Windows.isClosing(child))
+            assert(closes == (stage == "transfer" and 0 or 1))
+            Windows.show(current, child, "active")
+            assertStack(owner, other, child)
+            Windows.close(child)
+        else
+            assert(closes == (stage == "before" and 0 or 1))
+        end
+        assertStack(owner, other)
+        assert(not owner.active and not other.active and not Windows.lastChild(owner) and not Windows.lastChild(other))
+        assert(not child._kindle_dialog_owner and not child._kindle_dialog_slot)
+        Windows.show(owner, child, "active")
+        Windows.show(owner, child, "active")
+        assertStack(owner, other, child)
+        assert(#owner._kindle_dialog_children == 1 and owner.active == child)
+        UIManager:close(owner)
+        assertStack(other)
+        UIManager:close(other)
+        assertStack()
+    end
+    print("Dialog ownership show and retry passed")
 end
 
 local function testNotes()
@@ -276,5 +324,8 @@ local function testNotes()
     print("AI and native book-note editor ownership passed")
 end
 
-if arg[1] ~= "--notes" then testLifecycle() end
+if arg[1] ~= "--notes" then
+    testLifecycle()
+    testShow()
+end
 if arg[1] ~= "--lifecycle" then testNotes() end

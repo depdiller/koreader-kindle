@@ -11,13 +11,40 @@ from zipfile import ZipFile
 from jsonschema import Draft202012Validator
 
 import build
+import check_main_parity as parity
 import check_ui_surface_scope as ui_scope
 import dependencies
 import regression_evidence as evidence
+from stage_regression_replay import require_combined_rows
 from ui_test import checked_distribution, stage_from_distribution
 
 
 class EvidenceTest(unittest.TestCase):
+    def test_capture_rejects_symmetric_truncation(self):
+        frames = dict.fromkeys(parity.REQUIRED_FRAMES)
+        self.assertEqual(len(frames), 55)
+        tables = {"capture-geometry.tsv": [1] * 16, "card-headers.tsv": [1] * 16,
+                  "capture-refresh.tsv": [1] * 22}
+        parity.require_complete(frames, tables)
+        for name in tables:
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                parity.require_complete(frames, {**tables, name: tables[name][:-1]})
+        frames.pop("rollback-INSERT.png")
+        with self.assertRaisesRegex(ValueError, "rollback-INSERT"):
+            parity.require_complete(frames, tables)
+
+    def test_combined_replay_requires_even_wholly_absent_contracts(self):
+        keys = evidence.catalog_keys(self.catalog, [])
+        rows = [dict(contract=c, case=k, profile=p) for c, k, p in keys]
+        local = [r for r in rows if r["contract"] != "ui.surface-coverage"]
+        require_combined_rows(self.catalog, dict(phase="release", rows=rows))
+        require_combined_rows(self.catalog, dict(phase="local", rows=local))
+        with self.assertRaisesRegex(ValueError, "ui.surface-coverage"):
+            require_combined_rows(self.catalog, dict(phase="release", rows=local))
+        with self.assertRaisesRegex(ValueError, "notes.editor"):
+            require_combined_rows(self.catalog, dict(phase="local", rows=[
+                r for r in local if r["contract"] != "notes.editor"]))
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

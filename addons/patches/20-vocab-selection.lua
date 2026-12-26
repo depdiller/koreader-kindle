@@ -98,7 +98,26 @@ local function saveVocabularySelection(word, text, reader, selection, options)
     end
     entry.definition_kind = options.definition_kind or entry.definition_kind
     entry.definition_word = options.definition_word or entry.definition_word
+    -- All pages of one comparison share one write. A failed close can be retried after commit.
+    local committed, finishing = false, false
+    local function finish(dialog)
+        finishing = true
+        if dialog then
+            local closed, err = pcall(UIManager.close, UIManager, dialog)
+            if not closed then
+                finishing = false
+                error(err, 0)
+            end
+        end
+        if options.on_saved then options.on_saved() end
+        if options.success_message ~= false then
+            notify(options.success_message or _("Definition saved to Vocabulary."))
+        end
+    end
+
     local function save(expected, dialog)
+        if finishing then return end
+        if committed then return finish(dialog) end
         local pending = entry
         if expected then
             pending = {}
@@ -107,11 +126,8 @@ local function saveVocabularySelection(word, text, reader, selection, options)
         end
         local saved, result = notes.saveDefinition(pending, expected)
         if saved then
-            if dialog then UIManager:close(dialog) end
-            if options.on_saved then options.on_saved() end
-            if options.success_message ~= false then
-                notify(options.success_message or _("Definition saved to Vocabulary."))
-            end
+            committed = true
+            finish(dialog)
         elseif result == "changed_card" or result == "missing_card" then
             if dialog then UIManager:close(dialog) end
             notify(_("This Vocabulary card changed. Reopen it before editing."))

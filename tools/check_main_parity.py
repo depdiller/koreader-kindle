@@ -8,8 +8,6 @@ import json
 from pathlib import Path
 import re
 
-from PIL import Image
-
 import ui_test
 
 
@@ -23,9 +21,34 @@ TABLES = {
 }
 # The legacy single-card path also prints KINDLE_UI_TEST_OK, but stops early.
 REQUIRED_FRAMES = {
-    "highlight.png", "went-go-card.png", "went-dict-ai-card.png", "march-nested-selection-card.png",
-    "run-compare-two.png", "header-mirrored-large-font.png", "run-review-second.png",
+    "header-last-of-twelve.png", "header-long-selection.png", "header-long-word-and-definition.png",
+    "header-long-word-scrolled.png", "header-mirrored-large-font.png", "highlight-ai.png",
+    "highlight-edge-bottom-left.png", "highlight-edge-bottom-right.png", "highlight-edge-left.png",
+    "highlight-edge-right.png", "highlight-edge-split.png", "highlight-edge-tall-left.png",
+    "highlight-edge-top-left.png", "highlight-edge-top-right.png", "highlight-long-ai.png",
+    "highlight-long.png", "highlight-reader-after.png", "highlight-reader-before.png",
+    "highlight.png", "march-nested-selection-card.png", "rollback-INSERT.png",
+    "rollback-UPDATE.png", "run-compare-one.png", "run-compare-two.png",
+    "run-dictionary.png", "run-next-card.png", "run-opened-card.png",
+    "run-review-first.png", "run-review-front.png", "run-review-second.png",
+    "run-saved-count.png", "run-single-card.png", "run-word-list-card.png",
+    "run-words.png", "saved-highlight-ai.png", "saved-highlight.png",
+    "went-comparison-paragraph-break.png", "went-dict-ai-card.png", "went-dict-ai-long-card.png",
+    "went-dict-ai-to-dictionary-card.png", "went-dict-ai-to-translate.png", "went-dictionary.png",
+    "went-go-card.png", "went-go-dictionary.png", "went-long-after-short.png",
+    "went-long-card-end.png", "went-long-card-start.png", "went-long-definition-choice.png",
+    "went-long-definition-preview.png", "went-long-saved-short-new.png", "went-short-after-long.png",
+    "went-two-card-preview.png", "went-two-long-definitions-end.png", "went-two-long-definitions.png",
+    "went-word-list-card.png",
 }
+CARD_SCREENS = [
+    "went-go-card", "went-two-card-preview", "went-long-card-start",
+    "went-dict-ai-card", "went-dict-ai-long-card", "march-nested-selection-card",
+    "run-single-card", "run-compare-one", "run-compare-two",
+    "run-opened-card", "run-next-card", "header-long-word-and-definition",
+    "header-last-of-twelve", "header-long-selection", "run-word-list-card",
+    "went-word-list-card",
+]
 
 
 def table(path):
@@ -38,6 +61,16 @@ def table(path):
     if not rows or any(len(row) != len(fields) or not row[0] for row in rows):
         raise ValueError(f"{path}: empty or malformed measurements")
     return rows
+
+
+def require_complete(frames, measurements):
+    # Both sides run the same probe. A shortened probe must fail even when the sides agree.
+    missing = REQUIRED_FRAMES - frames.keys()
+    if missing or frames.keys() != REQUIRED_FRAMES:
+        raise ValueError(f"Incomplete capture: missing {sorted(missing)}, extra {sorted(frames.keys() - REQUIRED_FRAMES)}")
+    for name, count in (("capture-geometry.tsv", 16), ("card-headers.tsv", 16), ("capture-refresh.tsv", 22)):
+        if len(measurements[name]) != count:
+            raise ValueError(f"{name}: expected {count} observations, got {len(measurements[name])}")
 
 
 def capture(directory, profile, ref, archive):
@@ -56,17 +89,18 @@ def capture(directory, profile, ref, archive):
     if (directory / "run.log").read_text(errors="replace").splitlines().count("KINDLE_UI_TEST_OK") != 1:
         raise ValueError(f"{directory}: incomplete capture")
 
+    from PIL import Image
+
     frames = {}
     for path in sorted(directory.rglob("*.png")):
         with Image.open(path, formats=["PNG"]) as image:
             if image.size != (width, height):
                 raise ValueError(f"{path}: wrong frame size {image.size}")
             frames[path.relative_to(directory).as_posix()] = hashlib.sha256(image.convert("RGBA").tobytes()).hexdigest()
-    if missing := REQUIRED_FRAMES - frames.keys():
-        raise ValueError(f"{directory}: incomplete multi-card capture, missing {sorted(missing)}")
     measurements = {name: table(directory / name) for name in TABLES}
+    require_complete(frames, measurements)
     screens = [row[0] for row in measurements["capture-geometry.tsv"]]
-    if screens != [row[0] for row in measurements["card-headers.tsv"]]:
+    if screens != CARD_SCREENS or screens != [row[0] for row in measurements["card-headers.tsv"]]:
         raise ValueError(f"{directory}: card and header observations differ")
     return stamp, frames, measurements
 

@@ -48,7 +48,7 @@ function Rows.toolbarRows(cells, width, separator)
     local plans, row, used = {}, {}, 0
     local function finish()
         local widths, height = Rows.fit(row, width, separator)
-        plans[#plans + 1] = { count = #row, widths = widths, height = height }
+        plans[#plans + 1] = { count = #row, widths = widths, height = height or row[1].height }
     end
     for _, cell in ipairs(cells) do
         if #row > 0 and used + separator + cell.width > width then

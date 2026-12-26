@@ -3,6 +3,7 @@ local Actions = dofile("addons/modules/kindlehf/selection/actions.lua")
 local Lifecycle = dofile("addons/modules/kindlehf/selection/lifecycle.lua")
 
 local registry = {
+    [99] = true,
     ["01_select"] = true, ["05_wikipedia"] = true, ["09_view_html"] = true,
     ["12_generate_qr_code"] = true, ["02_highlight"] = true,
 }
@@ -25,7 +26,8 @@ local visible = {
 }
 local ids = Actions.candidates(visible, 2)
 local labels = { definition = "Define", explain = "Explain", ask = "Ask ←" }
-local icons, tools, ai = Actions.group(ids, visible, labels)
+local function resolve(id) return visible[id] end
+local icons, tools, ai = Actions.group(ids, resolve, labels)
 local roles = {}
 for i, item in ipairs(icons) do roles[i] = item.role end
 assert(table.concat(roles, ",") ==
@@ -42,14 +44,14 @@ icons[1].button.width, tools[1].id, ai[4].callback = 123, "changed", "wrapped"
 assert(visible["01_select"].id == "select")
 assert(visible["90_01_koassistant_custom"].text == "Custom (KOA)")
 visible["05_dict"] = nil
-icons, tools, ai = Actions.group(ids, visible, labels)
+icons, tools, ai = Actions.group(ids, resolve, labels)
 assert(#icons == 5 and not icons[1].button.width and tools[1].id == "extend_book_selection")
 assert(not ai[4].callback)
-local only = { koassistant_dialog = { enabled = false } }
-icons, tools, ai = Actions.group(ids, only, labels)
+visible = { koassistant_dialog = { enabled = false } }
+icons, tools, ai = Actions.group(ids, resolve, labels)
 assert(#icons == 0 and #tools == 0 and #ai == 0)
-only.koassistant_dialog.enabled = true
-icons, tools, ai = Actions.group(ids, only, labels)
+visible.koassistant_dialog.enabled = true
+icons, tools, ai = Actions.group(ids, resolve, labels)
 assert(#ai == 1 and ai[1].text == labels.ask)
 
 -- A failed child close keeps the original owner available for retry unless it

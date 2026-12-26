@@ -58,7 +58,7 @@ local cases = {
     end,
     ["selection/actions"] = function(actions)
         local buttons = { ["04_note"] = {}, ["06_search"] = {} }
-        local primary = actions.group(actions.candidates(buttons, false), buttons, {})
+        local primary = actions.group(actions.candidates(buttons, false), function(id) return buttons[id] end, {})
         assert(primary[1].role == "search_selection" and primary[2].role == "book_note")
     end,
     ["selection/lifecycle"] = function(lifecycle)

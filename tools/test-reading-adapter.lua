@@ -103,4 +103,27 @@ for _, event in ipairs({ "onFlushSettings", "onCloseWidget" }) do
     UIManager:close(replacement)
     assert(clears == before + 1 and not highlight.highlight_dialog and not next(shown))
 end
-print("Reading menu order, failed close, retry and rotation passed")
+-- Each factory may reuse the same scratch table. Disabled commands stay hidden.
+local highlight = setmetatable({ selected_text = {} }, { __index = ReaderHighlight })
+highlight:init()
+local shared = {}
+highlight._highlight_buttons["90_01_koassistant_quick_define"] = function()
+    shared.enabled = false
+    return shared
+end
+highlight._highlight_buttons["90_02_koassistant_explain"] = function()
+    shared.enabled, shared.id, shared.callback = true, "explain", noop
+    return shared
+end
+local measure = Layout.measure
+Layout.measure = function(button, target)
+    if button.text then return target, target end
+    return measure(button, target)
+end
+highlight:onShowHighlightMenu()
+Layout.measure = measure
+local row = highlight.highlight_dialog.buttons[1]
+assert(row[#row].id == "explain", "Disabled Define must not turn Explain into an AI submenu")
+assert(shared.text == nil and shared.callback == noop)
+UIManager:close(highlight.highlight_dialog)
+print("Reading menu order, factory snapshots, failed close, retry and rotation passed")

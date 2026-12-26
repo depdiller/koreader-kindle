@@ -12,7 +12,7 @@ end
 function Library.choose(selected, requested)
     if selected == requested then return end
     if requested == "simpleui" then return { enable_simpleui = true } end
-    return { disable_simpleui = true }
+    if requested == "standard" then return { disable_simpleui = true } end
 end
 
 return Library

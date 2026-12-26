@@ -19,6 +19,7 @@ from ui.check_pencil_repair import describe
 ORACLE = "rendered-action-geometry-v1"
 SCENES = {
     "dictionary-single": ("vocabulary", "koa_dictionary_dictionary"),
+    "dictionary-saved": ("vocabulary", "koa_dictionary_dictionary"),
     "review-ratings": ("again", "remembered"),
     "review-ratings-long": ("again", "remembered"),
 }

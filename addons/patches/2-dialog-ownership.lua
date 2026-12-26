@@ -90,8 +90,22 @@ function Windows.track(owner, child, slot)
 end
 
 function Windows.show(owner, child, slot)
+    if UIManager:isWidgetShown(child) then
+        if owner and (child._kindle_dialog_owner ~= owner or child._kindle_dialog_slot ~= slot) then
+            Windows.track(owner, child, slot)
+        end
+        return
+    end
     Windows.track(owner, child, slot)
-    UIManager:show(child)
+    local ok, err = pcall(UIManager.show, UIManager, child)
+    if not ok then
+        -- Show runs after insertion and may transfer ownership. Only roll back
+        -- our own registration. A failed close keeps the child for a retry.
+        if child._kindle_dialog_owner == owner and child._kindle_dialog_slot == slot then
+            pcall(Windows.close, child)
+        end
+        error(err, 0)
+    end
 end
 
 package.loaded.kindle_dialog_ownership = Windows

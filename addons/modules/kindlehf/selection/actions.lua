@@ -25,7 +25,7 @@ local ICON_ACTIONS = {
 function Actions.candidates(registry, saved)
     local ids = {}
     for id in pairs(registry) do
-        if not EXCLUDED_BUTTONS[id] and (saved or id ~= "01_select") then
+        if type(id) == "string" and not EXCLUDED_BUTTONS[id] and (saved or id ~= "01_select") then
             ids[#ids + 1] = id
         end
     end
@@ -46,7 +46,8 @@ function Actions.group(ids, visible, labels)
     local icons, tools, ai = {}, {}, {}
     local controls, roles, extras = {}, {}, {}
     for _, id in ipairs(ids) do
-        local spec = visible[id]
+        -- Copy each result before the next factory can reuse its scratch table.
+        local spec = visible(id)
         if spec then
             local role = getAssistantRole(id)
             if role then

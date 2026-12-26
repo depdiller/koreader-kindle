@@ -749,6 +749,7 @@
         "sidecar"
       ],
       "sources": [
+        "addons/modules/kindlehf/pdf/note-placements.lua",
         "addons/modules/kindlehf/ui/book-note.lua",
         "addons/patches/24-highlight-nav.lua",
         "addons/patches/25-editnote-margins.lua",
@@ -780,6 +781,7 @@
         "sidecar"
       ],
       "sources": [
+        "addons/modules/kindlehf/pdf/note-placements.lua",
         "addons/modules/kindlehf/ui/book-note.lua",
         "addons/patches/24-highlight-nav.lua",
         "addons/patches/25-editnote-margins.lua",
