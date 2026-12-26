@@ -65,6 +65,21 @@ class DisplayTest(unittest.TestCase):
                     replace(fast, updates=fixed.updates)):
             self.assertFalse(check_display.html_popup(old, replace(new, frames=new.frames[:5] + (bad, prior))))
 
+    def test_rotation_must_send_the_actual_page_in_the_first_full_refresh(self):
+        full = Update((800, 600), "full", (0, 0, 800, 600), False, False)
+        stale = Frame((full,), 0, "39a6c7da")
+        page = Frame((replace(full, mode="ui"),), 0, "16278d22")
+        current = replace(page, crc="edd0a59e")
+        old = Window((stale, page, current), 0, current.crc)
+        first = replace(page, updates=(full,))
+        new = replace(old, frames=(first, current))
+        def valid(candidate):
+            return check_display.rotated_preview(old, candidate, (600, 800), stale.crc)
+        self.assertTrue(valid(new))
+        for frames in (old.frames, (stale, current), (page, current), (first, page, current),
+                       (replace(first, residual=1), current), (first, stale)):
+            self.assertFalse(valid(replace(new, frames=frames)))
+
     def test_symmetric_bad_traces(self):
         for broken in (TRACE.rsplit("probe", 1)[0], TRACE.replace("end", "menu"),
                        TRACE.replace("\t10\t", "\t-1\t"), TRACE.replace("\t40\t", "\t0\t"),

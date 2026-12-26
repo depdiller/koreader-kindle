@@ -155,8 +155,29 @@ def html_popup(old, new):
             and new == replace(old, frames=old.frames[:4] + (shown, feedback) + old.frames[6:]))
 
 
+def rotated_preview(old, new, size, previous=None):
+    # The release flashes the old preview, closes it on nextTick, then
+    # submits the rotated page. Send that exact page in the full refresh.
+    start = 0 if previous is not None else 8
+    if len(old.frames) != start + 3:
+        return False
+    stale, page, _ = old.frames[start:]
+    prior = previous if previous is not None else old.frames[start - 1].crc
+    rotated = size[::-1]
+    full = Update(rotated, "full", (0, 0, *rotated), False, False)
+    if (stale.updates != (full,) or page.updates != (replace(full, mode="ui"),)
+            or stale.residual or page.residual or stale.crc != prior or page.crc == prior):
+        return False
+    expected = old.frames[:start] + (replace(page, updates=(full,)), old.frames[-1])
+    return new == replace(old, frames=expected)
+
+
 def matches(group, key, base, candidate, size):
     old, new = quieter(group, key, base[key]), candidate[key]
+    if group == "ui" and key == "preview-replaced-after-rotation":
+        return rotated_preview(old, new, size, base["preview-before-rotation"].crc)
+    if group == "vocab" and key == "rotated-after-late-tile":
+        return rotated_preview(old, new, size)
     if ((group == "reading" and re.fullmatch(r"pdf-page-((choose|style|more)-(invert|strikeout|underscore|lighten)|color-red)", key))
             or (group == "notes" and key == "pdf-reflow")):
         return fractional_rows(old, new)
