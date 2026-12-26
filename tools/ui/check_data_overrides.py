@@ -47,7 +47,7 @@ def fixture_digest():
     return value.hexdigest()
 
 
-def exercise(directory, profile, source, archive, appimage):
+def exercise(directory, profile, source, archive, appimage, contract):
     # reader.lua runs from the extracted application, outside the harness cwd.
     directory = directory.absolute()
     directory.mkdir(parents=True)
@@ -63,7 +63,7 @@ def exercise(directory, profile, source, archive, appimage):
     def audit(command, *args, **kwargs):
         if not isinstance(command, list) or command[0] != "./reader.lua":
             return launch(command, *args, **kwargs)
-        env = kwargs["env"] = dict(kwargs["env"], KINDLE_DATA_PROFILE=profile,
+        env = kwargs["env"] = dict(kwargs["env"], KINDLE_DATA_PROFILE=profile, KINDLE_DATA_SCOPE=contract or "all",
                                    KINDLE_DATA_ASSETS=str(ui_test.ASSETS))
         path = Path(env["KO_HOME"]) / "patches/299-ui-test.lua"
         path.write_bytes((ui_test.ASSETS / "data-overrides.lua").read_bytes())
@@ -344,6 +344,8 @@ def build_row(directory, profile, root, archives, case, write=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--contract", choices=(CONTRACT, REPAIR),
+                        help="compare only the cases that share the requested reference distribution")
     parser.add_argument("--evidence-root", type=Path, required=True)
     parser.add_argument("--profile", choices=("host", "compact", "paperwhite12", "paperwhite12-landscape"), required=True)
     parser.add_argument("--appimage", type=Path, help="execute all scenarios before comparing the two distributions")
@@ -357,8 +359,10 @@ def main():
                 for side in SIDES}
         if args.appimage:
             for side in SIDES:
-                exercise(args.directory / side, args.profile, refs[side], archives[side], args.appimage)
+                exercise(args.directory / side, args.profile, refs[side], archives[side], args.appimage, args.contract)
         for case in cases(args.profile):
+            if args.contract and CONTRACTS[case] != args.contract:
+                continue
             row = build_row(args.directory, args.profile, args.evidence_root, archives, case, write=True)
             data = json.loads((args.directory / (case + ".json")).read_bytes())
             for side in SIDES:

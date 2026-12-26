@@ -19,6 +19,8 @@ import dependencies
 
 
 ASSETS = build.ROOT / "tools/ui"
+HISTORICAL = "32335ffe8b81827dc6cb5f74f382a474c0b8328d"
+VOCABULARY_PROBES = "c91add1874456875a6acd9b3b4e2595e84b1b757"
 PROFILES = {
     "compact": (600, 800, 160),
     "paperwhite5": (1236, 1648, 300),
@@ -214,6 +216,9 @@ def exercise(args, output, core, source, digest, distribution_digest, *, install
         "first_book_open": args.first_book_open,
         "legacy_russian_ui": legacy_russian_ui,
     }
+    if "KINDLE_ACCEPT_GROUP" in os.environ:
+        metadata.update(acceptance_group=os.environ["KINDLE_ACCEPT_GROUP"],
+                        acceptance_side=os.environ["KINDLE_ACCEPT_SIDE"])
     if args.lifecycle_budget:
         metadata["lifecycle_budget"] = True
     if args.pdf_write_failure:
@@ -321,7 +326,7 @@ def exercise(args, output, core, source, digest, distribution_digest, *, install
         plugins = home / "plugins"
         if standalone_plugin:
             shutil.copytree(standalone_plugin, plugins / standalone_plugin.name)
-        if args.library:
+        if args.library or os.environ.get("KINDLE_ACCEPT_GROUP") == "platform":
             pins = (dependencies.read_lock(build.ROOT) if args.worktree
                     else json.loads(git("show", f"{source}:{dependencies.LOCK.as_posix()}")))
             optional_plugins = ("simpleui", "projecttitle") if "projecttitle" in pins else ("simpleui",)
@@ -361,8 +366,8 @@ def exercise(args, output, core, source, digest, distribution_digest, *, install
             script = "assistant-standalone.lua"
         # The pre-migration ZIP has a different toolbar order, margins and a
         # single-card schema. Replay its probes from the reviewed merge.
-        historical = source == "32335ffe8b81827dc6cb5f74f382a474c0b8328d"
-        probes = "c91add1874456875a6acd9b3b4e2595e84b1b757:tools/ui/"
+        historical = source == HISTORICAL
+        probes = VOCABULARY_PROBES + ":tools/ui/"
         if install_probe is not None:
             install_probe(test_patch)
         elif historical and script == "highlight.lua":
@@ -557,6 +562,16 @@ def exercise(args, output, core, source, digest, distribution_digest, *, install
             KINDLE_TEST_OUTPUT=str(output), KINDLE_TEST_CYCLES=str(args.cycles), KINDLE_TEST_MENU=args.menu,
             KINDLE_QUOTE_SCROLL_SCENARIO=str(ASSETS / "quote-scroll.lua"),
         )
+        if "KINDLE_ACCEPT_GROUP" in env:
+            pdf = workspace / "selection.pdf"
+            write_selection_pdf(pdf)
+            env["KINDLE_ACCEPT_PDF"] = str(pdf)
+            env["KINDLE_ACCEPT_DIR"] = str(ASSETS / "acceptance")
+            wrapper = str(ASSETS / "acceptance.lua")
+            if args.assistant_standalone:
+                env["KINDLE_STANDALONE_HISTORY_SCENARIO"] = wrapper
+            else:
+                env["KINDLE_VOCABULARY_SCENARIO"] = wrapper
         command = ["./reader.lua", str(fixture)]
         if args.first_book_open:
             books = workspace / "books"

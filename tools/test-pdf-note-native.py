@@ -3,7 +3,6 @@
 
 import argparse
 import hashlib
-from itertools import product
 import json
 from pathlib import Path
 import shutil
@@ -12,14 +11,8 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
-from pypdf import PdfReader
-
 from dependencies import sha256
-
-
-TOOLS = Path(__file__).resolve().parent
-FIXTURE = TOOLS / "ui/fixtures/pdf-note-transaction.pdf"
-PROBE = TOOLS / "test-pdf-note-native.lua"
+from native_pdf_evidence import CASES, FIXTURE, PROBE, annotations, check_log, inspect
 
 
 def unpack_runtime(archive, target):
@@ -47,30 +40,6 @@ def unpack_runtime(archive, target):
     return target / "koreader"
 
 
-def inspect(path):
-    reader = PdfReader(path, strict=True)
-    if len(reader.pages) != 4:
-        raise ValueError(f"{path}: wrong page count")
-
-    def field(annot, name):
-        value = annot.get(name)
-        return name in annot, type(value).__name__, str(value)
-
-    items = []
-    for index, page in enumerate(reader.pages, 1):
-        for reference in page.get("/Annots", []):
-            annot = reference.get_object()
-            items.append({
-                "page": index, "identity": reference.idnum, "author": str(annot["/T"]),
-                "subtype": str(annot["/Subtype"]), "quads": [float(x) for x in annot["/QuadPoints"]],
-                "appearance_sha256": hashlib.sha256(annot["/AP"]["/N"].get_data()).hexdigest(),
-                "rich_contents": field(annot, "/RC"), "contents": field(annot, "/Contents"),
-            })
-    if [item["page"] for item in items] != [1, 3, 4]:
-        raise ValueError(f"{path}: wrong annotations")
-    return items
-
-
 def verify_case(runtime, output, qemu, sysroot, expected, mode, phase, action, lifetime):
     key = f"{mode}-{phase}-{action}-{lifetime}"
     path = output / f"{key}.pdf"
@@ -80,25 +49,15 @@ def verify_case(runtime, output, qemu, sysroot, expected, mode, phase, action, l
                "-E", f"LD_LIBRARY_PATH={runtime / 'libs'}:{sysroot / 'lib'}",
                "-E", "LD_BIND_NOW=1", "./luajit", *options, str(PROBE), str(path), phase, action, lifetime]
     run = subprocess.run(command, cwd=runtime, text=True, capture_output=True, timeout=30)
-    log = run.stdout + run.stderr
-    (output / f"{key}.log").write_text(log)
+    log = output / f"{key}.log"
+    header = f"KINDLEHF_NATIVE_PDF_CASE\t{key}\t{run.returncode}\n"
+    log.write_text(header + run.stdout + run.stderr, encoding="utf-8")
     if run.returncode:
         # A failed job may stop before the per-case logs are uploaded.
-        raise RuntimeError(f"{key}: {qemu} exited with status {run.returncode}\n{log}")
-    expected_mode = "true" if mode == "jit" else "false"
-    if f"KINDLEHF_NATIVE_PDF_OK\tarm\t{expected_mode}" not in run.stdout:
-        raise ValueError(f"{key}: packaged LuaJIT did not complete the expected mode")
-    items = inspect(path)
-    if action == "cancel":
-        if items != expected:
-            raise ValueError(f"{key}: rollback changed a PDF field or appearance")
-    else:
-        changes = {"appearance_sha256", "contents", "rich_contents"}
-        for before, after in zip(expected, items, strict=True):
-            if (any(before[field] != after[field] for field in before.keys() - changes)
-                    or after["contents"][-1] != "Новое • 测试" or after["rich_contents"][0]):
-                raise ValueError(f"{key}: retry changed unrelated annotations or missed a note write")
-    return {"case": key, "pdf_sha256": sha256(path), "annotations": items}
+        raise RuntimeError(f"{key}: {qemu} exited with status {run.returncode}\n{run.stdout}{run.stderr}")
+    check_log(key, header + run.stdout)
+    return {"case": key, "pdf_sha256": sha256(path), "log_sha256": sha256(log),
+            "annotations": annotations(path, expected, action)}
 
 
 def main():
@@ -117,8 +76,7 @@ def main():
     expected = inspect(FIXTURE)
     with tempfile.TemporaryDirectory(prefix="kindlehf-arm-pdf-") as directory:
         runtime = unpack_runtime(args.archive, Path(directory))
-        cases = product(("interpreter", "jit"), ("before", "after"), ("cancel", "retry"), ("held", "closed"))
-        observed = [verify_case(runtime, output, args.qemu, args.sysroot.resolve(), expected, *case) for case in cases]
+        observed = [verify_case(runtime, output, args.qemu, args.sysroot.resolve(), expected, *case) for case in CASES]
         report = {"distribution_sha256": digest, "fixture_sha256": sha256(FIXTURE),
                   "wrapper_sha256": sha256(runtime / "libs/libwrap-mupdf.so"),
                   "lua_sha256": sha256(runtime / "luajit"), "cases": observed}

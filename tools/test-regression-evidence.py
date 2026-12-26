@@ -20,6 +20,82 @@ from ui_test import checked_distribution, stage_from_distribution
 
 
 class EvidenceTest(unittest.TestCase):
+    def test_equal_but_incomplete_windows_cannot_close_state_coverage(self):
+        import check_acceptance as windows
+
+        manifest = evidence.read_json(windows.MANIFEST)
+        registered = ui_scope.states_of(evidence.read_json(evidence.REGISTRY))
+        windows.routes(registered, manifest)
+        self.assertEqual(len(registered), 74)
+        self.assertFalse(any(state["gaps"] for state in registered.values()))
+        for group in manifest:
+            for profile in windows.run_acceptance.PROFILES:
+                expected = windows.required_labels(manifest, group, profile)
+                data = {label: [state] for label, state in expected.items()}
+                windows.require_observations(manifest, group, profile, data)
+                label = next(iter(data))
+                del data[label]
+                with self.assertRaisesRegex(ValueError, "missing"):
+                    windows.require_observations(manifest, group, profile, data)
+                data[label] = ["wrong/owner"]
+                with self.assertRaisesRegex(ValueError, "misattributed"):
+                    windows.require_observations(manifest, group, profile, data)
+        del manifest["reading"]
+        with self.assertRaisesRegex(ValueError, "groups"):
+            windows.routes(registered, manifest)
+
+    def test_windows_reject_wrong_zip_renderer_and_pixel_drift(self):
+        import run_acceptance as windows
+        import struct
+
+        ui = windows.ui_test
+        core = next(iter(ui.APPIMAGE_SHA256))
+        arch = next(iter(ui.APPIMAGE_SHA256[core]))
+        renderer = ui.APPIMAGE_SHA256[core][arch]
+        w, h, dpi = ui.PROFILES["compact"]
+        refs = {"base": "a" * 40, "candidate": "b" * 40}
+        digests = {side: ref[0] * 64 for side, ref in refs.items()}
+        for side, ref in refs.items():
+            dest = self.root / side
+            dest.mkdir()
+            stamp = dict(source=ref, distribution_sha256=digests[side], width=w, height=h, dpi=dpi,
+                         core=core, arch=arch, profile="compact", appimage_sha256=renderer, cycles=1)
+            (dest / "profile.json").write_text(json.dumps(stamp))
+            (dest / "observations.tsv").write_text(f"book/menu\tlabel\tchecked\t{w}\t{h}\n")
+            (dest / "run.log").write_text("KINDLE_UI_TEST_OK\n")
+            (dest / "probe-label.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(8) + struct.pack(">II", w, h))
+        windows.compare(self.root, "compact", refs, digests)
+        with self.assertRaisesRegex(ValueError, "distribution"):
+            windows.compare(self.root, "compact", refs, {**digests, "base": digests["candidate"]})
+        dest = self.root / "candidate"
+        image = dest / "probe-label.png"
+        image.write_bytes(image.read_bytes() + b"drift")
+        with self.assertRaisesRegex(ValueError, "differ"):
+            windows.compare(self.root, "compact", refs, digests)
+        (dest / "profile.json").write_text(json.dumps({**stamp, "appimage_sha256": "0" * 64}))
+        with self.assertRaisesRegex(ValueError, "renderer"):
+            windows.compare(self.root, "compact", refs, digests)
+
+    def test_repair_rejects_symmetric_failure_and_swapped_orientation(self):
+        import run_acceptance as windows
+        import struct
+
+        w, h, dpi = windows.ui_test.PROFILES["compact"]
+        for side in ("base", "candidate"):
+            dest = self.root / side
+            dest.mkdir()
+            (dest / "repair-late-first-reply.png").write_bytes(
+                b"\x89PNG\r\n\x1a\n" + bytes(8) + struct.pack(">II", w, h))
+            (dest / "repair-late-first-reply.txt").write_text("Old document\n")
+        with self.assertRaisesRegex(ValueError, "unexpected result"):
+            windows.repairs(self.root, "assistant", "compact")
+        (dest / "repair-late-first-reply.txt").write_text("Current document\n")
+        windows.repairs(self.root, "assistant", "compact")
+        for image in self.root.glob("*/repair-*.png"):
+            image.write_bytes(image.read_bytes()[:16] + struct.pack(">II", h, w))
+        with self.assertRaisesRegex(ValueError, "unexpected result"):
+            windows.repairs(self.root, "assistant", "compact")
+
     def test_capture_rejects_symmetric_truncation(self):
         frames = dict.fromkeys(parity.REQUIRED_FRAMES)
         self.assertEqual(len(frames), 55)
@@ -38,6 +114,9 @@ class EvidenceTest(unittest.TestCase):
         rows = [dict(contract=c, case=k, profile=p) for c, k, p in keys]
         local = [r for r in rows if r["contract"] != "ui.surface-coverage"]
         require_combined_rows(self.catalog, dict(phase="release", rows=rows))
+        require_combined_rows(self.catalog, dict(phase="pr", rows=rows))
+        with self.assertRaisesRegex(ValueError, "ui.surface-coverage"):
+            require_combined_rows(self.catalog, dict(phase="pr", rows=local))
         require_combined_rows(self.catalog, dict(phase="local", rows=local))
         with self.assertRaisesRegex(ValueError, "ui.surface-coverage"):
             require_combined_rows(self.catalog, dict(phase="release", rows=local))
@@ -193,6 +272,8 @@ class EvidenceTest(unittest.TestCase):
         base, candidate = "a" * 64, "b" * 64
         digests = {"base": base, "candidate": candidate}
         refs = {side: self.catalog["reviewedBase"] for side in digests}
+        digests["main"] = base
+        digests["base"] = "d" * 64
         surface = "native.button-controls"
         state = surface + "/other-protected-primitives"
         catalog = self.catalog
@@ -248,21 +329,13 @@ class EvidenceTest(unittest.TestCase):
 
     def test_main_contracts_cannot_reuse_historical_results(self):
         digests = {"base": "a" * 64, "candidate": "b" * 64, "main": self.catalog["mainZipSha256"]}
-        for contract in self.catalog["contracts"]:
-            name = contract["id"]
-            expected = "main" if name in {
-                "selection.menus", "ui.rendered-geometry", "lookup.results", "notes.editor",
-                "runtime.resource-budget", "windows.page-preview", "vocab.storage-and-review", "vocab.passage",
-                "ui.vocab-sync-settings", "platform.reader",
-            } else "base"
-            self.assertEqual(evidence.distribution_for(name, "base", digests), digests[expected])
-            self.assertEqual(evidence.distribution_for(name, "candidate", digests), digests["candidate"])
-
-        self.assertTrue(evidence.uses_main("ui.reader-variants", "epub-selection"))
-        self.assertTrue(evidence.uses_main("ui.reader-variants", "pdf-range"))
-        self.assertFalse(evidence.uses_main("ui.reader-variants", "xray-details"))
-        self.assertTrue(evidence.uses_main("ui.row-layout", "review-rating-inset"))
-        self.assertFalse(evidence.uses_main("ui.row-layout", "assistant-quick-grid"))
+        keys = evidence.catalog_keys(self.catalog, [])
+        self.assertEqual(sum(mode == "parity" for mode, _ in keys.values()), 137)
+        for (name, case, profile), (mode, _) in keys.items():
+            with self.subTest(contract=name, case=case, profile=profile):
+                expected = "main" if mode == "parity" else "base"
+                self.assertEqual(evidence.distribution_for(name, "base", digests, case), digests[expected])
+                self.assertEqual(evidence.distribution_for(name, "candidate", digests, case), digests["candidate"])
         refs = {side: self.catalog["reviewedBase"] for side in ("base", "candidate")}
         registry = evidence.read_json(evidence.REGISTRY)
         assurance = evidence.read_json(ui_scope.ASSURANCE)

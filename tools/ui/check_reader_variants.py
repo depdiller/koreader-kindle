@@ -38,7 +38,6 @@ NORMALIZATION = [
     "Compare X-Ray layout, actual Dictionary text and Reader position after closed Details are collected",
     "Check the live PDF Dictionary frame is on-screen, and compare the dispatched and painted anchor coordinates independently of header height",
 ]
-XRAY_NORMALIZATION = "Allow the bounded native corner pixels to change only when the fullscreen viewer covers both prior backgrounds"
 Fields = tuple[str, ...]
 
 
@@ -146,7 +145,7 @@ def measure_xray_corners(directory: Path, stages: list[Fields], width: int, heig
     from PIL import Image, ImageChops
 
     require([parts[0] for parts in stages] == ["before", "after"], "Missing X-Ray corner bounds")
-    observations, digests, files = {}, {}, []
+    observations, files = {}, []
     for stage, recorded_limit in stages:
         w, h = (width, height) if stage == "before" else (height, width)
         limit = int(recorded_limit)
@@ -165,13 +164,11 @@ def measure_xray_corners(directory: Path, stages: list[Fields], width: int, heig
         for box in corners:
             changed.append(sum(background.crop(box).histogram()[1:]))
             background.paste(0, box)
-            canonical.paste(0, box)
         require(background.getbbox() is None, "X-Ray Details exposed the previous background outside its native corners")
         observations[stage] = {"corner_pixels_by_quadrant": changed,
                                "framebuffer_difference": sum(framebuffer.histogram()[1:]), "corner_limit": limit}
-        digests[f"xray-rotation-{stage}"] = hashlib.sha256(canonical.tobytes()).hexdigest()
         files.extend(paths[1:])
-    return observations, digests, files
+    return observations, files
 
 
 def check_trace(case: str, directory: Path, width: int, height: int, dpi: int) -> tuple[dict[str, object], list[Path]]:
@@ -212,9 +209,8 @@ def check_trace(case: str, directory: Path, width: int, height: int, dpi: int) -
         repaint_log = directory / "xray-repaint.tsv"
         repaint = read_trace(repaint_log)
         require(set(repaint) == {"xray-corner"}, "Unexpected X-Ray repaint observations")
-        corners, digests, corner_files = measure_xray_corners(directory, repaint["xray-corner"], width, height, dpi)
+        corners, corner_files = measure_xray_corners(directory, repaint["xray-corner"], width, height, dpi)
         measured["corners"] = corners
-        frames.update(digests)
         files.extend([repaint_log, *corner_files])
         count, retained, before, after, on_top = single("xray-closed")
         require(int(count) >= 4 and retained == "0" and bool(before) and before == after and on_top == "true",
@@ -363,22 +359,21 @@ def measure(case: str, directory: Path, profile: str, root: Path, archive: Path,
 
 
 def normalization(case: str) -> list[str]:
-    return [*NORMALIZATION, XRAY_NORMALIZATION] if case == "xray-details" else NORMALIZATION
+    require(case in CASES, f"Unknown reader variant {case}")
+    return NORMALIZATION
 
 
 def compare_observations(case: str, before: dict, after: dict) -> dict:
-    changed = [key for key, value in before.items() if after[key] != value and key != "corners"]
-    require(not changed, f"{case} observations changed in {', '.join(changed)}")
-    result = {"oracle": ORACLE, **after}
     if case == "xray-details":
-        for stage, found in before["corners"].items():
-            candidate = after["corners"][stage]
-            require(found["corner_limit"] == candidate["corner_limit"], "X-Ray native corner radius changed")
-            require(all(found["corner_pixels_by_quadrant"]), "The baseline must show the X-Ray corner defect")
-            require(not any(candidate["corner_pixels_by_quadrant"]) and candidate["framebuffer_difference"] == 0,
-                    "The X-Ray viewer must fully repaint its screen before and after rotation")
-        result["baseline_corners"] = before["corners"]
-    return result
+        for side, observed in (("base", before), ("candidate", after)):
+            require(set(observed["corners"]) == {"before", "after"}, f"{side}: missing X-Ray rotation stage")
+            for stage, found in observed["corners"].items():
+                require(found["corner_pixels_by_quadrant"] == [0, 0, 0, 0] and found["framebuffer_difference"] == 0,
+                        f"{side}: X-Ray did not repaint its full screen {stage} rotation")
+    changed = sorted(key for key in before.keys() | after.keys()
+                     if key not in before or key not in after or before[key] != after[key])
+    require(not changed, f"{case} observations changed in {', '.join(changed)}")
+    return {"oracle": ORACLE, **after}
 
 
 def build_row(case: str, directory: Path, profile: str, root: Path, base_zip: Path, base_ref: str,

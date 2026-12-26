@@ -56,6 +56,17 @@ def validate(data, catalog):
         words(route["args"], route_id, empty=True)
         if any(value.split("=")[0] in reserved or value == "-h" for value in route["args"]):
             raise ValueError(f"{route_id}: route args must only select the UI scenario")
+        if route_id.startswith("acceptance-"):
+            from run_acceptance import GROUPS
+            group = route_id.removeprefix("acceptance-")
+            if group == "kual":
+                if route["args"] or route["source"] != "tools/check_kual_commands.py":
+                    raise ValueError(f"{route_id}: wrong KUAL dispatch")
+            elif (group not in GROUPS or route["args"] != ["--group", group]
+                  or route["source"] != f"tools/ui/acceptance/{group}.lua"
+                  or route.get("entry") != "tools/run_acceptance.py"):
+                raise ValueError(f"{route_id}: invalid acceptance group or runner")
+            continue
         try:
             parser.parse_args(["--appimage", "appimage", "--output", "results", "--profile", "compact",
                                *route["args"]])
@@ -121,7 +132,9 @@ def main():
         validate(data, catalog)
         from check_ui_surface_scope import ASSURANCE, validate_assurance
 
-        validate_assurance(catalog, data, read_json(ASSURANCE))
+        from check_acceptance import MANIFEST, routes
+        registered, _ = validate_assurance(catalog, data, read_json(ASSURANCE))
+        routes(registered, read_json(MANIFEST))
         states = [state for surface in data["surfaces"] for state in surface["states"]]
         output = {"surfaces": len(data["surfaces"]), "states": len(states), "routes": len(data["routes"]),
                   "states_with_gaps": sum(bool(state["gaps"]) for state in states)}

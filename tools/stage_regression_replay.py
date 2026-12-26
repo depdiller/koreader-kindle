@@ -10,9 +10,9 @@ from regression_evidence import Artifacts, CATALOG, catalog_keys, uses_main, che
 
 
 def require_combined_rows(catalog, report):
-    # Coverage is computed from this bundle and only appended to release evidence.
+    # Coverage is computed from this bundle and required for PR and release evidence.
     expected = set(catalog_keys(catalog, []))
-    if report["phase"] != "release":
+    if report["phase"] == "local":
         expected = {key for key in expected if key[0] != "ui.surface-coverage"}
     actual = {(row["contract"], row["case"], row["profile"]) for row in report["rows"]}
     if expected != actual:

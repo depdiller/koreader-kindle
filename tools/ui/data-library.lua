@@ -199,6 +199,7 @@ local function clock(reader, output, record)
 end
 
 return function(reader, output, record)
-    covers(reader, output, record)
-    clock(reader, output, record)
+    local scope = os.getenv("KINDLE_DATA_SCOPE")
+    if scope ~= "runtime.data-overrides" then covers(reader, output, record) end
+    if scope ~= "runtime.data-repairs" then clock(reader, output, record) end
 end

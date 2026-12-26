@@ -566,7 +566,16 @@ local function checkRotation(reader, output, later, finish)
     end)
 end
 
-return function(reader, _, output, finish)
+return function(reader, _, output, done)
+    -- Keep the ordinary --xray exercise on the normal engine. Use the same
+    -- interpreter for the captured viewer and both comparison canvases.
+    local jit = require("jit")
+    local restore = jit.status() and os.getenv("KINDLE_VARIANT_CASE") == "xray-details"
+    if restore then jit.off() jit.flush() end
+    local function finish(...)
+        if restore then jit.on() end
+        return done(...)
+    end
     local function protected(task)
         local ok, err = xpcall(task, debug.traceback)
         if not ok then finish(false, err) end

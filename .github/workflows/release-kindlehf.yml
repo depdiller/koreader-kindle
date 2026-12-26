@@ -21,9 +21,10 @@ defaults:
 
 jobs:
   checks:
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/check-kindlehf.yml
-    with:
-      require_full_evidence: true
 
   prepare:
     name: Prepare release files

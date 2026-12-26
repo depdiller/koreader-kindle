@@ -16,7 +16,8 @@ import ui_test
 from ui.check_pencil_repair import describe
 
 FIXTURE = ui_test.ASSETS / "assistant-action-edit.lua"
-FILES = (Path(ui_test.__file__), ui_test.ASSETS / "koassistant-four-actions.lua", FIXTURE, Path(__file__))
+FILES = (Path(ui_test.__file__), ui_test.ASSETS / "koassistant-four-actions.lua", FIXTURE, Path(__file__),
+         Path(__file__).resolve().parents[1] / "test-koassistant-backup-restore.lua")
 CONTRACT = "assistant.action-repair"
 CASE = "custom-action-rename"
 ORACLE = "assistant-action-edit-v1"
@@ -138,7 +139,7 @@ def verify_settings(directory: Path, regression: bool) -> None:
             "Unexpected settings delta during the rename or restart")
 
 
-def observe(directory: Path, profile: str, ref: str, archive: Path | None, regression: bool) -> dict:
+def identity(directory: Path, profile: str, ref: str, archive: Path | None) -> dict:
     runner = json.loads((directory / "runner.json").read_bytes())
     distribution = ui_test.checked_distribution(archive) if archive else None
     require(runner == {"source": ref, "profile": profile, "distribution_sha256": distribution,
@@ -157,6 +158,13 @@ def observe(directory: Path, profile: str, ref: str, archive: Path | None, regre
     require([line for line in log if line in markers] == ["ACTION_EDIT_WRITE_OK", "KINDLE_UI_TEST_OK"]
             and not any("Patching failed:" in line or "stack traceback:" in line for line in log),
             "The edit and the cold reopen did not both complete")
+    return metadata
+
+
+def observe(directory: Path, profile: str, ref: str, archive: Path | None, regression: bool) -> dict:
+    metadata = identity(directory, profile, ref, archive)
+    distribution, image = metadata["distribution_sha256"], metadata["appimage_sha256"]
+    width, height, dpi = ui_test.PROFILES[profile]
     verify_settings(directory, regression)
 
     web, view = ("nil", "nil") if regression else ("false", "true")
@@ -191,11 +199,79 @@ def observe(directory: Path, profile: str, ref: str, archive: Path | None, regre
         "cold": {"web_search": web, "dictionary_view": view, "request_tools": body.get("tools", [])}}
 
 
+BACKUP_ERRORS = {
+    "mixed": "BACKUP_REPLACE_LOST_OPTED_OUT_KEY",
+    "missing": "BACKUP_MISSING_CHAT_SILENT",
+    "partial": "BACKUP_PARTIAL_REPORTED_AS_SUCCESS",
+}
+
+
+def backup_observations(path, scenario, regression):
+    lines = path.read_text().splitlines()
+    prefix = "BACKUP_RESTORE\t" + scenario + "\t"
+    values = {}
+    for line in lines:
+        if line.startswith(prefix):
+            key, value = line[len(prefix):].split("\t", 1)
+            require(key not in values, f"{path}: duplicate {key}")
+            values[key] = value
+    require({"result", "profile", "settings-key", "index-present-book", "index-missing-book"} <= values.keys(),
+            f"{path}: missing restore measurements")
+    marker = "BACKUP_SAFE_OK\t" + scenario
+    if regression:
+        require(sum(line.endswith(": " + BACKUP_ERRORS[scenario]) for line in lines) == 1 and marker not in lines,
+                f"{path}: incorrect historical failure")
+        return BACKUP_ERRORS[scenario]
+    require(lines.count(marker) == 1 and "stack traceback:" not in lines, f"{path}: restore incomplete")
+    if scenario == "partial":
+        require(values["result"] == "false" and values["rolled-back"] == "true"
+                and int(values["write-failure-count"]) > 0 and values["first-durable"] != values["failing-location"]
+                and values["profile"] == "current" and values["index-present-book"] == "current-present-book"
+                and values["settings-key"] == "current-fake-key", f"{path}: invalid rollback")
+    elif scenario == "mixed":
+        require(values["result"] == "true" and values["settings-key"] == "current-fake-key"
+                and values["config-key"] == "current-file-fake-key" and values["profile"] == "archive",
+                f"{path}: incorrect restore or excluded keys")
+    else:
+        require(values["result"] == "true" and "Skipped chats for missing document: " in values["warnings"]
+                and values["missing-sidecar-unchanged"] == "true", f"{path}: missing document handling")
+    return "PASS"
+
+
+def compact_evidence(directory, side, ref, archive, environment):
+    pinned = directory / ("pinned-" + side)
+    regression = side == "base"
+    metadata = identity(pinned, "compact", ref, archive)
+    require(all(metadata.get(k) == v for k, v in environment.items()), "Wrong pinned action renderer")
+    verify_pinned(pinned, "compact", regression)
+    paths = [pinned / name for name in ("runner.json", "profile.json", "run.log", "write.tsv", "read.tsv",
+                                        "delete-action.png", "assistant-settings.png")]
+    backup = directory.parents[1] / "assistant-backup"
+    archive_name = "checked-baseline" if regression else "checked-package"
+    report = backup / "distributions.txt"
+    lines = [line.split(maxsplit=1) for line in report.read_text().splitlines()]
+    require(len(lines) == 2 and sum(digest == metadata["distribution_sha256"]
+            and name.endswith("/" + archive_name + "/kindle.zip") for digest, name in lines) == 1,
+            f"{archive_name}: invalid backup source")
+    paths.append(report)
+    outcomes = {"pinned": "WRONG_PINNED_ACTION" if regression else "PASS"}
+    for scenario in BACKUP_ERRORS:
+        path = backup / f"{archive_name}-{scenario}.log"
+        outcomes[scenario] = backup_observations(path, scenario, regression)
+        paths.append(path)
+    return outcomes, paths
+
+
 def build_row(directory: Path, profile: str, root: Path, base_zip: Path, base_ref: str,
               candidate_zip: Path, candidate_ref: str, *, write: bool = False) -> dict:
     runs = {"base": observe(directory / "base", profile, base_ref, base_zip, regression=True),
             "candidate": observe(directory / "candidate", profile, candidate_ref, candidate_zip, regression=False)}
     require(runs["base"]["environment"] == runs["candidate"]["environment"], "Different renderers or profiles")
+    supplemental = {side: [] for side in SIDE_NAMES}
+    if profile == "compact":
+        for side, ref, archive in (("base", base_ref, base_zip), ("candidate", candidate_ref, candidate_zip)):
+            runs[side]["additional"], supplemental[side] = compact_evidence(
+                directory, side, ref, archive, runs[side]["environment"])
     comparison = directory / (CASE + ".json")
     measured = {"oracle": ORACLE, "fixture_sha256": fixture_digest(), "runs": runs}
     if write:
@@ -209,7 +285,7 @@ def build_row(directory: Path, profile: str, root: Path, base_zip: Path, base_re
         env = run["environment"]
         result = {"status": "pass", "command_or_steps": f"tools/ui/check_assistant_action_edit.py run --profile {profile}",
                   "log": describe(folder / "run.log", root),
-                  "observables": [describe(file, root) for file in evidence_files(folder)],
+                  "observables": [describe(file, root) for file in (*evidence_files(folder), *supplemental[side])],
                   "distribution_sha256": run["distribution_sha256"], "appimage_sha256": env["appimage_sha256"],
                   "environment": f"Linux {env['arch']} SDL {profile}", "koreader_version": env["core"]}
         if side == "base":

@@ -13,6 +13,7 @@ import tempfile
 from zipfile import ZipFile
 
 import dependencies
+import native_pdf_evidence as native_pdf
 from regression_evidence import read_file_inventory, read_json
 from ui.check_pencil_repair import describe
 from ui_test import checked_distribution
@@ -21,7 +22,9 @@ from ui_test import checked_distribution
 ORACLE = "archive-package-v1"
 SIDES = ("base", "candidate")
 CASES = {
-    "distribution": ("tools/check.sh", "tools/build.py"),
+    "distribution": ("tools/check.sh", "tools/build.py", "tools/test-pdf-note-native.py",
+                     "tools/native_pdf_evidence.py", "tools/test-pdf-note-native.lua",
+                     "tools/ui/fixtures/pdf-note-transaction.pdf"),
     "upgrade-rollback": ("tools/test-kual-update.py",),
     "manual-overlay": ("tools/test-manual-install.py", "tools/compare_install.py"),
 }
@@ -42,18 +45,22 @@ def proof_root(comparison, case):
 
 
 def files(root, case, side):
-    stage = root / ("checked-baseline" if side == "base" else "checked-package")
+    stage = root / ("main-reference" if side == "base" else "checked-package")
     archive = stage / "kindle.zip"
     proof = root / "checked-package/package-evidence"
     if case == "distribution":
         log = stage / "SHA256SUMS"
         observed = [archive, stage / "repeat-kindle.zip"]
+        if side == "candidate":
+            observed.extend(native_pdf.evidence_files(stage / "arm-pdf"))
     elif case == "upgrade-rollback":
         log = proof / f"{side}-upgrade.log"
         observed = [archive]
     else:
         log = root / "checked-package/manual-install.json"
-        observed = [archive, root / f"checked-package/inventory/addons-only-{side}.json"]
+        descriptor = (stage / "addons-only.json" if side == "base"
+                      else stage / "inventory/addons-only-candidate.json")
+        observed = [archive, descriptor]
     return log, observed
 
 
@@ -82,12 +89,16 @@ def measure(root, case, replay=False):
     result = {"oracle": ORACLE, "case": case, "distribution_sha256": digests}
     if case == "distribution":
         for side in SIDES:
-            _, (_, repeat) = files(root, case, side)
+            repeat = archives[side].with_name("repeat-kindle.zip")
             if dependencies.sha256(repeat) != digests[side]:
                 raise ValueError(f"{side}: builds in UTC and Honolulu differ")
             with ZipFile(archives[side]) as archive:
                 if archive.testzip() is not None:
                     raise ValueError(f"{side}: broken ZIP payload")
+        directory = archives["candidate"].parent / "arm-pdf"
+        result["native_pdf"] = native_pdf.verify(
+            directory, archives["candidate"], digests["candidate"], read_json(directory / "native-pdf.json"),
+            replay=replay)
     elif case == "upgrade-rollback":
         for side in SIDES:
             log, _ = files(root, case, side)
@@ -124,8 +135,11 @@ def build_row(root, case):
 
     def run(side):
         log, observed = files(root, case, side)
+        steps = CASES[case]
+        if case == "distribution":
+            steps = steps[:3] if side == "candidate" else steps[:2]
         return {
-            "status": "pass", "command_or_steps": " and ".join(CASES[case]),
+            "status": "pass", "command_or_steps": " and ".join(steps),
             "log": describe(log, root), "observables": [describe(path, root) for path in observed],
             "distribution_sha256": result["distribution_sha256"][side], "koreader_version": "v2025.10",
             "environment": f"{platform.system()} {platform.machine()}, isolated temporary install volume",

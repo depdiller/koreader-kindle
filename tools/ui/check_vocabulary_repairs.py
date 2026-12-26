@@ -7,11 +7,12 @@ import hashlib
 import json
 from pathlib import Path
 import struct
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ui_test import APPIMAGE_SHA256, PROFILES
-from ui.check_pencil_repair import describe
+from ui.check_pencil_repair import describe, vocabulary_command, vocabulary_fixtures
 
 
 CASES = {
@@ -34,7 +35,6 @@ CASES = {
         "images": ["vocabulary-list-first.png", "vocabulary-list-last.png", "vocabulary-list-selected.png"],
     },
 }
-FIXTURES = ("tools/ui_test.py", "tools/ui/highlight.lua", "tools/ui/vocabulary.lua")
 
 
 def read_run(directory, scenario, case, failing):
@@ -114,10 +114,8 @@ def compare(before, after, scenario):
 def build_row(before, after, scenario, comparison, root, harness):
     case = CASES[scenario]
     measured = compare(before, after, scenario)
+    fixture = vocabulary_fixtures(measured, scenario, lambda path: (harness / path).read_bytes())
     comparison.write_text(json.dumps(measured, indent=2) + "\n", encoding="utf-8")
-    sha = hashlib.sha256()
-    for path in FIXTURES:
-        sha.update(hashlib.sha256((harness / path).read_bytes()).digest())
 
     def run(directory, failing):
         profile = json.loads((directory / "profile.json").read_bytes())
@@ -126,7 +124,7 @@ def build_row(before, after, scenario, comparison, root, harness):
             names.extend(case["images"])
         result = {
             "status": "expected-fail" if failing else "pass",
-            "command_or_steps": f"tools/ui_test.py --distribution-zip … --vocabulary {scenario}",
+            "command_or_steps": vocabulary_command(scenario, "base" if failing else "candidate"),
             "log": describe(directory / "run.log", root),
             "observables": [describe(directory / name, root) for name in names],
             "distribution_sha256": profile["distribution_sha256"], "appimage_sha256": profile["appimage_sha256"],
@@ -139,7 +137,7 @@ def build_row(before, after, scenario, comparison, root, harness):
 
     return {
         "contract": case["contract"], "case": case["case"], "profile": measured["profile"], "mode": "repair",
-        "input": {"fixture_sha256": sha.hexdigest()}, "base": run(before, True), "candidate": run(after, False),
+        "input": {"fixture_sha256": fixture}, "base": run(before, True), "candidate": run(after, False),
         "comparison": describe(comparison, root), "oracle_version": case["oracle"], "normalization": [],
         "allowed_deltas": case["delta"],
     }
@@ -157,7 +155,7 @@ def main():
         row = build_row(args.base, args.candidate, args.scenario, args.comparison,
                         args.evidence_root.resolve(strict=True), Path(__file__).resolve().parents[2])
         print(json.dumps(row, indent=2, ensure_ascii=False))
-    except (OSError, KeyError, ValueError) as error:
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Vocabulary repair evidence failed: {error}\n")
 
 

@@ -2,6 +2,7 @@
 """Check regression evidence against the KindleHF contract catalog."""
 
 import argparse
+from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -18,13 +19,6 @@ CATALOG = dependencies.ROOT / "tools/regression/catalog.json"
 SCHEMA = CATALOG.with_name("evidence.schema.json")
 REGISTRY = CATALOG.with_name("ui-surfaces.json")
 INSTALL_DELTA = CATALOG.with_name("install-delta.json")
-# The default baseline is selected by contract, with explicit per-case exceptions. Inventory and
-# historical repair controls always use the reviewed baseline.
-MAIN_CONTRACTS = frozenset({
-    "selection.menus", "ui.rendered-geometry", "lookup.results", "notes.editor",
-    "runtime.resource-budget", "windows.page-preview", "vocab.storage-and-review", "vocab.passage",
-    "ui.vocab-sync-settings", "platform.reader",
-})
 DISTRIBUTION_CASES = {
     ("ui.surface-inventory", "inventory-and-impact"),
     ("ui.native-primitives", "title-dialog-text"),
@@ -143,15 +137,18 @@ def checked_main(catalog, archive):
     return ref
 
 
+@lru_cache(maxsize=1)
+def parity_cases():
+    # Keep historical failing controls separate from the released behavior.
+    return frozenset(key[:2] for key, (mode, _) in catalog_keys(read_json(CATALOG), []).items()
+                     if mode == "parity")
+
+
 def uses_main(contract, case):
-    return contract in MAIN_CONTRACTS or (contract, case) in {
-        ("ui.row-layout", "review-rating-inset"),
-        ("ui.reader-variants", "epub-selection"),
-        ("ui.reader-variants", "pdf-range"),
-    }
+    return (contract, case) in parity_cases()
 
 
-def distribution_for(contract, side, digests, case=None):
+def distribution_for(contract, side, digests, case):
     return digests["main" if side == "base" and uses_main(contract, case) else side]
 
 
@@ -409,6 +406,17 @@ def verify_fixture(row, evidence, files):
         raise ValueError(f"Wrong fixture hash for {row['contract']}/{row['case']}")
 
 
+def verify_vocabulary_inputs(row, evidence, measured, scenario):
+    from ui.check_pencil_repair import vocabulary_command, vocabulary_fixtures
+
+    expected = vocabulary_fixtures(measured, scenario, lambda path: git("show", f"{evidence['harness_commit']}:{path}"))
+    if row["input"]["fixture_sha256"] != expected:
+        raise ValueError(f"Wrong fixture hash for {row['contract']}/{row['case']}")
+    for side in ("base", "candidate"):
+        if row[side]["command_or_steps"] != vocabulary_command(scenario, side):
+            raise ValueError(f"Wrong {side} command for Vocabulary {scenario}")
+
+
 def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, main_zip=None):
     impact = evidence["impact"]
     full = impact["method"] == "full"
@@ -470,9 +478,9 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if (row["oracle_version"] != check_pencil_repair.ORACLE or row["normalization"]
                     or row["allowed_deltas"] != check_pencil_repair.ALLOWED_DELTAS):
                 raise ValueError("Dictionary pencil repair uses an unexpected oracle or allowed delta")
-            verify_fixture(row, evidence, check_pencil_repair.FIXTURES)
             directories = [artifacts.check(row[side]["log"]).parent for side in ("base", "candidate")]
             measured = check_pencil_repair.compare(*directories)
+            verify_vocabulary_inputs(row, evidence, measured, "pencil")
             if measured != read_json(comparison) or measured["profile"] != key[2]:
                 raise ValueError("Dictionary pencil comparison differs from its measured results")
             for side, directory in zip(("base", "candidate"), directories, strict=True):
@@ -511,9 +519,9 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
                     or row["oracle_version"] != case["oracle"] or row["allowed_deltas"] != case["delta"]
                     or row["normalization"]):
                 raise ValueError(f"Unexpected Vocabulary repair oracle for {'/'.join(key)}")
-            verify_fixture(row, evidence, check_vocabulary_repairs.FIXTURES)
             directories = [artifacts.check(row[side]["log"]).parent for side in ("base", "candidate")]
             measured = check_vocabulary_repairs.compare(*directories, scenario)
+            verify_vocabulary_inputs(row, evidence, measured, scenario)
             if measured != read_json(comparison) or measured["profile"] != key[2]:
                 raise ValueError(f"Wrong measured Vocabulary result for {'/'.join(key)}")
             for side in ("base", "candidate"):
@@ -910,6 +918,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
 
             if not archive_paths:
                 raise ValueError("UI state coverage requires both measured ZIPs")
+            evidence, archive_paths = historical
             verify_fixture(row, evidence, check_ui_surface_scope.FIXTURES)
             refs = {side: evidence[side]["commit"] for side in ("base", "candidate")}
             rebuilt = check_ui_surface_scope.build_row(
@@ -972,12 +981,16 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
                 raise ValueError(f"Unexpected Vocabulary compatibility oracle for {'/'.join(key)}")
             verify_fixture(row, evidence, check_vocab_compatibility.FIXTURES[key[1]])
             archives = {}
+            if key[1] == check_vocab_compatibility.MIXED:
+                # The seed and consume processes use the historical ZIP on both sides.
+                archives["legacy"] = historical[1]["base"].resolve(strict=True)
             for side in ("base", "candidate"):
                 log = artifacts.check(row[side]["log"])
                 recorded = [artifacts.check(item) for item in row[side]["observables"]]
-                mixed_peer = key[1] == check_vocab_compatibility.MIXED and side == "candidate"
-                if (log != comparison.parent / f"{side}.log" or len(recorded) != (2 if mixed_peer else 1)
-                        or mixed_peer and recorded[1] != archives["base"]):
+                expected = [archive_paths[side].resolve(strict=True)]
+                if "legacy" in archives:
+                    expected.append(archives["legacy"])
+                if log != comparison.parent / f"{side}.log" or recorded != expected:
                     raise ValueError(f"Missing measured Vocabulary compatibility artifacts for {side}")
                 archives[side] = recorded[0]
             measured = check_vocab_compatibility.measure(comparison.parent, key[1], archives)

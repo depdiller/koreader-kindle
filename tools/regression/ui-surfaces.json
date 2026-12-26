@@ -9,6 +9,66 @@
     "Потребители sharedImpact задают консервативную область повторной проверки с транзитивными вызовами. Для action-layout native Button/ButtonTable охраняют паритет штатных виджетов и не заявлены как прямой consumer."
   ],
   "routes": {
+    "acceptance-assistant": {
+      "args": ["--group", "assistant"],
+      "source": "tools/ui/acceptance/assistant.lua",
+      "entry": "tools/run_acceptance.py"
+    },
+    "acceptance-history": {
+      "args": ["--group", "history"],
+      "source": "tools/ui/acceptance/history.lua",
+      "entry": "tools/run_acceptance.py"
+    },
+    "acceptance-history-standalone": {
+      "args": ["--group", "history-standalone"],
+      "source": "tools/ui/acceptance/history-standalone.lua",
+      "entry": "tools/run_acceptance.py"
+    },
+    "acceptance-kual": {
+      "args": [],
+      "source": "tools/check_kual_commands.py",
+      "entry": "tools/check_acceptance.py"
+    },
+    "acceptance-lookup": {
+      "args": ["--group", "lookup"],
+      "source": "tools/ui/acceptance/lookup.lua",
+      "entry": "tools/run_acceptance.py"
+    },
+    "acceptance-management": {
+      "args": ["--group", "management"],
+      "source": "tools/ui/acceptance/management.lua",
+      "entry": "tools/run_acceptance.py"
+    },
+    "acceptance-notes": {
+      "args": ["--group", "notes"],
+      "source": "tools/ui/acceptance/notes.lua",
+      "entry": "tools/run_acceptance.py"
+    },
+    "acceptance-platform": {
+      "args": ["--group", "platform"],
+      "source": "tools/ui/acceptance/platform.lua",
+      "entry": "tools/run_acceptance.py"
+    },
+    "acceptance-reading": {
+      "args": ["--group", "reading"],
+      "source": "tools/ui/acceptance/reading.lua",
+      "entry": "tools/run_acceptance.py"
+    },
+    "acceptance-storage": {
+      "args": ["--group", "storage"],
+      "source": "tools/ui/acceptance/storage.lua",
+      "entry": "tools/run_acceptance.py"
+    },
+    "acceptance-ui": {
+      "args": ["--group", "ui"],
+      "source": "tools/ui/acceptance/ui.lua",
+      "entry": "tools/run_acceptance.py"
+    },
+    "acceptance-vocab": {
+      "args": ["--group", "vocab"],
+      "source": "tools/ui/acceptance/vocab.lua",
+      "entry": "tools/run_acceptance.py"
+    },
     "highlight": {
       "args": [],
       "source": "tools/ui/highlight.lua"
@@ -242,9 +302,15 @@
               "checks": ["input", "semantic"],
               "assertion": "Проходит отмену и диапазон с пустой промежуточной страницей в настоящем PDF.",
               "artifacts": ["pdf-selection-end.png"]
+            },
+            {
+              "route": "acceptance-reading",
+              "checks": ["png", "semantic"],
+              "assertion": "Глифы, подписи действий и перенос текста для размеров шрифта и языков из набора выделения.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Глифы всех действий и перенос каждой подписи в каждом режиме языка и размера шрифта пока не сверяются по PNG."]
+          "gaps": []
         },
         {
           "id": "dropdown-placement-and-close",
@@ -260,9 +326,15 @@
               "checks": ["semantic", "lifecycle"],
               "assertion": "Dictionary, Translator и KOAssistant получают выбранный текст и возвращают читалку в ожидаемое состояние.",
               "artifacts": []
+            },
+            {
+              "route": "acceptance-reading",
+              "checks": ["lifecycle", "png", "semantic"],
+              "assertion": "Составы меню с разным числом команд, разделители, страницы и обновления после закрытия.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Для всех составов меню требуется трасса глифов, разделителей и обновлений отдельного состояния."]
+          "gaps": []
         },
         {
           "id": "overflow-full-action-name",
@@ -272,9 +344,15 @@
               "checks": ["geometry", "input", "semantic"],
               "assertion": "Прогоняет длинные немецкие, китайские и арабские подписи и открывает полный текст локальной команды с Close и Run.",
               "artifacts": ["long-actions.tsv", "long-actions-full.png"]
+            },
+            {
+              "route": "acceptance-reading",
+              "checks": ["geometry", "input", "png", "semantic"],
+              "assertion": "Полное локализованное название при обрезке и прокрутке.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нет попиксельной проверки всех локализованных строк."]
+          "gaps": []
         },
         {
           "id": "no-flash-variants",
@@ -284,9 +362,15 @@
               "checks": ["refresh"],
               "assertion": "Журнал проверяет запросы обновления при включённом подавлении мигания.",
               "artifacts": ["refresh.tsv"]
+            },
+            {
+              "route": "acceptance-reading",
+              "checks": ["png", "semantic"],
+              "assertion": "Панель, дочернее меню и закрытие без вспышки.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нет отдельного сравнения по этому режиму в каждом профиле."]
+          "gaps": []
         }
       ]
     },
@@ -310,9 +394,15 @@
               "checks": ["input", "semantic"],
               "assertion": "Переоткрывает сохранённый диапазон через обычную аннотацию.",
               "artifacts": ["epub-saved-selection.png"]
+            },
+            {
+              "route": "acceptance-reading",
+              "checks": ["geometry", "input", "png", "semantic"],
+              "assertion": "Меню сохранённого фрагмента, варианты стиля и доступность команд.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Все варианты стиля и цвета, режима чтения и доступности действий по формату не сверяются по PNG."]
+          "gaps": []
         },
         {
           "id": "overlap-chooser",
@@ -322,9 +412,15 @@
               "checks": ["input", "semantic"],
               "assertion": "Проверяет выбор и Previous/Next для перекрывающихся заметок и обычного выделения.",
               "artifacts": ["notes-highlight-frames.tsv"]
+            },
+            {
+              "route": "acceptance-reading",
+              "checks": ["png", "semantic"],
+              "assertion": "Список пересечений, длинные подписи и крайние нажатия.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Для длинного смешанного списка нет проверки отображения каждого элемента и краевых тапов."]
+          "gaps": []
         }
       ]
     },
@@ -342,9 +438,15 @@
               "checks": ["geometry", "input", "semantic"],
               "assertion": "Проверяет диапазон через пустую страницу, последующее открытие и якоря в Reflow.",
               "artifacts": ["pdf-reflow-selection.png", "pdf-saved-selection-end.png"]
+            },
+            {
+              "route": "acceptance-notes",
+              "checks": ["geometry", "png", "semantic"],
+              "assertion": "Фрагменты длинного диапазона PDF при смене ориентации.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Для длинного документа отсутствует трасса видимых сегментов и сверка пикселей в альтернативных ориентациях на каждом шаге."]
+          "gaps": []
         },
         {
           "id": "write-delete-and-partial-failure",
@@ -354,9 +456,15 @@
               "checks": ["semantic", "lifecycle"],
               "assertion": "Повторно открывает физический PDF и проверяет запись/удаление, согласование с sidecar при исключении на второй странице и повтор или отмену.",
               "artifacts": ["pdf-write.tsv"]
+            },
+            {
+              "route": "acceptance-notes",
+              "checks": ["lifecycle", "png", "semantic"],
+              "assertion": "Клавиатура и окно при неудачной записи или удалении, повтор и отмена.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["PNG и клавиатура диалога при каждом типе отказа не сопоставляются с эталоном."]
+          "gaps": []
         }
       ]
     },
@@ -380,9 +488,15 @@
               "checks": ["geometry", "png", "input", "semantic"],
               "assertion": "Отдельно проверяет стрелки, единственную и множественные AI-команды и сохранение при длинной русской подписи.",
               "artifacts": ["dictionary-toolbar-multiple.tsv", "dictionary-navigation-ru.png"]
+            },
+            {
+              "route": "acceptance-lookup",
+              "checks": ["png", "semantic"],
+              "assertion": "Одиночный, сохранённый и множественный результат, перенос подписей и отключённые действия.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Матрица переноса всех языков, отключений и размера шрифта явно не замкнута."]
+          "gaps": []
         },
         {
           "id": "pencil-and-count",
@@ -392,9 +506,15 @@
               "checks": ["geometry", "png", "input"],
               "assertion": "Проверяет обе оси действительного GestureRange, видимый глиф, четыре краевых тапа, отсутствие конфликта с Close и тап по счётчику. PNG crop пригоден для сравнения с базой.",
               "artifacts": ["dictionary-pencil.tsv", "dictionary-pencil-input.tsv", "dictionary-pencil-glyph.png"]
+            },
+            {
+              "route": "acceptance-lookup",
+              "checks": ["png", "semantic"],
+              "assertion": "Удержание карандаша, другая форма слова и RTL.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Холд с отличающейся от запроса формой слова и RTL ещё не покрыты отдельными краевыми пробами."]
+          "gaps": []
         },
         {
           "id": "result-picker-and-ai-menu",
@@ -404,9 +524,15 @@
               "checks": ["geometry", "refresh", "input", "lifecycle"],
               "assertion": "Двухколоночный выбор результата меняет статью. Для AI проверены якорь сверху и снизу, закрытие снаружи, смена статьи и запросы обновления.",
               "artifacts": ["dictionary-results.png", "dictionary-ai-layout.tsv", "dictionary-ai-refresh.tsv"]
+            },
+            {
+              "route": "acceptance-lookup",
+              "checks": ["geometry", "input", "lifecycle", "png", "refresh", "semantic"],
+              "assertion": "Длинные названия словарей и статей, выбор результата, переходы и меню AI.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Имена длинных статей и словарей на границе ширины и оба варианта структуры списка требуют пиксельной и входной проверки."]
+          "gaps": []
         },
         {
           "id": "html-and-nested-selection",
@@ -422,9 +548,15 @@
               "checks": ["input", "semantic"],
               "assertion": "Проходит заметку и сохранение определения из выделения статьи.",
               "artifacts": ["dictionary-selection.png", "vocabulary-compare.png"]
+            },
+            {
+              "route": "acceptance-lookup",
+              "checks": ["png", "semantic"],
+              "assertion": "Вложенное выделение в короткой и длинной статье и нажатия в RTL.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Для вложенного выделения не проверены все переходы между короткими и длинными HTML-статьями и краевые тапы в RTL."]
+          "gaps": []
         },
         {
           "id": "wikipedia",
@@ -440,9 +572,15 @@
               "checks": ["geometry", "png", "input", "lifecycle"],
               "assertion": "После отключения проектом ручного Vocabulary в статье нативные действия и геометрия совпадают при общей настройке. Проверяет оба кадра и реальные тапы.",
               "artifacts": ["native-wikipedia-intro.png", "native-wikipedia-full.png", "native-wikipedia-input.tsv"]
+            },
+            {
+              "route": "acceptance-lookup",
+              "checks": ["input", "lifecycle", "png", "semantic"],
+              "assertion": "Смена языка, изображения, EPUB и ошибка ответа Wikipedia.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Смена языка, изображения, экспорт EPUB и обработка ошибок ответа Wikipedia требуют отдельных сценариев."]
+          "gaps": []
         }
       ]
     },
@@ -460,9 +598,15 @@
               "checks": ["geometry", "semantic", "input"],
               "assertion": "Проверяет ширины и позиции dock, полный оригинал, язык, прокрутку и источник текста.",
               "artifacts": []
+            },
+            {
+              "route": "acceptance-lookup",
+              "checks": ["geometry", "png", "semantic"],
+              "assertion": "Размеры, разделители, RTL и переполнение кнопок перевода.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нет обязательного анализа ink и разделителей в каждой раскладке. RTL и особо длинные локализации проверены не для всех независимых элементов."]
+          "gaps": []
         },
         {
           "id": "copy-more-selection-and-handoff",
@@ -478,9 +622,15 @@
               "checks": ["semantic", "lifecycle"],
               "assertion": "Отмена возвращает к книге и очищает временное выделение.",
               "artifacts": []
+            },
+            {
+              "route": "acceptance-lookup",
+              "checks": ["geometry", "png", "semantic"],
+              "assertion": "Ошибка перевода и позднее завершение после смены книги.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нет отдельной проверки физического окна ошибки и позднего результата после смены книги при всех маршрутах."]
+          "gaps": []
         }
       ]
     },
@@ -516,9 +666,15 @@
               "checks": ["input", "semantic"],
               "assertion": "Проверяет Add/View card и сохранение ровно выделенного фрагмента с исходной книгой.",
               "artifacts": ["ai-vocab-add.png", "ai-vocab-card.png"]
+            },
+            {
+              "route": "acceptance-vocab",
+              "checks": ["geometry", "lifecycle", "png", "refresh", "semantic"],
+              "assertion": "Кнопки сравнения, конфликт определения и уведомления об ошибках.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Геометрия кнопок сравнения и отрисовка всех уведомлений при ошибке в каждом входе не проверяются."]
+          "gaps": []
         }
       ]
     },
@@ -536,9 +692,15 @@
               "checks": ["semantic", "lifecycle"],
               "assertion": "Ошибка после обновления штатного футера оставляет рабочее исходное окно. Повторный показ того же окна устанавливает оформление ровно один раз.",
               "artifacts": ["vocabulary-bootstrap.tsv", "vocabulary-bootstrap-native.png", "vocabulary-bootstrap-retry.png"]
+            },
+            {
+              "route": "acceptance-vocab",
+              "checks": ["png", "semantic"],
+              "assertion": "Восстановление Words после отказа при создании элементов.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Отказ внедряется в штатное обновление футера. Ошибки каждой операции создания виджетов отдельно не проверяются."]
+          "gaps": []
         },
         {
           "id": "empty-one-page-and-multipage",
@@ -554,9 +716,15 @@
               "checks": ["input", "geometry"],
               "assertion": "Касание первого пикселя текста открывает карточку, последний пиксель флажка меняет выбор. Два удержания меняют выбор с обеих сторон границы.",
               "artifacts": ["vocabulary-list-input.tsv", "vocabulary-list-selected.png"]
+            },
+            {
+              "route": "acceptance-vocab",
+              "checks": ["png", "semantic"],
+              "assertion": "Пустой список, страницы и граничные положения стрелок.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нет пиксельной проверки всех комбинаций состояния стрелок и всех длинных ярлыков."]
+          "gaps": []
         },
         {
           "id": "search-and-book-filter",
@@ -572,9 +740,15 @@
               "checks": ["input", "semantic", "geometry"],
               "assertion": "Проверяет фильтры, переименование и связанное меню книги.",
               "artifacts": ["vocabulary-book-menu-anchor.tsv", "vocabulary-book-menu.png"]
+            },
+            {
+              "route": "acceptance-vocab",
+              "checks": ["png", "semantic"],
+              "assertion": "Сортировка, поиск, фильтры и ошибки.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Снимки и краевые касания меню сортировки и отдельных сообщений об ошибках не проверены."]
+          "gaps": []
         },
         {
           "id": "menu-backdrop",
@@ -622,9 +796,15 @@
               "checks": ["geometry", "png", "input", "semantic"],
               "assertion": "Проверяет короткие и длинные оценки, края и разделители, фактическое изменение SQLite и восстановление после ошибки записи.",
               "artifacts": ["action-geometry-review-ratings.tsv", "action-geometry-review-ratings-long.tsv", "vocabulary-review-controls.tsv"]
+            },
+            {
+              "route": "acceptance-vocab",
+              "checks": ["png", "semantic"],
+              "assertion": "Кнопки оценок, повтор, RTL и размер текста.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Требуется трасса тех же элементов при включённом RTL и иных размерах шрифта."]
+          "gaps": []
         }
       ]
     },
@@ -654,9 +834,15 @@
               "checks": ["input", "semantic"],
               "assertion": "Вложенная карточка из Dictionary возвращает к исходному окну по Close и Back.",
               "artifacts": ["dictionary-card-menu.png"]
+            },
+            {
+              "route": "acceptance-vocab",
+              "checks": ["lifecycle", "png", "semantic"],
+              "assertion": "Редактор карточки, форматирование, ввод, отмена и удаление из родительских окон.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нет отдельной проверки геометрии, PNG и ввода для каждого режима редактора и каждого входа из родительских окон."]
+          "gaps": []
         }
       ]
     },
@@ -680,9 +866,15 @@
               "checks": ["geometry", "input", "semantic"],
               "assertion": "Проверяет настоящий PDF-источник и листание предпросмотра.",
               "artifacts": ["pdf-vocabulary-source-1.png"]
+            },
+            {
+              "route": "acceptance-vocab",
+              "checks": ["png", "semantic"],
+              "assertion": "Источник, PageBrowser и поздние результаты.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Парная проверка штатного PageBrowser и отдельное доказательство видимых ошибок от позднего результата на всех профилях отсутствуют."]
+          "gaps": []
         }
       ]
     },
@@ -700,9 +892,15 @@
               "checks": ["semantic", "input", "png", "geometry", "lifecycle"],
               "assertion": "Words → реальный CloudStorage. Cancel, выбор WebDAV, изменение адреса, удаление цели при сохранении SQLite.",
               "artifacts": ["sync-ui.json", "choose-and-retry.json"]
+            },
+            {
+              "route": "acceptance-storage",
+              "checks": ["png", "semantic"],
+              "assertion": "Dropbox, WebDAV, подтверждение переключения, отмена и сброс.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Выбор Dropbox, подтверждение произвольного переключения между провайдерами и reset из UI ещё не проверены."]
+          "gaps": []
         },
         {
           "id": "failure-and-progress-notifications",
@@ -712,9 +910,15 @@
               "checks": ["semantic", "input", "png", "geometry", "lifecycle"],
               "assertion": "Отображение и закрытие 503, повтор синхронизации, подтверждение успеха, сохранение строки SQLite и возвращение к Reader.",
               "artifacts": ["sync-ui.json", "choose-and-retry.json"]
+            },
+            {
+              "route": "acceptance-storage",
+              "checks": ["png", "semantic"],
+              "assertion": "Окно во время отложенного ответа и уведомления о сбоях.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Офлайн-ответ приходит синхронно. Отдельный кадр ожидания при долгом запросе до ответа не снят."]
+          "gaps": []
         }
       ]
     },
@@ -738,9 +942,15 @@
               "checks": ["lifecycle"],
               "assertion": "Циклы открытия и закрытия редактора из AI проверяют отсутствие висящей клавиатуры и закрытие дочерних окон.",
               "artifacts": ["dialog-memory.tsv"]
+            },
+            {
+              "route": "acceptance-notes",
+              "checks": ["geometry", "png", "refresh", "semantic"],
+              "assertion": "Клавиатуры и полноэкранное редактирование с ошибками сохранения.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нет пиксельного сравнения каждой клавиатурной раскладки, полноэкранного редактора и сбоев записи."]
+          "gaps": []
         },
         {
           "id": "preview-and-save-failure",
@@ -774,9 +984,15 @@
               "checks": ["semantic", "input", "lifecycle"],
               "assertion": "Проверяет черновик, данные на каждой странице и sidecar после ошибки и переоткрытия.",
               "artifacts": ["pdf-write.tsv", "pdf-write-after-failure.pdf", "pdf-write-reopened.pdf"]
+            },
+            {
+              "route": "acceptance-notes",
+              "checks": ["lifecycle", "png", "semantic"],
+              "assertion": "Уведомление о сбое, превью и состояние редактора.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Размер и визуальное состояние уведомления об ошибке не сверяются."]
+          "gaps": []
         }
       ]
     },
@@ -794,9 +1010,15 @@
               "checks": ["input", "geometry", "semantic", "lifecycle"],
               "assertion": "Проверяет Details → Edit, переключение связанных заметок, удаление текста с сохранением подсветки и повторный вход.",
               "artifacts": ["notes-highlight-frames.tsv", "notes-geometry.tsv"]
+            },
+            {
+              "route": "acceptance-notes",
+              "checks": ["geometry", "png", "semantic"],
+              "assertion": "Действия с пустой и длинной заметкой, закладки и переходы.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нужны PNG и tap traces для каждой команды и границы пустой/длинной заметки."]
+          "gaps": []
         },
         {
           "id": "note-full-passage-and-source-menu",
@@ -806,9 +1028,15 @@
               "checks": ["input", "semantic", "lifecycle"],
               "assertion": "Открывает полный отрывок поверх текста заметки и подтверждает возврат в того же владельца.",
               "artifacts": []
+            },
+            {
+              "route": "acceptance-notes",
+              "checks": ["png", "semantic"],
+              "assertion": "Поворот во время загрузки ReaderThumbnail, прежний и действующий результат.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нет отдельного сценария, доказывающего визуальный контракт ReaderThumbnail при смене ориентации с активным рендером."]
+          "gaps": []
         }
       ]
     },
@@ -843,9 +1071,15 @@
               "checks": ["semantic", "input", "png", "geometry"],
               "assertion": "Пользовательская настройка AI Dictionary Popup изменяется штатной кнопкой и подтверждается после сохранения настроек.",
               "artifacts": ["configuration.tsv"]
+            },
+            {
+              "route": "acceptance-assistant",
+              "checks": ["png", "refresh", "semantic"],
+              "assertion": "Текст ответов и границы кнопок Ask AI, Explain и AI Dictionary.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["PNG текста и границы всех контролов не сопоставлены для Ask AI, Explain и AI Dictionary во всех состояниях."]
+          "gaps": []
         },
         {
           "id": "ai-translate-popup-and-settings",
@@ -855,9 +1089,15 @@
               "checks": ["input", "semantic", "geometry", "lifecycle"],
               "assertion": "Проверяет локальный ответ, компактную панель, меню настроек, остановку и сохранение в Vocabulary с источником.",
               "artifacts": ["ai-translate-toolbar.png", "ai-translate-settings-above.png"]
+            },
+            {
+              "route": "acceptance-assistant",
+              "checks": ["geometry", "input", "lifecycle", "png", "semantic"],
+              "assertion": "Подписи, доступность кнопок и ошибки AI Translate.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нужен собственный pixel oracle для лейблов, disabled и ошибок AI Translate."]
+          "gaps": []
         },
         {
           "id": "answer-selection-and-note-handoff",
@@ -873,9 +1113,15 @@
               "checks": ["lifecycle"],
               "assertion": "Проверяет активного владельца AI Book note при закрытии ответа и редактора.",
               "artifacts": ["dialog-memory.tsv"]
+            },
+            {
+              "route": "acceptance-assistant",
+              "checks": ["png", "semantic"],
+              "assertion": "Вложенные операции из ответов и перенос в заметку.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нет полного матричного прогона вложенных действий из каждой разновидности ответа."]
+          "gaps": []
         }
       ]
     },
@@ -905,9 +1151,15 @@
               "checks": ["semantic"],
               "assertion": "Проверяет диалог при миграции русских настроек и выбор языка запроса.",
               "artifacts": []
+            },
+            {
+              "route": "acceptance-assistant",
+              "checks": ["geometry", "png", "semantic"],
+              "assertion": "Короткий, длинный и Markdown-ответ, RTL и масштаб.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Пиксели Markdown, обычного ответа и ссылок не сверяются по всем профилям и размерам."]
+          "gaps": []
         },
         {
           "id": "more-copy-view-settings-and-language",
@@ -917,9 +1169,15 @@
               "checks": ["geometry", "input", "refresh", "semantic"],
               "assertion": "Сверяет якорь и ширину More, прокручивает Language, проверяет Copy и записывает области показа и закрытия.",
               "artifacts": ["chat-more.png", "more-refresh.tsv", "chat-language-selected.png"]
+            },
+            {
+              "route": "acceptance-assistant",
+              "checks": ["geometry", "input", "png", "refresh", "semantic"],
+              "assertion": "Сетки, подписи и прокрутка меню просмотра.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нужны пиксельные измерения каждой сетки и проверка переполнения меню на длинных языках."]
+          "gaps": []
         },
         {
           "id": "request-options-quote-and-source",
@@ -929,14 +1187,27 @@
               "checks": ["geometry", "input", "semantic", "lifecycle"],
               "assertion": "Проверяет поля запроса, фрагмент исходного текста, границы панели, удержание, копирование и поворот.",
               "artifacts": ["ai-definition-request-menu.png", "ai-definition-request-options-rotated.png", "source-lifecycle.tsv"]
+            },
+            {
+              "route": "acceptance-assistant",
+              "checks": ["geometry", "input", "lifecycle", "png", "semantic"],
+              "assertion": "Цитата, её прокрутка, переходы и параметры запроса.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Отдельная парная проверка форматирования цитаты, кнопок перехода и полосы прокрутки ещё отсутствует."]
+          "gaps": []
         },
         {
           "id": "links-and-choice-dialogs",
-          "evidence": [],
-          "gaps": ["Конкретные диалоги URL и действия над ссылкой из текста ответа не покрыты отдельным сценарием."]
+          "evidence": [
+            {
+              "route": "acceptance-assistant",
+              "checks": ["png", "semantic"],
+              "assertion": "Диалоги ссылок и выбор действия по URL из ответа.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
+            }
+          ],
+          "gaps": []
         }
       ]
     },
@@ -958,9 +1229,15 @@
               "checks": ["input", "geometry", "lifecycle", "semantic"],
               "assertion": "Пустая отправка, ненулевой черновик, клавиатура и восстановление при реальном повороте. Отдельно проверяется ошибка Reply и частичный ответ.",
               "artifacts": ["reply-empty.png", "chat-composer-rotated.png", "chat-reply-rotated.png"]
+            },
+            {
+              "route": "acceptance-assistant",
+              "checks": ["geometry", "png", "semantic"],
+              "assertion": "Ввод, клавиатуры, смена ориентации и восстановление черновика.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Размеры всего редактора при остальных клавиатурах, D-pad и глобальной настройке текста не сверены."]
+          "gaps": []
         },
         {
           "id": "dialog-utilities-pickers-and-presets",
@@ -970,9 +1247,15 @@
               "checks": ["semantic", "input", "png", "geometry", "lifecycle"],
               "assertion": "В редакторе нескольких книг открыть утилиты, раскрыть Show More Actions, проверить черновик и возврат в Reader.",
               "artifacts": ["book-picker-composer-options.png", "book-picker-composer-expanded.png"]
+            },
+            {
+              "route": "acceptance-assistant",
+              "checks": ["png", "semantic"],
+              "assertion": "Утилиты и доступные предустановки редактора.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Выбор и настройка других пресетов и утилит редактора остаются открыты."]
+          "gaps": []
         }
       ]
     },
@@ -994,9 +1277,15 @@
               "checks": ["geometry", "input", "semantic", "lifecycle"],
               "assertion": "Локальные SSE/NDJSON, ранний Stop, Stop после текста, разрыв, поворот и завершение фоновой работы.",
               "artifacts": ["stream-actions.png", "stream-actions-rotated.png"]
+            },
+            {
+              "route": "acceptance-assistant",
+              "checks": ["geometry", "png", "semantic"],
+              "assertion": "Статусы запроса, отмена, поток и сообщения об отказах.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Полный перечень вариантов ошибок из разных провайдеров и PNG каждого статуса не покрыты."]
+          "gaps": []
         },
         {
           "id": "scroll-and-autoscroll",
@@ -1006,9 +1295,15 @@
               "checks": ["input", "refresh", "semantic"],
               "assertion": "Сверяет ручное листание, отключение автопрокрутки и локальные refresh requests.",
               "artifacts": ["stream-manual-refresh.tsv", "stream-manual-scrolled.png"]
+            },
+            {
+              "route": "acceptance-assistant",
+              "checks": ["png", "semantic"],
+              "assertion": "Панель команд при ручной и автоматической прокрутке.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нет анализа видимой обрезки и точных пикселей панели команд во всех профилях."]
+          "gaps": []
         }
       ]
     },
@@ -1037,9 +1332,15 @@
               "checks": ["geometry", "semantic"],
               "assertion": "Снимает размеры секций и команд на дополнительных конфигурациях.",
               "artifacts": ["quick-actions.tsv"]
+            },
+            {
+              "route": "acceptance-assistant",
+              "checks": ["lifecycle", "png", "semantic"],
+              "assertion": "Разделители, подписи и переходы быстрых настроек и действий.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нет точной проверки PNG лейблов и разделителей в каждом варианте сетки."]
+          "gaps": []
         },
         {
           "id": "standalone-quick-panels",
@@ -1067,9 +1368,15 @@
               "checks": ["geometry", "input", "semantic", "lifecycle"],
               "assertion": "Проверяет настоящие ActionGrid/ActionMenu без KindleHF globals с заглушкой команд. Обе панели переносятся при уменьшении на 1 px, сохраняют порядок, свайпы и тапы №1 и №32.",
               "artifacts": ["standalone-assistant.tsv", "standalone-quick-actions-last.png"]
+            },
+            {
+              "route": "acceptance-assistant",
+              "checks": ["lifecycle", "png", "semantic"],
+              "assertion": "Перенос элементов в сетке и границы прокрутки автономного меню.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Синтетическая панель нужна для воспроизведения порога переноса. Маршрут assistant-standalone отдельно проверяет настоящие окна плагина."]
+          "gaps": []
         }
       ]
     },
@@ -1091,9 +1398,15 @@
               "checks": ["input", "semantic", "lifecycle"],
               "assertion": "Сохранение, переименование, повторная запись, история сравнения книг и возврат к документу проверяются на локальных данных.",
               "artifacts": []
+            },
+            {
+              "route": "acceptance-history",
+              "checks": ["lifecycle", "png", "semantic"],
+              "assertion": "Список, поиск, пустое состояние и повторное открытие истории.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нет отдельного визуального gate для списка, поиска и пустой истории."]
+          "gaps": []
         },
         {
           "id": "history-bulk-delete-and-retry",
@@ -1103,9 +1416,15 @@
               "checks": ["input", "semantic"],
               "assertion": "Проверяет отмену, частичный отказ записи, второй вход через Settings и повтор удаления.",
               "artifacts": ["chat-history-bulk-partial.png"]
+            },
+            {
+              "route": "acceptance-history",
+              "checks": ["input", "png", "semantic"],
+              "assertion": "Подтверждения и ошибки массовых действий.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нет проверки геометрии и PNG каждого подтверждения и ошибок."]
+          "gaps": []
         }
       ]
     },
@@ -1127,9 +1446,21 @@
               "checks": ["input", "semantic", "lifecycle"],
               "assertion": "Сверяет полный экспорт истории сравнения в Clipboard и файл, имя, New folder, смену папки и поворот.",
               "artifacts": ["chat-export-folder-rotated.png", "chat-history-export-rotated.png"]
+            },
+            {
+              "route": "acceptance-history",
+              "checks": ["png", "semantic"],
+              "assertion": "Содержимое экспорта, буфер обмена, выбор папки и подтверждение в обоих режимах.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
+            },
+            {
+              "route": "acceptance-history-standalone",
+              "checks": ["png", "semantic"],
+              "assertion": "Содержимое экспорта, буфер обмена, выбор папки и подтверждение в обоих режимах.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Визуальный контракт выбора папки и доступность всех вариантов Export в автономном плагине ещё не проверены."]
+          "gaps": []
         }
       ]
     },
@@ -1152,9 +1483,15 @@
               "checks": ["input", "semantic", "lifecycle"],
               "assertion": "Проверяет Save в нужную книгу, отмену, черновик Notebook, клавиатуру и возврат после поворота.",
               "artifacts": ["chat-save-notebook.png", "chat-save-notebook-editor-rotated.png"]
+            },
+            {
+              "route": "acceptance-history",
+              "checks": ["input", "lifecycle", "png", "semantic"],
+              "assertion": "Список Notebook, удаление, параметры отображения, выравнивание и размер текста.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Не покрыты отдельным матричным тестом список записей Notebook, удаление, его собственные настройки отображения и все размеры текста."]
+          "gaps": []
         },
         {
           "id": "book-stars-tags-pins",
@@ -1164,9 +1501,15 @@
               "checks": ["input", "semantic"],
               "assertion": "Проверяет Star/Tags на открытой книге при сохранении и отказе записи и путь Pin из чата.",
               "artifacts": ["chat-pin-menu.png"]
+            },
+            {
+              "route": "acceptance-history",
+              "checks": ["input", "png", "semantic"],
+              "assertion": "Закреплённый ответ, ошибки метаданных и выбор существующего тега.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Полный pinned viewer и меню ошибок метаданных не измеряются."]
+          "gaps": []
         }
       ]
     },
@@ -1188,9 +1531,15 @@
               "checks": ["geometry", "semantic", "input", "lifecycle"],
               "assertion": "Измеряет открытые Artifact, X-Ray, Summary, Wiki и Pin picker с длинными различимыми названиями. Тап открывает выбранную секцию, Hold показывает полное название, закрытие освобождает picker и заголовок.",
               "artifacts": ["artifacts.tsv"]
+            },
+            {
+              "route": "acceptance-history",
+              "checks": ["geometry", "input", "lifecycle", "png", "semantic"],
+              "assertion": "Пустые, длинные и смешанные коллекции, вложения и повторное открытие.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Пустые, длинные и смешанные списки, все типы вложенных коллекций и переоткрытие pinned viewer без текущей книги остаются без полного прогона."]
+          "gaps": []
         }
       ]
     },
@@ -1212,9 +1561,15 @@
               "checks": ["semantic", "input", "png", "geometry"],
               "assertion": "Из Reader вызвать штатное действие, искать по названию и автору, фильтровать статус, сохранить скрытый выбор и передать два настоящих пути.",
               "artifacts": ["book-picker.json", "book-picker-search.png", "book-picker-chosen.png"]
+            },
+            {
+              "route": "acceptance-history",
+              "checks": ["png", "semantic"],
+              "assertion": "Пустой и многостраничный списки книг, фильтры и сортировки.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Остаются пустой и многостраничный списки, сортировки и другие фильтры."]
+          "gaps": []
         }
       ]
     },
@@ -1252,9 +1607,15 @@
               "checks": ["semantic", "input", "png", "geometry"],
               "assertion": "Компактный профиль. Пресет LM Studio и ручной провайдер с одним URL сохраняют разные требования к ключу. Транспорт автономный.",
               "artifacts": ["auth.tsv"]
+            },
+            {
+              "route": "acceptance-management",
+              "checks": ["png", "semantic"],
+              "assertion": "Первый запуск, провайдер, ключ, выбор модели и диагностика.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Полные настройки API key, выбор модели, диагностика и первый запуск остаются открыты."]
+          "gaps": []
         },
         {
           "id": "gestures-context-backup-update-and-about",
@@ -1264,11 +1625,15 @@
               "checks": ["semantic"],
               "assertion": "Проверяет структуру секции KOReader Integration и отрисованные Create Backup, Restore Options, Restore и Backup List с фикстурой архивов.",
               "artifacts": ["sections.tsv", "dialogs.tsv", "create-backup.png", "restore-options.png", "restore-list.png", "backup-list.png"]
+            },
+            {
+              "route": "acceptance-management",
+              "checks": ["png", "semantic"],
+              "assertion": "Жесты, резервная копия и восстановление, обновление и сведения о программе.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": [
-            "Для резервных копий проверяется вход в диалоги. Завершение/откат операций, диагностика, обновление, About и отдельные жестовые маршруты остаются открыты."
-          ]
+          "gaps": []
         }
       ]
     },
@@ -1292,9 +1657,15 @@
               "checks": ["semantic", "input", "lifecycle"],
               "assertion": "Создаёт действие, переименовывает его и после холодного запуска проверяет параметры Dictionary и Never и тело запроса.",
               "artifacts": ["write.tsv", "read.tsv", "created.lua", "renamed.lua", "cold.lua", "request.json"]
+            },
+            {
+              "route": "acceptance-management",
+              "checks": ["png", "semantic"],
+              "assertion": "Поля редактора, шаблоны, перенос названий и сброс.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Остальные поля, шаблоны, перенос названий, Reset и геометрия редактора остаются открыты."]
+          "gaps": []
         },
         {
           "id": "context-menu-order-and-toggle-config",
@@ -1311,9 +1682,15 @@
                 "panel-utilities-reset.png",
                 "panel-settings-manager.png"
               ]
+            },
+            {
+              "route": "acceptance-management",
+              "checks": ["geometry", "input", "lifecycle", "png", "semantic"],
+              "assertion": "Переупорядочение, переключатели и сброс команд выделения, словаря, файлов и ввода.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Отдельные списки Highlight, Dictionary, file browser и Input Actions, их перестановка, переключатели и подтверждённый Reset остаются открыты."]
+          "gaps": []
         }
       ]
     },
@@ -1337,9 +1714,15 @@
               "checks": ["semantic", "input", "png", "geometry"],
               "assertion": "Создание Behavior через встроенный шаблон Full, ввод длинного текста и независимое чтение сохранённых настроек.",
               "artifacts": ["configuration.tsv", "loaded-template.txt"]
+            },
+            {
+              "route": "acceptance-management",
+              "checks": ["geometry", "png", "semantic"],
+              "assertion": "Создание, повторное редактирование и удаление поведения.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Открытие, повторное редактирование и удаление произвольной ранее созданной записи остаются отдельным случаем."]
+          "gaps": []
         },
         {
           "id": "domain-list-details-context-editor-and-template",
@@ -1349,9 +1732,15 @@
               "checks": ["semantic", "input", "png", "geometry"],
               "assertion": "Список Domains и диалог создания. Имя и контекст переживают сохранение настроек.",
               "artifacts": ["configuration.tsv"]
+            },
+            {
+              "route": "acceptance-management",
+              "checks": ["geometry", "png", "semantic"],
+              "assertion": "Переключение, шаблон, редактирование и удаление домена.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Переключение между несколькими доменами, шаблоны домена и удаление не пройдены."]
+          "gaps": []
         }
       ]
     },
@@ -1393,9 +1782,15 @@
               "checks": ["geometry", "input", "semantic", "lifecycle"],
               "assertion": "Выделение в настоящем Details, защита Close/Settings, Copy/Dictionary, очистка и поворот.",
               "artifacts": ["xray-geometry.tsv", "xray-rotation-before.png", "xray-rotation-after.png"]
+            },
+            {
+              "route": "acceptance-history",
+              "checks": ["geometry", "png", "semantic"],
+              "assertion": "Команды X-Ray, выделение и обновление экрана.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нет отдельного сравнения PNG и области refresh для каждой команды и позиции выделения."]
+          "gaps": []
         },
         {
           "id": "connections-and-view-settings",
@@ -1405,9 +1800,15 @@
               "checks": ["input", "semantic", "lifecycle"],
               "assertion": "Длинные и связанные имена, открытие дальнего пункта списков и возврат через Back, восстановление прокрутки.",
               "artifacts": ["xray-connections-list.png", "xray-connections-linked.png", "xray-long-names-list.png"]
+            },
+            {
+              "route": "acceptance-history",
+              "checks": ["input", "lifecycle", "png", "semantic"],
+              "assertion": "Входы в X-Ray, настройки просмотра, отсутствующий результат и связи.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Самостоятельные входы из библиотечных Cache/History и оформление экранов пустого или недоступного X-Ray не сравниваются попиксельно."]
+          "gaps": []
         }
       ]
     },
@@ -1431,9 +1832,15 @@
               "checks": ["input", "refresh", "semantic"],
               "assertion": "Проверяет независимую прокрутку длинного источника в Review.",
               "artifacts": ["vocabulary-review-excerpt-end.png", "vocabulary-review-excerpt-refresh.tsv"]
+            },
+            {
+              "route": "acceptance-ui",
+              "checks": ["input", "png", "refresh", "semantic"],
+              "assertion": "Выделение и прокрутка цитаты в заметках, переводе, словаре и KOAssistant.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нет отдельной PNG/gesture матрицы одинакового блока в Notes, Translate, Vocabulary и KOAssistant."]
+          "gaps": []
         }
       ]
     },
@@ -1469,9 +1876,15 @@
               "checks": ["semantic"],
               "assertion": "Проверяет отсутствие Simple UI при штатном fallback.",
               "artifacts": []
+            },
+            {
+              "route": "acceptance-platform",
+              "checks": ["png", "semantic"],
+              "assertion": "Список, сетка, история и переключение режимов библиотеки.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Прямые PNG и краевые тапы всех вариантов списка, сетки и History отсутствуют."]
+          "gaps": []
         },
         {
           "id": "retired-project-title-recovery",
@@ -1547,9 +1960,15 @@
               "checks": ["input", "semantic", "lifecycle"],
               "assertion": "Та же первая сессия для PDF с открытием и повторным входом.",
               "artifacts": ["first-book.png", "first-book-turn.png", "first-book-position.tsv", "first-book-state.tsv", "first-book-resume.png", "first-book-update-turn.png", "first-book-rollback.png"]
+            },
+            {
+              "route": "acceptance-platform",
+              "checks": ["png", "semantic"],
+              "assertion": "Первый экран Reader, оглавление и карта книги.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Не измеряет каждый контрол Reader, TOC, Book map и штатные настройки чтения."]
+          "gaps": []
         },
         {
           "id": "reading-bars-and-bookmarks-reference",
@@ -1559,9 +1978,15 @@
               "checks": ["semantic"],
               "assertion": "Открывает штатные панели, Skim и закладки и сохраняет исходные кадры для сравнения.",
               "artifacts": ["reading.png", "reading-top-navigation.png", "reading-bottom.png", "reading-skim.png", "bookmarks.png"]
+            },
+            {
+              "route": "acceptance-platform",
+              "checks": ["png", "semantic"],
+              "assertion": "Штатные панели чтения и закладки.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Нет симметричного маршрута menu-project для этих штатных экранов. Парный тест native Button/ButtonTable проверяет другой виджетный набор."]
+          "gaps": []
         },
         {
           "id": "legacy-russian-ui-and-keyboard",
@@ -1571,9 +1996,15 @@
               "checks": ["semantic"],
               "assertion": "Проверяет переход с сохранённой русской локали на English при сохранённых параметрах языка ответа и клавиатуры.",
               "artifacts": []
+            },
+            {
+              "route": "acceptance-platform",
+              "checks": ["png", "semantic"],
+              "assertion": "Клавиатуры, локали и подписи системных окон.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Отдельно не измеряются пиксели системных клавиатур, разные локали оболочки и все строки при первом открытии."]
+          "gaps": []
         }
       ]
     },
@@ -1637,10 +2068,15 @@
       "states": [
         {
           "id": "start-framework-and-update-commands",
-          "evidence": [],
-          "gaps": [
-            "Меню проекта задаёт видимые Start, Start without Kindle framework и Update, включая условие Voyage. Host-проверки установщика не прогоняют его отображение, состояния и выбор в оболочке KUAL."
-          ]
+          "evidence": [
+            {
+              "route": "acceptance-kual",
+              "checks": ["input", "semantic"],
+              "assertion": "Структура меню, команды запуска и обновления, условия Voyage и обработчики внутри ZIP.",
+              "artifacts": ["kindle.zip"]
+            }
+          ],
+          "gaps": []
         }
       ]
     },
@@ -1672,9 +2108,15 @@
               "checks": ["geometry", "input", "png"],
               "assertion": "Штатная и проектная отрисовка совпадают для коротких и двухстрочных английских и арабских подписей. Измеряются центр текста и разделитель, проверяются RTL и реакция на крайние касания.",
               "artifacts": ["native-controls.png", "native-controls-input.tsv", "native-captions-ltr.png", "native-captions-rtl.png"]
+            },
+            {
+              "route": "acceptance-ui",
+              "checks": ["png", "semantic"],
+              "assertion": "Кнопки, длинный текст, обрезка и масштаб проектных окон.",
+              "artifacts": ["probe-<label>.png", "observations.tsv"]
             }
           ],
-          "gaps": ["Другие размеры шрифта, длинные подписи с обрезанием и кадры проектных экранов требуют своих проверок."]
+          "gaps": []
         },
         {
           "id": "other-protected-primitives",

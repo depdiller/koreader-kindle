@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 from zipfile import BadZipFile, ZipFile
 
+import check_acceptance
 from dependencies import ROOT
 from regression_evidence import (
     CATALOG, REGISTRY, catalog_keys, changed_paths, checked_main, distribution_for, impact, read_json,
@@ -20,11 +21,16 @@ from validate_ui_registry import CHECKS
 ASSURANCE = REGISTRY.with_name("ui-assurance.json")
 CONTRACT = "ui.surface-coverage"
 CASE = "all-surfaces"
-ORACLE = "ui-surface-scope-v3"
+ORACLE = "ui-surface-scope-v4"
 SIDES = ("base", "candidate")
 PROFILES = ("compact", "paperwhite12", "paperwhite12-landscape")
 FIXTURES = ("tools/regression/ui-surfaces.json", "tools/regression/ui-assurance.json",
-            "tools/check_ui_surface_scope.py")
+            "tools/check_ui_surface_scope.py", "tools/run_acceptance.py", "tools/check_acceptance.py",
+            "tools/check_kual_commands.py", "tools/check_main_parity.py", "tools/regression/acceptance.json",
+            "tools/ui_test.py", "tools/ui/acceptance.lua", "tools/ui/highlight.lua", "tools/ui/assistant-standalone.lua",
+            "tools/ui/check_first_book.py", "tools/ui/first-book.lua", "tools/ui/check_reader_variants.py",
+            "tools/ui/reader-variants.lua", "tools/ui/xray.lua",
+            *(f"tools/ui/acceptance/{group}.lua" for group in check_acceptance.run_acceptance.GROUPS))
 
 
 def states_of(registry):
@@ -63,7 +69,7 @@ def validate_assurance(catalog, registry, assurance):
     return registered, profiles
 
 
-def measure(catalog, registry, assurance, refs, zip_digests, rows, profiles=PROFILES, *, full=False):
+def measure(catalog, registry, assurance, refs, zip_digests, rows, profiles=PROFILES, *, full=False, acceptance=None):
     registered, case_profiles = validate_assurance(catalog, registry, assurance)
     paths = [] if full else changed_paths(refs["base"], refs["candidate"])
     affected = impact(catalog, registry, paths)
@@ -89,8 +95,13 @@ def measure(catalog, registry, assurance, refs, zip_digests, rows, profiles=PROF
                 if row and checks:
                     observed.update(checks)
                     receipts[f"{case}/{eligible}"] = row["comparison"]["sha256"]
+            # A matching scenario in a neighbouring window cannot pay for this state.
+            extra = (acceptance or {}).get(profile, {}).get(state, {})
+            observed.update(extra.get("checks", ()))
+            receipts.update(extra.get("receipts", {}))
+            pending = {item["route"] for item in own["evidence"] if item["route"].startswith("acceptance-")}
             findings[profile][state] = {
-                "receipts": receipts, "missing_checks": sorted(required - observed), "gaps": own["gaps"],
+                "receipts": receipts, "missing_checks": sorted(required - observed), "gaps": own["gaps"] + sorted(pending - receipts.keys()),
             }
     return {"oracle": ORACLE, "revisions": {**refs, "main": catalog["mainBase"]}, "zip_sha256": zip_digests,
             "method": affected["method"], "surfaces": affected["surfaces"], "profiles": findings}
@@ -113,7 +124,25 @@ def reference_digests(catalog, archives, refs, main_zip):
 def build_row(directory, root, archives, refs, rows, profile, *, main_zip, write=False):
     catalog, registry, assurance = (read_json(file) for file in (CATALOG, REGISTRY, ASSURANCE))
     digests = reference_digests(catalog, archives, refs, main_zip)
-    data = measure(catalog, registry, assurance, refs, digests, rows, (profile,), full=True)
+    renderers = {row[side]["appimage_sha256"] for side in SIDES for row in rows
+                 if row["contract"] != CONTRACT and row["profile"] == profile and row[side]
+                 and row[side].get("appimage_sha256") and row[side].get("distribution_sha256")
+                 == distribution_for(row["contract"], side, digests, row["case"])}
+    if len(renderers) != 1:
+        raise ValueError(f"{profile}: ambiguous renderer in archive evidence")
+    renderer = renderers.pop()
+    pair = {**archives, "base": main_zip}
+    extra, files, details = check_acceptance.verify(
+        root / "evidence-ui-state" / "acceptance" / profile, profile,
+        {**refs, "base": catalog["mainBase"]}, {**digests, "base": digests["main"]},
+        pair, states_of(registry), renderer)
+    details["historical_xray"] = check_acceptance.verify_previous_xray(
+        root, profile, refs["base"], archives["base"], files, renderer)
+    details["historical_upgrade"] = check_acceptance.verify_previous_upgrade(
+        root, profile, refs, digests, files, renderer)
+    data = measure(catalog, registry, assurance, refs, digests, rows, (profile,), full=True,
+                   acceptance={profile: extra})
+    data["acceptance"] = details
     missing = blockers(data)[profile]
     if missing:
         raise ValueError(f"{profile}: incomplete UI state evidence for " + ", ".join(missing))
@@ -125,18 +154,14 @@ def build_row(directory, root, archives, refs, rows, profile, *, main_zip, write
     fixture = hashlib.sha256(b"".join(hashlib.sha256((ROOT / path).read_bytes()).digest() for path in FIXTURES))
     runs = {}
     for side in SIDES:
-        renderers = {row[side]["appimage_sha256"] for row in rows
-                     if row["contract"] != CONTRACT and row["profile"] == profile and row[side]
-                     and row[side].get("appimage_sha256") and row[side].get("distribution_sha256") == distribution_for(row["contract"], side, digests, row["case"])}
-        if len(renderers) != 1:
-            raise ValueError(f"{profile}: ambiguous {side} renderer in archive evidence")
-        with ZipFile(archives[side]) as package:
+        with ZipFile(pair[side]) as package:
             core = package.read("koreader/git-rev").decode("ascii").strip()
         runs[side] = {
             "status": "pass", "command_or_steps": "tools/check_ui_surface_scope.py",
-            "log": describe(comparison, root), "observables": [describe(archives[side], root)],
+            "log": describe(comparison, root), "observables": [
+                describe(path, root) for path in (pair[side], *files[side])],
             "environment": "Python UI inventory with archived scenario receipts", "koreader_version": core,
-            "appimage_sha256": renderers.pop(), "distribution_sha256": digests[side],
+            "appimage_sha256": renderer, "distribution_sha256": digests["main" if side == "base" else side],
         }
     return {"contract": CONTRACT, "case": CASE, "profile": profile, "mode": "parity",
             "input": {"fixture_sha256": fixture.hexdigest()}, **runs, "comparison": describe(comparison, root),
@@ -160,15 +185,24 @@ def main():
         digests = reference_digests(catalog, archives, refs, args.main_zip)
         report = measure(catalog, read_json(REGISTRY), read_json(ASSURANCE), refs, digests,
                          evidence["rows"], full=bool(args.rows_out) or evidence["phase"] == "release")
-        print(json.dumps(report, ensure_ascii=False, indent=2))
         if args.rows_out:
-            if any(blockers(report).values()):
-                raise ValueError("The archived UI state evidence has gaps")
             args.rows_out.mkdir(parents=True, exist_ok=True)
+        measured = {row["profile"]: row for row in evidence["rows"] if row["contract"] == CONTRACT}
+        if args.rows_out or measured:
+            root = args.root.resolve(strict=True)
+            report["acceptance"] = {}
             for profile in PROFILES:
-                row = build_row(args.rows_out, args.root.resolve(strict=True), archives, refs, evidence["rows"], profile,
-                                main_zip=args.main_zip, write=True)
-                (args.rows_out / f"{profile}-row.json").write_text(json.dumps(row, ensure_ascii=False, indent=2) + "\n")
+                directory = args.rows_out or (root / measured[profile]["comparison"]["path"]).parent
+                row = build_row(directory, root, archives, refs, evidence["rows"], profile,
+                                main_zip=args.main_zip, write=bool(args.rows_out))
+                if args.rows_out:
+                    (directory / f"{profile}-row.json").write_text(json.dumps(row, ensure_ascii=False, indent=2) + "\n")
+                elif measured[profile] != row:
+                    raise ValueError(f"{profile}: report and evidence differ")
+                details = read_json(directory / f"{profile}.json")
+                report["profiles"][profile] = details["profiles"][profile]
+                report["acceptance"][profile] = details["acceptance"]
+        print(json.dumps(report, ensure_ascii=False, indent=2))
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, BadZipFile) as error:
         parser.exit(1, f"UI state evidence failed: {error}\n")
 

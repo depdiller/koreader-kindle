@@ -287,6 +287,11 @@ function Source.checkRequests(reader, output, replaceQuery, tap)
 end
 
 local function measure()
+    -- Drain dirty callbacks even if _checkTasks dispatched us before repaint.
+    -- A compiled trace can pin a closed widget through a callback constant.
+    -- Drop the trace cache before every sample, leaving all Lua roots intact.
+    UIManager:forceRePaint()
+    require("jit").flush()
     collectgarbage("collect")
     collectgarbage("collect")
     local status = assert(io.open("/proc/self/status"))
@@ -385,18 +390,19 @@ function Source.checkLifecycle(reader, output, replaceQuery, tap, finish)
                 assert(screen:getRotationMode() == initial_rotation and restored.scroll_text_w.v_scroll_bar.high == 1)
                 close(menu)
                 freed(restored)
-                UIManager:scheduleIn(0, cycle)
+                UIManager:tickAfterNext(cycle)
             end))
         end))
     end
     cycle = checked(function()
         local rss, heap, fds = measure()
-        local retained = 0
-        for _ in pairs(windows) do retained = retained + 1 end
-        report:write(("%d\t%d\t%.1f\t%d\t%d\n"):format(round, rss, heap, fds, retained))
+        local retained = {}
+        for name in pairs(windows) do retained[#retained + 1] = name end
+        report:write(("%d\t%d\t%.1f\t%d\t%d\n"):format(round, rss, heap, fds, #retained))
         report:flush()
         if round >= 2 then
-            assert(retained == 0, "Closed source or answer stayed reachable after GC")
+            assert(#retained == 0, ("Cycle %d retained closed widgets after GC: %s")
+                :format(round, table.concat(retained, ", ")))
             expected_fds = expected_fds or fds
             assert(expected_fds == fds, "Opening request sources leaked file descriptors")
         end
@@ -439,7 +445,7 @@ function Source.checkLifecycle(reader, output, replaceQuery, tap, finish)
             end))
         else
             toEnd(panel)
-            windows[1], windows[2] = owner, panel
+            windows.answer, windows.source = owner, panel
             if round % 2 == 0 then
                 local reopened
                 if round == 2 then
@@ -451,14 +457,16 @@ function Source.checkLifecycle(reader, output, replaceQuery, tap, finish)
                     reopened = openSource(owner, tap)
                 end
                 freed(panel)
-                windows[3] = reopened
+                windows.reopened = reopened
                 close(owner)
                 freed(reopened)
             else
                 close(owner)
                 freed(panel)
             end
-            UIManager:scheduleIn(0, cycle)
+            assert(not UIManager:isWidgetShown(owner) and _G.ActiveChatViewer ~= owner and not owner._actions_menu,
+                "Closing the answer did not release its window or source slot")
+            UIManager:tickAfterNext(cycle)
         end
     end)
     cycle()

@@ -1027,7 +1027,8 @@ local function checkRotatedCascade()
 end
 
 local function waitForReader(ready, deadline)
-    deadline = deadline or (time.now() + time.s(10))
+    -- Cold AppImage startup can overlap a first-run cache notification on a busy runner.
+    deadline = deadline or (time.now() + time.s(os.getenv("KINDLE_ACCEPT_GROUP") and 45 or 10))
     reader = require("apps/reader/readerui").instance
     local top = UIManager:getTopmostVisibleWidget()
     if reader and top == reader then

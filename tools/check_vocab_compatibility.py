@@ -17,7 +17,7 @@ from ui_test import checked_distribution
 
 ROOT = dependencies.ROOT
 CONTRACT = "vocab.sync-compatibility"
-ORACLE = "vocabulary-sync-compatibility-v1"
+ORACLE = "vocabulary-sync-compatibility-v2"
 FAULTS, MIXED = "transport-faults", "mixed-versions"
 FIXTURES = {
     FAULTS: ("tools/test-vocab-sync.lua", "tools/test-vocab-transports.lua"),
@@ -101,7 +101,7 @@ def run(install, scratch, expected, *args):
                 raise ValueError("The legacy vocabulary lost its downloaded definition")
 
 
-def transport_replay(install, scratch, modern, switch=False):
+def transport_replay(install, scratch, *, modern=True, switch=False):
     tries, writes = (1, 2) if modern else (2, 3)
     trace = "".join(f"{provider}\twal-conflict-accepted-loss\t{tries}\t3\t{writes}\n"
                     f"{provider}\tidempotent-repeat\t4\t{writes + 1}\n" for provider in PROVIDERS)
@@ -131,7 +131,7 @@ def mixed_replay(installs, workspace, side):
     recover = "".join(f"{case}\taccepted-then-failed\t1\t1\n{case}\trecovered\t1\t1\n" for case in FAILURES)
     old = "".join(f"{case}\tlegacy-peer-converged\t1\t1\n{case}\tlegacy-peer-idempotent\t1\t1\n"
                   for case in FAILURES)
-    for client, phase, trace in (("base", "seed", seed), (side, "recover", recover), ("base", "consume", old)):
+    for client, phase, trace in (("legacy", "seed", seed), (side, "recover", recover), ("legacy", "consume", old)):
         run(installs[client], workspace / phase, trace, "--mixed-versions", phase, str(shared))
     snapshots = {}
     for failure in FAILURES:
@@ -145,12 +145,10 @@ def mixed_replay(installs, workspace, side):
                 expected = {"origin": MIXED_WORDS["origin"]}
             elif file == "local-after-failure.db" and failure == "commit":
                 expected = {key: value for key, value in MIXED_WORDS.items() if key != "remote_word"}
-            marker = file == "modern/vocabulary_builder.sqlite3.sync" and side == "candidate"
+            marker = file == "modern/vocabulary_builder.sqlite3.sync"
             states[file] = observe_database(directory / file, expected, marker)
         snapshots[failure] = states
-    switched = ""
-    if side == "candidate":
-        _, switched = transport_replay(installs[side], workspace / "switch", True, switch=True)
+    _, switched = transport_replay(installs[side], workspace / "switch", switch=True)
     return snapshots, seed + recover + old + switched
 
 
@@ -159,13 +157,17 @@ def measure(directory, case, archives, write_logs=False):
     with tempfile.TemporaryDirectory(prefix="verified-vocab-compat-") as work:
         root = Path(work)
         installs, metadata = extract(archives, root)
+        if case == MIXED:
+            # Keep the old client's lost-response retry as a control, outside modern parity.
+            states, trace = transport_replay(installs["legacy"], root / "legacy-control", modern=False)
+            output["legacy"] = {**metadata["legacy"], "databases": states, "trace": trace}
         for side in SIDES:
             workdir = root / f"{case}-{side}"
             if case == MIXED:
                 workdir.mkdir()
                 snapshots, trace = mixed_replay(installs, workdir, side)
             else:
-                snapshots, trace = transport_replay(installs[side], workdir, side == "candidate")
+                snapshots, trace = transport_replay(installs[side], workdir)
             log = directory / f"{side}.log"
             if write_logs:
                 log.write_text(trace, encoding="utf-8")
@@ -187,8 +189,8 @@ def build_row(directory, root, case, archives):
 
     def evidence(side):
         observed = [archives[side]]
-        if case == MIXED and side == "candidate":
-            observed.append(archives["base"])
+        if case == MIXED:
+            observed.append(archives["legacy"])
         return {
             "status": "pass", "command_or_steps": "tools/test-vocab-sync.lua --" + case,
             "log": describe(directory / f"{side}.log", root), "observables": [describe(file, root) for file in observed],
@@ -210,9 +212,14 @@ def main():
     parser.add_argument("--evidence-root", type=Path, required=True)
     parser.add_argument("--base-zip", type=Path, required=True)
     parser.add_argument("--candidate-zip", type=Path, required=True)
+    parser.add_argument("--legacy-zip", type=Path, help="Historical peer for mixed-versions seed and consume")
     args = parser.parse_args()
+    if args.case == MIXED and not args.legacy_zip:
+        parser.error("mixed-versions requires --legacy-zip")
     args.directory.mkdir(parents=True, exist_ok=True)
     archives = {"base": args.base_zip, "candidate": args.candidate_zip}
+    if args.case == MIXED:
+        archives["legacy"] = args.legacy_zip
     try:
         row = build_row(args.directory, args.evidence_root.resolve(strict=True), args.case, archives)
         print(json.dumps(row, indent=2))

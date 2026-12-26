@@ -158,6 +158,14 @@ local function run(reader)
     notice("Updated: Offline Provider")
     assert(not UIManager:isWidgetShown(edit))
     snapshot(plugin, "edited")
+    if os.getenv("KINDLE_CONFIGURATION_CASE") == "provider-form" then
+        assert(UIManager:getTopmostVisibleWidget() == reader)
+        UIManager:forceRePaint()
+        screen:shot(output .. "/assistant-settings.png")
+        log:close()
+        reader:onClose(false)
+        return
+    end
     plugin:showDictionaryPopupManager()
     local menu = find("Dictionary Popup")
     shot("dictionary-before", menu)

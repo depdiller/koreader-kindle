@@ -4,39 +4,47 @@
     "reader.selection/book-action-row": [
       "geometry",
       "input",
+      "png",
       "semantic"
     ],
     "reader.selection/dropdown-placement-and-close": [
       "geometry",
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "reader.selection/overflow-full-action-name": [
       "geometry",
       "input",
+      "png",
       "semantic"
     ],
     "reader.selection/no-flash-variants": [
+      "png",
       "refresh",
       "semantic"
     ],
     "reader.saved-highlight/saved-highlight-menu-and-style": [
       "geometry",
       "input",
+      "png",
       "semantic"
     ],
     "reader.saved-highlight/overlap-chooser": [
       "input",
+      "png",
       "semantic"
     ],
     "reader.pdf-range/reflow-and-cross-page-range": [
       "geometry",
       "input",
+      "png",
       "semantic"
     ],
     "reader.pdf-range/write-delete-and-partial-failure": [
       "lifecycle",
+      "png",
       "semantic"
     ],
     "lookup.dictionary/single-saved-and-multiple-actions": [
@@ -55,12 +63,14 @@
       "geometry",
       "input",
       "lifecycle",
+      "png",
       "refresh",
       "semantic"
     ],
     "lookup.dictionary/html-and-nested-selection": [
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "lookup.dictionary/wikipedia": [
@@ -73,29 +83,33 @@
     "lookup.translation/result-dock-short-and-long": [
       "geometry",
       "input",
+      "png",
       "semantic"
     ],
     "lookup.translation/copy-more-selection-and-handoff": [
       "geometry",
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "vocabulary.capture/compare-save-and-conflict": [
       "geometry",
-      "png",
-      "refresh",
       "input",
       "lifecycle",
+      "png",
+      "refresh",
       "semantic"
     ],
     "vocabulary.words/initialization-and-retry": [
       "lifecycle",
+      "png",
       "semantic"
     ],
     "vocabulary.words/empty-one-page-and-multipage": [
       "geometry",
       "input",
+      "png",
       "semantic"
     ],
     "vocabulary.words/search-and-book-filter": [
@@ -126,12 +140,14 @@
     "vocabulary.card/card-menu-format-editor-and-remove": [
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "vocabulary.source-and-passage/source-details-and-book-page": [
       "geometry",
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "vocabulary.sync-settings/target-chooser-settings-and-confirmations": [
@@ -152,23 +168,27 @@
       "geometry",
       "input",
       "lifecycle",
+      "png",
       "refresh",
       "semantic"
     ],
     "notes.editor/preview-and-save-failure": [
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "notes.view-and-bookmarks/reader-note-bookmarks-details-and-navigation": [
       "geometry",
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "notes.view-and-bookmarks/note-full-passage-and-source-menu": [
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "assistant.popup/quick-define-explain-and-ai-dictionary": [
@@ -183,21 +203,25 @@
       "geometry",
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "assistant.popup/answer-selection-and-note-handoff": [
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "assistant.viewer/full-chat-long-short-markdown-and-rtl": [
       "geometry",
       "input",
+      "png",
       "semantic"
     ],
     "assistant.viewer/more-copy-view-settings-and-language": [
       "geometry",
       "input",
+      "png",
       "refresh",
       "semantic"
     ],
@@ -205,15 +229,18 @@
       "geometry",
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "assistant.viewer/links-and-choice-dialogs": [
+      "png",
       "semantic"
     ],
     "assistant.composer/ask-reply-compose-rotate-and-restore": [
       "geometry",
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "assistant.composer/dialog-utilities-pickers-and-presets": [
@@ -227,10 +254,12 @@
       "geometry",
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "assistant.stream/scroll-and-autoscroll": [
       "input",
+      "png",
       "refresh",
       "semantic"
     ],
@@ -238,6 +267,7 @@
       "geometry",
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "assistant.quick-panels/standalone-quick-panels": [
@@ -250,35 +280,42 @@
       "geometry",
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "assistant.history/history-detail-save-reopen-and-rename": [
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "assistant.history/history-bulk-delete-and-retry": [
       "input",
+      "png",
       "semantic"
     ],
     "assistant.export/clipboard-file-and-folder-selector": [
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "assistant.notebook-and-metadata/save-target-title-and-notebook-editor": [
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "assistant.notebook-and-metadata/book-stars-tags-pins": [
       "input",
+      "png",
       "semantic"
     ],
     "assistant.artifacts/collections-artifacts-and-pinned": [
       "geometry",
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "assistant.book-picker/multi-book-selection-and-filters": [
@@ -294,17 +331,20 @@
       "semantic"
     ],
     "assistant.settings/gestures-context-backup-update-and-about": [
+      "png",
       "semantic"
     ],
     "assistant.action-and-prompt-management/action-list-detail-and-editor-steps": [
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "assistant.action-and-prompt-management/context-menu-order-and-toggle-config": [
       "geometry",
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "assistant.behaviors-and-domains/behavior-list-detail-edit-and-template": [
@@ -330,20 +370,24 @@
       "geometry",
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "xray.details/connections-and-view-settings": [
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "reader.scrollable-quote/selection-and-embedded-quote": [
       "input",
+      "png",
       "refresh",
       "semantic"
     ],
     "reader.library/simple-standard-and-layout-picker": [
       "input",
+      "png",
       "semantic"
     ],
     "reader.library/retired-project-title-recovery": [
@@ -366,12 +410,15 @@
     "reader.first-book-and-native-shell/open-resume-and-first-render": [
       "input",
       "lifecycle",
+      "png",
       "semantic"
     ],
     "reader.first-book-and-native-shell/reading-bars-and-bookmarks-reference": [
+      "png",
       "semantic"
     ],
     "reader.first-book-and-native-shell/legacy-russian-ui-and-keyboard": [
+      "png",
       "semantic"
     ],
     "reader.cover-and-screenshot/custom-cover-confirmation-and-error": [
@@ -393,6 +440,7 @@
       "semantic"
     ],
     "kual.launch-menu/start-framework-and-update-commands": [
+      "input",
       "semantic"
     ],
     "native.button-controls/button-and-button-table-with-overlay": [
@@ -596,7 +644,12 @@
     "vocabulary.words/search-and-book-filter": [
       {
         "case": "ui.rendered-geometry/vocabulary-search-and-filter",
-        "checks": ["geometry", "input", "png", "semantic"]
+        "checks": [
+          "geometry",
+          "input",
+          "png",
+          "semantic"
+        ]
       }
     ],
     "vocabulary.words/menu-backdrop": [
@@ -630,7 +683,13 @@
     "vocabulary.review/prompt-empty-due-and-answer": [
       {
         "case": "ui.rendered-geometry/vocabulary-review-prompt",
-        "checks": ["geometry", "input", "png", "refresh", "semantic"]
+        "checks": [
+          "geometry",
+          "input",
+          "png",
+          "refresh",
+          "semantic"
+        ]
       },
       {
         "case": "vocab.storage-and-review/write-and-grade",
@@ -829,11 +888,21 @@
     "assistant.quick-panels/standalone-quick-panels": [
       {
         "case": "assistant.integration-modes/standalone-actions",
-        "checks": ["semantic", "input", "lifecycle", "png", "geometry"]
+        "checks": [
+          "semantic",
+          "input",
+          "lifecycle",
+          "png",
+          "geometry"
+        ]
       },
       {
         "case": "assistant.integration-modes/history-export-and-reload",
-        "checks": ["semantic", "input", "lifecycle"]
+        "checks": [
+          "semantic",
+          "input",
+          "lifecycle"
+        ]
       }
     ],
     "assistant.quick-panels/standalone-grid-and-menu-stub": [
@@ -928,7 +997,13 @@
     "assistant.file-manager-actions/file-browser-action-menus": [
       {
         "case": "assistant.file-manager-actions/file-browser-action-menus",
-        "checks": ["semantic", "input", "png", "lifecycle", "geometry"]
+        "checks": [
+          "semantic",
+          "input",
+          "png",
+          "lifecycle",
+          "geometry"
+        ]
       }
     ],
     "xray.details/entry-and-details-selection": [
@@ -1026,7 +1101,12 @@
     "reader.input-and-wake/reset-after-scroll-and-reader-close": [
       {
         "case": "platform.reader/input-and-wake",
-        "checks": ["semantic", "input", "lifecycle", "refresh"]
+        "checks": [
+          "semantic",
+          "input",
+          "lifecycle",
+          "refresh"
+        ]
       },
       {
         "case": "platform.scroll-reset/interrupted-pan",

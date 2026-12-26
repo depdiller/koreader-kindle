@@ -168,6 +168,7 @@ local function sidecars(reader, output, record)
 end
 
 return function(reader, output, record, assets)
-    processes(record, assets)
-    sidecars(reader, output, record)
+    local scope = os.getenv("KINDLE_DATA_SCOPE")
+    if scope ~= "runtime.data-repairs" then processes(record, assets) end
+    if scope ~= "runtime.data-overrides" then sidecars(reader, output, record) end
 end

@@ -8,6 +8,11 @@ import json
 import math
 from pathlib import Path
 import re
+import subprocess
+import sys
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 ORACLE = "dictionary-pencil-edges-v2"
@@ -103,13 +108,39 @@ def describe(path, root):
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
+def vocabulary_command(scenario, side):
+    env = "KINDLE_DESIGN_BASELINE=1 " if side == "base" and scenario != "pencil" else ""
+    return f"{env}tools/ui_test.py --distribution-zip … --vocabulary {scenario}"
+
+
+def vocabulary_fixtures(measured, scenario, read_harness):
+    """Bind the two staged probe sets to their actual revisions, including the legacy Lua files."""
+    from ui_test import HISTORICAL, VOCABULARY_PROBES, git
+
+    current = {path: {"revision": "harness_commit", "sha256": hashlib.sha256(read_harness(path)).hexdigest()}
+               for path in FIXTURES}
+    fixtures = {}
+    for side in ("base", "candidate"):
+        files = current.copy()
+        if measured[side]["source"] == HISTORICAL:
+            pinned = {"tools/ui/highlight.lua": HISTORICAL}
+            if scenario in ("bootstrap", "words-boundary"):
+                pinned["tools/ui/vocabulary.lua"] = VOCABULARY_PROBES
+                pinned["tools/ui/action-geometry.lua"] = VOCABULARY_PROBES
+            for path, ref in pinned.items():
+                files[path] = {"revision": ref, "sha256": hashlib.sha256(git("show", f"{ref}:{path}")).hexdigest()}
+        fixtures[side] = files
+    measured["fixtures"] = fixtures
+    return hashlib.sha256(json.dumps(fixtures, sort_keys=True).encode()).hexdigest()
+
+
 def build_row(before, after, comparison, root, harness):
     def run(directory, failing):
         profile = json.loads((directory / "profile.json").read_bytes())
         log, files = evidence_files(directory, "base" if failing else "candidate")
         result = {
             "status": "expected-fail" if failing else "pass",
-            "command_or_steps": "tools/ui_test.py --distribution-zip … --vocabulary manual",
+            "command_or_steps": vocabulary_command("pencil", "base" if failing else "candidate"),
             "log": describe(log, root),
             "observables": [describe(file, root) for file in files],
             "distribution_sha256": profile["distribution_sha256"],
@@ -122,13 +153,11 @@ def build_row(before, after, comparison, root, harness):
         return result
 
     data = compare(before, after)
-    fixture = hashlib.sha256()
-    for path in FIXTURES:
-        fixture.update(hashlib.sha256((harness / path).read_bytes()).digest())
+    fixture = vocabulary_fixtures(data, "pencil", lambda path: (harness / path).read_bytes())
     comparison.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return {
         "contract": "lookup.pencil-target", "case": "usable-edges", "profile": data["profile"], "mode": "repair",
-        "input": {"fixture_sha256": fixture.hexdigest()},
+        "input": {"fixture_sha256": fixture},
         "base": run(before, True), "candidate": run(after, False), "comparison": describe(comparison, root),
         "oracle_version": ORACLE, "normalization": [], "allowed_deltas": ALLOWED_DELTAS,
     }
@@ -148,7 +177,7 @@ def main():
                             Path(__file__).resolve().parents[2])
                   if args.evidence_root else compare(args.base, args.candidate))
         print(json.dumps(result, indent=2))
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Dictionary repair evidence failed: {error}\n")
 
 

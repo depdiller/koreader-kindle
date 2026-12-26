@@ -41,7 +41,7 @@ def fixture_digest():
     return value.hexdigest()
 
 
-def exercise(directory, profile, source, archive, appimage):
+def exercise(directory, profile, source, archive, appimage, case):
     # reader.lua runs from the extracted application, outside the harness cwd.
     directory = directory.absolute()
     directory.mkdir(parents=True)
@@ -50,18 +50,19 @@ def exercise(directory, profile, source, archive, appimage):
         "--ref", source, "--menu-design", "project", "--appimage", str(appimage),
         "--profile", profile, "--cycles", "1", "--output", str(directory), "--distribution-zip", str(archive),
     ])
-    run(args, directory, source, archive)
+    run(args, directory, source, archive, case)
     require(fixture_digest() == fixture, "Fixtures changed during the run")
     (directory / "runner.json").write_text(json.dumps({"source": source, "profile": profile,
             "distribution_sha256": ui_test.checked_distribution(archive), "fixture_sha256": fixture}) + "\n")
 
 
-def run(args, directory, source, archive):
+def run(args, directory, source, archive, case):
     launch = subprocess.run
 
     def audit(command, *args, **kwargs):
         if not isinstance(command, list) or command[0] != "./reader.lua":
             return launch(command, *args, **kwargs)
+        kwargs["env"]["KINDLE_CONFIGURATION_CASE"] = case or "all"
         path = Path(kwargs["env"]["KO_HOME"]) / "patches/299-ui-test.lua"
         path.write_bytes((ui_test.ASSETS / "assistant-configuration.lua").read_bytes())
         return launch(command, *args, **kwargs)
@@ -177,7 +178,10 @@ def observe(folder, case, size, archive, failed):
         else:
             require(groups, "Missing initial scene")
             scene["events"].append(line)
-    require(tuple(groups) == (*PROVIDER_SCENES, *EDITOR_SCENES), "Incomplete or reordered scenes")
+    # The editors start with the actual saved provider settings.
+    complete = (*PROVIDER_SCENES, *EDITOR_SCENES)
+    require(tuple(groups) == complete or (case == PROVIDER and tuple(groups) == tuple(PROVIDER_SCENES)),
+            "Incomplete or reordered scenes")
     specs = PROVIDER_SCENES if case == PROVIDER else EDITOR_SCENES
     results = {}
     for name, (title, names, target, events) in specs.items():
@@ -328,6 +332,7 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--evidence-root", type=Path, required=True)
     parser.add_argument("--profile", choices=("compact", "paperwhite12", "paperwhite12-landscape"), required=True)
+    parser.add_argument("--case", choices=(CASE, PROVIDER), help="compare one case when the baselines differ")
     parser.add_argument("--appimage", type=Path, help="execute all scenarios before comparing the two distributions")
     for side in SIDES:
         parser.add_argument("--" + side, required=True)
@@ -339,8 +344,8 @@ def main():
                 for side in SIDES}
         if args.appimage:
             for side in SIDES:
-                exercise(args.directory / side, args.profile, refs[side], archives[side], args.appimage)
-        for case in cases(args.profile):
+                exercise(args.directory / side, args.profile, refs[side], archives[side], args.appimage, args.case)
+        for case in ((args.case,) if args.case else cases(args.profile)):
             row = build_row(args.directory, args.profile, args.evidence_root, archives, case, write=True)
             data = json.loads((args.directory / (case + ".json")).read_bytes())
             for side in SIDES:
