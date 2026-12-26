@@ -40,7 +40,8 @@ DICTIONARY_SCENES = ("ltr", "direct", "russian", "rtl")
 RATINGS = ("review-ratings", "review-ratings-long")
 OVERLAY = (
     "patches/2-action-layout.lua", "patches/kindlehf/ui/action-rows.lua",
-    "patches/kindlehf/ui/action-anchors.lua", "plugins/koassistant.koplugin/koassistant_ui/action_grid.lua",
+    "patches/kindlehf/ui/action-anchors.lua", "patches/kindlehf/ui/action-placement.lua",
+    "plugins/koassistant.koplugin/koassistant_ui/action_grid.lua",
 )
 
 

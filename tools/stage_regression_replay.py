@@ -75,7 +75,7 @@ def stage(report_path, root, output, main_zip=None):
 
 On Ubuntu 24.04, check out the harness commit `{report["harness_commit"]}`
 with the recorded base and candidate commits in Git history. Install the project
-build dependencies and the verifier packages `luajit`, `libutf8proc-dev`,
+build dependencies and the verifier packages `luajit`, `lua-lpeg`, `libutf8proc-dev`,
 `python3-jsonschema`, `python3-pypdf` and `python3-pil`. The composition
 oracle also uses the pinned build inputs.
 

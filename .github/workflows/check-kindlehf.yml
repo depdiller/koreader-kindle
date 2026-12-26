@@ -1216,7 +1216,7 @@ jobs:
       - name: Verify report schema, artifact hashes and rendered measurements
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends luajit libutf8proc-dev python3-jsonschema python3-pypdf python3-pil
+          sudo apt-get install -y --no-install-recommends luajit lua-lpeg libutf8proc-dev python3-jsonschema python3-pypdf python3-pil
           base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
           /usr/bin/python3 tools/regression_evidence.py assemble evidence/*/row.json \
             --base "$base" --phase local > evidence/pencil-repair.json
@@ -1314,7 +1314,7 @@ jobs:
             --candidate-zip checked-package/kindle.zip > evidence-ui-row-allocations/row.json
           /usr/bin/python3 tools/regression_evidence.py assemble evidence-ui-state/rows/*/*/row.json \
             --base "$base" --phase local > evidence-ui-state/rows.json
-          combined=(--root .
+          combined=(
             checked-package/package-evidence/*-row.json evidence-window-ownership/host/row.json
             checked-package/release-inputs/*-row.json
             evidence-vocabulary-reset/row.json evidence-statistics-sync/row.json evidence-patch-hooks/*/row.json
@@ -1338,7 +1338,7 @@ jobs:
             --inventory checked-package/inventory/full-item.json
             --inventory checked-package/inventory/addons-only-item.json
             --base "$base")
-          /usr/bin/python3 tools/regression_evidence.py assemble "${combined[@]}" --phase local > combined-regression-evidence.json
+          /usr/bin/python3 tools/regression_evidence.py assemble --root . "${combined[@]}" --phase local > combined-regression-evidence.json
           replay="$RUNNER_TEMP/verified-evidence"
           /usr/bin/python3 -B tools/stage_regression_replay.py --main-zip "main-reference/kindle.zip" combined-regression-evidence.json --root . --output "$replay"
           /usr/bin/python3 tools/regression_evidence.py verify --main-zip "$replay/main-reference/kindle.zip" "$replay/combined-regression-evidence.json" \
@@ -1352,7 +1352,7 @@ jobs:
             /usr/bin/python3 tools/check_ui_surface_scope.py --main-zip "main-reference/kindle.zip" combined-regression-evidence.json --root . \
               --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip \
               --rows-out evidence-ui-coverage > /dev/null
-            /usr/bin/python3 tools/regression_evidence.py assemble "${combined[@]}" evidence-ui-coverage/*-row.json \
+            /usr/bin/python3 tools/regression_evidence.py assemble --root . evidence-ui-coverage/*-row.json "${combined[@]}" \
               --phase release > release-regression-evidence.json
             release="$RUNNER_TEMP/verified-release-evidence"
             /usr/bin/python3 -B tools/stage_regression_replay.py --main-zip "main-reference/kindle.zip" release-regression-evidence.json --root . --output "$release"

@@ -426,12 +426,23 @@ if statistics_only then
     return
 end
 
+local function hasTargetMarker(path)
+    return withDatabase(path, function(conn)
+        return conn:rowexec("SELECT name FROM sqlite_master WHERE name = 'kindlehf_sync_target'") ~= nil
+    end)
+end
+
 local function seedCache(path, base, target)
     local current = readFile(path)
     writeFile(path, readFile(base))
     transport(path, { { download_status = 404, upload_status = 201 } }, target)
     assert(run(path, nil, target), warnings[#warnings] or "Could not establish a common ancestor fixture")
     local cache = path .. ".sync"
+    -- The archived client stores an unbound ancestor without a target table.
+    if not hasTargetMarker(cache) then
+        writeFile(path, current)
+        return
+    end
     local marker = withDatabase(cache, function(conn)
         return conn:rowexec("SELECT target FROM kindlehf_sync_target")
     end)
@@ -450,12 +461,6 @@ local function withCache(name, local_words, base_words)
     local path = fixture(name, local_words)
     seedCache(path, fixture(name .. "-cache", base_words))
     return path
-end
-
-local function hasTargetMarker(path)
-    return withDatabase(path, function(conn)
-        return conn:rowexec("SELECT name FROM sqlite_master WHERE name = 'kindlehf_sync_target'") ~= nil
-    end)
 end
 
 if arg[3] == "--mixed-versions" or arg[3] == "--transport-faults" then
