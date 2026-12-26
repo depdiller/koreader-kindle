@@ -296,7 +296,7 @@ def main() -> None:
             ref = source_ref(args.ref)
             exercise(args.output, args.profile, ref, args.distribution_zip, args.appimage)
         else:
-            row = build_row(args.directory, args.profile, args.evidence_root, args.base_zip, source_ref(args.base_ref),
+            row = build_row(args.directory, args.profile, args.evidence_root.resolve(strict=True), args.base_zip, source_ref(args.base_ref),
                             args.candidate_zip, source_ref(args.candidate_ref), write=True)
             (args.directory / ("row-" + CASE + ".json")).write_text(json.dumps(row, indent=2) + "\n")
     except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as error:

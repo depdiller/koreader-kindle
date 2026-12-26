@@ -305,11 +305,10 @@ def measure(directory, profile, archives, case):
         new = runs["candidate"]["results"][mode]
         if mode in locale.LIBRARIES:
             require(old["settings"] == new["settings"] and old["trace"] == new["trace"], "Library behavior changed")
-            for frame in ("highlight", "pdf-full-name", "pdf-unlocked"):
-                if frame in old["frames"]:
-                    require(old["frames"][frame] == new["frames"][frame], f"{mode}: {frame} changed")
         else:
             require(old == new, f"{mode}: platform behavior or pixels changed")
+    if case == LOCKED:
+        locale.compare_library_frames(runs)
     return {"oracle": ORACLE, "case": case, "profile": profile, "fixture_sha256": fixture,
             "environment": environment, "runs": runs}
 

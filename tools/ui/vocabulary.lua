@@ -2253,10 +2253,14 @@ local function checkDictionaryXrayRelease(reader, nextStep, finish)
     local function afterRelease(key, step)
         -- Visibility must change synchronously. Check Lua reachability after
         -- gesture dispatch, repaint and input-loop temporaries have unwound.
+        -- LuaJIT can keep a constant from a compiled trace alive. Drop traces
+        -- before testing reachability from the live window graph.
+        local jit = require("jit")
         local deadline = time.now() + time.s(1)
         local function check()
             local ok, err = xpcall(function()
                 UIManager:forceRePaint()
+                jit.flush()
                 collectgarbage("collect")
                 collectgarbage("collect")
                 if not windows[key] then
@@ -2278,6 +2282,7 @@ local function checkDictionaryXrayRelease(reader, nextStep, finish)
         afterRelease("Reader", function()
             UIManager:close(browser._detail_viewer)
             UIManager:close(browser.menu)
+            assert(not browser._detail_viewer and not browser.menu, "Closed X-Ray is still registered")
             afterRelease("detail", function()
                 if previous_actions then
                     settings:saveSetting("dictionary_popup_actions", previous_actions)

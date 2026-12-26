@@ -22,11 +22,12 @@ CHAT = "chat-and-stream"
 DOCUMENT = "document-lifetime"
 CONTRACT = "assistant.flows"
 CASES = (CHAT, DOCUMENT)
-ORACLE = "integrated-assistant-flows-v1"
+ORACLE = "integrated-assistant-flows-v2"
+SINGLE_CARD_BASE = "32335ffe8b81827dc6cb5f74f382a474c0b8328d"
 SCENARIOS = ("en", "ru", "stream")
 DOCUMENT_SCENARIO = "tools/ui/assistant-document-lifetime.lua"
 CASE_NORMALIZATIONS = {
-    CHAT: ["history:creation-minute"],
+    CHAT: ["history:creation-minute", "more:revision-specific-close-mode"],
     DOCUMENT: ["book-text:pagination-whitespace"],
 }
 ALLOWED_DELTAS: dict[str, list[str]] = {case: [] for case in CASES}
@@ -305,6 +306,20 @@ def measure(directory: Path, case: str, profile: str) -> dict[str, object]:
         revisions[side] = revision
         frames[side] = {key: cast(dict[str, str], report.pop("frames")) for key, report in reports.items()}
         observations[side] = reports
+    close_modes: dict[str, dict[str, str]] = {}
+    if case == CHAT:
+        # 32335ff uses ButtonDialog's default close. Since 8d22a5e showActionsMenu
+        # requests a non-flashing repaint. Check each mode before comparing regions.
+        for side in SIDES:
+            expected = "flashui" if revisions[side]["source"] == SINGLE_CARD_BASE else "ui"
+            close_modes[side] = {}
+            for language in SCENARIOS[:2]:
+                trace = cast(list[list[str]], observations[side][language]["refresh"])
+                closing = [row for row in trace if row[0] == "close"]
+                if len(closing) != 1 or closing[0][1] != expected:
+                    raise ValueError(f"{directory}: {side}/{language} expected one More close in {expected}: {closing}")
+                close_modes[side][language] = closing[0][1]
+                closing[0][1] = "verified-close"
     if observations["base"] != observations["candidate"]:
         raise ValueError(f"{directory}: {case} observations changed across the exact packages")
     for route, base_frames in frames["base"].items():
@@ -313,7 +328,8 @@ def measure(directory: Path, case: str, profile: str) -> dict[str, object]:
             # The History PNG contains the exported chat's actual creation minute.
             if name != "chat-multi-book-history-export.png" and digest != candidate_frames[name]:
                 raise ValueError(f"{directory}: {route}/{name} changed across the exact packages")
-    return {"oracle": ORACLE, "revisions": revisions, "frames": frames, "observed": observations["base"]}
+    return {"oracle": ORACLE, "revisions": revisions, "frames": frames, "observed": observations["base"],
+            "more_close_modes": close_modes}
 
 
 def build_row(directory: Path, case: str, profile: str, root: Path) -> dict[str, object]:

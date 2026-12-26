@@ -18,7 +18,7 @@ CATALOG = dependencies.ROOT / "tools/regression/catalog.json"
 SCHEMA = CATALOG.with_name("evidence.schema.json")
 REGISTRY = CATALOG.with_name("ui-surfaces.json")
 INSTALL_DELTA = CATALOG.with_name("install-delta.json")
-# One baseline per contract, including all host and UI cases. Inventory and
+# The default baseline is selected by contract, with explicit per-case exceptions. Inventory and
 # historical repair controls always use the reviewed baseline.
 MAIN_CONTRACTS = frozenset({
     "selection.menus", "ui.rendered-geometry", "lookup.results", "notes.editor",
@@ -143,7 +143,11 @@ def checked_main(catalog, archive):
 
 
 def uses_main(contract, case):
-    return contract in MAIN_CONTRACTS or (contract, case) == ("ui.row-layout", "review-rating-inset")
+    return contract in MAIN_CONTRACTS or (contract, case) in {
+        ("ui.row-layout", "review-rating-inset"),
+        ("ui.reader-variants", "epub-selection"),
+        ("ui.reader-variants", "pdf-range"),
+    }
 
 
 def distribution_for(contract, side, digests, case=None):

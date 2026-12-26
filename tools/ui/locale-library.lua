@@ -67,6 +67,11 @@ if original then
         return quit(self, ...)
     end
     return function(...)
+        -- highlight.png belongs to the revision-specific selection toolbar.
+        -- Capture the actual Reader after dismissal, before the library opens.
+        assert(ReaderUI.instance and UIManager:getTopmostVisibleWidget() == ReaderUI.instance)
+        UIManager:forceRePaint()
+        screen:shot(output .. "/library-reader.png")
         local shot, own = screen.shot, rawget(screen, "shot")
         screen.shot = function(self, path, ...)
             local frame = path:match("/([^/]+)%.png$")

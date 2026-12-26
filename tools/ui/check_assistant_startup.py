@@ -7,7 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
-import tempfile
+import shutil
 from typing import TypedDict
 from unittest.mock import patch
 
@@ -154,13 +154,8 @@ def run(ref: str | None, archive: Path | None, appimage: Path, profile: str, out
     source = ["--ref", ref, "--distribution-zip", str(archive)] if archive and ref else ["--worktree"]
     argv = ["ui_test.py", *source, "--appimage", str(appimage), "--profile", profile,
             "--output", str(output), "--timeout", str(timeout), "--cycles", "1"]
-    with tempfile.TemporaryDirectory(prefix="assistant-startup-") as directory:
-        assets = Path(directory)
-        for name in ("koassistant-four-actions.lua", "quote-scroll.lua"):
-            (assets / name).symlink_to(ASSETS / name)
-        (assets / "highlight.lua").symlink_to(ASSETS / "assistant-startup.lua")
-        with patch.object(ui_test, "ASSETS", assets), patch.object(sys, "argv", argv):
-            ui_test.main()
+    with patch.object(sys, "argv", argv):
+        ui_test.main(install_probe=lambda path: shutil.copyfile(ASSETS / "assistant-startup.lua", path))
     require(digest == fixture_digest(), "Assistant startup fixture changed during the run")
     (output / "assistant-startup-runner.json").write_text(json.dumps(
         {"case": CASE, "oracle": ORACLE, "fixture_sha256": digest}) + "\n", encoding="utf-8")

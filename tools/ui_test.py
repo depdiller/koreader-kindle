@@ -308,25 +308,6 @@ def exercise(args, output, core, source, digest, distribution_digest, *, install
                 target = overlay / relative
                 (application / relative).write_bytes(target.read_bytes() if target.is_file() else expected)
 
-        if (staged / build.MUPDF_WRAPPER).is_file():
-            def source_bytes(relative):
-                if args.worktree:
-                    return (build.ROOT / relative).read_bytes()
-                return git("show", f"{source}:{relative.as_posix()}")
-
-            folder = build.PDF_NOTE_RUNTIME
-            native_lock = json.loads(source_bytes(folder / "lock.json"))
-            pin = native_lock["targets"].get(platform.machine())
-            if not pin or native_lock["koreader_commit"] != core["commit"]:
-                raise ValueError("No matching desktop build of the PDF note wrapper")
-            library = application / build.MUPDF_WRAPPER
-            if dependencies.sha256(library) != pin["stock_sha256"]:
-                raise ValueError("AppImage MuPDF differs from the PDF note native build lock")
-            data = source_bytes(folder / platform.machine() / library.name)
-            if hashlib.sha256(data).hexdigest() != pin["binary_sha256"]:
-                raise ValueError("Desktop MuPDF differs from the PDF note native build lock")
-            library.write_bytes(data)
-
         home = workspace / "profile"
         home.mkdir()
         if staged:

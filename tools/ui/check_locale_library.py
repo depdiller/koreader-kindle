@@ -155,6 +155,7 @@ def inspect(folder, mode, initial, width, height):
     require(rows == expected, f"{folder}: wrong trace {rows!r}, expected {expected!r}")
     frames = ["highlight"]
     if library:
+        frames.append("library-reader")
         frames.extend(row.split("\t")[0] for row in rows)
     images = {}
     for frame in frames:
@@ -167,6 +168,29 @@ def inspect(folder, mode, initial, width, height):
         require((folder / "library-reselect-grid.txt").read_text() == "mosaic_text\n", "Grid changed on reselection")
         require(images["pdf-error"] != images["pdf-password"], "Wrong password did not change the prompt")
     return {"trace": rows, "frames": images}
+
+
+def compare_library_frames(runs):
+    # The single-card toolbar starts with Dictionary, newer toolbars with Search.
+    # Require exact replay within each ZIP, and across ZIPs of the same generation.
+    historical = "32335ffe8b81827dc6cb5f74f382a474c0b8328d"
+    for side in SIDES:
+        results = runs[side]["results"]
+        toolbar = results["library"]["frames"]["highlight"]
+        for mode in LIBRARIES:
+            frames = results[mode]["frames"]
+            require(frames["highlight"] == toolbar and frames["library-reader"] != toolbar,
+                    f"{side}/{mode}: inconsistent selection toolbar or missing dismissal")
+    base, candidate = runs["base"], runs["candidate"]
+    if (base["source"] == historical) == (candidate["source"] == historical):
+        require(base["results"]["library"]["frames"]["highlight"] ==
+                candidate["results"]["library"]["frames"]["highlight"], "Selection toolbar changed")
+    for mode in LIBRARIES:
+        before = base["results"][mode]["frames"]
+        after = candidate["results"][mode]["frames"]
+        for frame in ("library-reader", "pdf-full-name", "pdf-unlocked"):
+            if frame in before:
+                require(before[frame] == after[frame], f"{mode}: changed {frame} screen")
 
 
 def measure(directory, profile, archives, case):
@@ -203,11 +227,10 @@ def measure(directory, profile, archives, case):
     for mode, old in runs["base"]["results"].items():
         new = runs["candidate"]["results"][mode]
         require(old["trace"] == new["trace"], f"{mode}: different settings or library lifecycle")
-        # Browser backgrounds contain the system clock, temporary paths and file times.
-        # Compare the stable full-screen frames exactly, and the state at every other shot.
-        for frame in ("highlight", "pdf-full-name", "pdf-unlocked"):
-            if frame in old["frames"]:
-                require(old["frames"][frame] == new["frames"][frame], f"{mode}: changed {frame} screen")
+        if mode not in LIBRARIES:
+            require(old["frames"] == new["frames"], f"{mode}: changed Reader screen")
+    if case == LIBRARY:
+        compare_library_frames(runs)
     return {"oracle": ORACLE, "case": case, "profile": profile, "fixture_sha256": fixture,
             "environment": environment, "runs": runs}
 

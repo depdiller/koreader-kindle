@@ -526,6 +526,14 @@ local function checkDefinitionVocabulary(reader, point, output, single_card)
             "Quick Define More lacks horizontal whitespace")
         local width, height = add.dimen.w, add.dimen.h
         screen:shot(output .. "/ai-vocab-add.png")
+        -- Compare the same unsaved state. After Add, only the single-card toolbar switches to View card.
+        local selected = "Quick Define response"
+        selectDefinition(first, selected)
+        screen:shot(output .. "/quick-define-selection.png")
+        assert(first._text_selection_popup:onClose())
+        UIManager:forceRePaint()
+        assert(UIManager:getTopmostVisibleWidget() == first and not notes.hasWord(word),
+            "Dismissing the selection menu changed Vocabulary or closed Quick Define")
         tapButton(add)
         local card = assert(notes.getCard(word), "Quick Define Add did not persist the word")
         if single_card then
@@ -544,9 +552,8 @@ local function checkDefinitionVocabulary(reader, point, output, single_card)
             "Quick Define Add did not retain the original edition and selection")
         local notification = UIManager:getTopmostVisibleWidget()
         if notification ~= first then UIManager:close(notification) end
-        local selected = "Quick Define response"
         local save_selection = selectDefinition(first, selected)
-        screen:shot(output .. "/quick-define-selection.png")
+        screen:shot(output .. "/quick-define-selection-saved.png")
         tapButton(save_selection)
         if single_card then
             return checkSingleCard(first)

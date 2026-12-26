@@ -382,10 +382,15 @@ return function(reader, _, output, finish)
                             assert(paint_ok, paint_err)
                             assert(count > 0, "Stream scroll did not refresh the screen")
                         end
+                        -- Earlier gestures can promote the next partial refresh to flashui.
+                        -- Start both packages at the same point in the refresh cycle.
+                        local previous_count = UIManager.refresh_count
+                        UIManager.refresh_count = 0
                         local scroll_ok, scroll_err = pcall(function()
                             swipe(1)
                             swipe(2)
                         end)
+                        UIManager.refresh_count = previous_count
                         refresh_log:close()
                         assert(scroll_ok, scroll_err)
                         screen:shot(output .. "/stream-manual-scrolled.png")

@@ -147,12 +147,14 @@ def bootstrap_files(root):
 
 def replay_bootstrap(path):
     required = ("koreader/frontend/userpatch.lua", "koreader/frontend/sort.lua",
-                "koreader/patches/2-quote-style.lua", "koreader/patches/27-vocab-anki.lua")
+                "koreader/patches/2-quote-style.lua", "koreader/patches/27-vocab-anki.lua",
+                "koreader/patches/kindlehf/ui/action-strip.lua")
     with tempfile.TemporaryDirectory(prefix="kindlehf-verified-bootstrap-") as directory, ZipFile(path) as archive:
         root = Path(directory)
         install = root / "install"
         scratch = root / "fixture"
-        (scratch / "patches/kindlehf/vocabulary").mkdir(parents=True)
+        for folder in ("vocabulary", "ui"):
+            (scratch / "patches/kindlehf" / folder).mkdir(parents=True)
         dependencies_to_load = [name for name in archive.namelist()
                                 if name.startswith("koreader/patches/kindlehf/vocabulary/")]
         for name in (*required, *dependencies_to_load):

@@ -113,4 +113,31 @@ for _, profile in ipairs({
         checkAnchor(dialog.movable.anchor, edge(40), 92)
     end
 end
+-- Physical dividers never insert extra focus targets.
+local function checkStrip()
+    local factory = { new = function(_, fields) return fields end }
+    native.kindle_action_layout = Layout
+    native["ui/widget/button"] = { extend = function() return factory end }
+    native["ui/widget/horizontalgroup"] = factory
+    native["ui/widget/linewidget"] = factory
+    native["ui/geometry"].new = factory.new
+    native["ui/font"] = { getFace = function() return {} end }
+    local strip = loadSource("addons/modules/kindlehf/ui/action-strip.lua")
+    local selected
+    local function choose() selected = "again" end
+    local group, buttons = strip.row(197, 50, {
+        { "Again", choose, true, detail = "5m" }, { "Remembered", function() selected = "done" end },
+    })
+    assert(#group == 3 and #buttons == 2 and group[1] == buttons[1] and group[3] == buttons[2])
+    assert(group[1].width == 97 and group[3].width == 98 and group[1].height == 50)
+    assert(group[2].dimen.w == 2 and group[2].dimen.h == 42 and not group[2].callback)
+    assert(group[1].text_font_bold and group[1].detail == "5m" and not group[3].text_font_bold)
+    buttons[1].callback()
+    assert(selected == "again")
+    buttons[2].callback()
+    assert(selected == "done")
+    local single = strip.row(197, 50, { { "Retry", choose } })
+    assert(#single == 1 and single[1].width == 197 and strip.rule(197).dimen.h == 2)
+end
+checkStrip()
 print("Action layout margins, dividers and mirrored placement passed")

@@ -230,6 +230,9 @@ class EvidenceTest(unittest.TestCase):
             self.assertEqual(evidence.distribution_for(name, "base", digests), digests[expected])
             self.assertEqual(evidence.distribution_for(name, "candidate", digests), digests["candidate"])
 
+        self.assertTrue(evidence.uses_main("ui.reader-variants", "epub-selection"))
+        self.assertTrue(evidence.uses_main("ui.reader-variants", "pdf-range"))
+        self.assertFalse(evidence.uses_main("ui.reader-variants", "xray-details"))
         self.assertTrue(evidence.uses_main("ui.row-layout", "review-rating-inset"))
         self.assertFalse(evidence.uses_main("ui.row-layout", "assistant-quick-grid"))
         refs = {side: self.catalog["reviewedBase"] for side in ("base", "candidate")}

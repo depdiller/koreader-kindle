@@ -145,6 +145,8 @@
         "load"
       ],
       "sources": [
+        "addons/modules/kindlehf/vocabulary/window.lua",
+        "addons/modules/kindlehf/vocabulary/menu.lua",
         "addons/patches/27-vocab-anki.lua"
       ],
       "cases": [
@@ -173,6 +175,7 @@
         "touch"
       ],
       "sources": [
+        "addons/modules/kindlehf/vocabulary/words-panel.lua",
         "addons/patches/27-vocab-anki.lua",
         "addons/modules/kindlehf/vocabulary/words-row.lua",
         "addons/modules/kindlehf/vocabulary/words.lua"
@@ -313,6 +316,9 @@
       "sources": [
         "addons/patches/2-action-layout.lua",
         "addons/patches/21-tidy-dict.lua",
+        "addons/modules/kindlehf/ui/action-strip.lua",
+        "addons/modules/kindlehf/vocabulary/review-panel.lua",
+        "addons/modules/kindlehf/vocabulary/words-panel.lua",
         "addons/patches/27-vocab-anki.lua",
         "addons/plugins/koassistant.koplugin/koassistant_ui/action_grid.lua",
         "tools/test-action-layout-compat.lua",
@@ -559,6 +565,12 @@
       "sources": [
         "addons/patches/20-vocab-selection.lua",
         "addons/patches/26-vocab-notes.lua",
+        "addons/modules/kindlehf/vocabulary/review.lua",
+        "addons/modules/kindlehf/vocabulary/review-panel.lua",
+        "addons/modules/kindlehf/vocabulary/words.lua",
+        "addons/modules/kindlehf/vocabulary/presentation.lua",
+        "addons/modules/kindlehf/vocabulary/card-dialog.lua",
+        "addons/modules/kindlehf/vocabulary/writes.lua",
         "addons/patches/27-vocab-anki.lua",
         "addons/overrides/vocabbuilder.patch",
         "addons/modules/kindlehf/vocabulary/queries.lua",
@@ -674,6 +686,8 @@
         "review"
       ],
       "sources": [
+        "addons/modules/kindlehf/vocabulary/menu.lua",
+        "addons/modules/kindlehf/vocabulary/writes.lua",
         "addons/patches/27-vocab-anki.lua",
         "addons/overrides/vocabbuilder.patch",
         "tools/test-vocab-sync.lua"
@@ -1193,6 +1207,9 @@
       "sources": [
         "addons/patches/2-vocab-passage.lua",
         "addons/patches/24-highlight-nav.lua",
+        "addons/modules/kindlehf/vocabulary/card-dialog.lua",
+        "addons/modules/kindlehf/vocabulary/viewer.lua",
+        "addons/modules/kindlehf/vocabulary/review-panel.lua",
         "addons/patches/27-vocab-anki.lua"
       ],
       "cases": [

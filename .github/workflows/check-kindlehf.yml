@@ -524,7 +524,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Compare resource use over 100 cycles after warmup
-        if: matrix.profile != 'compact'
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' && matrix.profile != 'compact' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -940,14 +940,20 @@ jobs:
           image="$RUNNER_TEMP/KOReader.AppImage"
           for case in epub-selection pdf-range xray-details
           do
+            reference="$MAIN_PARITY_REF"
+            reference_zip="$RUNNER_TEMP/main-reference/kindle.zip"
+            if [[ "$case" == xray-details ]]; then
+              reference="$base"
+              reference_zip="$base_zip"
+            fi
             pair="$root/reader-variants/$PROFILE/$case"
             mkdir -p "$pair"
-            /usr/bin/python3 tools/ui/check_reader_variants.py run --case "$case" --profile "$PROFILE" --ref "$base" \
-              --distribution-zip "$base_zip" --appimage "$image" --output "$pair/base"
+            /usr/bin/python3 tools/ui/check_reader_variants.py run --case "$case" --profile "$PROFILE" --ref "$reference" \
+              --distribution-zip "$reference_zip" --appimage "$image" --output "$pair/base"
             /usr/bin/python3 tools/ui/check_reader_variants.py run --case "$case" --profile "$PROFILE" --ref "$GITHUB_SHA" \
               --distribution-zip "$candidate_zip" --appimage "$image" --output "$pair/candidate"
             /usr/bin/python3 tools/ui/check_reader_variants.py compare "$pair" --case "$case" --profile "$PROFILE" \
-              --base-ref "$base" --base-zip "$base_zip" --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" \
+              --base-ref "$reference" --base-zip "$reference_zip" --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" \
               --evidence-root "$root" > "$pair/row.json"
           done
           for case in chat-and-stream document-lifetime
