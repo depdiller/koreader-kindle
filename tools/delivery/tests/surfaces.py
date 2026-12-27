@@ -4,18 +4,18 @@ from unittest import mock
 import check_main_parity as parity
 import check_ui_surface_scope as ui_scope
 import regression_evidence as evidence
+from delivery.tests.registry import RegistryChecks
 from stage_regression_replay import require_combined_rows
 
 
-class SurfaceChecks:
+class SurfaceChecks(RegistryChecks):
     def test_equal_but_incomplete_windows_cannot_close_state_coverage(self):
         import check_acceptance as windows
 
         manifest = evidence.read_json(windows.MANIFEST)
-        registered = ui_scope.states_of(evidence.read_json(evidence.REGISTRY))
-        windows.routes(registered, manifest)
-        self.assertEqual(len(registered), 74)
-        self.assertFalse(any(state["gaps"] for state in registered.values()))
+        registry = evidence.read_json(evidence.REGISTRY)
+        assurance = evidence.read_json(ui_scope.ASSURANCE)
+        registered = self.check_registry(registry, assurance, manifest)
         for group in manifest:
             for profile in windows.run_acceptance.PROFILES:
                 expected = windows.required_labels(manifest, group, profile)
@@ -207,7 +207,9 @@ class SurfaceChecks:
                              set(affected["contracts"]))
         shared = evidence.impact(self.catalog, registry, ["addons/patches/2-action-layout.lua"])
         self.assertIn("ui.rendered-geometry", shared["contracts"])
-        self.assertGreaterEqual(len(shared["surfaces"]), 32)
+        layout = next(group for group in registry["sharedImpact"] if group["id"] == "action-layout-and-rows")
+        self.assertEqual(shared["method"], "scoped")
+        self.assertLessEqual(set(layout["consumers"]), set(shared["surfaces"]))
         unknown = evidence.impact(self.catalog, registry, ["addons/patches/299-new-window.lua"])
         self.assertEqual(unknown["method"], "full")
-        self.assertEqual(len(unknown["surfaces"]), len(registry["surfaces"]))
+        self.assertSetEqual(set(unknown["surfaces"]), {surface["id"] for surface in registry["surfaces"]})

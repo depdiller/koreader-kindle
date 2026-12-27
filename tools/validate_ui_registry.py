@@ -8,7 +8,8 @@ import re
 
 import dependencies
 from delivery.proof.contracts import PACKAGES
-from regression_evidence import CATALOG, REGISTRY, changed_paths, commit_id, impact, read_json, safe_relative
+from delivery.proof.fixtures import CommittedHarness
+from regression_evidence import CATALOG, REGISTRY, changed_paths, commit_id, git, impact, read_json, safe_relative
 from ui_test import argument_parser
 
 
@@ -126,6 +127,29 @@ def validate(data, catalog):
             raise ValueError(f"{label}: unknown UI consumers {sorted(unknown)}")
 
 
+def validate_coverage(data, catalog, assurance, manifest, *, released=None):
+    from check_acceptance import routes
+    from check_ui_surface_scope import ASSURANCE, states_of, validate_assurance
+
+    validate(data, catalog)
+    registered, _ = validate_assurance(catalog, data, assurance)
+    routes(registered, manifest)
+    if released is not None:
+        # Older releases predate the registry. Never treat a Git error as an empty baseline.
+        registry_path = REGISTRY.relative_to(dependencies.ROOT).as_posix()
+        assurance_path = ASSURANCE.relative_to(dependencies.ROOT).as_posix()
+        if registry_path in released.inventory:
+            missing = states_of(json.loads(released(registry_path))).keys() - registered.keys()
+            if missing:
+                raise ValueError(f"Removed released UI states: {sorted(missing)}")
+        if assurance_path in released.inventory:
+            for state, checks in json.loads(released(assurance_path))["requiredStates"].items():
+                missing = set(checks) - set(assurance["requiredStates"].get(state, []))
+                if missing:
+                    raise ValueError(f"Removed released UI checks for {state}: {sorted(missing)}")
+    return registered
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base")
@@ -134,15 +158,12 @@ def main():
     try:
         data = read_json(REGISTRY)
         catalog = read_json(CATALOG)
-        validate(data, catalog)
-        from check_ui_surface_scope import ASSURANCE, validate_assurance
-
-        from check_acceptance import MANIFEST, routes
-        registered, _ = validate_assurance(catalog, data, read_json(ASSURANCE))
-        routes(registered, read_json(MANIFEST))
-        states = [state for surface in data["surfaces"] for state in surface["states"]]
-        output = {"surfaces": len(data["surfaces"]), "states": len(states), "routes": len(data["routes"]),
-                  "states_with_gaps": sum(bool(state["gaps"]) for state in states)}
+        from check_ui_surface_scope import ASSURANCE
+        from check_acceptance import MANIFEST
+        released = CommittedHarness(catalog["mainBase"], git) if args.base else None
+        registered = validate_coverage(data, catalog, read_json(ASSURANCE), read_json(MANIFEST), released=released)
+        output = {"surfaces": len(data["surfaces"]), "states": len(registered), "routes": len(data["routes"]),
+                  "states_with_gaps": sum(bool(state["gaps"]) for state in registered.values())}
         if args.base:
             output["impact"] = impact(catalog, data, changed_paths(commit_id(args.base), commit_id(args.candidate)))
         print(json.dumps(output, indent=2))
