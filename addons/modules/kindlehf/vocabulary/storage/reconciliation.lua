@@ -11,18 +11,15 @@ function Rules.definitionConflict(incoming_columns, cached_columns)
     local has_metadata = incoming_columns.definition_kind and incoming_columns.definition_word
     local existing_note = definitionTuple("existing", has_metadata)
     local incoming_note = definitionTuple("incoming", has_metadata)
-    local query = [[
-        SELECT existing.word FROM main.vocabulary AS existing
-        JOIN incoming_vocabulary AS incoming ON existing.id = incoming.id
-    ]]
+    local query = [[SELECT existing.word FROM main.vocabulary AS existing
+        JOIN incoming_vocabulary AS incoming ON existing.id = incoming.id]]
     if cached_columns.note then
         query = query .. " LEFT JOIN cached_vocabulary AS base ON base.id = existing.id"
     end
     query = query .. " WHERE existing.note IS NOT NULL AND incoming.note IS NOT NULL AND ("
-
+    local base_note = definitionTuple("base", has_metadata)
     local definitions_diverge = existing_note .. " IS NOT " .. incoming_note
     if cached_columns.note then
-        local base_note = definitionTuple("base", has_metadata)
         definitions_diverge = definitions_diverge .. " AND " .. base_note .. " IS NOT " .. existing_note
             .. " AND " .. base_note .. " IS NOT " .. incoming_note
     end
@@ -32,7 +29,6 @@ function Rules.definitionConflict(incoming_columns, cached_columns)
         local sources_diverge = "existing.source IS NOT NULL AND incoming.source IS NOT NULL AND existing.source IS NOT incoming.source"
         -- A legacy cache that did not have a source cannot resolve different explicit sources.
         if cached_columns.source then
-            local base_note = definitionTuple("base", has_metadata)
             sources_diverge = sources_diverge .. " AND NOT (" .. base_note .. " IS " .. existing_note
                 .. " AND base.source IS existing.source) AND NOT (" .. base_note .. " IS " .. incoming_note
                 .. " AND base.source IS incoming.source)"
@@ -44,9 +40,54 @@ end
 
 local schedule_columns = { "create_time", "review_time", "due_time", "review_count", "streak_count" }
 local function scheduleTuple(side)
-    local prefix = side .. "."
-    return "(" .. prefix .. table.concat(schedule_columns, ", " .. prefix) .. ")"
+    return "(" .. side .. "." .. table.concat(schedule_columns, ", " .. side .. ".") .. ")"
 end
+
+-- Only staged v2 snapshots carry this empty capability table. No device identity.
+Rules.guard = "kindlehf_sync_v2_guard"
+Rules.markSnapshot = "CREATE TABLE IF NOT EXISTS main." .. Rules.guard .. " (version INTEGER)"
+
+local groups = [[
+    SELECT card.word FROM cached_vocabulary AS base
+    JOIN main.vocabulary AS card ON card.id = base.id
+    LEFT JOIN main.title AS local_group ON local_group.id = card.title_id
+    LEFT JOIN incoming_vocabulary AS incoming ON incoming.id = base.id
+]]
+local firstCard = " ORDER BY card.word, card.id LIMIT 1"
+-- A missing legacy name is unknown, not an edit. NULL never satisfies <>.
+Rules.groupConflict = groups .. [[
+    WHERE local_group.name <> base.book_title AND incoming.book_title <> base.book_title
+        AND local_group.name <> incoming.book_title
+]] .. firstCard
+Rules.unguardedChange = groups .. [[
+    WHERE incoming.id IS NULL OR (incoming.book_title <> base.book_title
+        AND local_group.name IS NOT incoming.book_title)
+]] .. firstCard
+
+-- Keep an independent local move when the peer still has the old name.
+-- Rename in place only when the entire local group moved to one unused name.
+-- Its local ID and filter survive, and the previous name becomes available.
+Rules.resolveGroups = [[
+    UPDATE incoming_vocabulary AS incoming SET book_title = local_group.name
+    FROM cached_vocabulary AS base
+    JOIN main.vocabulary AS card ON card.id = base.id
+    JOIN main.title AS local_group ON local_group.id = card.title_id
+    WHERE incoming.id = base.id AND incoming.book_title = base.book_title
+        AND local_group.name <> base.book_title;
+    WITH renames AS (
+        SELECT card.title_id, MIN(incoming.book_title) AS name
+        FROM main.vocabulary AS card JOIN main.title AS t ON t.id = card.title_id
+        LEFT JOIN cached_vocabulary AS base ON base.id = card.id AND base.book_title = t.name
+        LEFT JOIN incoming_vocabulary AS incoming ON incoming.id = base.id AND incoming.book_title <> base.book_title
+        GROUP BY card.title_id
+        HAVING COUNT(*) = COUNT(incoming.book_title) AND MIN(incoming.book_title) = MAX(incoming.book_title)
+    ), unique_names AS (
+        SELECT name, MIN(title_id) AS id FROM renames GROUP BY name HAVING COUNT(*) = 1
+    )
+    UPDATE main.title AS local_group SET name = choice.name FROM unique_names AS choice
+    WHERE local_group.id = choice.id AND NOT EXISTS (SELECT 1 FROM main.title WHERE name = choice.name)
+        AND local_group.name NOT IN (SELECT book_title FROM incoming_vocabulary WHERE book_title IS NOT NULL)
+]]
 
 -- Deletion propagates only while the other copy still agrees with the
 -- confirmed ancestor. Numeric book IDs are local to each database.
@@ -58,17 +99,19 @@ function Rules.deletionConflict(vocabulary_fields, survivor, missing)
         end
         return "(" .. table.concat(fields, ", ") .. ")"
     end
+    local group = survivor == "main.vocabulary"
+        and "(SELECT name FROM main.title WHERE id = card.title_id)" or "card.book_title"
     return "SELECT card.word FROM cached_vocabulary AS base "
         .. "JOIN " .. survivor .. " AS card ON card.id = base.id "
         .. "LEFT JOIN " .. missing .. " AS gone ON gone.id = base.id "
-        .. "WHERE gone.id IS NULL AND " .. content("card") .. " IS NOT " .. content("base")
-        .. " ORDER BY card.word, card.id LIMIT 1"
+        .. "WHERE gone.id IS NULL AND (" .. content("card") .. " IS NOT " .. content("base")
+        .. " OR " .. group .. " <> base.book_title)"
+        .. firstCard
 end
 
 function Rules.schedules(cached)
     local base_join, local_is_base, remote_is_base = "", "false", "false"
-    local local_schedule = scheduleTuple("existing")
-    local remote_schedule = scheduleTuple("incoming")
+    local local_schedule, remote_schedule = scheduleTuple("existing"), scheduleTuple("incoming")
     if cached then
         base_join = " LEFT JOIN cached_vocabulary AS base ON base.id = incoming.id"
         local base_schedule = scheduleTuple("base")
@@ -130,7 +173,14 @@ function Rules.merge(incoming_columns, cached_columns, schedule, base_join, cach
         updates[#updates + 1] = field .. " = CASE WHEN " .. use_metadata
             .. " THEN excluded." .. field .. " ELSE vocabulary." .. field .. " END"
     end
-    for _, field in ipairs({ "prev_context", "next_context", "highlight", "title_id" }) do
+    -- Only a named ancestor allows resolving the group independently of the passage.
+    local resolved = cached and [[WHEN EXISTS (SELECT 1 FROM cached_vocabulary AS base
+        WHERE base.id = vocabulary.id AND base.book_title IS NOT NULL)
+        THEN COALESCE(excluded.title_id, vocabulary.title_id) ]] or ""
+    updates[#updates + 1] = "title_id = CASE " .. resolved .. "WHEN " .. use_source .. [[ THEN excluded.title_id
+        WHEN vocabulary.source IS NOT NULL THEN vocabulary.title_id
+        ELSE COALESCE(excluded.title_id, vocabulary.title_id) END]]
+    for _, field in ipairs({ "prev_context", "next_context", "highlight" }) do
         updates[#updates + 1] = field .. " = CASE WHEN " .. use_source .. " THEN excluded." .. field
             .. " WHEN vocabulary.source IS NOT NULL THEN vocabulary." .. field
             .. " ELSE COALESCE(excluded." .. field .. ", vocabulary." .. field .. ") END"

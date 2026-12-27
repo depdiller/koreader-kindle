@@ -51,6 +51,23 @@ local function vocabularyColumns(conn, schema)
     return tableColumns(conn, schema, "vocabulary")
 end
 
+-- Absence of the marker table is a supported legacy layout. Once the table
+-- exists, exactly one readable target is required (rowexec rejects duplicates).
+local function cacheTarget(conn)
+    local marker = conn:rowexec([[
+        SELECT COALESCE((SELECT type FROM sqlite_master WHERE name = 'kindlehf_sync_target'), 'unbound')
+    ]])
+    if marker == "unbound" then
+        local columns = vocabularyColumns(conn, "main")
+        assert(columns.word and columns.create_time and columns.due_time, "Invalid legacy vocabulary cache")
+        return nil
+    end
+    assert(marker == "table", "Invalid vocabulary cache marker")
+    local target = conn:rowexec("SELECT target FROM kindlehf_sync_target")
+    assert(type(target) == "string" and target:match("^[0-9a-f]+$"), "Invalid vocabulary cache target")
+    return target
+end
+
 local function vocabularyProjection(columns, title_id)
     -- Older versions reused word as their key and create_time as the incarnation.
     -- Hex encoding preserves exact spellings, including punctuation and mixed case.
@@ -116,15 +133,32 @@ local function attachVocabulary(conn, path, schema)
     return tonumber(conn:rowexec("PRAGMA " .. schema .. ".schema_version")) ~= 0
 end
 
-local function stageVocabulary(conn, name, schema, columns, title_id)
+-- Only names cross database boundaries. Older files may have inline titles,
+-- or no grouping information at all. Never interpret their IDs in main.title.
+local function bookTitle(conn, schema, columns)
+    local fallback = columns.book_title and "book_title" or "NULL"
+    if not columns.title_id then return fallback end
+    local titles = tableColumns(conn, schema, "title")
+    if not (titles.id and titles.name) then
+        assert(schema == "cached_db" or columns.book_title, "Downloaded vocabulary has no title table")
+        return fallback
+    end
+    return "COALESCE((SELECT name FROM " .. schema .. ".title WHERE id = "
+        .. schema .. ".vocabulary.title_id), " .. fallback .. ")"
+end
+
+local function stageVocabulary(conn, name, schema, columns)
     local table_name = "temp." .. name
     conn:exec(VOCABULARY_TABLE:format(table_name))
-    conn:exec("INSERT INTO " .. table_name .. " (" .. vocabulary_field_list .. ") SELECT "
-        .. vocabularyProjection(columns, title_id) .. " FROM " .. schema .. ".vocabulary")
+    conn:exec("ALTER TABLE " .. table_name .. " ADD COLUMN book_title TEXT")
+    conn:exec("INSERT INTO " .. table_name .. " (" .. vocabulary_field_list .. ", book_title) SELECT "
+        .. vocabularyProjection(columns, "NULL") .. ", " .. bookTitle(conn, schema, columns)
+        .. " FROM " .. schema .. ".vocabulary")
 end
 
 return {
     fields = vocabulary_fields,
+    cacheTarget = cacheTarget,
     field_list = vocabulary_field_list,
     tableColumns = tableColumns,
     vocabularyColumns = vocabularyColumns,

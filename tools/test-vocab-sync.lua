@@ -91,12 +91,21 @@ if reset_only then
     return
 end
 
-local http_second = scenario("conflicts", {
+local http_second, plugin_merge = scenario("conflicts", {
     after_reset = after_reset, before_reset = before_reset, conflict_source = conflict_source,
     DB = DB, expect = expect, fixture = fixture, hasTargetMarker = hasTargetMarker,
     install = install, messages = messages, readFile = readFile, run = run, scratch = scratch,
     seedCache = seedCache, server = server, setSchedule = setSchedule, transport = transport,
     withCache = withCache, withDatabase = withDatabase, writeFile = writeFile,
+})
+scenario("cache-reads", {
+    DB = DB, fixture = fixture, readFile = readFile, run = run, seedCache = seedCache, sqlite = SQ3,
+    transport = transport, withDatabase = withDatabase, writeFile = writeFile,
+})
+scenario("groups", {
+    DB = DB, fixture = fixture, messages = messages, plugin_merge = plugin_merge,
+    readFile = readFile, run = run, scratch = scratch, seedCache = seedCache,
+    transport = transport, withDatabase = withDatabase, writeFile = writeFile,
 })
 scenario("upload", {
     callbacks = callbacks, DB = DB, expect = expect, fixture = fixture, fs = fs,

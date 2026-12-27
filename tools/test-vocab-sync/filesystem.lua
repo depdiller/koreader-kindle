@@ -69,13 +69,12 @@ preload("libs/libkoreader-lfs", {
             local attributes = { mode = "file", dev = 1, ino = fs.source_inode, size = 100, modification = 1, change = 1 }
             return field and attributes[field] or attributes
         end
-        local file, err = io.open(path, "rb")
+        local file, err, code = io.open(path, "rb")
         if field == "size" then assert(file, err) end
-        if file then
-            local value = field == "size" and assert(file:seek("end")) or true
-            assert(file:close())
-            return value
-        end
+        if not file then return nil, err, code end -- LuaFileSystem reports errno on stat failure.
+        local value = field == "size" and assert(file:seek("end")) or true
+        assert(file:close())
+        return value
     end,
 })
 preload("ffi/posix_h", true)

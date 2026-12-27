@@ -1,11 +1,23 @@
 -- Reconcile only the staging copy. Attach the remote and ancestor for reads.
+local function inspectCache(conn, schema, attributes, path, required)
+    if not path then return {} end
+    local info, err, errno = attributes(path)
+    -- Direct imports may supply a path before the first sync. A scoped sync
+    -- supplies it only after confirming the marker, so disappearance is fatal.
+    if not info and errno == 2 and not required then return {} end
+    assert(info, err or "Could not inspect vocabulary cache")
+    assert(schema.attach(conn, path, "cached_db"), "Vocabulary cache has no schema")
+    local columns = schema.vocabularyColumns(conn, "cached_db")
+    assert(columns.word and columns.create_time and columns.due_time, "Invalid vocabulary cache")
+    return columns
+end
+
 local function inspect(conn, schema, attributes, cached_path, income_path, received)
     local downloaded = attributes(income_path)
     if received ~= nil then
         assert((not not downloaded) == received, "Vocabulary download does not match server response")
     end
-    local cached = cached_path and attributes(cached_path) and schema.attach(conn, cached_path, "cached_db")
-    local cached_columns = cached and schema.vocabularyColumns(conn, "cached_db") or {}
+    local cached_columns = inspectCache(conn, schema, attributes, cached_path, received ~= nil)
     local incoming_columns
     if downloaded then
         assert(schema.attach(conn, income_path, "income_db"), "Downloaded vocabulary has no schema")
@@ -16,30 +28,22 @@ local function inspect(conn, schema, attributes, cached_path, income_path, recei
     return incoming_columns, cached_columns
 end
 
-local function importTitles(conn, schema, incoming_columns)
-    local incoming_title
-    if incoming_columns.title_id then
-        assert(schema.tableColumns(conn, "income_db", "title").name, "Downloaded vocabulary has no title table")
-        conn:exec("INSERT OR IGNORE INTO main.title (name) SELECT name FROM income_db.title WHERE name IS NOT NULL")
-        -- Map incoming book groups by name without writing the downloaded file.
-        incoming_title = "(SELECT main.title.id FROM main.title JOIN income_db.title AS remote_title"
-            .. " ON main.title.name = remote_title.name WHERE remote_title.id = income_db.vocabulary.title_id)"
-    elseif incoming_columns.book_title then
-        conn:exec("INSERT OR IGNORE INTO main.title (name) SELECT DISTINCT book_title FROM income_db.vocabulary WHERE book_title IS NOT NULL")
-        incoming_title = "(SELECT id FROM main.title WHERE name = income_db.vocabulary.book_title)"
-    end
-    return incoming_title
-end
-
 local function reconcile(conn, schema, rules, incoming_columns, cached_columns)
-    local title = importTitles(conn, schema, incoming_columns)
-    schema.stage(conn, "incoming_vocabulary", "income_db", incoming_columns, title)
+    schema.stage(conn, "incoming_vocabulary", "income_db", incoming_columns)
     local cached = cached_columns.word
     if cached then
         schema.stage(conn, "cached_vocabulary", "cached_db", cached_columns)
+        -- Older v2 writers can discard a previously published edit or rename.
+        if cached_columns.id and schema.tableColumns(conn, "cached_db", rules.guard).version
+                and not schema.tableColumns(conn, "income_db", rules.guard).version then
+            local unsafe = conn:rowexec(rules.unguardedChange)
+            if unsafe then return unsafe, "older-writer" end
+        end
         local conflict = conn:rowexec(rules.deletionConflict(schema.fields, "main.vocabulary", "incoming_vocabulary"))
             or conn:rowexec(rules.deletionConflict(schema.fields, "incoming_vocabulary", "main.vocabulary"))
         if conflict then return conflict, "delete-edit" end
+        conflict = conn:rowexec(rules.groupConflict)
+        if conflict then return conflict, "group" end
         conn:exec([[
             DELETE FROM main.vocabulary WHERE id IN (SELECT id FROM cached_vocabulary)
                 AND id NOT IN (SELECT id FROM incoming_vocabulary)
@@ -54,6 +58,12 @@ local function reconcile(conn, schema, rules, incoming_columns, cached_columns)
         conflict = conn:rowexec(definitions)
         if conflict then return conflict end
     end
+    if cached then conn:exec(rules.resolveGroups) end
+    conn:exec([[
+        INSERT OR IGNORE INTO main.title (name)
+            SELECT DISTINCT book_title FROM incoming_vocabulary WHERE book_title IS NOT NULL;
+        UPDATE incoming_vocabulary SET title_id = (SELECT id FROM main.title WHERE name = incoming_vocabulary.book_title)
+    ]])
     conn:exec(rules.merge(incoming_columns, cached_columns, schedule, base_join, cached))
 end
 
@@ -84,6 +94,7 @@ return function(ports, local_path, cached_path, income_path, received)
             conflict, conflict_kind = reconcile(conn, schema, ports.rules, incoming, cached)
             if conflict then return end
         end
+        if received ~= nil then conn:exec(ports.rules.markSnapshot) end
         conn:exec("COMMIT")
         started = false
         if incoming then compact(conn, cached.word, logger) end

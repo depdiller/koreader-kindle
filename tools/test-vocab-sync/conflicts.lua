@@ -109,6 +109,18 @@ assert(gets == 1 and puts == 0)
 assert(readFile(live_conflict) == conflict_local_before)
 assert(readFile(live_conflict .. ".sync") == conflict_cache_before)
 
+local function pluginMerge()
+    local main = readFile(install .. "/plugins/vocabbuilder.koplugin/main.lua")
+    local merge = assert(main:match("(local function mergeVocabulary%(.-)\nlocal function syncVocabulary"))
+    return assert(loadstring([[
+        local DB, UIManager, InfoMessage, _, T = ...
+    ]] .. merge .. "\nreturn mergeVocabulary", "@assembled-vocabulary-merge"))(
+        DB, {nextTick = function(_, fn) fn() end, show = require("ui/uimanager").show},
+        require("ui/widget/infomessage"), require("gettext"),
+        function(msg, word) return (msg:gsub("%%1", word)) end)
+end
+local callback = pluginMerge()
+
 -- Three-way delete versus edit, both directions, including a sibling with
 -- the same spelling. Drive the real staged transport and permit no upload.
 local function deleteVersusEdit(field, change, deleted_here)
@@ -133,14 +145,6 @@ local function deleteVersusEdit(field, change, deleted_here)
     local cache = here .. ".sync"
     local a, b, c = readFile(here), readFile(there), readFile(cache)
     local requests = transport(here, { { remote = there, upload_status = 200 } })
-    local main = readFile(install .. "/plugins/vocabbuilder.koplugin/main.lua")
-    local merge = assert(main:match("(local function mergeVocabulary%(.-)\nlocal function syncVocabulary"))
-    local callback = assert(loadstring([[
-        local DB, UIManager, InfoMessage, _, T = ...
-    ]] .. merge .. "\nreturn mergeVocabulary", "@assembled-vocabulary-merge"))(
-        DB, {nextTick = function(_, fn) fn() end, show = require("ui/uimanager").show},
-        require("ui/widget/infomessage"), require("gettext"),
-        function(msg, word) return (msg:gsub("%%1", word)) end)
     local before = #messages
     local synced = run(here, callback)
     local reads, writes = requests()
@@ -168,4 +172,4 @@ for _, direction in ipairs({true, false}) do
     deleteVersusEdit("context", "highlight='river bank'", direction)
 end
 
-return http_second
+return http_second, callback

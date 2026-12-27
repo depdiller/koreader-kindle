@@ -12,6 +12,8 @@ local function applyMergedVocabulary(conn, schema)
         if column ~= "id" then updates[#updates + 1] = column .. " = excluded." .. column end
     end
     conn:exec([[
+        UPDATE main.title AS live SET name = merged.name FROM staged.title AS merged
+            WHERE live.id = merged.id AND live.name IS NOT merged.name;
         INSERT INTO main.title (id, name, filter)
             SELECT id, name, filter FROM staged.title WHERE id NOT IN (SELECT id FROM main.title);
         DELETE FROM main.vocabulary WHERE id NOT IN (SELECT id FROM staged.vocabulary);
@@ -20,14 +22,16 @@ local function applyMergedVocabulary(conn, schema)
     ]] .. table.concat(updates, ", "))
 end
 
-local function cacheTarget(SQ3, path)
-    local conn
-    local ok, target = pcall(function()
-        conn = SQ3.open(path, "ro")
-        return conn:rowexec("SELECT target FROM kindlehf_sync_target LIMIT 1")
-    end)
-    if conn then conn:close() end
-    return ok and target or nil
+local function cacheTarget(stage)
+    local info, err, errno = stage.lfs.attributes(stage.cache)
+    if not info and errno == 2 then return end -- ENOENT on the first sync.
+    assert(info, err or "Could not inspect vocabulary cache")
+    local conn = stage.sqlite.open(stage.cache, "ro")
+    local ok, target = pcall(stage.schema.cacheTarget, conn)
+    conn:close()
+    if not ok then error(target) end
+    assert(not target or #target == #stage.target, "Invalid vocabulary cache target length")
+    return target
 end
 
 local function identifyCache(SQ3, path, target)
@@ -115,7 +119,7 @@ local function run(stage, local_path, sync_files, merge, legacy_target)
 
     -- Older installations and other cloud targets may leave an unbound .sync.
     -- Keep its bytes until a sync is confirmed, but do not use it as an ancestor.
-    local identity = cacheTarget(stage.sqlite, stage.cache)
+    local identity = cacheTarget(stage)
     local base = identity == stage.target and stage.cache or nil
     local legacy = legacy_target and identity == legacy_target and stage.cache or nil
     return sync_files(stage.upload, base, stage.income, mergeAttempt, publishAttempt, legacy)

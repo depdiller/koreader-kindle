@@ -13,7 +13,7 @@
  local util = require("util")
  local _ = require("gettext")
  local C_ = _.pgettext
-@@ -57,10 +57,53 @@
+@@ -57,10 +57,57 @@
  local subtitle_italic_face = Font:getFace("NotoSans-Italic.ttf", 12)
  local subtitle_color = Blitbuffer.COLOR_DARK_GRAY
  local dim_color = Blitbuffer.COLOR_GRAY_3
@@ -44,8 +44,12 @@
 +    elseif conflict then
 +        UIManager:nextTick(function()
 +            UIManager:show(InfoMessage:new{
-+                text = kind == "delete-edit"
++                text = kind == "older-writer"
++                    and T(_("An older KindleHF changed the book group or deleted the card for \"%1\". Sync stopped. Save a copy, update all devices, then match the cloud group or deletion on this device before syncing again."), conflict)
++                    or kind == "delete-edit"
 +                    and T(_("The card for \"%1\" was edited on one device and deleted on another. Sync stopped. Keep a copy of the edit before resolving the deletion."), conflict)
++                    or kind == "group"
++                    and T(_("The book group for \"%1\" differs between devices. Choose the same group on both devices, then sync again."), conflict)
 +                    or kind == "schedule"
 +                    and T(_("The review schedule for \"%1\" differs between devices. Both schedules were kept."), conflict)
 +                    or T(_("The definition for \"%1\" differs between devices. Make the definitions match, then sync again."), conflict),
@@ -68,7 +72,7 @@
  end
 
  --[[--
-@@ -105,54 +148,6 @@
+@@ -105,54 +152,6 @@
      local size = Screen:getSize()
      local width = math.floor(size.w * 0.9)
 
@@ -123,7 +127,7 @@
      local filter_button = {
          text = _("Filter books"),
          callback = function()
-@@ -209,81 +204,10 @@
+@@ -209,81 +208,10 @@
          end,
      }
 
@@ -206,7 +210,7 @@
          end
      }
      local search_button = {
-@@ -297,6 +221,7 @@
+@@ -297,6 +225,7 @@
      local buttons = ButtonTable:new{
          width = width,
          buttons = {
@@ -214,7 +218,7 @@
              {reverse_button},
              {sync_button},
              {search_button},
-@@ -317,135 +242,10 @@
+@@ -317,135 +246,10 @@
              background = Blitbuffer.COLOR_WHITE,
              bordersize = Size.border.window,
              radius = Size.radius.window,
@@ -351,7 +355,7 @@
  end
 
  function MenuDialog:onShow()
-@@ -474,29 +274,6 @@
+@@ -474,29 +278,6 @@
          self.tap_close_callback()
      end
      return true
@@ -381,7 +385,7 @@
  end
 
  --[[--
-@@ -575,8 +352,7 @@
+@@ -575,8 +356,7 @@
      local update_button = {
          text = _("Overwrite"),
          callback = function()
@@ -391,7 +395,7 @@
          end
      }
 
-@@ -632,6 +408,7 @@
+@@ -632,6 +412,7 @@
      self:mergeLayoutInVertical(focus_button)
 
      local has_context = self.prev_context or self.next_context
@@ -399,7 +403,7 @@
      self[1] = CenterContainer:new{
          dimen = Screen:getSize(),
          MovableContainer:new{
-@@ -667,7 +444,14 @@
+@@ -667,7 +448,14 @@
                                  alignment = self.title_align or "left",
                              }
                              or VerticalSpan:new{ width = Size.padding.default },
@@ -415,7 +419,7 @@
                              TextBoxWidget:new{
                                  text = self.dates,
                                  width = width,
-@@ -1062,6 +846,8 @@
+@@ -1062,6 +850,8 @@
      local date_str = T(_("Added on %1"), os.date("%Y-%m-%d", self.item.create_time))
      -- @translators Used in vocabbuilder: %1 time
      local time_str = T(_("Review scheduled at %1"), os.date("%Y-%m-%d %H:%M", self.item.due_time))
@@ -424,7 +428,7 @@
      local dialogue = WordInfoDialog:new{
          title = self.item.word,
          highlighted_word = self.item.highlight,
-@@ -1069,6 +855,7 @@
+@@ -1069,6 +859,7 @@
          dates = date_str .. " | " .. time_str,
          prev_context = self.item.prev_context,
          next_context = self.item.next_context,
@@ -432,7 +436,7 @@
          remove_callback = function()
              self:remover()
          end,
-@@ -1243,7 +1030,7 @@
+@@ -1243,7 +1034,7 @@
          callback = function()
              if book ~= self.item.book_title then
                  self.item.book_title = book
@@ -441,7 +445,7 @@
                  self:initItemWidget()
                  if title_changed_cb then title_changed_cb(book) end
              end
-@@ -1254,7 +1041,8 @@
+@@ -1254,7 +1045,8 @@
  end
 
  function VocabItemWidget:onDictButtonsReady(dict_popup, buttons)
@@ -451,7 +455,7 @@
          return false
      end
      if self.item.due_time > os.time() then
-@@ -1269,7 +1057,7 @@
+@@ -1269,7 +1061,7 @@
                      id = "got_it",
                      text = _("Got it"),
                      callback = function()
@@ -460,7 +464,7 @@
                          dict_popup:onClose()
                      end
                  }
-@@ -1283,7 +1071,7 @@
+@@ -1283,7 +1075,7 @@
                      id = "forgot",
                      text = _("Forgot"),
                      callback = function()
@@ -469,7 +473,7 @@
                          dict_popup:onClose()
                      end
                  }
-@@ -1502,26 +1290,10 @@
+@@ -1502,26 +1294,10 @@
          margin = 0,
          show_parent = self,
          callback = function()
@@ -499,7 +503,7 @@
              end
          end
      }
-@@ -1749,18 +1521,18 @@
+@@ -1749,18 +1525,18 @@
      end)
  end
 
@@ -522,7 +526,7 @@
              vocabItem:onForgot(true)
              return
          end
-@@ -1778,6 +1550,17 @@
+@@ -1778,6 +1554,17 @@
      self.reload_time = os.time()
      self:_populateItems()
  end
@@ -540,7 +544,7 @@
 
  function VocabularyBuilderWidget:onShowMenu()
      local menu = MenuDialog:new{
-@@ -1807,108 +1590,10 @@
+@@ -1807,108 +1594,10 @@
  end
 
 
@@ -653,7 +657,7 @@
 
  function VocabularyBuilderWidget:reloadItems()
      DB:batchUpdateItems(self.item_table)
-@@ -2011,8 +1696,10 @@
+@@ -2011,8 +1700,10 @@
      for _ = 1, DB:selectCount(self) do
          table.insert(vocab_items, {
              callback = function(item)
@@ -666,7 +670,7 @@
              end
          })
      end
-@@ -2045,47 +1732,7 @@
+@@ -2045,47 +1736,7 @@
      }
  end
 
@@ -715,7 +719,7 @@
 
  function VocabBuilder:onDispatcherRegisterActions()
      Dispatcher:registerAction("show_vocab_builder",
-@@ -2093,57 +1740,26 @@
+@@ -2093,57 +1744,26 @@
  end
 
  function VocabBuilder:onShowVocabBuilder()
