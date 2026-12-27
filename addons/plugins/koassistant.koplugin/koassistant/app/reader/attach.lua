@@ -44,32 +44,36 @@ local function attachHighlight(self, configuration)
 end
 
 local function reopenXray(self)
-  -- Auto-reopen X-Ray browser after opening book from file browser
+  -- Only the handoff from the file browser survives plugin re-instantiation.
   local XrayBrowser = require("koassistant_xray_browser")
-  if XrayBrowser._pending_reopen then
-    local pending = XrayBrowser._pending_reopen
-    XrayBrowser._pending_reopen = nil
-    local book_file = self.ui and self.ui.document and self.ui.document.file
-    if book_file and book_file == pending.book_file then
-      -- Stash navigate_to for show() to pick up after scheduleIn delay
-      if pending.navigate_to then
-        XrayBrowser._pending_navigate_to = pending.navigate_to
-      end
-      local UIManager = require("ui/uimanager")
-      UIManager:scheduleIn(0.5, function()
-        local ActionCache = require("koassistant_action_cache")
-        local cached = ActionCache.getXrayCache(book_file)
-        if cached then
-          self:showCacheViewer({
-            name = "X-Ray",
-            key = "_xray_cache",
-            data = cached,
-            skip_stale_popup = true,
-          })
-        end
-      end)
+  local pending = XrayBrowser._pending_reopen
+  if not pending then return end
+  XrayBrowser._pending_reopen = nil
+  self:_cancelXrayReopen()
+  local document = self.ui and self.ui.document
+  local book_file = document and document.file
+  if not book_file or book_file ~= pending.book_file then return end
+
+  local function reopen()
+    -- A callback may already have left the queue when the document closes.
+    if self._xray_reopen ~= reopen then return end
+    self._xray_reopen = nil
+    if not self.ui or self.ui.document ~= document or document.file ~= book_file then return end
+    local ActionCache = require("koassistant_action_cache")
+    local cached = ActionCache.getXrayCache(book_file)
+    if cached then
+      self:showCacheViewer({
+        name = "X-Ray",
+        key = "_xray_cache",
+        data = cached,
+        skip_stale_popup = true,
+        navigate_to = pending.navigate_to,
+      })
     end
   end
+  self._xray_reopen = reopen
+  local UIManager = require("ui/uimanager")
+  UIManager:scheduleIn(0.5, reopen)
 end
 
 return function(self, configuration)

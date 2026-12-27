@@ -17,6 +17,7 @@ local function showSearchReturnButton(browser, return_state)
     local Button = require("ui/widget/button")
     local Size = require("ui/size")
 
+    local document = return_state.ui and return_state.ui.document
     local margin = Screen:scaleBySize(12)
     local btn = Button:new{
         text = _("← X-Ray"),
@@ -27,8 +28,10 @@ local function showSearchReturnButton(browser, return_state)
             -- Schedule heavy work for next event loop to avoid modifying
             -- the window stack during UIManager's toast event dispatch phase
             UIManager:nextTick(function()
-                -- Close KOReader's search dialog(s) if still open
                 local ui = return_state.ui
+                if not document or browser.ui ~= ui or ui.document ~= document
+                        or not browser.metadata or browser.metadata.plugin ~= return_state.plugin_ref then return end
+                -- Close KOReader's search dialog(s) if still open
                 if ui and ui.search then
                     if ui.search.input_dialog and UIManager:isWidgetShown(ui.search.input_dialog) then
                         UIManager:close(ui.search.input_dialog)
@@ -47,12 +50,6 @@ local function showSearchReturnButton(browser, return_state)
                         local cache_key = (scope and scope.cache_key) or "_xray_cache"
                         local cached = ActionCache.get(book_file, cache_key)
                         if cached then
-                            -- Set navigate_to so show() auto-navigates to the distribution view
-                            browser._pending_navigate_to = {
-                                category_key = return_state.category_key,
-                                item_name = return_state.item_name,
-                                open_distribution = true,
-                            }
                             local name = "X-Ray"
                             if scope and scope.label then
                                 name = T(_("Section X-Ray: %1"), scope.label)
@@ -62,6 +59,11 @@ local function showSearchReturnButton(browser, return_state)
                                 key = cache_key,
                                 data = cached,
                                 skip_stale_popup = true,
+                                navigate_to = {
+                                    category_key = return_state.category_key,
+                                    item_name = return_state.item_name,
+                                    open_distribution = true,
+                                },
                             })
                         end
                     end

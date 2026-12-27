@@ -97,7 +97,7 @@ return function(self, configuration, cache_info, cache_metadata, info_popup_text
       browser_ui = nil
     end
   end
-  XrayBrowser:show(parsed, browser_metadata, browser_ui, on_delete)
+  XrayBrowser:show(parsed, browser_metadata, browser_ui, on_delete, cache_info.navigate_to)
   checkStaleness(self, XrayBrowser, browser_ui, cache_info)
   return true
 end

@@ -2,7 +2,15 @@ local UIManager = require("ui/uimanager")
 local logger = require("logger")
 
 return function(AskGPT)
+  function AskGPT:_cancelXrayReopen()
+    local callback = self._xray_reopen
+    if not callback then return end
+    self._xray_reopen = nil
+    UIManager:unschedule(callback)
+  end
+
   function AskGPT:onCloseDocument()
+    self:_cancelXrayReopen()
     if self._file_dialog_registration then
       UIManager:unschedule(self._file_dialog_registration)
       self._file_dialog_registration = nil

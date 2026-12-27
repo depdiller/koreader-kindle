@@ -105,13 +105,12 @@ XrayBrowser._buildDistributionView = Distribution._buildDistributionView
 --- @param metadata table { title, progress, model, timestamp, book_file, enable_emoji }
 --- @param ui table|nil KOReader UI instance (nil when book not open)
 --- @param on_delete function|nil Callback to delete this cache
-function XrayBrowser:show(xray_data, metadata, ui, on_delete)
+--- @param target table|nil Position to restore for this opening only
+function XrayBrowser:show(xray_data, metadata, ui, on_delete, target)
     prepare(self, xray_data, metadata, ui, on_delete)
     openMenu(self)
 
-    local target = XrayBrowser._pending_navigate_to
     if target then
-        XrayBrowser._pending_navigate_to = nil
         Navigation.restore(self, target)
     end
 end
