@@ -32,7 +32,6 @@ HOST = ("ui/event", "ui/geometry", "ui/hook_container", "ui/uimanager", "ui/scre
         "apps/reader/modules/readerpaging", "apps/reader/readerui", "document/document",
         "document/pdfdocument", "ui/widget/inputdialog")
 PATCHES = ("28-reset-scroll-on-input-reset", "29-refresh-after-kindle-screensaver", "291-locked-pdf-lifecycle")
-SAVED = ("choose-standard", "choose-simpleui", "verify-simpleui")
 STREAM_REGIONS = {
     "compact": ((13, 159, 574, 481), (27, 221, 546, 339)),
     "paperwhite12": ((28, 336, 1216, 1024), (58, 470, 1156, 732)),
@@ -80,7 +79,36 @@ def host(archive, locked, stream=None, landscape=False):
         return {"input.log": trace, "ioctl.tsv": run("ui/platform-framebuffer.lua", core, log)}
 
 
-def exercise(directory, profile, source, archive, appimage):
+def checked_variants(directory, profile, root, archives):
+    """Rebuild the producer's evidence, including its original frame and settings hashes."""
+    row = locale.build_row(directory, profile, root, archives, locale.LIBRARY)
+    require(row == json.loads((directory / f"row-{locale.LIBRARY}.json").read_bytes()),
+            "Stale locale library evidence")
+    root = root.resolve(strict=True)
+    directory = directory.resolve(strict=True)
+    variants = {}
+    for side in SIDES:
+        files = {root / item["path"]: item["sha256"] for item in row[side]["observables"]}
+        variants[side] = {mode: {path: digest for path, digest in files.items()
+                                 if path.parent == directory / side / mode} for mode in locale.VARIANTS}
+    return variants
+
+
+def copy_variants(directory, files):
+    # SimpleUI itself is always live here: only this run installs the custom cover.
+    live = json.loads((directory / "library/profile.json").read_bytes())
+    for mode, layout in locale.VARIANTS.items():
+        target = directory / mode
+        target.mkdir()
+        for path, digest in files[mode].items():
+            data = path.read_bytes()
+            require(hashlib.sha256(data).hexdigest() == digest, f"Changed library artifact: {path}")
+            (target / path.name).write_bytes(data)
+        require(json.loads((target / "profile.json").read_bytes()) == dict(live, library_layout=layout),
+                f"{mode}: library input differs from live platform run")
+
+
+def exercise(directory, profile, source, archive, appimage, variants=None):
     directory.mkdir(parents=True)
     fixture = fixture_digest()
     for name, result in host(archive, profile != "host").items():
@@ -95,7 +123,6 @@ def exercise(directory, profile, source, archive, appimage):
             env = kwargs["env"] = dict(kwargs["env"])
             home = Path(env["KO_HOME"])
             target = Path(env["KINDLE_TEST_OUTPUT"])
-            stage = env.get("KINDLE_LIBRARY_SWITCH_STAGE", "saved")
             if "KINDLE_ASSISTANT_STREAM_SCENARIO" in env:
                 env["KINDLE_ORIGINAL_STREAM"] = env["KINDLE_ASSISTANT_STREAM_SCENARIO"]
                 env["KINDLE_ASSISTANT_STREAM_SCENARIO"] = str(script)
@@ -108,21 +135,19 @@ def exercise(directory, profile, source, archive, appimage):
             if env.get("KINDLE_LIBRARY_LAYOUT") == "simpleui":
                 env["KINDLE_PLATFORM_LIBRARY"] = env["KINDLE_ORIGINAL_LIBRARY"]
                 env["KINDLE_ORIGINAL_LIBRARY"] = str(script)
-            # CoverBrowser may still be extracting thumbnails after UIManager exits.
-            # Drain inherited stdout before ui_test removes the book and its SQLite profile.
-            if "KINDLE_LIBRARY_SCENARIO" in env:
-                log = kwargs.pop("stdout")
-                result = launch(command, *args, stdout=subprocess.PIPE, **kwargs)
-                log.write(result.stdout)
-                log.flush()
-            else:
-                result = launch(command, *args, **kwargs)
-            (target / (stage + ".lua")).write_bytes((home / "settings.reader.lua").read_bytes())
+            result = launch(command, *args, **kwargs)
+            if "KINDLE_LIBRARY_SCENARIO" not in env:
+                (target / "saved.lua").write_bytes((home / "settings.reader.lua").read_bytes())
             return result
 
         with patch.object(subprocess, "run", audit):
-            for mode in ("ru-array", "library", "library-legacy"):
-                locale.run(directory / mode, mode, source, archive, appimage, profile)
+            locale.run(directory / "ru-array", "ru-array", source, archive, appimage, profile)
+            locale.run(directory / "library", "library", source, archive, appimage, profile,
+                       library_variants=variants is None)
+            if variants is None:
+                locale.run(directory / "library-legacy", "library-legacy", source, archive, appimage, profile)
+            else:
+                copy_variants(directory, variants)
             argv = ["ui_test.py", "--ref", source, "--distribution-zip", str(archive), "--appimage",
                     str(appimage), "--profile", profile, "--output", str(directory / "stream"),
                     "--assistant-stream", "--cycles", "1"]
@@ -240,7 +265,7 @@ def library(folder, mode, width, height):
                 and (folder / "run.log").read_text().splitlines().count("KINDLE_CUSTOM_COVER_OK") == 1,
                 f"{folder}: locked document lost its custom cover or exposed the original")
         result["frames"]["custom-cover"] = cover
-    names = SAVED if mode == "library/restart" else ("saved",)
+    names = locale.SWITCH_STAGES if mode == "library/restart" else ("saved",)
     result["settings"] = {name: settings(folder / (name + ".lua"), mode.removesuffix("/initial")) for name in names}
     return result
 
@@ -320,8 +345,7 @@ def measure(directory, profile, archives, case):
                             "cycles": 1, "menu": "four-actions", "source": stamp["source"], "distribution_sha256": digest,
                             "library": mode in locale.LIBRARIES, "assistant_stream": mode == "stream",
                             "legacy_russian_ui": mode == "ru-array", "avoid_flashing_ui": False,
-                            "library_layout": {"library": "simpleui", "library/restart": "switch",
-                                               "library/legacy-standard": "standard", "library-legacy": "legacy-manual"}.get(mode)}
+                            "library_layout": locale.LAYOUTS.get(mode)}
                 require(all(metadata[k] == v for k, v in expected.items()) and environment in (None, identity),
                         f"{path}: mixed renderers, profiles or sources")
                 environment = identity
@@ -411,17 +435,22 @@ def main():
     parser.add_argument("--evidence-root", type=Path, required=True)
     parser.add_argument("--profile", choices=("host", "compact", "paperwhite12", "paperwhite12-landscape"), required=True)
     parser.add_argument("--appimage", type=Path, help="execute all scenarios before comparing the two distributions")
+    parser.add_argument("--locale-root", type=Path, help="reuse verified locale library variants for this SDL profile")
     for side in SIDES:
         parser.add_argument("--" + side, required=True)
         parser.add_argument("--" + side + "-zip", required=True, type=Path)
     args = parser.parse_args()
+    if args.locale_root and (not args.appimage or args.profile == "host"):
+        parser.error("--locale-root requires --appimage and an SDL profile")
     archives = {side: getattr(args, side + "_zip") for side in SIDES}
     try:
         refs = {side: ui_test.git("rev-parse", "--verify", "--end-of-options", getattr(args, side) + "^{commit}").decode().strip()
                 for side in SIDES}
         if args.appimage:
+            variants = (checked_variants(args.locale_root, args.profile, args.evidence_root, archives)
+                        if args.locale_root else {})
             for side in SIDES:
-                exercise(args.directory / side, args.profile, refs[side], archives[side], args.appimage)
+                exercise(args.directory / side, args.profile, refs[side], archives[side], args.appimage, variants.get(side))
         for case in cases(args.profile):
             row = build_row(args.directory, args.profile, args.evidence_root, archives, case, write=True)
             data = json.loads((args.directory / (case + ".json")).read_bytes())

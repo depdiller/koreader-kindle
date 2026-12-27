@@ -19,7 +19,10 @@ LOCALE, LIBRARY = CASES = ("legacy-locale-idempotent", "library-recovery")
 ORACLE = "locale-library-restart-v1"
 SIDES = ("base", "candidate")
 LOCALES = ("ru-map", "ru-array", "en")
-LIBRARIES = ("library", "library/restart", "library/legacy-standard", "library-legacy")
+VARIANTS = {"library/restart": "switch", "library/legacy-standard": "standard", "library-legacy": "legacy-manual"}
+LAYOUTS = {"library": "simpleui", **VARIANTS}
+LIBRARIES = tuple(LAYOUTS)
+SWITCH_STAGES = ("choose-standard", "choose-simpleui", "verify-simpleui")
 FIXTURES = ("tools/ui_test.py", "tools/ui/koassistant-four-actions.lua", "tools/ui/highlight.lua",
             "tools/ui/quote-scroll.lua", "tools/ui/library.lua", "tools/ui/locked.pdf",
             "tools/ui/check_locale_library.py", "tools/ui/locale-library.lua")
@@ -40,7 +43,7 @@ def fixture_digest():
     return digest.hexdigest()
 
 
-def run(output, mode, source, archive, appimage, profile):
+def run(output, mode, source, archive, appimage, profile, *, library_variants=True):
     """Use ui_test's real extraction and launch. Restart only inside its temporary KO_HOME."""
     fixture = fixture_digest()
     argv = ["ui_test.py", "--ref", source, "--distribution-zip", str(archive),
@@ -66,7 +69,13 @@ def run(output, mode, source, archive, appimage, profile):
             env["KINDLE_LIBRARY_SCENARIO"] = str(script)
             if mode == "library-legacy":
                 require(ui_test.dependencies.sha256(plugin) == HISTORICAL, "Wrong retired Project: Title")
-            result = launch(command, *args, **kwargs)
+            # CoverBrowser children can inherit stdout and still read the temporary profile.
+            log = kwargs.pop("stdout")
+            result = launch(command, *args, stdout=subprocess.PIPE, **kwargs)
+            log.write(result.stdout)
+            log.flush()
+            stage = env.get("KINDLE_LIBRARY_SWITCH_STAGE", "saved")
+            (target / (stage + ".lua")).write_bytes((home / "settings.reader.lua").read_bytes())
             if mode == "library-legacy":
                 require(ui_test.dependencies.sha256(plugin) == HISTORICAL, "Retired Project: Title was changed")
             return result
@@ -103,7 +112,7 @@ def run(output, mode, source, archive, appimage, profile):
         return result
 
     with patch.object(subprocess, "run", audit), patch.object(sys, "argv", argv):
-        ui_test.main()
+        ui_test.main(library_variants=library_variants)
     require(fixture_digest() == fixture, "Fixtures changed during the UI run")
     (output / "runner.json").write_text(json.dumps({"mode": mode, "fixture_sha256": fixture}) + "\n")
 
@@ -208,8 +217,7 @@ def measure(directory, profile, archives, case):
                         "appimage_sha256": ui_test.APPIMAGE_SHA256[identity["core"]][identity["arch"]],
                         "distribution_sha256": digest, "cycles": 1, "menu": "four-actions",
                         "legacy_russian_ui": mode.startswith("ru-"), "library": mode in LIBRARIES,
-                        "library_layout": {"library": "simpleui", "library/restart": "switch",
-                                           "library/legacy-standard": "standard", "library-legacy": "legacy-manual"}.get(mode)}
+                        "library_layout": LAYOUTS.get(mode)}
             require(all(metadata[key] == value for key, value in expected.items()), f"{folder}: unexpected profile or ZIP")
             require(environment is None or environment == identity, "Mixed rendering environments")
             environment = identity
@@ -254,6 +262,9 @@ def build_row(directory, profile, root, archives, case, write=False):
             if not mode.endswith("/initial"):
                 paths.add(folder / "profile.json")
             paths.update(folder / (frame + ".png") for frame in result["frames"])
+            if mode in VARIANTS:
+                stages = SWITCH_STAGES if mode == "library/restart" else ("saved",)
+                paths.update(folder / (stage + ".lua") for stage in stages)
         if case == LIBRARY:
             paths.add(directory / side / "library/library-reselect-grid.txt")
         return {"status": "pass", "command_or_steps": f"tools/ui/check_locale_library.py {case} {profile}",

@@ -2,6 +2,7 @@
 """Exercise the failure paths of the regression evidence verifier."""
 
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -15,6 +16,7 @@ import check_main_parity as parity
 import check_ui_surface_scope as ui_scope
 import dependencies
 import regression_evidence as evidence
+import stage_regression_replay as replay
 from stage_regression_replay import require_combined_rows
 from ui_test import checked_distribution, stage_from_distribution
 
@@ -209,6 +211,47 @@ class EvidenceTest(unittest.TestCase):
         (self.root / "host.log").write_text("different fixture\n")
         with self.assertRaisesRegex(ValueError, "Wrong SHA-256"):
             self.verify_rows(self.report(self.row))
+
+    def test_digest_reuse_is_local_and_rejects_replaced_files(self):
+        path = self.root / "host.log"
+        descriptor = self.descriptor(path)
+        with mock.patch.object(dependencies, "sha256", wraps=dependencies.sha256) as digest:
+            self.artifacts.digest(path)
+            self.artifacts.check(descriptor)
+            digest.assert_called_once_with(path)
+            evidence.Artifacts(self.root).check(descriptor)
+            self.assertEqual(digest.call_count, 2)
+        original = path.stat()
+        replacement = self.root / "replaced"
+        replacement.write_bytes(b"x" * original.st_size)
+        os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+        replacement.replace(path)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.artifacts.check(descriptor)
+
+    def test_replay_copies_are_independent_and_check_every_reference(self):
+        report_path = self.root / "report.json"
+        report = self.report(self.row)
+        for directory in ("checked-package", "checked-baseline"):
+            archive = self.root / directory / "kindle.zip"
+            archive.parent.mkdir()
+            archive.write_bytes(b"sample")
+            archive.with_name("SHA256SUMS").write_text("checksum")
+        descriptor = self.descriptor(archive)
+        self.row["candidate"]["observables"].append(descriptor)
+        with mock.patch.object(replay, "require_combined_rows"):
+            for phase in ("pr", "release"):
+                report["phase"] = phase
+                report_path.write_text(json.dumps(report))
+                replay.stage(report_path, self.root, self.root / phase)
+                self.assertEqual((self.root / phase / descriptor["path"]).read_bytes(), b"sample")
+            (self.root / "pr" / descriptor["path"]).write_bytes(b"broken")
+            self.assertEqual((self.root / "release" / descriptor["path"]).read_bytes(), b"sample")
+            self.row["candidate"]["observables"].append({**descriptor, "sha256": "0" * 64})
+            report_path.write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "Wrong SHA-256"):
+                replay.stage(report_path, self.root, self.root / "invalid")
+            self.assertFalse((self.root / "invalid").exists())
 
     def test_root_escape_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Invalid evidence path"):
@@ -444,6 +487,13 @@ class EvidenceTest(unittest.TestCase):
         ]
         digests = {name: archive["sha256"] for name, archive in zips.items()}
         rules = {"distribution": expected.copy()}
+        paths = [self.root / zips[side]["path"] for side in ("base", "candidate")]
+        with mock.patch.object(dependencies, "sha256", wraps=dependencies.sha256) as digest:
+            result = evidence.compare_package_inventory(
+                *paths, {**rules, "full": [], "addons-only": []}, "distribution", self.root / "items", self.root)
+            self.assertEqual(result["distribution_sha256"], digests)
+            for path in paths:
+                self.assertEqual(digest.call_args_list.count(mock.call(path)), 1)
         evidence.verify_inventory(report, self.artifacts, digests, rules)
         expected.remove("koreader/reader.lua")
         with self.assertRaisesRegex(ValueError, "allowed paths differ"):

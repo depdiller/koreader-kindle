@@ -570,9 +570,13 @@ return function(reader, _, output, done)
     -- Keep the ordinary --xray exercise on the normal engine. Use the same
     -- interpreter for the captured viewer and both comparison canvases.
     local jit = require("jit")
-    local restore = jit.status() and os.getenv("KINDLE_VARIANT_CASE") == "xray-details"
+    local variant = os.getenv("KINDLE_VARIANT_CASE") == "xray-details"
+    local restore = jit.status() and variant
+    local screen = Device.screen
+    local restore_upload
     if restore then jit.off() jit.flush() end
     local function finish(...)
+        if restore_upload then restore_upload() end
         if restore then jit.on() end
         return done(...)
     end
@@ -584,6 +588,10 @@ return function(reader, _, output, done)
         UIManager:tickAfterNext(protected, task)
     end
     protected(function()
+        if variant then
+            local dir = assert(debug.getinfo(1, "S").source:match("^@(.*/)"))
+            restore_upload = dofile(dir .. "bb8-upload.lua")(screen)
+        end
         run(reader, output)
         checkRotation(reader, output, later, finish)
     end)

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise real windows on two pinned distributions in independent homes."""
 import argparse
+from contextlib import nullcontext
 import csv
 import hashlib
 import json
@@ -120,8 +121,11 @@ def run(args):
     digests = {key: ui_test.checked_distribution(path) for key, path in archives.items()}
     if digests["base"] != catalog["mainZipSha256"]:
         raise ValueError("Unexpected released ZIP")
-    run_groups(args.profile, args.group or GROUPS,
-               lambda group: run_group(args, group, refs, archives, digests))
+    job_cache = os.environ.get("KINDLEHF_UI_CACHE")
+    scope = nullcontext(job_cache) if job_cache else tempfile.TemporaryDirectory(prefix="kh1-stage-")
+    with scope as cache:
+        run_groups(args.profile, args.group or GROUPS,
+                   lambda group: run_group(args, group, refs, archives, digests, cache))
 
 
 def run_groups(profile, groups, execute):
@@ -137,7 +141,7 @@ def run_groups(profile, groups, execute):
         raise ValueError(f"{profile}: failed acceptance groups: {', '.join(failures)}")
 
 
-def run_group(args, group, refs, archives, digests):
+def run_group(args, group, refs, archives, digests, cache):
     pair = args.output / group
     # PathChooser displays a canonical path. Both homes see the same empty, private export root.
     with tempfile.TemporaryDirectory(prefix="kh1-export-") as scratch:
@@ -151,7 +155,7 @@ def run_group(args, group, refs, archives, digests):
                             "--timeout", "420" if group == "history" else "180",
                             "--distribution-zip", archives[side], "--output", pair / side, *mode],
                            env=dict(os.environ, KINDLE_ACCEPT_GROUP=group, KINDLE_ACCEPT_SIDE=side,
-                                    KINDLE_ACCEPT_SCRATCH=scratch), check=True)
+                                    KINDLE_ACCEPT_SCRATCH=scratch, KINDLEHF_UI_CACHE=cache), check=True)
     _, data = compare(pair, args.profile, refs, digests)
     changes = repairs(pair, group, args.profile)
     display = check_display.verify(pair, group, ui_test.PROFILES[args.profile][:2], data, changes)

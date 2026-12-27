@@ -13,11 +13,6 @@ preload("socketutil", {
 })
 preload("document/documentregistry", {})
 local lfs = require("libs/libkoreader-lfs")
-local attributes = lfs.attributes
-lfs.attributes = function(path, key)
-    if key == "size" then return #read(path) end
-    return attributes(path, key)
-end
 local cloud = fixture.install .. "/frontend/apps/cloudstorage/"
 package.loaded["apps/cloudstorage/webdavapi"] = dofile(cloud .. "webdavapi.lua")
 preload("apps/cloudstorage/dropboxapi", dofile(cloud .. "dropboxapi.lua"))
@@ -47,13 +42,16 @@ for _, target in ipairs(targets) do
     local local_path = fixture.fixture(provider .. "-local", { device = "before WAL" })
     local remote = fixture.fixture(provider .. "-remote", { shared = "old server copy" })
     local sent = fixture.scratch .. "/" .. provider .. "-accepted.db"
-    edit(local_path, [[ ALTER TABLE vocabulary ADD COLUMN source TEXT; PRAGMA journal_mode=WAL; ]])
-    edit(remote, [[ ALTER TABLE vocabulary ADD COLUMN source TEXT;
-        UPDATE vocabulary SET source='old source' WHERE word='shared'; ]])
+    edit(remote, [[ BEGIN;
+        ALTER TABLE vocabulary ADD COLUMN source TEXT;
+        UPDATE vocabulary SET source='old source' WHERE word='shared';
+        COMMIT; ]])
     local writer = fixture.sqlite.open(local_path, "rw")
-    writer:exec([[ PRAGMA wal_autocheckpoint=0;
+    writer:exec([[ ALTER TABLE vocabulary ADD COLUMN source TEXT;
+        PRAGMA journal_mode=WAL;
+        PRAGMA wal_autocheckpoint=0;
         UPDATE vocabulary SET note='durable WAL definition', source='local source' WHERE word='device'; ]])
-    assert(#read(local_path .. "-wal") > 0)
+    assert(lfs.attributes(local_path .. "-wal", "size") > 0)
 
     local revision, tries, downloads, uploads = 1, 0, 0, 0
     local function rev() return ("%09x"):format(revision) end
@@ -125,13 +123,14 @@ end
 
 if fixture.mode == "candidate-switch" then
     local expected = { device = "durable WAL definition", shared = "newer server copy" }
+    local portable = read(fixture.scratch .. "/webdav-remote.db")
+    local bound = read(fixture.scratch .. "/webdav-local.db.sync")
     for _, origin in ipairs({ "other-provider", "older-unbound" }) do
         local name = "switch-" .. origin
         local path = fixture.fixture(name, {})
         local remote = fixture.scratch .. "/" .. name .. "-remote.db"
-        write(remote, read(fixture.scratch .. "/webdav-remote.db"))
-        local ancestor = fixture.scratch .. (origin == "other-provider" and "/webdav-local.db.sync" or "/webdav-remote.db")
-        write(path .. ".sync", read(ancestor))
+        write(remote, portable)
+        write(path .. ".sync", origin == "other-provider" and bound or portable)
         assert(fixture.hasTargetMarker(path .. ".sync") == (origin == "other-provider"))
         local version, downloads, uploads = "000000001", 0, 0
         http.request = function(request)

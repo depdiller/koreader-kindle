@@ -118,6 +118,7 @@ def metadata(directory: Path, profile: str) -> Metadata:
     data: Metadata = json.loads((directory / "profile.json").read_bytes())
     if ((data["width"], data["height"], data["dpi"]) != PROFILES[profile]
             or data["profile"] != profile or data["assistant_standalone"] is not True
+            or data.get("cycles") != 3
             or data["appimage_sha256"] != APPIMAGE_SHA256[data["core"]][data["arch"]]
             or not re.fullmatch(r"[a-f0-9]{40}", data["source"])
             or not re.fullmatch(r"[a-f0-9]{64}", data["distribution_sha256"])):

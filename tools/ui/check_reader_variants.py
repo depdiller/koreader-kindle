@@ -21,7 +21,7 @@ import ui_test
 CONTRACT = "ui.reader-variants"
 ORACLE = "reader-variants-v2"
 CASES = {"epub-selection": "epub-selection", "pdf-range": "pdf-selection", "xray-details": "xray"}
-SHARED_ASSETS = ("highlight.lua", "koassistant-four-actions.lua", "quote-scroll.lua")
+SHARED_ASSETS = ("bb8-upload.lua", "highlight.lua", "koassistant-four-actions.lua", "quote-scroll.lua")
 FRAMES = {
     "epub-selection": ("epub-opening-page", "epub-saved-selection", "epub-linked-selection",
                        "epub-rtl-scroll-selection", "epub-rtl-multiline", "epub-rtl-rotated", "epub-annotation-return"),

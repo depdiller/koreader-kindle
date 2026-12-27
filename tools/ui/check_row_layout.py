@@ -200,6 +200,17 @@ def fixture_digest(case):
                                    for path in FIXTURES[case])).hexdigest()
 
 
+def require_shared_input(case, stamp):
+    if case not in (QUICK, REVIEW):
+        return
+    if stamp.get("cycles") != 3 or stamp.get("legacy_russian_ui") is not False:
+        raise ValueError(f"{case}: expected the complete three-cycle English run")
+    if case == QUICK and (stamp.get("assistant_chat") != "en" or stamp.get("assistant_stream") is not False):
+        raise ValueError("Quick Actions require the English chat")
+    if case == REVIEW and stamp.get("vocabulary") != "definition":
+        raise ValueError("Review requires the definition scenario")
+
+
 def measure(directory, case, profile, archives, refs, root, write=False):
     runs, outcomes = {}, {}
     for side in SIDES:
@@ -220,6 +231,7 @@ def measure(directory, case, profile, archives, refs, root, write=False):
             metadata = geometry.archive_metadata(folder, profile, None)
             if (metadata["source"], metadata["distribution_sha256"]) != (refs[side], digest):
                 raise ValueError(f"{side}: wrong exact renderer installation")
+            require_shared_input(case, metadata)
             inspector = {DICTIONARY: dictionary_rows, REVIEW: review_rows, QUICK: quick_rows}[case]
             state, files = inspector(folder, profile)
             files.append(folder / "profile.json")

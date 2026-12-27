@@ -2,11 +2,14 @@
 """Stage the evidence needed to replay a combined regression report."""
 
 import argparse
+import hashlib
 from pathlib import Path
 import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 
-from regression_evidence import Artifacts, CATALOG, catalog_keys, uses_main, checked_main, read_json, safe_relative
+from regression_evidence import (Artifacts, CATALOG, catalog_keys, uses_main, checked_main,
+                                 file_stamp, read_json, safe_relative)
 
 
 def require_combined_rows(catalog, report):
@@ -20,15 +23,43 @@ def require_combined_rows(catalog, report):
 
 
 def stage(report_path, root, output, main_zip=None):
-    report = read_json(report_path)
+    # Keep incomplete copies private. A failed stage must not leave a publishable bundle.
+    with TemporaryDirectory(dir=output.parent) as work:
+        bundle = Path(work) / "bundle"
+        bundle.mkdir()
+        count = copy_bundle(report_path, root, bundle, main_zip)
+        output.mkdir()
+        bundle.replace(output)
+    print(f"Staged {count} replay inputs in {output}")
+
+
+def copy_bundle(report_path, root, output, main_zip):
+    staged_report = output / "combined-regression-evidence.json"
+    shutil.copyfile(report_path, staged_report)
+    report = read_json(staged_report)
     require_combined_rows(read_json(CATALOG), report)
     artifacts = Artifacts(root)
     files = {}
 
     def add(artifact):
-        path = artifacts.check(artifact)
-        files[safe_relative(artifact["path"])] = path
-        return path
+        relative = safe_relative(artifact["path"])
+        source = artifacts.locate(relative)
+        target = output / relative
+        if relative not in files:
+            stamp = file_stamp(source)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            digest = hashlib.sha256()
+            with source.open("rb") as stream, target.open("xb") as copy:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+                    copy.write(chunk)
+            files[relative] = source, stamp, digest.hexdigest()
+        original, before, actual = files[relative]
+        if source != original or file_stamp(source) != before:
+            raise ValueError(f"File changed while staging: {relative}")
+        if actual != artifact["sha256"]:
+            raise ValueError(f"Wrong SHA-256 for {relative}")
+        return target
 
     for row in report["rows"]:
         add(row["comparison"])
@@ -56,21 +87,17 @@ def stage(report_path, root, output, main_zip=None):
     for directory in directories:
         for name in ("kindle.zip", "SHA256SUMS"):
             relative = Path(directory) / name
-            path = (artifacts.root / relative).resolve(strict=True)
-            if not path.is_relative_to(artifacts.root) or not path.is_file():
-                raise ValueError(f"Distribution file is outside the evidence root: {relative}")
-            files[relative] = path
+            if relative not in files:
+                target = output / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(artifacts.locate(relative), target)
+                files[relative] = None
 
     if main_option:
-        checked_main(read_json(CATALOG), source)
+        checked_main(read_json(CATALOG), output / "main-reference/kindle.zip")
 
-    output.mkdir()
-    for relative, source in files.items():
-        destination = output / relative
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, destination)
-
-    shutil.copyfile(report_path, output / "combined-regression-evidence.json")
+    if (output / "REPLAY.md").exists():
+        raise ValueError("Evidence path conflicts with REPLAY.md")
     (output / "REPLAY.md").write_text(f"""# Replaying KindleHF regression evidence
 
 On Ubuntu 24.04, check out the harness commit `{report["harness_commit"]}`
@@ -89,7 +116,7 @@ artifact and run the command below.
   --base-zip "$replay/checked-baseline/kindle.zip" --candidate-zip "$replay/checked-package/kindle.zip"{main_option}
 ```
 """, encoding="utf-8")
-    print(f"Staged {len(files)} replay inputs in {output}")
+    return len(files)
 
 
 def main():

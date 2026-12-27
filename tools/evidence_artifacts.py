@@ -6,6 +6,7 @@ import subprocess
 PROFILES = ("compact", "paperwhite12", "paperwhite12-landscape")
 UI = "Interface"
 STATE = "Saved state and dialog transitions"
+REPLAY = "ui-replay-evidence"
 
 
 def records(endpoint, key):
@@ -43,6 +44,8 @@ def resolve(run, attempt, groups, fetch=records):
         artifacts.setdefault(item["name"], []).append(item)
     result = {}
     for group in groups:
+        # Replay and Review come from Interface, even though the archive joins
+        # them with the retained state of the other job for each profile.
         producer = STATE if group == "ui-state-evidence" else UI
         ids = []
         # The 110-cycle budget is defined for the two Paperwhite orientations.

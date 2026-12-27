@@ -40,10 +40,13 @@ for _, failure in ipairs({ "commit", "rename" }) do
         newFolder(work .. "/legacy")
         newFolder(work .. "/modern")
         local input = fixture.fixture(failure .. "-old-client", original_words)
-        edit(input, [[ ALTER TABLE vocabulary ADD COLUMN source TEXT;
-            UPDATE vocabulary SET source='old source' WHERE word='origin'; ]])
-        write(legacy, read(input))
-        write(remote, read(input))
+        edit(input, [[ BEGIN;
+            ALTER TABLE vocabulary ADD COLUMN source TEXT;
+            UPDATE vocabulary SET source='old source' WHERE word='origin';
+            COMMIT; ]])
+        local seed = read(input)
+        write(legacy, seed)
+        write(remote, seed)
         fixture.seedCache(legacy, remote)
         assert(not fixture.hasTargetMarker(legacy .. ".sync"), "Legacy peer unexpectedly created a new target record")
         write(modern, read(legacy))
@@ -65,8 +68,9 @@ for _, failure in ipairs({ "commit", "rename" }) do
         local counts = fixture.transport(modern, { {
             remote = remote, upload_status = 204, expected = expected,
             on_upload = function(staged)
-                write(remote, read(staged))
-                write(stage("accepted"), read(staged))
+                local uploaded = read(staged)
+                write(remote, uploaded)
+                write(stage("accepted"), uploaded)
                 accepted = true
             end,
         } })

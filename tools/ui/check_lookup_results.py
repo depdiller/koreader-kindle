@@ -151,7 +151,7 @@ def read_trace(path: Path) -> dict[RecordKey, Observation]:
     return rows
 
 
-def inspect(directory: Path, profile: str) -> Run:
+def read_profile(directory: Path, profile: str) -> Profile:
     metadata: Profile = json.loads((directory / "profile.json").read_bytes())
     width, height, dpi = PROFILES[profile]
     if (metadata["profile"] != profile or (metadata["width"], metadata["height"], metadata["dpi"])
@@ -162,6 +162,12 @@ def inspect(directory: Path, profile: str) -> Run:
             or not re.fullmatch(r"[a-f0-9]{64}", metadata["distribution_sha256"])):
         raise ValueError(f"{directory}: wrong exact ZIP, profile, AppImage or scenario settings")
 
+    return metadata
+
+
+def inspect(directory: Path, profile: str) -> Run:
+    metadata = read_profile(directory, profile)
+    width, height, _ = PROFILES[profile]
     log = (directory / "run.log").read_text(encoding="utf-8").splitlines()
     if any(log.count(marker) != 1 for marker in ("LOOKUP_RESULTS_STACKED_OK", "KINDLE_UI_TEST_OK")):
         raise ValueError(f"{directory}: stacked results scenario did not finish")
@@ -238,7 +244,11 @@ def inspect(directory: Path, profile: str) -> Run:
 
 
 def measure(directory: Path, profile: str) -> dict[str, object]:
-    base, candidate = [inspect(directory / side, profile) for side in SIDES]
+    return compare(profile, {side: inspect(directory / side, profile) for side in SIDES})
+
+
+def compare(profile: str, runs: dict[str, Run]) -> dict[str, object]:
+    base, candidate = runs["base"], runs["candidate"]
     if any(base.metadata[key] != candidate.metadata[key] for key in ("core", "arch", "appimage_sha256")):
         raise ValueError("The two ZIPs used different KOReader renderers")
     if base.results != candidate.results:
@@ -248,7 +258,6 @@ def measure(directory: Path, profile: str) -> dict[str, object]:
     for quote in QUOTE_PNGS:
         if base.frames[quote] != candidate.frames[quote]:
             raise ValueError(f"The two ZIPs display different source quote pixels in {quote}")
-    runs = dict(zip(SIDES, (base, candidate)))
     revisions: dict[str, Revision] = {
         side: {"source": run.metadata["source"], "distribution_sha256": run.metadata["distribution_sha256"]}
         for side, run in runs.items()
@@ -268,8 +277,12 @@ def evidence_files(directory: Path, side: str) -> tuple[Path, list[Path]]:
     return folder / "run.log", [folder / name for name in ("profile.json", TRACE, *PNG_NAMES)]
 
 
-def build_row(directory: Path, profile: str, root: Path, harness: Path) -> EvidenceRow:
-    measured = measure(directory, profile)
+def build_row(directory: Path, profile: str, root: Path, harness: Path,
+              expected: dict[str, Profile] | None = None) -> EvidenceRow:
+    runs = {side: inspect(directory / side, profile) for side in SIDES}
+    if expected is not None and expected != {side: run.metadata for side, run in runs.items()}:
+        raise ValueError("Stacked results metadata changed after the runner finished")
+    measured = compare(profile, runs)
     comparison = directory / f"{CASE}.json"
     comparison.write_text(json.dumps(measured, indent=2) + "\n", encoding="utf-8")
     sha = hashlib.sha256()
@@ -278,11 +291,18 @@ def build_row(directory: Path, profile: str, root: Path, harness: Path) -> Evide
 
     def run(side: str) -> EvidenceRun:
         log, files = evidence_files(directory, side)
-        metadata: Profile = json.loads((log.parent / "profile.json").read_bytes())
+        metadata = runs[side].metadata
+        frames = runs[side].frames
+
+        def observable(path: Path) -> Artifact:
+            if path.name not in frames:
+                return describe(path, root)
+            return {"path": path.resolve(strict=True).relative_to(root).as_posix(), "sha256": frames[path.name]}
+
         return {
             "status": "pass",
             "command_or_steps": "KINDLE_STACKED_LOOKUPS=1 tools/ui_test.py --distribution-zip … --selection-results",
-            "log": describe(log, root), "observables": [describe(file, root) for file in files],
+            "log": describe(log, root), "observables": [observable(file) for file in files],
             "distribution_sha256": metadata["distribution_sha256"], "appimage_sha256": metadata["appimage_sha256"],
             "koreader_version": metadata["core"],
             "environment": f"Linux {metadata['arch']}, SDL {metadata['width']}x{metadata['height']} at {metadata['dpi']} DPI",
@@ -323,7 +343,9 @@ class Input:
     archive: Path
 
 
-def run_exact(directory: Path, profile: str, appimage: Path, timeout: int, inputs: tuple[Input, Input]) -> None:
+def run_exact(directory: Path, profile: str, appimage: Path, timeout: int,
+              inputs: tuple[Input, Input]) -> dict[str, Profile]:
+    expected = {}
     with tempfile.TemporaryDirectory(prefix="stacked-results-dict-") as temp:
         fixture = Path(temp)
         write_dictionary_fixture(fixture)
@@ -339,9 +361,11 @@ def run_exact(directory: Path, profile: str, appimage: Path, timeout: int, input
                  "--selection-results", "--profile", profile, "--timeout", str(timeout), "--output", str(output)],
                 env=env, check=True, stdout=sys.stderr,
             )
-            metadata = inspect(output, profile).metadata
+            metadata = read_profile(output, profile)
             if metadata["source"] != commit or metadata["distribution_sha256"] != digest:
                 raise ValueError(f"{output}: runner used a different revision or ZIP")
+            expected[side] = metadata
+    return expected
 
 
 def main() -> None:
@@ -367,11 +391,12 @@ def main() -> None:
         root = args.evidence_root.resolve(strict=True)
         directory = args.directory.resolve()
         directory.relative_to(root)
+        expected = None
         if args.run:
             directory.mkdir(parents=True, exist_ok=True)
-            run_exact(directory, args.profile, args.appimage.resolve(strict=True), args.timeout,
-                      (Input(args.base_ref, args.base_zip), Input(args.candidate_ref, args.candidate_zip)))
-        row = build_row(directory, args.profile, root, Path(__file__).resolve().parents[2])
+            expected = run_exact(directory, args.profile, args.appimage.resolve(strict=True), args.timeout,
+                                 (Input(args.base_ref, args.base_zip), Input(args.candidate_ref, args.candidate_zip)))
+        row = build_row(directory, args.profile, root, Path(__file__).resolve().parents[2], expected)
         print(json.dumps(row, indent=2, ensure_ascii=False))
     except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Stacked lookup results failed: {error}\n")

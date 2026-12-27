@@ -624,7 +624,12 @@ local function xray(reader, probe)
     local enabled = jit.status()
     jit.off()
     jit.flush()
-    local ok, err = xpcall(function() checkXray(reader, probe) end, debug.traceback)
+    local restore_upload
+    local ok, err = xpcall(function()
+        restore_upload = dofile(dir .. "../bb8-upload.lua")(screen)
+        checkXray(reader, probe)
+    end, debug.traceback)
+    if restore_upload then restore_upload() end
     if enabled then jit.on() end
     assert(ok, err)
 end

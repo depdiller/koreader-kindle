@@ -16,6 +16,7 @@ import zipfile
 
 import build
 import dependencies
+import ui_stage
 
 
 ASSETS = build.ROOT / "tools/ui"
@@ -199,6 +200,44 @@ def install_profile_overlay(home, staged, previous=None):
         shutil.copytree(staged / directory, home / directory, dirs_exist_ok=True)
 
 
+def prepare_workspace(workspace, args, source, version, digest, distribution_digest, log):
+    application = workspace / "squashfs-root"
+
+    def check_version():
+        if (application / "git-rev").read_text().strip() != version:
+            raise ValueError("Desktop and KindleHF core versions differ")
+
+    def fresh():
+        selection = ["--worktree"] if args.worktree else ["--ref", source]
+        staged = None
+        if args.menu_design != "stock":
+            staged = stage_project(workspace, selection, args.distribution_zip, log)
+        image = workspace / "koreader.AppImage"
+        shutil.copyfile(args.appimage, image)
+        image.chmod(0o700)
+        if dependencies.sha256(image) != digest:
+            raise ValueError(f"AppImage failed the SHA-256 check (expected {digest})")
+        subprocess.run(
+            [str(image), "--appimage-extract"], cwd=workspace, stdout=subprocess.DEVNULL,
+            stderr=log, check=True, timeout=90,
+        )
+        check_version()
+        if use_cache:
+            # Keep HOME identical on the first run and every restore.
+            image.unlink()
+            shutil.rmtree(workspace / "overlay")
+        return staged
+
+    cache = os.environ.get("KINDLEHF_UI_CACHE")
+    use_cache = (cache and distribution_digest and args.distribution_zip and not args.worktree
+                 and not args.upgrade_from and args.menu_design != "stock")
+    if not use_cache:
+        return fresh()
+    staged = ui_stage.stage(Path(cache), workspace, source, distribution_digest, args.appimage, digest, fresh)
+    check_version()
+    return staged
+
+
 def exercise(args, output, core, source, digest, distribution_digest, *, install_probe=None):
     width, height, dpi = PROFILES[args.profile]
     legacy_russian_ui = args.legacy_russian_ui or args.assistant_chat == "ru"
@@ -249,10 +288,8 @@ def exercise(args, output, core, source, digest, distribution_digest, *, install
 
     with tempfile.TemporaryDirectory(prefix="koreader-ui-") as directory, (output / "run.log").open("wb") as log:
         workspace = Path(directory)
-        selection = ["--worktree"] if args.worktree else ["--ref", source]
-        staged = None
-        if args.menu_design != "stock":
-            staged = stage_project(workspace, selection, args.distribution_zip, log)
+        staged = prepare_workspace(workspace, args, source, core["version"], digest, distribution_digest, log)
+        application = workspace / "squashfs-root"
         standalone_plugin = None
         if args.assistant_standalone:
             standalone_plugin = staged / "plugins/koassistant.koplugin"
@@ -261,19 +298,6 @@ def exercise(args, output, core, source, digest, distribution_digest, *, install
         if args.upgrade_from:
             previous = stage_project(workspace / "previous", ["--ref", args.upgrade_from],
                                      args.upgrade_zip, log)
-
-        image = workspace / "koreader.AppImage"
-        shutil.copyfile(args.appimage, image)
-        image.chmod(0o700)
-        if dependencies.sha256(image) != digest:
-            raise ValueError(f"AppImage failed the SHA-256 check (expected {digest})")
-        subprocess.run(
-            [str(image), "--appimage-extract"], cwd=workspace, stdout=subprocess.DEVNULL,
-            stderr=log, check=True, timeout=90,
-        )
-        application = workspace / "squashfs-root"
-        if (application / "git-rev").read_text().strip() != core["version"]:
-            raise ValueError("Desktop and KindleHF core versions differ")
 
         runtime_files = {}
         for path in build.PATCHED_RUNTIME_FILES:
@@ -437,7 +461,7 @@ def exercise(args, output, core, source, digest, distribution_digest, *, install
 
         env = {
             key: value for key, value in os.environ.items()
-            if key not in {"APPIMAGE", "KO_MULTIUSER", "FLATPAK", "UBUNTU_APPLICATION_ISOLATION"}
+            if key not in {"KINDLEHF_UI_CACHE", "APPIMAGE", "KO_MULTIUSER", "FLATPAK", "UBUNTU_APPLICATION_ISOLATION"}
             and not key.startswith(("EMULATE_", "SDL_", "KO_"))
         }
         if legacy_russian_ui:
@@ -679,6 +703,8 @@ def argument_parser():
                           help="capture the stock reader or the project's KOAssistant settings")
     scenario.add_argument("--assistant-chat", choices=("en", "ru"),
                           help="exercise the full KOAssistant chat and reply in this language")
+    parser.add_argument("--chat-only", action="store_true",
+                        help="run chat without repeating the separate clean English settings scenario")
     scenario.add_argument("--assistant-standalone", action="store_true",
                           help="exercise the packaged KOAssistant alone in a stock profile")
     scenario.add_argument("--assistant-stream", action="store_true", help="exercise the KOAssistant stream with local responses")
@@ -710,7 +736,7 @@ def argument_parser():
     return parser
 
 
-def main(*, install_probe=None):
+def main(*, install_probe=None, library_variants=True):
     parser = argument_parser()
     args = parser.parse_args()
     if args.cycles < 1 or args.timeout < 1:
@@ -722,6 +748,8 @@ def main(*, install_probe=None):
     if any((args.upgrade_from, args.upgrade_zip)) and not all(
             (args.upgrade_from, args.upgrade_zip, args.distribution_zip, args.first_book_open)):
         parser.error("upgrade requires --upgrade-from, --upgrade-zip, --distribution-zip and --first-book-open")
+    if args.chat_only and not args.assistant_chat:
+        parser.error("--chat-only requires --assistant-chat")
     if args.assistant_standalone and not args.distribution_zip:
         parser.error("--assistant-standalone requires --distribution-zip")
     if args.pdf_write_failure and not args.pdf_selection:
@@ -754,7 +782,7 @@ def main(*, install_probe=None):
             args.upgrade_digest = checked_distribution(args.upgrade_zip)
         output.mkdir(parents=True, exist_ok=False)
         exercise(args, output, core, source, digest, distribution_digest, install_probe=install_probe)
-        if args.assistant_chat:
+        if args.assistant_chat and not args.chat_only:
             # Settings and artifact lists use a separate English profile, with no saved chat state.
             settings = argparse.Namespace(**vars(args))
             settings.assistant_chat = None
@@ -764,7 +792,7 @@ def main(*, install_probe=None):
             settings_output.mkdir()
             log = settings_output / "run.log"
             exercise(settings, settings_output, core, source, digest, distribution_digest)
-        if args.library and args.library_layout == "simpleui":
+        if args.library and args.library_layout == "simpleui" and library_variants:
             switching = argparse.Namespace(**vars(args))
             switching.library_layout = "switch"
             switch_output = output / "restart"

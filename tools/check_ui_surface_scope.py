@@ -28,6 +28,7 @@ FIXTURES = ("tools/regression/ui-surfaces.json", "tools/regression/ui-assurance.
             "tools/display_trace.py", "tools/check_display.py", "tools/ui/display-trace.lua",
             "tools/check_ui_surface_scope.py", "tools/run_acceptance.py", "tools/check_acceptance.py",
             "tools/check_kual_commands.py", "tools/check_main_parity.py", "tools/regression/acceptance.json",
+            "tools/ui_stage.py", "tools/ui/bb8-upload.lua",
             "tools/ui_test.py", "tools/ui/acceptance.lua", "tools/ui/highlight.lua", "tools/ui/assistant-standalone.lua",
             "tools/ui/check_first_book.py", "tools/ui/first-book.lua", "tools/ui/check_reader_variants.py",
             "tools/ui/reader-variants.lua", "tools/ui/xray.lua",

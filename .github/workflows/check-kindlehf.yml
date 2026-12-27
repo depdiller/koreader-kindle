@@ -41,7 +41,7 @@ jobs:
       - name: Install Lua and evidence validator dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends luajit lua-lpeg python3-jsonschema python3-pypdf qemu-user libc6-armhf-cross libgcc-s1-armhf-cross
+          sudo apt-get install -y --no-install-recommends luajit lua-lpeg python3-jsonschema python3-pypdf qemu-user libc6-armhf-cross libgcc-s1-armhf-cross python3-pil
       - name: Validate UI surface registration
         run: |
           baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
@@ -50,6 +50,9 @@ jobs:
         run: |
           /usr/bin/python3 tools/test-regression-evidence.py
           /usr/bin/python3 tools/test-evidence-artifacts.py
+          /usr/bin/python3 tools/test-ui-stage.py
+          /usr/bin/python3 tools/test-lookup-reuse.py
+          /usr/bin/python3 tools/test-library-reuse.py
           /usr/bin/python3 tools/test-native-pdf-evidence.py
           /usr/bin/python3 tools/test-display.py
           /usr/bin/python3 tools/test-compare-install.py
@@ -216,7 +219,19 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3-pil
+          cache=$(mktemp -d "$RUNNER_TEMP/kindlehf-ui.XXXXXXXX")
+          echo "KINDLEHF_UI_CACHE=$cache" >> "$GITHUB_ENV"
+      - name: Replay UI acceptance on released and candidate distributions
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          python3 -B tools/run_acceptance.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --profile "$PROFILE" --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
+            --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" --candidate "$GITHUB_SHA" \
+            --output "builds/ui-replay-evidence/acceptance/$PROFILE"
       - name: Verify the highlight scenario and screenshot repeatability
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -410,6 +425,24 @@ jobs:
           python3 tools/ui/compare_renders.py --scene review \
             builds/ui-ci/vocabulary-definition-baseline builds/ui-ci/vocabulary-definition \
             > builds/ui-ci/vocabulary-review-comparison.json
+      - name: Measure Review rows and Vocabulary geometry from the definition pair
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          root=builds/ui-replay-evidence
+          layout="$root/rows/$PROFILE"
+          mkdir -p "$layout/review"
+          cp -R builds/ui-ci/vocabulary-definition-baseline "$layout/review/base"
+          cp -R builds/ui-ci/vocabulary-definition "$layout/review/candidate"
+          /usr/bin/python3 tools/ui/check_row_layout.py "$layout/review" --case review-rating-inset \
+            --profile "$PROFILE" --evidence-root "$root" --base "$MAIN_PARITY_REF" --candidate "$GITHUB_SHA" \
+            --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" > "$layout/review/row.json"
+          for case in vocabulary-backdrop vocabulary-review-prompt vocabulary-search-and-filter
+          do
+            /usr/bin/python3 tools/ui/check_rendered_geometry.py "$layout/review" "$case" \
+              --profile "$PROFILE" --evidence-root "$root" > "$layout/review/row-$case.json"
+          done
       - name: Verify the KOAssistant stream with offline responses
         if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
@@ -429,8 +462,9 @@ jobs:
           fi
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
               --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
-            --profile "$PROFILE" --assistant-chat "$language" --output builds/ui-ci/assistant-chat
+            --profile "$PROFILE" --assistant-chat "$language" --chat-only --output builds/ui-ci/assistant-chat
       - name: Measure button center, divider pixels and gestures against both ZIPs
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -440,6 +474,9 @@ jobs:
           mkdir -p "$pair/candidate-controls"
           cp -R builds/ui-ci/vocabulary-definition-baseline "$pair/base"
           cp -R builds/ui-ci/vocabulary-definition "$pair/candidate"
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --profile "$PROFILE" --menu-design project --output builds/ui-ci/assistant-chat/menu-design
           cp -R builds/ui-ci/assistant-chat/menu-design "$pair/candidate-controls/"
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
             --profile "$PROFILE" --menu-design stock --output "$pair/stock"
@@ -459,14 +496,6 @@ jobs:
           path: builds/rendered-geometry-evidence/
           if-no-files-found: warn
           retention-days: 7
-      - name: Open Quick Settings and Quick Actions in the packaged standalone plugin
-        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
-        env:
-          PROFILE: ${{ matrix.profile }}
-        run: |
-          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
-            --profile "$PROFILE" --assistant-standalone --output builds/ui-ci/assistant-standalone
       - name: Verify the note editor, navigation and bookmark actions
         if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
@@ -550,9 +579,7 @@ jobs:
           python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
             --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
             --profile "$PROFILE" --notes --output "$pair/base/notes"
-          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
-            --profile "$PROFILE" --vocabulary definition --output "$pair/base/vocabulary"
+          cp -R builds/ui-ci/vocabulary-definition-baseline "$pair/base/vocabulary"
           if [[ "$PROFILE" == compact ]]; then
             python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
               --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
@@ -750,6 +777,20 @@ jobs:
           path: builds/first-book-evidence/
           if-no-files-found: warn
           retention-days: 7
+      - name: Discard prepared UI runtimes
+        if: always()
+        run: |
+          if [[ "$KINDLEHF_UI_CACHE" == "$RUNNER_TEMP"/kindlehf-ui.???????? ]]; then
+            rm -rf -- "$KINDLEHF_UI_CACHE"
+          fi
+      - name: Save paired UI and Review evidence in this profile
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-replay-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/ui-replay-evidence/
+          if-no-files-found: error
+          retention-days: 7
       - name: Save screenshots, logs and measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -805,6 +846,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends luajit python3-pil
+          cache=$(mktemp -d "$RUNNER_TEMP/kindlehf-ui.XXXXXXXX")
+          echo "KINDLEHF_UI_CACHE=$cache" >> "$GITHUB_ENV"
       - name: Compare nested Vocabulary capture and independent cards against main
         if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
@@ -828,15 +871,6 @@ jobs:
           /usr/bin/python3 tools/check_main_parity.py "$pair" --profile "$PROFILE" \
             --base "$MAIN_PARITY_REF" --base-zip "$base_zip" \
             --candidate "$GITHUB_SHA" --candidate-zip "$candidate_zip"
-      - name: Replay UI acceptance on released and candidate distributions
-        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
-        env:
-          PROFILE: ${{ matrix.profile }}
-        run: |
-          python3 -B tools/run_acceptance.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-            --profile "$PROFILE" --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
-            --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" --candidate "$GITHUB_SHA" \
-            --output "builds/ui-state-evidence/acceptance/$PROFILE"
       - name: Verify backup restore, exclusions and rollback from both ZIPs
         if: ${{ !cancelled() && steps.prepared.outcome == 'success' && matrix.profile == 'compact' }}
         run: |
@@ -928,7 +962,8 @@ jobs:
               --base-zip "$base_zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
               --appimage "$RUNNER_TEMP/KOReader.AppImage" > "$pair/row.json"
           done
-      - name: Verify Dictionary navigation, Review and both Quick Actions layouts
+      - name: Verify Dictionary navigation
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
@@ -938,36 +973,12 @@ jobs:
           base_zip="$RUNNER_TEMP/main-reference/kindle.zip"
           candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
           image="$RUNNER_TEMP/KOReader.AppImage"
-          mkdir -p "$layout"/{dictionary,review,quick}
+          mkdir -p "$layout/dictionary"
           row_args=(--profile "$PROFILE" --evidence-root "$root" --base "$base" --candidate "$GITHUB_SHA"
             --base-zip "$base_zip" --candidate-zip "$candidate_zip")
           /usr/bin/python3 tools/ui/check_row_layout.py "$layout/dictionary" --case dictionary-navigation \
             "${row_args[@]}" --appimage "$image" > "$layout/dictionary/row.json"
-          for side in base candidate
-          do
-            ref="$MAIN_PARITY_REF"
-            archive="$RUNNER_TEMP/main-reference/kindle.zip"
-            if [[ "$side" == candidate ]]; then
-              ref="$GITHUB_SHA"
-              archive="$candidate_zip"
-            fi
-            /usr/bin/python3 tools/ui_test.py --appimage "$image" --ref "$ref" --distribution-zip "$archive" \
-              --profile "$PROFILE" --vocabulary definition --output "$layout/review/$side"
-            /usr/bin/python3 tools/ui_test.py --appimage "$image" --ref "$ref" --distribution-zip "$archive" \
-              --profile "$PROFILE" --assistant-chat en --output "$layout/quick/$side"
-            cp -R "$root/assistant/$PROFILE/standalone-actions/$side" "$layout/quick/$side/fallback"
-          done
-          /usr/bin/python3 tools/ui/check_row_layout.py "$layout/review" --case review-rating-inset \
-            --profile "$PROFILE" --evidence-root "$root" --base "$MAIN_PARITY_REF" --candidate "$GITHUB_SHA" \
-            --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" --candidate-zip "$candidate_zip" > "$layout/review/row.json"
-          for case in vocabulary-backdrop vocabulary-review-prompt vocabulary-search-and-filter
-          do
-            /usr/bin/python3 tools/ui/check_rendered_geometry.py "$layout/review" "$case" \
-              --profile "$PROFILE" --evidence-root "$root" > "$layout/review/row-$case.json"
-          done
-          /usr/bin/python3 tools/ui/check_row_layout.py "$layout/quick" --case assistant-quick-grid \
-            "${row_args[@]}" > "$layout/quick/row.json"
-      - name: Verify native reader variants and integrated assistant flows
+      - name: Verify native reader variants
         if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
           PROFILE: ${{ matrix.profile }}
@@ -993,6 +1004,16 @@ jobs:
               --base-ref "$base" --base-zip "$base_zip" --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" \
               --evidence-root "$root" > "$pair/row.json"
           done
+      - name: Verify integrated assistant flows
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          base="$MAIN_PARITY_REF"
+          root=builds/ui-state-evidence
+          base_zip="$RUNNER_TEMP/main-reference/kindle.zip"
+          candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+          image="$RUNNER_TEMP/KOReader.AppImage"
           for case in chat-and-stream document-lifetime
           do
             pair="$root/assistant-flows/$PROFILE/$case"
@@ -1001,6 +1022,24 @@ jobs:
               --base-ref "$base" --base-zip "$base_zip" --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" \
               --evidence-root "$root" --appimage "$image" --run > "$pair/row.json"
           done
+      - name: Measure both Quick Actions layouts from chat and standalone runs
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          root=builds/ui-state-evidence
+          layout="$root/rows/$PROFILE/quick"
+          for side in base candidate
+          do
+            chat="$root/assistant-flows/$PROFILE/chat-and-stream/$side/en"
+            mkdir -p "$layout/$side"
+            cp "$chat"/{profile.json,run.log,chat-geometry.tsv,quick-actions.png,quick-settings.png} "$layout/$side/"
+            cp -R "$root/assistant/$PROFILE/standalone-actions/$side" "$layout/$side/fallback"
+          done
+          /usr/bin/python3 tools/ui/check_row_layout.py "$layout" --case assistant-quick-grid \
+            --profile "$PROFILE" --evidence-root "$root" --base "$MAIN_PARITY_REF" --candidate "$GITHUB_SHA" \
+            --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
+            --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" > "$layout/row.json"
       - name: Verify reader wake, locking, locale and refresh
         if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         env:
@@ -1014,10 +1053,14 @@ jobs:
           fi
           for profile in "${profiles[@]}"
           do
+            locale_args=()
+            if [[ "$profile" != host ]]; then
+              locale_args=(--locale-root "$root/locale-library/$PROFILE")
+            fi
             /usr/bin/python3 tools/ui/check_platform_reader.py "$root/platform-reader/$profile" \
               --profile "$profile" --base "$MAIN_PARITY_REF" --candidate "$GITHUB_SHA" \
               --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
-              --appimage "$RUNNER_TEMP/KOReader.AppImage" --evidence-root "$root"
+              --appimage "$RUNNER_TEMP/KOReader.AppImage" "${locale_args[@]}" --evidence-root "$root"
             /usr/bin/python3 tools/ui/check_data_overrides.py "$root/data-overrides/$profile" --contract runtime.data-overrides \
               --profile "$profile" --base "$MAIN_PARITY_REF" --candidate "$GITHUB_SHA" \
               --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
@@ -1154,6 +1197,20 @@ jobs:
           /usr/bin/python3 tools/ui/check_assistant_action_edit.py compare "$pair" --profile "$PROFILE" \
             --evidence-root "$root" --base-ref "$base" --base-zip "$base_zip" \
             --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip"
+      - name: Discard prepared UI runtimes
+        if: always()
+        run: |
+          if [[ "$KINDLEHF_UI_CACHE" == "$RUNNER_TEMP"/kindlehf-ui.???????? ]]; then
+            rm -rf -- "$KINDLEHF_UI_CACHE"
+          fi
+      - name: Save standalone diagnostics for the same period as full chat
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: standalone-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: builds/ui-state-evidence/assistant/${{ matrix.profile }}/standalone-actions/candidate
+          if-no-files-found: warn
+          retention-days: 30
       - name: Save window, library and standalone assistant observations
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1188,7 +1245,7 @@ jobs:
           vocabulary-repair selection-parity first-book-evidence
           rendered-geometry-evidence window-budget-evidence window-ownership-evidence
           page-preview-evidence note-editor-evidence lookup-results-evidence
-          patch-hooks-evidence ui-state-evidence
+          patch-hooks-evidence ui-state-evidence ui-replay-evidence
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ steps.producers.outputs.pencil-repair }}
@@ -1273,6 +1330,14 @@ jobs:
           github-token: ${{ github.token }}
           merge-multiple: true
           path: evidence-ui-state
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.producers.outputs.ui-replay-evidence }}
+          github-token: ${{ github.token }}
+          merge-multiple: false
+          path: replay-parts
+      - name: Join disjoint UI evidence from the selected producer attempts
+        run: python3 tools/join_ui_evidence.py replay-parts evidence-ui-state
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.package.outputs.artifact_id }}

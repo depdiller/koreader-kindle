@@ -160,7 +160,7 @@ def impact(catalog, registry, changed):
     shared = {
         ".github/workflows", "runtime", "addons/modules", "tools/build.py", "tools/check.sh",
         "tools/regression", "tools/regression_evidence.py", "tools/ui", "tools/ui_test.py",
-        "tools/validate_ui_registry.py",
+        "tools/validate_ui_registry.py", "tools/ui_stage.py", "tools/join_ui_evidence.py",
     }
     paths = set(changed)
     edges = catalog.get("observedStructure", {}).get("observedCrossPackageEdges", [])
@@ -249,19 +249,40 @@ def safe_relative(name):
     return relative
 
 
+def file_stamp(path):
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"Expected a regular file: {path}")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
 class Artifacts:
     def __init__(self, root):
         self.root = root.resolve(strict=True)
         self.digests = {}
 
-    def check(self, artifact):
-        relative = safe_relative(artifact["path"])
+    def locate(self, relative):
         path = (self.root / relative).resolve(strict=True)
         if not path.is_relative_to(self.root) or not path.is_file():
             raise ValueError(f"Evidence path is outside the root or is not a file: {relative}")
+        return path
+
+    def digest(self, path):
+        stamp = file_stamp(path)
         if path not in self.digests:
-            self.digests[path] = dependencies.sha256(path)
-        if self.digests[path] != artifact["sha256"]:
+            digest = dependencies.sha256(path)
+            if file_stamp(path) != stamp:
+                raise ValueError(f"File changed while hashing: {path}")
+            self.digests[path] = stamp, digest
+        original, digest = self.digests[path]
+        if stamp != original:
+            raise ValueError(f"File changed during verification: {path}")
+        return digest
+
+    def check(self, artifact):
+        relative = safe_relative(artifact["path"])
+        path = self.locate(relative)
+        if self.digest(path) != artifact["sha256"]:
             raise ValueError(f"Wrong SHA-256 for {relative}")
         return path
 
@@ -341,10 +362,11 @@ def write_inventory_evidence(base, candidate, before, after, variant, entries, d
     if variant != "distribution":
         base = write_json(destination / f"{variant}-base.json", before)
         candidate = write_json(destination / f"{variant}-candidate.json", after)
-    comparison = write_json(destination / f"{variant}-comparison.json",
-                            {"base": describe(base), "candidate": describe(candidate)})
+    inputs = {"base": describe(base), "candidate": describe(candidate)}
+    comparison = write_json(destination / f"{variant}-comparison.json", inputs)
     write_json(destination / f"{variant}-item.json",
                {"variant": variant, "allowed_paths": sorted(entries), "comparison": describe(comparison)})
+    return {side: descriptor["sha256"] for side, descriptor in inputs.items()}
 
 
 def compare_package_inventory(base, candidate, rules, variant, destination=None, evidence_root=None):
@@ -357,16 +379,21 @@ def compare_package_inventory(base, candidate, rules, variant, destination=None,
         raise ValueError(f"Duplicate paths in {variant} inventory rules")
     if any(path.is_file() != (variant == "distribution") for path in (base, candidate)):
         raise ValueError("Compare ZIPs for distribution or staged directories for full/addons-only")
+    archives = {"base": base, "candidate": candidate} if variant == "distribution" else {}
+    stamps = {path: file_stamp(path) for path in archives.values()}
     before, after = file_inventory(base), file_inventory(candidate)
     verify_inventory_delta(before, after, set(entries), variant)
     if destination:
-        write_inventory_evidence(base, candidate, before, after, variant, entries, destination, evidence_root)
+        digests = write_inventory_evidence(base, candidate, before, after, variant, entries, destination, evidence_root)
+    else:
+        digests = {side: dependencies.sha256(path) for side, path in archives.items()}
     report = {"variant": variant, "files_before": len(before), "files_after": len(after),
               "changes": {name: {"base": before.get(name), "candidate": after.get(name)}
                           for name in sorted(entries)}}
-    if variant == "distribution":
-        report["distribution_sha256"] = {"base": dependencies.sha256(base),
-                                         "candidate": dependencies.sha256(candidate)}
+    if archives:
+        if any(file_stamp(path) != stamp for path, stamp in stamps.items()):
+            raise ValueError("Distribution changed during inventory")
+        report["distribution_sha256"] = digests
     return report
 
 
@@ -398,18 +425,18 @@ def verify_inventory(evidence, artifacts, zip_digests, rules=None):
         raise ValueError(f"Release requires inventory for all variants: {', '.join(sorted(INVENTORY_VARIANTS - seen))}")
 
 
-def verify_fixture(row, evidence, files):
+def verify_fixture(row, read_harness, files):
     expected = hashlib.sha256()
     for path in files:
-        expected.update(hashlib.sha256(git("show", f"{evidence['harness_commit']}:{path}")).digest())
+        expected.update(hashlib.sha256(read_harness(path)).digest())
     if row["input"]["fixture_sha256"] != expected.hexdigest():
         raise ValueError(f"Wrong fixture hash for {row['contract']}/{row['case']}")
 
 
-def verify_vocabulary_inputs(row, evidence, measured, scenario):
+def verify_vocabulary_inputs(row, read_harness, measured, scenario):
     from ui.check_pencil_repair import vocabulary_command, vocabulary_fixtures
 
-    expected = vocabulary_fixtures(measured, scenario, lambda path: git("show", f"{evidence['harness_commit']}:{path}"))
+    expected = vocabulary_fixtures(measured, scenario, read_harness)
     if row["input"]["fixture_sha256"] != expected:
         raise ValueError(f"Wrong fixture hash for {row['contract']}/{row['case']}")
     for side in ("base", "candidate"):
@@ -441,6 +468,13 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
     if rows.keys() != keys.keys():
         raise ValueError(f"Wrong evidence keys. Missing: {sorted(keys.keys() - rows.keys())}. "
                          f"Unexpected: {sorted(rows.keys() - keys.keys())}")
+
+    # All rows in this report use one verified, immutable harness commit.
+    harness = evidence["harness_commit"]
+
+    @lru_cache(maxsize=256)
+    def read_harness(path):
+        return git("show", f"{harness}:{path}")
 
     historical = evidence, archive_paths
     use_main = any(uses_main(*key[:2]) for key in keys) or "ui.surface-coverage" in chosen
@@ -480,7 +514,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
                 raise ValueError("Dictionary pencil repair uses an unexpected oracle or allowed delta")
             directories = [artifacts.check(row[side]["log"]).parent for side in ("base", "candidate")]
             measured = check_pencil_repair.compare(*directories)
-            verify_vocabulary_inputs(row, evidence, measured, "pencil")
+            verify_vocabulary_inputs(row, read_harness, measured, "pencil")
             if measured != read_json(comparison) or measured["profile"] != key[2]:
                 raise ValueError("Dictionary pencil comparison differs from its measured results")
             for side, directory in zip(("base", "candidate"), directories, strict=True):
@@ -497,7 +531,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if (row["oracle_version"] != check_pdf_repair.ORACLE or row["normalization"]
                     or row["allowed_deltas"] != check_pdf_repair.ALLOWED_DELTAS):
                 raise ValueError("PDF note repair uses an unexpected oracle or allowed delta")
-            verify_fixture(row, evidence, check_pdf_repair.FIXTURES)
+            verify_fixture(row, read_harness, check_pdf_repair.FIXTURES)
             action = key[1].removeprefix("fail-then-")
             measured = check_pdf_repair.compare(comparison.parent, action)
             if measured != read_json(comparison) or measured["profile"] != key[2]:
@@ -521,7 +555,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
                 raise ValueError(f"Unexpected Vocabulary repair oracle for {'/'.join(key)}")
             directories = [artifacts.check(row[side]["log"]).parent for side in ("base", "candidate")]
             measured = check_vocabulary_repairs.compare(*directories, scenario)
-            verify_vocabulary_inputs(row, evidence, measured, scenario)
+            verify_vocabulary_inputs(row, read_harness, measured, scenario)
             if measured != read_json(comparison) or measured["profile"] != key[2]:
                 raise ValueError(f"Wrong measured Vocabulary result for {'/'.join(key)}")
             for side in ("base", "candidate"):
@@ -534,7 +568,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if (row["oracle_version"] != check_first_book.ORACLE
                     or row["normalization"] or row["allowed_deltas"]):
                 raise ValueError("Unexpected first-book playback oracle or allowed delta")
-            verify_fixture(row, evidence, check_first_book.FIXTURES)
+            verify_fixture(row, read_harness, check_first_book.FIXTURES)
             revisions = {}
             for side in ("base", "candidate"):
                 log, files = check_first_book.evidence_files(comparison.parent, side)
@@ -552,7 +586,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if (row["oracle_version"] != check_package_evidence.ORACLE
                     or row["normalization"] or row["allowed_deltas"]):
                 raise ValueError("Unexpected packaging oracle or allowed delta")
-            verify_fixture(row, evidence, check_package_evidence.CASES[key[1]])
+            verify_fixture(row, read_harness, check_package_evidence.CASES[key[1]])
             package_root = check_package_evidence.proof_root(comparison, key[1])
             for side in ("base", "candidate"):
                 log, files = check_package_evidence.files(package_root, key[1], side)
@@ -570,7 +604,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if (row["oracle_version"] != check_package_evidence.ORACLE
                     or row["normalization"] or row["allowed_deltas"]):
                 raise ValueError("Unexpected Vocabulary module oracle or allowed delta")
-            verify_fixture(row, evidence, check_package_evidence.BOOTSTRAP_FIXTURE)
+            verify_fixture(row, read_harness, check_package_evidence.BOOTSTRAP_FIXTURE)
             package_root = check_package_evidence.proof_root(comparison, key[1])
             log, archive = check_package_evidence.bootstrap_files(package_root)
             recorded = {artifacts.check(item) for item in row["candidate"]["observables"]}
@@ -586,7 +620,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if (row["oracle_version"] != check_rendered_geometry.ORACLE
                     or row["normalization"] != normalization or row["allowed_deltas"]):
                 raise ValueError(f"Unexpected rendered geometry oracle for {'/'.join(key)}")
-            verify_fixture(row, evidence, check_rendered_geometry.fixture_files(key[1]))
+            verify_fixture(row, read_harness, check_rendered_geometry.fixture_files(key[1]))
             for side in ("base", "candidate"):
                 log, files = check_rendered_geometry.evidence_files(comparison.parent, side, key[1])
                 recorded = {artifacts.check(item) for item in row[side]["observables"]}
@@ -606,7 +640,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if (row["oracle_version"] != check_ownership_repair.ORACLE
                     or row["normalization"] or row["allowed_deltas"] != spec["delta"]):
                 raise ValueError(f"Unexpected window ownership oracle for {'/'.join(key)}")
-            verify_fixture(row, evidence, spec["fixture"])
+            verify_fixture(row, read_harness, spec["fixture"])
             archives = {} if key[2] == "host" else None
             for side in ("base", "candidate"):
                 log, files = check_ownership_repair.file_paths(comparison.parent, key[1], side)
@@ -636,7 +670,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if (row["oracle_version"] != check_release_inputs.ORACLE
                     or row["normalization"] != normalization or row["allowed_deltas"]):
                 raise ValueError(f"Unexpected release input oracle for {'/'.join(key)}")
-            verify_fixture(row, evidence, check_release_inputs.CASES[case])
+            verify_fixture(row, read_harness, check_release_inputs.CASES[case])
             archives, revisions = {}, {}
             for side in ("base", "candidate"):
                 log, files = check_release_inputs.evidence_paths(comparison.parent, case, side)
@@ -658,7 +692,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if (row["oracle_version"] != check_window_budget.ORACLE
                     or row["normalization"] or row["allowed_deltas"]):
                 raise ValueError(f"Unexpected window budget oracle for {'/'.join(key)}")
-            verify_fixture(row, evidence, check_window_budget.FIXTURES)
+            verify_fixture(row, read_harness, check_window_budget.FIXTURES)
             measured = check_window_budget.measure(comparison.parent, key[2])
             if measured != read_json(comparison):
                 raise ValueError(f"Window budget comparison differs from its measured results for {'/'.join(key)}")
@@ -676,7 +710,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if (row["oracle_version"] != check_patch_hooks.ORACLE
                     or row["normalization"] or row["allowed_deltas"]):
                 raise ValueError(f"Unexpected patch hook oracle for {'/'.join(key)}")
-            verify_fixture(row, evidence, check_patch_hooks.FIXTURES)
+            verify_fixture(row, read_harness, check_patch_hooks.FIXTURES)
             archives = {}
             for side in ("base", "candidate"):
                 recorded = {artifacts.check(item) for item in row[side]["observables"]}
@@ -698,7 +732,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if (row["oracle_version"] != check_page_preview.ORACLE
                     or row["normalization"] or row["allowed_deltas"]):
                 raise ValueError(f"Unexpected page preview oracle for {'/'.join(key)}")
-            verify_fixture(row, evidence, check_page_preview.FIXTURES)
+            verify_fixture(row, read_harness, check_page_preview.FIXTURES)
             measured = check_page_preview.measure(comparison.parent, key[2])
             if measured != read_json(comparison):
                 raise ValueError(f"Page preview evidence differs from its measured results for {'/'.join(key)}")
@@ -716,7 +750,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if (row["oracle_version"] != check_lookup_results.ORACLE
                     or row["normalization"] != check_lookup_results.NORMALIZATION or row["allowed_deltas"]):
                 raise ValueError(f"Unexpected stacked lookup oracle for {'/'.join(key)}")
-            verify_fixture(row, evidence, check_lookup_results.FIXTURES)
+            verify_fixture(row, read_harness, check_lookup_results.FIXTURES)
             measured = check_lookup_results.measure(comparison.parent, key[2])
             if measured != read_json(comparison):
                 raise ValueError("Stacked lookup comparison differs from its measured results")
@@ -736,7 +770,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
                 raise ValueError(f"Unexpected note editor oracle for {'/'.join(key)}")
             if not archive_paths:
                 raise ValueError("Note editor verification requires both measured ZIPs")
-            verify_fixture(row, evidence, check_note_editor.FIXTURES)
+            verify_fixture(row, read_harness, check_note_editor.FIXTURES)
             expected = read_json(comparison)
             for side in ("base", "candidate"):
                 run, observed = check_note_editor.measure(
@@ -754,7 +788,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
                 raise ValueError(f"Unexpected window stack oracle for {'/'.join(key)}")
             if not archive_paths:
                 raise ValueError("Window stack verification requires both measured ZIPs")
-            verify_fixture(row, evidence, check_window_stack.FIXTURES)
+            verify_fixture(row, read_harness, check_window_stack.FIXTURES)
             expected = read_json(comparison)
             for side in ("base", "candidate"):
                 run, observed = check_window_stack.measure(
@@ -772,7 +806,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
                     or row["normalization"] != check_assistant_integration.CASE_NORMALIZATIONS[case]
                     or row["allowed_deltas"] != check_assistant_integration.ALLOWED_DELTAS[case]):
                 raise ValueError(f"Unexpected standalone assistant oracle for {'/'.join(key)}")
-            verify_fixture(row, evidence, check_assistant_integration.FIXTURES)
+            verify_fixture(row, read_harness, check_assistant_integration.FIXTURES)
             measured = check_assistant_integration.measure(comparison.parent, case, key[2])
             if measured != read_json(comparison):
                 raise ValueError("Standalone assistant comparison differs from independently measured results")
@@ -790,7 +824,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if not archive_paths:
                 raise ValueError("Row layout verification requires both measured ZIPs")
             case = key[1]
-            verify_fixture(row, evidence, check_row_layout.FIXTURES[case])
+            verify_fixture(row, read_harness, check_row_layout.FIXTURES[case])
             refs = {side: evidence[side]["commit"] for side in ("base", "candidate")}
             rebuilt = check_row_layout.build_row(comparison.parent, case, key[2], archive_paths, refs, artifacts.root)
             if row != rebuilt:
@@ -799,7 +833,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             from ui import check_assistant_flows
 
             case = key[1]
-            verify_fixture(row, evidence, check_assistant_flows.FIXTURES)
+            verify_fixture(row, read_harness, check_assistant_flows.FIXTURES)
             if (row["oracle_version"] != check_assistant_flows.ORACLE
                     or row["normalization"] != check_assistant_flows.CASE_NORMALIZATIONS[case]
                     or row["allowed_deltas"] != check_assistant_flows.ALLOWED_DELTAS[case]):
@@ -824,7 +858,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             fixture = ("tools/ui/check_reader_variants.py", "tools/ui_test.py", "tools/ui/reader-variants.lua",
                        f"tools/ui/{check_reader_variants.CASES[case]}.lua",
                        *(f"tools/ui/{asset}" for asset in check_reader_variants.SHARED_ASSETS))
-            verify_fixture(row, evidence, fixture)
+            verify_fixture(row, read_harness, fixture)
             if (row["oracle_version"] != check_reader_variants.ORACLE
                     or row["normalization"] != check_reader_variants.normalization(case) or row["allowed_deltas"]):
                 raise ValueError(f"Unexpected reader variants oracle for {'/'.join(key)}")
@@ -842,7 +876,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
 
             if not archive_paths:
                 raise ValueError("Platform reader verification requires both measured ZIPs")
-            verify_fixture(row, evidence, check_platform_reader.FIXTURES)
+            verify_fixture(row, read_harness, check_platform_reader.FIXTURES)
             rebuilt = check_platform_reader.build_row(comparison.parent, key[2], artifacts.root, archive_paths, key[1])
             measured = read_json(comparison)
             if row != rebuilt or any(measured["runs"][side]["source"] != evidence[side]["commit"]
@@ -853,7 +887,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
 
             if not archive_paths:
                 raise ValueError("Data override verification requires both measured ZIPs")
-            verify_fixture(row, evidence, check_data_overrides.FIXTURES)
+            verify_fixture(row, read_harness, check_data_overrides.FIXTURES)
             rebuilt = check_data_overrides.build_row(comparison.parent, key[2], artifacts.root, archive_paths, key[1])
             measured = read_json(comparison)
             if row != rebuilt or any(measured["runs"][side]["source"] != evidence[side]["commit"]
@@ -864,7 +898,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
 
             if not archive_paths:
                 raise ValueError("Vocabulary read verification requires both measured ZIPs")
-            verify_fixture(row, evidence, check_vocab_reads.FIXTURES)
+            verify_fixture(row, read_harness, check_vocab_reads.FIXTURES)
             rebuilt = check_vocab_reads.build_row(comparison.parent, artifacts.root, archive_paths)
             if row != rebuilt:
                 raise ValueError("Vocabulary read evidence differs from independent SQLite replay")
@@ -873,7 +907,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
 
             if not archive_paths:
                 raise ValueError("Book picker verification requires both measured ZIPs")
-            verify_fixture(row, evidence, check_assistant_book_picker.FIXTURES)
+            verify_fixture(row, read_harness, check_assistant_book_picker.FIXTURES)
             refs = {side: evidence[side]["commit"] for side in ("base", "candidate")}
             rebuilt = check_assistant_book_picker.build_row(comparison.parent, key[2], artifacts.root, archive_paths, refs)
             if row != rebuilt:
@@ -883,7 +917,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
 
             if not archive_paths:
                 raise ValueError("FileManager comparison requires both measured ZIPs")
-            verify_fixture(row, evidence, check_file_manager_actions.FIXTURES)
+            verify_fixture(row, read_harness, check_file_manager_actions.FIXTURES)
             rebuilt = check_file_manager_actions.build_row(
                 comparison.parent, key[2], artifacts.root, archive_paths["base"], evidence["base"]["commit"],
                 archive_paths["candidate"], evidence["candidate"]["commit"])
@@ -907,7 +941,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
                 from ui import check_vocab_review_passage as checker
             if not archive_paths:
                 raise ValueError(f"{key[0]} requires both measured ZIPs")
-            verify_fixture(row, evidence, checker.FIXTURES)
+            verify_fixture(row, read_harness, checker.FIXTURES)
             rebuilt = checker.build_row(comparison.parent, key[2], artifacts.root, archive_paths, key[1])
             measured = read_json(comparison)
             if row != rebuilt or any(measured["runs"][side]["source"] != evidence[side]["commit"]
@@ -919,7 +953,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if not archive_paths:
                 raise ValueError("UI state coverage requires both measured ZIPs")
             evidence, archive_paths = historical
-            verify_fixture(row, evidence, check_ui_surface_scope.FIXTURES)
+            verify_fixture(row, read_harness, check_ui_surface_scope.FIXTURES)
             refs = {side: evidence[side]["commit"] for side in ("base", "candidate")}
             rebuilt = check_ui_surface_scope.build_row(
                 comparison.parent, artifacts.root, archive_paths, refs, evidence["rows"], key[2], main_zip=main_zip)
@@ -930,7 +964,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
 
             if not archive_paths:
                 raise ValueError("Assistant action verification requires both measured ZIPs")
-            verify_fixture(row, evidence, tuple(path.relative_to(dependencies.ROOT).as_posix()
+            verify_fixture(row, read_harness, tuple(path.relative_to(dependencies.ROOT).as_posix()
                                                for path in checker.FILES))
             rebuilt = checker.build_row(
                 comparison.parent, key[2], artifacts.root, archive_paths["base"], evidence["base"]["commit"],
@@ -942,7 +976,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
 
             if not archive_paths:
                 raise ValueError("Assistant startup verification requires both measured ZIPs")
-            verify_fixture(row, evidence, tuple(path.relative_to(dependencies.ROOT).as_posix()
+            verify_fixture(row, read_harness, tuple(path.relative_to(dependencies.ROOT).as_posix()
                                                for path in check_assistant_startup.FILES))
             rebuilt = check_assistant_startup.build_row(
                 comparison.parent, key[2], artifacts.root, archive_paths["base"], evidence["base"]["commit"],
@@ -954,7 +988,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
 
             if not archive_paths:
                 raise ValueError("UI inventory verification requires both measured ZIPs")
-            verify_fixture(row, evidence, check_ui_inventory.FIXTURES)
+            verify_fixture(row, read_harness, check_ui_inventory.FIXTURES)
             refs = {side: evidence[side]["commit"] for side in ("base", "candidate")}
             if row != check_ui_inventory.build_row(comparison.parent, artifacts.root, archive_paths, refs):
                 raise ValueError("UI inventory evidence differs from the installed project owners")
@@ -963,7 +997,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
 
             if not archive_paths:
                 raise ValueError("Library and locale verification requires both measured ZIPs")
-            verify_fixture(row, evidence, check_locale_library.FIXTURES)
+            verify_fixture(row, read_harness, check_locale_library.FIXTURES)
             rebuilt = check_locale_library.build_row(comparison.parent, key[2], artifacts.root, archive_paths, key[1])
             measured = read_json(comparison)
             if row != rebuilt or any(measured["runs"][side]["source"] != evidence[side]["commit"]
@@ -979,7 +1013,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if (row["oracle_version"] != check_vocab_compatibility.ORACLE
                     or row["normalization"] or row["allowed_deltas"]):
                 raise ValueError(f"Unexpected Vocabulary compatibility oracle for {'/'.join(key)}")
-            verify_fixture(row, evidence, check_vocab_compatibility.FIXTURES[key[1]])
+            verify_fixture(row, read_harness, check_vocab_compatibility.FIXTURES[key[1]])
             archives = {}
             if key[1] == check_vocab_compatibility.MIXED:
                 # The seed and consume processes use the historical ZIP on both sides.
@@ -1006,7 +1040,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if (row["oracle_version"] != check_vocab_stats_evidence.ORACLE
                     or row["normalization"] or row["allowed_deltas"]):
                 raise ValueError(f"Unexpected Statistics sync oracle for {'/'.join(key)}")
-            verify_fixture(row, evidence, check_vocab_stats_evidence.FIXTURES)
+            verify_fixture(row, read_harness, check_vocab_stats_evidence.FIXTURES)
             archives = {}
             for side in ("base", "candidate"):
                 log = artifacts.check(row[side]["log"])
@@ -1027,7 +1061,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if (row["oracle_version"] != check_vocab_reset_evidence.ORACLE
                     or row["normalization"] or row["allowed_deltas"] != check_vocab_reset_evidence.ALLOWED_DELTAS):
                 raise ValueError(f"Unexpected Vocabulary reset oracle for {'/'.join(key)}")
-            verify_fixture(row, evidence, check_vocab_reset_evidence.FIXTURES)
+            verify_fixture(row, read_harness, check_vocab_reset_evidence.FIXTURES)
             archives = {}
             for side in ("base", "candidate"):
                 log = artifacts.check(row[side]["log"])
@@ -1048,7 +1082,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if (row["oracle_version"] != check_pdf_persistence.ORACLE
                     or row["normalization"] or row["allowed_deltas"]):
                 raise ValueError(f"Unexpected PDF persistence oracle for {'/'.join(key)}")
-            verify_fixture(row, evidence, check_pdf_persistence.FIXTURES)
+            verify_fixture(row, read_harness, check_pdf_persistence.FIXTURES)
             measured = check_pdf_persistence.measure(comparison.parent, key[2])
             if measured != read_json(comparison):
                 raise ValueError(f"PDF persistence comparison differs from its measured results for {'/'.join(key)}")
@@ -1066,7 +1100,7 @@ def verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths=None, m
             if (row["oracle_version"] != check_selection_parity.ORACLE
                     or row["normalization"] != ["refresh.tsv:elapsed_ms"] or row["allowed_deltas"]):
                 raise ValueError(f"Unexpected selection oracle for {'/'.join(key)}")
-            verify_fixture(row, evidence, check_selection_parity.FIXTURES)
+            verify_fixture(row, read_harness, check_selection_parity.FIXTURES)
             for side in ("base", "candidate"):
                 log, files = check_selection_parity.evidence_files(comparison.parent, key[1], side)
                 recorded = {artifacts.check(item) for item in row[side]["observables"]}
@@ -1221,13 +1255,13 @@ def main():
             if missing:
                 raise ValueError(f"PR evidence omits affected contracts: {', '.join(sorted(missing))}")
 
+        artifacts = Artifacts(args.root)
         zip_digests = {}
         if args.base_zip or args.candidate_zip or args.phase == "release":
             if not (args.base_zip and args.candidate_zip):
                 raise ValueError("Exact base and candidate distribution ZIPs are both required")
-            zip_digests = {side: dependencies.sha256(getattr(args, f"{side}_zip"))
+            zip_digests = {side: artifacts.digest(getattr(args, f"{side}_zip").resolve(strict=True))
                            for side in ("base", "candidate")}
-        artifacts = Artifacts(args.root)
         archive_paths = {side: getattr(args, f"{side}_zip") for side in zip_digests}
         verify_rows(evidence, catalog, artifacts, zip_digests, archive_paths, args.main_zip)
         verify_inventory(evidence, artifacts, zip_digests)

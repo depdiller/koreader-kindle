@@ -330,7 +330,11 @@ return function(current_reader, _, output, finish)
         assert(lookups == 1, "Unexpected number of PDF text box lookups: " .. lookups)
         assert(part.text ~= "" and selection.text:sub(1, #part.text) == part.text,
             "PDF extraction changed the first page of the range")
-        Device.screen:shot(output .. "/pdf-selection-end.png")
+        -- Only the regular range scenario consumes these two pre-fault frames.
+        local failure_case = os.getenv("KINDLE_PDF_WRITE_FAILURE_CASE")
+        if not failure_case then
+            Device.screen:shot(output .. "/pdf-selection-end.png")
+        end
 
         local lookup = reader.dictionary.onLookupWord
         local function checkLookup()
@@ -369,11 +373,12 @@ return function(current_reader, _, output, finish)
         local editor = UIManager:getTopmostVisibleWidget()
         assert(editor ~= reader and editor.buttons[1][6].text == "…")
         gesture("tap", center(editor.buttontable.buttons_layout[1][6].dimen))
-        Device.screen:shot(output .. "/pdf-saved-selection-end.png")
+        if not failure_case then
+            Device.screen:shot(output .. "/pdf-saved-selection-end.png")
+        end
         checkLookup()
         assert(#reader.annotation.annotations == 1)
 
-        local failure_case = os.getenv("KINDLE_PDF_WRITE_FAILURE_CASE")
         if failure_case then
             checkPartialWrite(reader, saved, output, failure_case)
             return finish(true)

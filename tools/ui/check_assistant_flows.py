@@ -60,6 +60,7 @@ class Metadata(TypedDict):
     core: str
     arch: str
     appimage_sha256: str
+    cycles: int
     assistant_chat: str | None
     assistant_stream: bool
     legacy_russian_ui: bool
@@ -119,7 +120,7 @@ def ebook_fixtures(directory: Path) -> tuple[Path, Path]:
 def metadata(directory: Path, profile: str, scenario: str) -> Metadata:
     data: Metadata = json.loads((directory / "profile.json").read_bytes())
     if (data["profile"] != profile or (data["width"], data["height"], data["dpi"]) != PROFILES[profile]
-            or data["assistant_chat"] != (None if scenario == "stream" else scenario)
+            or data["cycles"] != 3 or data["assistant_chat"] != (None if scenario == "stream" else scenario)
             or data["assistant_stream"] != (scenario == "stream") or data["legacy_russian_ui"] != (scenario == "ru")
             or data["appimage_sha256"] != APPIMAGE_SHA256[data["core"]][data["arch"]]
             or not re.fullmatch(r"[a-f0-9]{40}", data["source"])
@@ -365,7 +366,7 @@ def run_exact(directory: Path, case: str, profile: str, appimage: Path, timeout:
         commit = git("rev-parse", "--verify", "--end-of-options", supplied.ref + "^{commit}").decode().strip()
         for scenario in SCENARIOS if case == CHAT else ("en",):
             output = directory / side / scenario if case == CHAT else directory / side
-            flags = ["--assistant-stream"] if scenario == "stream" else ["--assistant-chat", scenario]
+            flags = ["--assistant-stream"] if scenario == "stream" else ["--assistant-chat", scenario, "--chat-only"]
             subprocess.run([sys.executable, str(HARNESS / RUNNER), "--ref", commit,
                             "--distribution-zip", str(archive), "--appimage", str(appimage),
                             "--profile", profile, "--timeout", str(timeout), "--output", str(output), *flags],

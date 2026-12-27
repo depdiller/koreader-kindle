@@ -88,10 +88,12 @@ preload("libs/libkoreader-lfs", {
             local attributes = { mode = "file", dev = 1, ino = source_inode, size = 100, modification = 1, change = 1 }
             return field and attributes[field] or attributes
         end
-        local file = io.open(path, "rb")
+        local file, err = io.open(path, "rb")
+        if field == "size" then assert(file, err) end
         if file then
-            file:close()
-            return true
+            local value = field == "size" and assert(file:seek("end")) or true
+            assert(file:close())
+            return value
         end
     end,
 })
@@ -155,6 +157,8 @@ end)
 local function fixture(name, words, legacy, no_highlight, use_id)
     local path = scratch .. "/" .. name .. ".db"
     withDatabase(path, function(conn)
+        -- Commit only the seed data together. Each case still owns a fresh file.
+        conn:exec("BEGIN")
         if use_id then
             for _, sql in ipairs(new_schema) do conn:exec(sql) end
         else
@@ -172,6 +176,7 @@ local function fixture(name, words, legacy, no_highlight, use_id)
             stmt:clearbind():reset()
         end
         stmt:close()
+        conn:exec("COMMIT")
     end)
     return path
 end
@@ -433,8 +438,8 @@ local function hasTargetMarker(path)
 end
 
 local function seedCache(path, base, target)
-    local current = readFile(path)
-    writeFile(path, readFile(base))
+    local current, ancestor = readFile(path), readFile(base)
+    writeFile(path, ancestor)
     transport(path, { { download_status = 404, upload_status = 201 } }, target)
     assert(run(path, nil, target), warnings[#warnings] or "Could not establish a common ancestor fixture")
     local cache = path .. ".sync"
@@ -447,7 +452,7 @@ local function seedCache(path, base, target)
         return conn:rowexec("SELECT target FROM kindlehf_sync_target")
     end)
     -- Use the requested ancestor bytes while retaining the confirmed target identity.
-    writeFile(cache, readFile(base))
+    writeFile(cache, ancestor)
     withDatabase(cache, function(conn)
         conn:exec("CREATE TABLE kindlehf_sync_target (target TEXT PRIMARY KEY NOT NULL)")
         local stmt = conn:prepare("INSERT INTO kindlehf_sync_target VALUES (?)")
@@ -667,16 +672,17 @@ assert(readFile(live_conflict .. ".sync") == conflict_cache_before)
 -- the same spelling. Drive the real staged transport and permit no upload.
 local function deleteVersusEdit(field, change, deleted_here)
     local prefix = "remove-" .. field .. (deleted_here and "-here" or "-there")
-    local function cards(suffix)
-        local file = fixture(prefix .. suffix, {}, false, false, true)
-        withDatabase(file, function(conn)
-            conn:exec([[INSERT INTO vocabulary (id, word, title_id, create_time, due_time, note, source)
-                VALUES ('river','bank',1,5,50,'shore','A'), ('money','bank',1,6,60,'finance','B')]])
-        end)
-        return file
-    end
-    local here, there = cards("-local"), cards("-remote")
-    seedCache(here, cards("-base"))
+    local base = fixture(prefix .. "-base", {}, false, false, true)
+    withDatabase(base, function(conn)
+        conn:exec([[INSERT INTO vocabulary (id, word, title_id, create_time, due_time, note, source)
+            VALUES ('river','bank',1,5,50,'shore','A'), ('money','bank',1,6,60,'finance','B')]])
+    end)
+    -- Fork this case's closed ancestor into independent local and remote files.
+    local here, there = scratch .. "/" .. prefix .. "-local.db", scratch .. "/" .. prefix .. "-remote.db"
+    local seed = readFile(base)
+    writeFile(here, seed)
+    writeFile(there, seed)
+    seedCache(here, base)
     withDatabase(deleted_here and here or there, function(conn)
         conn:exec("DELETE FROM vocabulary WHERE id='river'")
     end)
@@ -899,11 +905,6 @@ preload("socketutil", {
     chainSinkWithProgressCallback = function(sink) return sink end,
 })
 preload("document/documentregistry", {})
-local attributes = package.loaded["libs/libkoreader-lfs"].attributes
-package.loaded["libs/libkoreader-lfs"].attributes = function(path, name)
-    if name == "size" then return #readFile(path) end
-    return attributes(path, name)
-end
 -- A newer client may depend on fields unknown to this release.
 do
     local function future(path)
@@ -1363,9 +1364,13 @@ do
     local merged = cards(legacy_local)
     assert(#merged.id == 3 and merged.id[3] == legacy_id, "Same-spelling cards shared an identity")
 
-    local shared = fixture("id-migration-shared", {}, false, false, true)
-    writeFile(shared, readFile(legacy_local))
-    writeFile(legacy_remote, readFile(shared))
+    local shared = scratch .. "/id-migration-shared.db"
+    local function seedPeers()
+        local snapshot = readFile(legacy_local)
+        writeFile(shared, snapshot)
+        writeFile(legacy_remote, snapshot)
+    end
+    seedPeers()
     local function change(path, sql, card_id)
         withDatabase(path, function(conn)
             local stmt = conn:prepare(sql)
@@ -1393,8 +1398,7 @@ do
     testCard(legacy_local, local_id, "to guide", "local passage", "dictionary", "lead", 80)
     testCard(legacy_local, remote_id, "a metallic element", "new passage", "ai", "lead metal", 90)
 
-    writeFile(shared, readFile(legacy_local))
-    writeFile(legacy_remote, readFile(shared))
+    seedPeers()
     change(legacy_local, "UPDATE vocabulary SET note = 'different definition' WHERE id = ?", remote_id)
     change(legacy_remote, "UPDATE vocabulary SET definition_word = 'other headword', source = 'other passage' WHERE id = ?", remote_id)
     local before, before_remote = readFile(legacy_local), readFile(legacy_remote)
