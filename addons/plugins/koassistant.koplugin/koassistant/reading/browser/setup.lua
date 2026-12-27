@@ -8,10 +8,8 @@ local Coverage = require("koassistant.reading.chapters.coverage")
 
 local function prepare(self, xray_data, metadata, ui, on_delete)
     -- Reopening the same X-Ray can reuse the reader, document and metadata.
-    self._opening = {}
-    local picker = self._search_picker
-    self._search_picker = nil
-    if picker and UIManager:isWidgetShown(picker) then UIManager:close(picker) end
+    local document = ui and ui.document
+    self._opening = { ui = ui, document = document, file = document and document.file }
 
     self.xray_data = xray_data
     self.metadata = metadata
@@ -27,13 +25,11 @@ local function prepare(self, xray_data, metadata, ui, on_delete)
     -- Compute X-Ray coverage page for spoiler gating
     -- Text-matching features (Mentions, Chapter Appearances) gate to max(coverage, reading),
     -- so chapters the reader has physically read OR the X-Ray has analyzed are never spoiler-gated.
-    local info = ui and ui.document and ui.document.info
+    local info = document and document.info
     self.coverage_page, self.is_complete = Coverage.fromMetadata(metadata, info and info.number_of_pages)
     self.scope = metadata.scope
-    if self.scope then
-        self.scope_start = self.scope.start_page
-        self.scope_end = self.scope.end_page
-    end
+    self.scope_start = self.scope and self.scope.start_page
+    self.scope_end = self.scope and self.scope.end_page
 
     -- Build update callback from plugin reference (works from all call sites)
     self.on_update = nil

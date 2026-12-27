@@ -108,7 +108,9 @@ XrayBrowser._buildDistributionView = Distribution._buildDistributionView
 --- @param on_delete function|nil Callback to delete this cache
 --- @param target table|nil Position to restore for this opening only
 function XrayBrowser:show(xray_data, metadata, ui, on_delete, target)
-    Windows.dismiss(self)
+    -- An incoming result can replace a live menu without a CloseDocument event.
+    local previous = rawget(self, "metadata")
+    if previous then self:releaseReader(previous.plugin) end
     prepare(self, xray_data, metadata, ui, on_delete)
     openMenu(self)
 
@@ -120,6 +122,7 @@ end
 -- The module outlives the ReaderUI that opened this browser.
 function XrayBrowser:releaseReader(plugin)
     if not self.metadata or self.metadata.plugin ~= plugin then return end
+    self._opening = nil
     Overlay.dismiss(self)
     Windows.dismiss(self)
     for _, key in ipairs{

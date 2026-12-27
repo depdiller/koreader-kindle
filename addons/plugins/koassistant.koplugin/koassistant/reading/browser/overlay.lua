@@ -19,17 +19,21 @@ local function showSearchReturnButton(browser, return_state)
 
     local document = return_state.ui and return_state.ui.document
     local margin = Screen:scaleBySize(12)
-    local btn = Button:new{
+    local opening, file = browser._opening, document and document.file
+    local btn
+    btn = Button:new{
         text = _("← X-Ray"),
         radius = Size.radius.button,
         callback = function()
+            if browser._search_return_overlay ~= btn then return end
             -- Dismiss overlay synchronously (safe: just removes current toast from stack)
             dismissSearchReturnButton(browser)
             -- Schedule heavy work for next event loop to avoid modifying
             -- the window stack during UIManager's toast event dispatch phase
             UIManager:nextTick(function()
                 local ui = return_state.ui
-                if not document or browser.ui ~= ui or ui.document ~= document
+                if browser._opening ~= opening or browser.ui ~= ui or not document
+                        or not rawequal(ui.document, document) or document.file ~= file
                         or not browser.metadata or browser.metadata.plugin ~= return_state.plugin_ref then return end
                 -- Close KOReader's search dialog(s) if still open
                 if ui and ui.search then
@@ -71,6 +75,7 @@ local function showSearchReturnButton(browser, return_state)
             end)
         end,
         hold_callback = function()
+            if browser._search_return_overlay ~= btn then return end
             -- Long-press dismisses the button without navigating back
             dismissSearchReturnButton(browser)
         end,
