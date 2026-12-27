@@ -1,70 +1,6 @@
 -- Run from the repository root with luajit tools/test-core-contract.lua.
 -- Exercise pure rules without loading KOReader, storage adapters or widget builders.
--- An empty proxy traps even assignments to names that are already allowed.
-local function readonly(name, allowed)
-    return setmetatable({}, {
-        __index = function(_, key)
-            if allowed[key] ~= nil then return allowed[key] end
-            error("Forbidden read of " .. name .. "." .. tostring(key), 2)
-        end,
-        __newindex = function(_, key)
-            error("Forbidden write to " .. name .. "." .. tostring(key), 2)
-        end,
-        __metatable = false,
-    })
-end
-
-local function environment(name)
-    local list = { sort = table.sort }
-    local allowed = {
-        assert = assert, type = type, setmetatable = setmetatable,
-        ipairs = ipairs, pairs = pairs, unpack = unpack,
-        math = readonly("math", {
-            abs = math.abs, ceil = math.ceil, floor = math.floor, max = math.max, min = math.min,
-        }),
-        table = readonly("table", list),
-    }
-    if name == "platform/locale" then allowed.next = next end
-    if name == "notes/editor" or name == "selection/annotations" then
-        allowed.pcall, allowed.error = pcall, error
-    end
-    if name == "koassistant_action_slots" then allowed.tonumber, allowed.error = tonumber, error end
-    if name == "koassistant_stream_response" then allowed.tostring = tostring end
-    if name == "lookup/translation-format" or name == "vocabulary/storage/reconciliation" then
-        list.concat = table.concat
-    end
-    return readonly(name, allowed)
-end
-
--- Inspect nested functions too. An import inside a rarely triggered error path
--- must fail even if the example only exercises the success path.
-local jitutil = require("jit.util")
-local opcodes = require("jit.vmdef").bcnames
-local function checkGlobals(chunk, env)
-    local info = jitutil.funcinfo(chunk)
-    for pc = 1, info.bytecodes - 1 do
-        local instruction = jitutil.funcbc(chunk, pc)
-        local offset = (instruction % 256) * 6
-        local op = opcodes:sub(offset + 1, offset + 4)
-        if op == "GGET" or op == "GSET" then
-            local key = jitutil.funck(chunk, -1 - bit.rshift(instruction, 16))
-            assert(op ~= "GSET", info.source .. " writes global " .. key)
-            assert(env[key])
-        end
-    end
-    for i = 1, info.gcconsts do
-        local child = jitutil.funck(chunk, -i)
-        if type(child) == "proto" then checkGlobals(child, env) end
-    end
-end
-
-local function loadCore(name)
-    local dir = name:match("^koassistant_") and "addons/plugins/koassistant.koplugin/" or "addons/modules/kindlehf/"
-    local chunk = assert(loadfile(dir .. name .. ".lua"))
-    local env = environment(name)
-    checkGlobals(chunk, env)
-    return setfenv(chunk, env)(), env
-end
+local loadCore = dofile("tools/test-core-contract/environment.lua")
 
 local entry = { word = "river", definition_kind = "dictionary", definition_word = "bank" }
 local page = { pos0 = { page = 2 }, pos1 = { page = 2 }, pboxes = { { x = 1, y = 2, w = 3, h = 4 } } }
@@ -216,8 +152,34 @@ local cases = {
         })
         assert(answer == "A stream" and prompt == "Define")
     end,
+    ["koassistant_request_owner"] = function(factory)
+        local begin = factory()
+        local ui = { document = {} }
+        local past = begin(ui, ui)
+        local current = begin(ui, ui)
+        assert(not past(ui) and current(ui))
+        ui.document = {}
+        assert(not current(ui))
+    end,
+    ["koassistant_compose"] = function(compose)
+        local history = {}
+        function history:addUserMessage(text, context, question, sources)
+            assert(text == '[Context]\nSelected text:\n"Word"\n\n[User Question]\nWhy?')
+            assert(not context and question == "Why?")
+            assert(#sources == 1 and sources[1].kind == "selection" and sources[1].text == "Word")
+            self.sent = true
+        end
+        compose.addQuestion(history, {}, "Why?", "Word")
+        assert(history.sent and history.source_input == "Why?" and history.source_highlight == "Word")
+    end,
     ["koassistant_request"] = function(request)
         local shown = { features = { compact_view = true, dictionary_context = "river" } }
+        local selected = { text = "river", pos0 = {} }
+        shown.features.selection_data = selected
+        local pending = request.snapshot(shown)
+        pending.features.chat_saved = true
+        assert(not shown.features.chat_saved and pending.features.selection_data == selected)
+        assert(request.translation(shown).features.selection_data == nil)
         request.remember(shown, { id = "quick_define" })
         local retry = request.rerun(shown, { id = "explain" })
         assert(retry.features._original_context == "river" and not retry.features.compact_view)

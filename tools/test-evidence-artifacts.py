@@ -9,6 +9,24 @@ from ui import check_assistant_flows as flows
 from ui.check_row_layout import QUICK, REVIEW, require_shared_input
 
 
+class AssistantOwnership(unittest.TestCase):
+    def test_require_one_full_check_per_language(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            marker = "ASSISTANT_COMPOSER_OWNERSHIP_OK\n"
+            for language in ("en", "ru"):
+                (root / language).mkdir()
+                (root / language / "run.log").write_text(marker)
+            flows.check_composer_ownership(root)
+            for language in ("en", "ru"):
+                path = root / language / "run.log"
+                for count in (0, 2):
+                    path.write_text(marker * count + "KINDLE_UI_TEST_OK\n")
+                    with self.assertRaisesRegex(ValueError, language + ": expected"):
+                        flows.check_composer_ownership(root)
+                path.write_text(marker)
+
+
 class Reruns(unittest.TestCase):
     def setUp(self):
         self.groups = ["selection-parity", "ui-state-evidence"]

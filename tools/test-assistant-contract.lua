@@ -22,14 +22,9 @@ end
 assert(Definition.kind(nil, nil, { translate_view = true }) == "ai_translation")
 assert(Definition.kind(true, true, nil) == "ai_translation")
 local start = dofile("addons/plugins/koassistant.koplugin/koassistant_request_owner.lua")()
-local reader = { document = {} }
-local first = start(reader, reader)
-assert(first(reader))
-local second = start(reader, reader)
-assert(not first(reader) and second(reader))
-assert(not second(reader, {}) and not second({}))
-reader.document = {}
-assert(not second(reader))
+local ui = { document = {} }
+local check = start(ui, ui)
+assert(not check(ui, {}) and not check({}))
 local from_manager = start({}, nil)
 assert(from_manager(nil))
 -- Retain a real popup command across two selections on the same viewer.

@@ -40,7 +40,6 @@ local function getActionService(settings)
 end
 
 local CONFIGURATION = nil
-local input_dialog
 
 -- Try to load configuration from the same directory as this script
 local function script_path()
@@ -64,17 +63,19 @@ if not _G.ActiveChatViewer then
 end
 
 local Request = require("koassistant_request")
+local Compose = require("koassistant_compose")
 local newAnswer = require("koassistant_answer")
 local Composer = require("koassistant_ui.reply_composer")
 local answerWindows = require("koassistant_ui.answer_windows")
 local beginAnswer = require("koassistant_request_owner")()
+local function currentReader()
+    local class = package.loaded["apps/reader/readerui"]
+    return class and class.instance
+end
+
 local function firstAnswer(ui)
-    local function reader()
-        local class = package.loaded["apps/reader/readerui"]
-        return class and class.instance
-    end
-    local current = beginAnswer(ui, reader(), _G.ActiveChatViewer)
-    return function() return current(reader(), _G.ActiveChatViewer) end
+    local current = beginAnswer(ui, currentReader(), _G.ActiveChatViewer)
+    return function() return current(currentReader(), _G.ActiveChatViewer) end
 end
 
 -- Global reference to current loading dialog for closing
@@ -982,8 +983,25 @@ local function captureVocabularySource(text, ui, features, metadata)
     return { word = text, book_title = metadata and metadata.title or _("AI lookup") }
 end
 
+local autoSaveResponse
+
+local function saveMetadataFor(history, highlightedText, book_metadata, launch_context)
+    return function(features)
+        return {
+            id = history.chat_id,
+            book_title = book_metadata and book_metadata.title,
+            book_author = book_metadata and book_metadata.author,
+            launch_context = launch_context,
+            domain = history.domain,
+            original_highlighted_text = highlightedText ~= "" and highlightedText or nil,
+            books_info = features and features.is_multi_book_context and features.books_info or nil,
+        }
+    end
+end
+
 local function showResponseDialog(title, history, highlightedText, addMessage, temp_config, document_path,
-        plugin, book_metadata, launch_context, ui_instance, vocabulary_entry, vocabulary_parent)
+        plugin, book_metadata, launch_context, ui_instance, vocabulary_entry, vocabulary_parent, can_save)
+    local buildSaveMetadata = saveMetadataFor(history, highlightedText, book_metadata, launch_context)
     local result_features = (temp_config or CONFIGURATION).features or {}
     if highlightedText and highlightedText ~= "" and not (result_features.is_book_context
             or result_features.is_multi_book_context or result_features.translate_view
@@ -1150,18 +1168,6 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
     local function getSavedPath()
         local override = result_features.storage_key
         return history.saved_document_path or (override ~= "__SKIP__" and override) or book_context
-    end
-
-    local function buildSaveMetadata(features)
-        return {
-            id = history.chat_id,
-            book_title = book_metadata and book_metadata.title,
-            book_author = book_metadata and book_metadata.author,
-            launch_context = launch_context,
-            domain = history.domain,
-            original_highlighted_text = highlightedText ~= "" and highlightedText or nil,
-            books_info = features and features.is_multi_book_context and features.books_info or nil,
-        }
     end
 
     chatgpt_viewer = ChatGPTViewer:new {
@@ -1719,10 +1725,13 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
     -- Show the viewer
     UIManager:show(chatgpt_viewer)
 
-    -- Auto-save if enabled
+    autoSaveResponse(history, temp_config, document_path, chat_history_manager, ui_instance, buildSaveMetadata, can_save)
+end
+
+autoSaveResponse = function(history, temp_config, document_path, chat_history_manager, ui_instance, buildSaveMetadata, can_save)
     if temp_config and temp_config.features and temp_config.features.auto_save_all_chats then
-        -- Schedule auto-save to run after viewer is displayed
         UIManager:scheduleIn(0.1, function()
+            if can_save and not can_save() then return end
             local is_general_context = temp_config.features.is_general_context or false
             local suggested_title = history:getSuggestedTitle()
 
@@ -2894,13 +2903,13 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
     -- Use the passed configuration or fall back to the global CONFIGURATION
     local configuration = config or CONFIGURATION
     local focused = configuration.features and configuration.features._focused_composer
+    local input_dialog
     compose_state = compose_state or {}
 
     -- Close any existing input dialog to prevent duplicates
     -- This handles the case where a new book chat is opened while one is already open
     if plugin and plugin.current_input_dialog then
         UIManager:close(plugin.current_input_dialog)
-        plugin.current_input_dialog = nil
     end
 
     -- Consume transient config flags (set by X-Ray browser "Chat about this", etc.)
@@ -3005,6 +3014,12 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
         logger.info("KOAssistant: File browser context - title: " .. (book_metadata.title or "nil") .. ", author: " .. (book_metadata.author or "nil"))
     else
         logger.info("KOAssistant: No metadata available in either context")
+    end
+
+    if not compose_state.source then
+        -- A fresh draft owns the screen immediately. Rotation keeps its pending request.
+        beginAnswer(ui_instance, currentReader(), _G.ActiveChatViewer)
+        compose_state.source = Compose.source(ui_instance, document_path, currentReader)
     end
 
     -- Determine input context for per-context action ordering
@@ -3132,9 +3147,9 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
     -- Handles: getInputText, close dialog, _checkRequirements, showCacheActionPopup,
     -- cache viewer redirect, and handlePredefinedPrompt with full onPromptComplete.
     local function executeInputAction(action, action_id)
+        if not prompt_type and compose_state.dialog ~= input_dialog then return end
         local additional_input = input_dialog:getInputText()
         UIManager:close(input_dialog)
-        if plugin then plugin.current_input_dialog = nil end
 
         local features = configuration.features or {}
         local vocabulary_entry
@@ -3521,8 +3536,8 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
             callback = function()
                 -- The focused composer needs a question. The action picker can send a passage alone.
                 local composer = input_dialog
+                if compose_state.pending or compose_state.dialog ~= composer or not compose_state.source.valid() then return end
                 local typed_text = composer:getInputText()
-                if compose_state.pending then return end
                 if (not typed_text or not typed_text:find("%S")) and (focused or not highlighted_text) then
                     UIManager:show(InfoMessage:new{
                         text = focused and _("Type a question first.")
@@ -3531,7 +3546,9 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                     })
                     return
                 end
-                compose_state.pending = true
+                local configuration = Request.snapshot(configuration)
+                local attempt = Compose.begin(compose_state, focused, firstAnswer(ui_instance),
+                    answerWindows.shown, configuration.features)
                 local keyboard_visible = composer:isKeyboardVisible()
                 if focused then
                     composer:onCloseKeyboard()
@@ -3540,10 +3557,7 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                 end
                 -- Note: Loading dialog now handled by handleNonStreamingBackground in gpt_query.lua
                 UIManager:scheduleIn(0.1, function()
-                    if focused and not UIManager:isWidgetShown(compose_state.dialog) then
-                        compose_state.pending = false
-                        return
-                    end
+                    if not attempt.ready() then return end
                     -- NEW ARCHITECTURE (v0.5.2+): Unified request config for all providers
                     -- System prompt and domain are built by buildUnifiedRequestConfig
 
@@ -3564,86 +3578,8 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                     -- No prompt_action for Send — title uses user question or highlight directly
                     local history = MessageHistory:new(nil, nil)
 
-                    -- Store source data for title generation
-                    if highlighted_text and highlighted_text ~= "" then
-                        history.source_highlight = highlighted_text
-                    end
-
-                    -- Store domain in history for saving with chat
-                    if domain_id then
-                        history.domain = domain_id
-                    end
-
-                    -- Build consolidated message parts (no system/domain - they're in config.system now)
-                    local parts, sources = {}, {}
-
-                    -- Add appropriate context
-                    if configuration.features.is_book_context then
-                        -- For book context (file browser or gesture action), include book metadata
-                        table.insert(parts, "[Context]")
-                        if book_metadata then
-                            table.insert(parts, string.format('Book: "%s"%s',
-                                book_metadata.title or "Unknown",
-                                (book_metadata.author and book_metadata.author ~= "") and (" by " .. book_metadata.author) or ""))
-                        elseif highlighted_text then
-                            -- Fallback to highlighted_text if it contains formatted book info
-                            table.insert(parts, highlighted_text)
-                        end
-                        table.insert(parts, "")
-                    elseif configuration.features.is_general_context then
-                        -- For general context, no initial context needed
-                        -- User will provide their question/prompt
-                    elseif highlighted_text then
-                        -- For highlighted text context - always include book info if available
-                        table.insert(parts, "[Context]")
-                        if book_metadata and book_metadata.title then
-                            table.insert(parts, string.format('From "%s"%s',
-                                book_metadata.title,
-                                (book_metadata.author and book_metadata.author ~= "") and (" by " .. book_metadata.author) or ""))
-                            table.insert(parts, "")
-                        end
-                        -- Inject X-Ray context framing before selected text (explains source)
-                        if xray_context_prefix then
-                            table.insert(parts, xray_context_prefix)
-                            table.insert(parts, "")
-                        end
-                        table.insert(parts, "Selected text:")
-                        table.insert(parts, '"' .. highlighted_text .. '"')
-                        if not xray_context_prefix and not configuration.features._no_context_available
-                                and highlighted_text ~= "" then
-                            sources[#sources + 1] = { kind = "selection", text = highlighted_text }
-                        end
-                        table.insert(parts, "")
-                    end
-
-                    if configuration.features._compose_include_nearby and configuration.features._compose_nearby_text then
-                        table.insert(parts, "Nearby text:")
-                        local nearby = configuration.features._compose_nearby_text
-                        table.insert(parts, nearby)
-                        if not xray_context_prefix and not configuration.features._no_context_available
-                                and nearby ~= "" then
-                            sources[#sources + 1] = { kind = "nearby", text = nearby }
-                        end
-                        table.insert(parts, "")
-                    end
-
-                    local question = typed_text
-                    local has_user_question = question and question ~= ""
-
-                    -- Store user question for title generation
-                    if has_user_question then
-                        history.source_input = question
-                    end
-
-                    -- Add user question to context message
-                    if has_user_question then
-                        table.insert(parts, "[User Question]")
-                        table.insert(parts, question)
-                    end
-
-                    -- Create the consolidated message (sent to AI as context)
-                    local consolidated_message = table.concat(parts, "\n")
-                    history:addUserMessage(consolidated_message, not has_user_question, has_user_question and question or nil, sources)
+                    history.domain = domain_id
+                    Compose.addQuestion(history, configuration.features, typed_text, highlighted_text, book_metadata, xray_context_prefix)
 
                     -- Build unified request config for ALL providers
                     -- No action specified, uses global behavior setting
@@ -3651,12 +3587,18 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
 
                     -- Callback to handle response (for both streaming and non-streaming)
                     local function onResponseReady(success, answer, err, reasoning, web_search_used, partial, stopped)
-                        compose_state.pending = false
+                        local outcome = attempt.finish(success, answer)
+                        if not outcome then return end
                         local active_composer = compose_state.dialog
-                        if focused and not UIManager:isWidgetShown(active_composer) then return end
-                        if success and answer and answer ~= "" then
-                            if focused then UIManager:close(active_composer) end
+                        if outcome ~= "error" then
                             history:addAssistantMessage(answer, ConfigHelper:getModelInfo(configuration), reasoning, ConfigHelper:buildDebugInfo(configuration), web_search_used)
+                            if outcome == "save" then
+                                local metadata = saveMetadataFor(history, highlighted_text, book_metadata, launch_context)
+                                autoSaveResponse(history, configuration, document_path, ChatHistoryManager:new(),
+                                    ui_instance, metadata, compose_state.source.valid)
+                                return
+                            end
+                            if focused then UIManager:close(active_composer) end
 
                             local function addMessage(message, is_context, on_complete)
                                 history:addUserMessage(message, is_context)
@@ -3673,7 +3615,9 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                             end
 
                             closeLoadingDialog()
-                            showResponseDialog(_("Chat"), history, highlighted_text, addMessage, configuration, document_path, plugin, book_metadata, launch_context, ui_instance)
+                            showResponseDialog(_("Chat"), history, highlighted_text, addMessage, configuration,
+                                document_path, plugin, book_metadata, launch_context, ui_instance,
+                                nil, nil, compose_state.source.valid)
                         else
                             closeLoadingDialog()
                             if focused then
@@ -3682,7 +3626,7 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                                     ChatGPTViewer.showPartialResponse(partial, {
                                         composer = active_composer, err = err, stopped = stopped,
                                         retry = function()
-                                            local current = compose_state.dialog
+                                            local current = attempt.retry()
                                             local button = current and current.button_table:getButtonById("send")
                                             if button then button.callback() end
                                         end,
@@ -3885,12 +3829,10 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                                         openArtifact(cache, function()
                                             UIManager:close(selector)
                                             UIManager:close(input_dialog)
-                                            if plugin then plugin.current_input_dialog = nil end
                                         end)
                                     else
                                         UIManager:close(plugin._cache_selector)
                                         UIManager:close(input_dialog)
-                                        if plugin then plugin.current_input_dialog = nil end
                                         openArtifact(cache)
                                     end
                                 end,
@@ -4057,8 +3999,7 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
     -- Also use regular weight font for title (default x_smalltfont is NotoSans-Bold)
     local Font = require("ui/font")
     input_dialog.title_bar.close_callback = function()
-        UIManager:close(input_dialog)
-        if plugin then plugin.current_input_dialog = nil end
+        if UIManager:isWidgetShown(input_dialog) then UIManager:close(input_dialog) end
     end
     input_dialog.title_bar.title_face = Font:getFace("smallinfofont")
     input_dialog.title_bar:init()
@@ -4070,8 +4011,7 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
     -- Enable tap-outside-to-close (InputDialog's onCloseDialog looks for id="close" button
     -- which we removed; override to close directly)
     input_dialog.onCloseDialog = function()
-        UIManager:close(input_dialog)
-        if plugin then plugin.current_input_dialog = nil end
+        if UIManager:isWidgetShown(input_dialog) then UIManager:close(input_dialog) end
         return true
     end
 
@@ -4101,6 +4041,7 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
     if prompt_type then
         UIManager:show(input_dialog)
         UIManager:scheduleIn(0.1, function()
+            if not UIManager:isWidgetShown(input_dialog) then return end
             UIManager:close(input_dialog)
 
             -- Find and trigger the corresponding button

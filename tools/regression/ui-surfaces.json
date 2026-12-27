@@ -1236,7 +1236,8 @@
         "addons/plugins/koassistant.koplugin/koassistant_request_owner.lua",
         "addons/modules/kindlehf/assistant/selection-actions.lua",
         "addons/plugins/koassistant.koplugin/koassistant_answer.lua",
-        "addons/plugins/koassistant.koplugin/koassistant_request.lua"
+        "addons/plugins/koassistant.koplugin/koassistant_request.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_compose.lua"
       ],
       "contracts": ["assistant.flows", "lookup.results", "windows.stack", "assistant.configuration"],
       "states": [
@@ -1339,7 +1340,10 @@
         "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_translation.lua",
         "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_vocabulary.lua",
         "addons/plugins/koassistant.koplugin/koassistant_ui/composer_overlay.lua",
-        "addons/plugins/koassistant.koplugin/koassistant_ui/reply_composer.lua"
+        "addons/plugins/koassistant.koplugin/koassistant_ui/reply_composer.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_compose.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_request_owner.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_actions.lua"
       ],
       "contracts": ["assistant.flows", "windows.stack"],
       "states": [
@@ -1427,7 +1431,9 @@
         "addons/plugins/koassistant.koplugin/koassistant_answer.lua",
         "addons/plugins/koassistant.koplugin/koassistant_request.lua",
         "addons/plugins/koassistant.koplugin/koassistant_ui/composer_overlay.lua",
-        "addons/plugins/koassistant.koplugin/koassistant_ui/reply_composer.lua"
+        "addons/plugins/koassistant.koplugin/koassistant_ui/reply_composer.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_compose.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_request_owner.lua"
       ],
       "contracts": ["assistant.flows", "windows.stack", "assistant.book-picker"],
       "states": [
@@ -1531,7 +1537,10 @@
         "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua",
         "addons/plugins/koassistant.koplugin/koassistant_ui/action_grid.lua",
         "addons/plugins/koassistant.koplugin/koassistant_ui/action_menu.lua",
-        "addons/plugins/koassistant.koplugin/koassistant_ui/quick_settings.lua"
+        "addons/plugins/koassistant.koplugin/koassistant_ui/quick_settings.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_compose.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_request.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_request_owner.lua"
       ],
       "contracts": ["ui.row-layout", "ui.rendered-geometry", "assistant.integration-modes"],
       "states": [
@@ -1656,7 +1665,8 @@
         "addons/plugins/koassistant.koplugin/koassistant_export.lua",
         "addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
         "addons/plugins/koassistant.koplugin/koassistant_chat_history_dialog.lua",
-        "addons/plugins/koassistant.koplugin/koassistant_ui/export_chooser.lua"
+        "addons/plugins/koassistant.koplugin/koassistant_ui/export_chooser.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_actions.lua"
       ],
       "contracts": ["assistant.integration-modes"],
       "states": [
@@ -1693,7 +1703,8 @@
         "addons/plugins/koassistant.koplugin/koassistant_notebook_manager.lua",
         "addons/plugins/koassistant.koplugin/koassistant_notebook.lua",
         "addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
-        "addons/plugins/koassistant.koplugin/main.lua"
+        "addons/plugins/koassistant.koplugin/main.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_actions.lua"
       ],
       "contracts": ["assistant.flows", "assistant.integration-modes"],
       "states": [

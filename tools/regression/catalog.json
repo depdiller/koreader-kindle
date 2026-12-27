@@ -133,7 +133,8 @@
         "tools/build.py",
         "tools/ui_test.py",
         "tools/test-core-contract.lua",
-        "tools/test-module-bootstrap.lua"
+        "tools/test-module-bootstrap.lua",
+        "tools/test-core-contract/environment.lua"
       ],
       "cases": [
         {
@@ -1132,7 +1133,14 @@
         "tools/test-kh1-assistant.lua",
         "tools/ui/assistant-chat",
         "tools/ui/assistant-stream",
-        "tools/test-koassistant-storage"
+        "tools/test-koassistant-storage",
+        "addons/plugins/koassistant.koplugin/koassistant_compose.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_request_owner.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_actions.lua",
+        "tools/test-assistant-actions-contract.lua",
+        "tools/test-assistant-compose-contract.lua",
+        "tools/test-assistant-selection-contract.lua",
+        "tools/ui/assistant-chat/composer-ownership.lua"
       ],
       "cases": [
         {
@@ -1143,8 +1151,8 @@
             "paperwhite12-landscape"
           ],
           "fixture": "Русский и английский профили, офлайн SSE/NDJSON, частичный ответ и клавиатура",
-          "exercise": "Запустить из книги, ответить, остановить, повторить после обрыва, открыть сохранённую историю и действия текста.",
-          "oracle": "Тексты, порядок и ограничения обновлений, клавиатура, черновик, история и перенос выделенного текста в действие совпадают с принятыми трассами. Нет активного запроса после закрытия.",
+          "exercise": "Запустить из книги, ответить, остановить, повторить после обрыва, открыть сохранённую историю и действия текста. В кандидате отправить три вопроса, затем завершить последний запрос и доставить успех и ошибку двух предыдущих.",
+          "oracle": "Тексты, порядок и ограничения обновлений, клавиатура, черновик, история и перенос выделенного текста в действие совпадают с принятыми трассами. Нет активного запроса после закрытия. В кандидате поздний результат сохраняет текущее окно и его текст. Закрытие возвращает в книгу.",
           "currentEvidence": "ci-typed",
           "entry": "tools/ui/check_assistant_flows.py"
         },
@@ -1606,7 +1614,15 @@
         "addons/plugins/koassistant.koplugin/koassistant_ui/quick_settings.lua",
         "tools/ui/assistant-chat",
         "tools/ui/assistant-history-bulk",
-        "tools/ui/assistant-standalone-history"
+        "tools/ui/assistant-standalone-history",
+        "addons/plugins/koassistant.koplugin/koassistant_compose.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_request.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_request_owner.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_actions.lua",
+        "tools/test-assistant-actions-contract.lua",
+        "tools/test-assistant-compose-contract.lua",
+        "tools/test-assistant-selection-contract.lua",
+        "tools/ui/assistant-chat/composer-ownership.lua"
       ],
       "cases": [
         {

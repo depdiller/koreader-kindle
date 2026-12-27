@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_module_boundaries import LIMITS, PLUGIN, REGISTRY, inspect_sources, patch_sizes
+from check_module_boundaries import LIMITS, PLUGIN, REGISTRY, compare_limits, inspect_sources, patch_sizes
 
 
 class Boundaries(unittest.TestCase):
@@ -44,6 +44,21 @@ class Boundaries(unittest.TestCase):
         self.assertEqual(len(self.errors()), 2)
         self.write(PLUGIN + "main.lua", "return {}")
         self.assertTrue(any("no longer needs" in error for error in self.errors()))
+
+    def test_editing_the_table_cannot_authorize_growth(self):
+        before = {"main.lua": 311, "small.lua": 80}
+        self.assertEqual(compare_limits({"main.lua": 311}, before), [])
+        self.assertEqual(compare_limits({"main.lua": 300}, before), [])
+        for name in ("main.lua", "small.lua", "new.lua"):
+            with self.subTest(name=name):
+                self.assertEqual(len(compare_limits({name: 312}, before)), 1)
+
+    def test_shrinking_a_file_lowers_its_limit(self):
+        self.write(PLUGIN + "main.lua", "--\n" * 280)
+        self.write(LIMITS, '{"main.lua": 300}')
+        self.assertIn("Lower the limit", self.errors()[0])
+        self.write(LIMITS, '{"main.lua": 280}')
+        self.assertEqual(self.errors(), [])
 
     def test_single_cache_key_for_shared_controls(self):
         for name in ("action_menu", "action_grid"):

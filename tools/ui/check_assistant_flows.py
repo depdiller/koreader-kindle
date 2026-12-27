@@ -25,7 +25,7 @@ CHAT = "chat-and-stream"
 DOCUMENT = "document-lifetime"
 CONTRACT = "assistant.flows"
 CASES = (CHAT, DOCUMENT)
-ORACLE = "integrated-assistant-flows-v3"
+ORACLE = "integrated-assistant-flows-v4"
 SINGLE_CARD_BASE = "32335ffe8b81827dc6cb5f74f382a474c0b8328d"
 SCENARIOS = ("en", "ru", "stream")
 DOCUMENT_SCENARIO = "tools/ui/assistant-document-lifetime.lua"
@@ -56,6 +56,13 @@ def evidence_files(directory: Path, case: str, side: str) -> tuple[Path, list[Pa
                                   + [folder / "stream" / name for name in stream_names])
 
 
+def check_composer_ownership(folder: Path) -> None:
+    for language in SCENARIOS[:2]:
+        log = (folder / language / "run.log").read_text(encoding="utf-8").splitlines()
+        if log.count("ASSISTANT_COMPOSER_OWNERSHIP_OK") != 1:
+            raise ValueError(f"{folder}/{language}: expected exactly one late answer check")
+
+
 def measure(directory: Path, case: str, profile: str) -> dict[str, object]:
     if case == DOCUMENT:
         fixture = directory / "fixture"
@@ -79,6 +86,8 @@ def measure(directory: Path, case: str, profile: str) -> dict[str, object]:
                 other = metadata(folder / scenario, profile, scenario, cycles=3)
                 if any(other[key] != data[key] for key in (*revision, "appimage_sha256")):
                     raise ValueError(f"{folder}: locales or transports used different packages")
+            if side == "candidate":
+                check_composer_ownership(folder)
             reports = {lang: inspect_chat(folder / lang, profile, lang) for lang in SCENARIOS[:2]}
             reports["stream"] = inspect_stream(folder / "stream", profile)
         revisions[side] = revision

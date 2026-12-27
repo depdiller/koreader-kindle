@@ -72,6 +72,7 @@ local checkFontSizeOwnership = assert(loadfile(dir .. "font-size.lua"))(controls
 local checkSaveDestinations = assert(loadfile(dir .. "save-destinations.lua"))(controls)
 local checkMoreWorkflows = assert(loadfile(dir .. "more-workflows.lua"))(controls)
 local checkMultiBookSave = assert(loadfile(dir .. "multi-book-save.lua"))(controls)
+local checkComposerOwnership = assert(loadfile(dir .. "composer-ownership.lua"))(controls)
 
 local function checkHistoryAndSources(reader, output, finish)
     local scenario = assert(os.getenv("KINDLE_ASSISTANT_CHAT_SCENARIO"))
@@ -102,12 +103,16 @@ return function(reader, point, output, finish)
     if document_scenario then
         return dofile(document_scenario)(reader, output, finish)
     end
+    local check_ownership
     local ok, err = xpcall(function()
         -- Only the pinned pre-migration ZIP uses the one-card toolbar and schema.
         local profile = assert(io.open(output .. "/profile.json", "r"))
         local metadata = profile:read("*a")
         profile:close()
-        local single_card = require("json").decode(metadata).source == "32335ffe8b81827dc6cb5f74f382a474c0b8328d"
+        local source = assert(require("json").decode(metadata).source)
+        local single_card = source == "32335ffe8b81827dc6cb5f74f382a474c0b8328d"
+        -- Both pinned baselines predate ownership checks for ordinary Send.
+        check_ownership = not single_card and source ~= "8d22a5eab309f27c028b3b543b36137b335de08f"
         checkDelayedSelection(reader)
         checkDefinitionVocabulary(reader, point, output, single_card)
         checkReplacementRequests(reader, point, output, single_card)
@@ -127,7 +132,10 @@ return function(reader, point, output, finish)
     local function run(index)
         local scenario = asynchronous[index]
         if index == #asynchronous then
-            scenario(reader, output, finish)
+            scenario(reader, output, function(success, failure)
+                if not success or not check_ownership then return finish(success, failure) end
+                checkComposerOwnership(reader, finish)
+            end)
             return
         end
         scenario(reader, output, function(success, failure)

@@ -37,6 +37,8 @@ runs:
         /usr/bin/python3 tools/test-display.py
         /usr/bin/python3 tools/test-compare-install.py
     - name: Verify the full installation archive
+      env:
+        KINDLEHF_MODULE_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || env.MAIN_PARITY_REF }}
       shell: bash
       run: bash tools/check.sh --output "$RUNNER_TEMP/checked-package"
     - name: Verify native PDF rollback and retry from the checked ARM archive

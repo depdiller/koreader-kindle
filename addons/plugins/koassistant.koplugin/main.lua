@@ -22,6 +22,7 @@ local util = require("util")
 local Screen = Device.screen
 
 local Dialogs = require("koassistant_dialogs")
+local Request = require("koassistant_request")
 local showChatGPTDialog = Dialogs.showChatGPTDialog
 -- UpdateChecker is lazy-loaded to speed up plugin startup (defers loading ~25 UI modules)
 local SettingsSchema = require("koassistant_settings_schema")
@@ -205,45 +206,16 @@ function AskGPT:init()
           text = _("Ask AI…") .. " (KOA)",
           enabled = Device:hasClipboard(),
           callback = function()
-            -- Capture text and close highlight overlay to prevent darkening on saved highlights
-            local selected_text = reader_highlight_instance.selected_text.text
-
-            -- Capture full selection data for "Save to Note" feature (before onClose clears it)
-            local selection_data = nil
-            if reader_highlight_instance.selected_text then
-              local st = reader_highlight_instance.selected_text
-              selection_data = {
-                text = st.text,
-                pos0 = st.pos0,
-                pos1 = st.pos1,
-                sboxes = st.sboxes,
-                pboxes = st.pboxes,
-                ext = st.ext,
-                drawer = st.drawer or "lighten",
-                color = st.color or "yellow",
-              }
-            end
-
+            local selection_data = Request.selectionData(reader_highlight_instance.selected_text)
+            if not selection_data then return end
+            local selected_text = selection_data.text
             local features = self.settings:readSetting("features") or {}
-            local mode = features.dictionary_context_mode or "none"
             local nearby = Dialogs.extractSurroundingContext(self.ui, selected_text,
-                mode == "none" and "sentence" or mode, features.dictionary_context_chars)
+                Request.extractionMode(features.dictionary_context_mode), features.dictionary_context_chars)
             reader_highlight_instance:onClose()
             self:ensureInitialized()
             self:updateConfigFromSettings()
-            local compose = {}
-            for key, value in pairs(configuration) do compose[key] = value end
-            compose.features = {}
-            for key, value in pairs(configuration.features or {}) do compose.features[key] = value end
-            compose.features.is_general_context = nil
-            compose.features.is_book_context = nil
-            compose.features.is_multi_book_context = nil
-            compose.features.book_metadata = nil
-            compose.features.books_info = nil
-            compose.features.selection_data = selection_data
-            compose.features._focused_composer = true
-            compose.features._compose_nearby_text = nearby
-            compose.features._compose_include_nearby = false
+            local compose = Request.compose(configuration, selection_data, nearby)
             showChatGPTDialog(self.ui, selected_text, compose, nil, self)
           end,
         }
@@ -3716,16 +3688,7 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
         local st = highlight and highlight.selected_text
         local selection_data
         if book_selection and st == book_selection then
-          selection_data = {
-            text = st.text,
-            pos0 = st.pos0,
-            pos1 = st.pos1,
-            sboxes = st.sboxes,
-            pboxes = st.pboxes,
-            ext = st.ext,
-            drawer = st.drawer or "lighten",
-            color = st.color or "yellow",
-          }
+          selection_data = Request.selectionData(st)
         end
 
         -- CRITICAL: Extract context BEFORE closing the popup
@@ -3736,7 +3699,7 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
         local context = ""
         local context_mode = features.dictionary_context_mode or "none"
         local context_chars = features.dictionary_context_chars or 100
-        local extraction_mode = (context_mode == "none") and "sentence" or context_mode
+        local extraction_mode = Request.extractionMode(context_mode)
 
         if selection_data then
           if self_ref.ui and self_ref.ui.highlight and self_ref.ui.highlight.getSelectedWordContext then
@@ -3779,53 +3742,8 @@ function AskGPT:onDictButtonsReady(dict_popup, dict_buttons)
               primary_language = features.primary_language,
             })
 
-            -- Create a shallow copy of configuration to avoid polluting global state
-            local dict_config = {}
-            for k, v in pairs(configuration) do
-              dict_config[k] = v
-            end
-            -- Deep copy features to avoid modifying global
-            dict_config.features = {}
-            if configuration.features then
-              for k, v in pairs(configuration.features) do
-                dict_config.features[k] = v
-              end
-            end
-
-            -- Clear context flags to ensure highlight context (like executeQuickAction does)
-            dict_config.features.is_general_context = nil
-            dict_config.features.is_book_context = nil
-            dict_config.features.is_multi_book_context = nil
-
-            -- Set dictionary-specific values
-            if not selection_data then
-              -- Non-reader lookup: no context available, disable CTX toggle
-              dict_config.features.dictionary_context = ""
-              dict_config.features._original_context = ""
-              dict_config.features._no_context_available = true
-            else
-              -- Only include context in the request if mode is not "none"
-              dict_config.features.dictionary_context = (context_mode ~= "none") and context or ""
-              -- Always store extracted context so compact view toggle can use it
-              dict_config.features._original_context = context
-              dict_config.features._original_context_mode = extraction_mode
-            end
-            dict_config.features.dictionary_language = dict_language
-            dict_config.features.dictionary_context_mode = features.dictionary_context_mode or "none"
-            -- Store selection_data for "Save to Note" feature (word position only)
-            dict_config.features.selection_data = selection_data
-
-            -- Keep the dictionary's request policies independent of the selected action's view.
-            if features.dictionary_disable_auto_save ~= false then
-              dict_config.features.storage_key = "__SKIP__"
-            end
-            if features.dictionary_enable_streaming == false then
-              dict_config.features.enable_streaming = false
-            end
-            if action.compact_view or action.dictionary_view then
-              dict_config.features.minimal_buttons = action.minimal_buttons ~= false
-            end
-
+            local dict_config = Request.dictionary(configuration, action, features, dict_language,
+              selection_data, context, selection_data and context_mode)
             -- Execute the action
             Dialogs.executeDirectAction(
               self_ref.ui,   -- ui
@@ -9163,24 +9081,13 @@ function AskGPT:registerHighlightMenuActions()
           if not document or ReaderUI.instance ~= reader or not selected or not selected.text then return end
           local selected_text = selected.text
           local context_mode = cur_features.dictionary_context_mode or "none"
-          local available_mode = context_mode ~= "none" and context_mode or "sentence"
+          local available_mode = Request.extractionMode(context_mode)
           local nearby = Dialogs.extractSurroundingContext(
             reader, selected_text, available_mode, cur_features.dictionary_context_chars
           )
           local context = context_mode ~= "none" and nearby or ""
 
-          -- Capture full selection data for "Save to Note" feature (before onClose clears it)
-          local selection_data = {
-            text = selected_text,
-            pos0 = selected.pos0,
-            pos1 = selected.pos1,
-            sboxes = selected.sboxes,
-            pboxes = selected.pboxes,
-            ext = selected.ext,
-            drawer = selected.drawer or "lighten",
-            color = selected.color or "yellow",
-          }
-
+          local selection_data = Request.selectionData(selected)
           -- Close highlight overlay to prevent darkening on saved highlights
           reader_highlight_instance:onClose()
 
@@ -9268,7 +9175,7 @@ function AskGPT:syncDictionaryBypass()
       local context_mode = features.dictionary_context_mode or "none"
       local context_chars = features.dictionary_context_chars or 100
       -- Use "sentence" as extraction mode when setting is "none" (for toggle availability)
-      local extraction_mode = (context_mode == "none") and "sentence" or context_mode
+      local extraction_mode = Request.extractionMode(context_mode)
       local context = Dialogs.extractSurroundingContext(self_ref.ui, word, extraction_mode, context_chars)
       if context and context ~= "" then
         logger.info("KOAssistant BYPASS: Got context (" .. #context .. " chars)")
@@ -9276,22 +9183,7 @@ function AskGPT:syncDictionaryBypass()
         logger.info("KOAssistant BYPASS: No context available")
       end
 
-      -- BEFORE clearing highlight, capture selection_data for "Save to Note" feature
-      local selection_data = nil
-      if highlight.selected_text then
-        local st = highlight.selected_text
-        selection_data = {
-          text = st.text,
-          pos0 = st.pos0,
-          pos1 = st.pos1,
-          sboxes = st.sboxes,
-          pboxes = st.pboxes,
-          ext = st.ext,
-          drawer = st.drawer or "lighten",
-          color = st.color or "yellow",
-        }
-      end
-
+      local selection_data = Request.selectionData(highlight.selected_text)
       local capture = dict_self.captureVocabularyLookup
         and dict_self:captureVocabularyLookup(dict_self:cleanSelection(word, is_sane), highlight)
       local vocabulary_entry = capture and capture.entry
@@ -9324,44 +9216,8 @@ function AskGPT:syncDictionaryBypass()
             primary_language = features.primary_language,
           })
 
-          -- Create a shallow copy of configuration to avoid polluting global state
-          local dict_config = {}
-          for k, v in pairs(configuration) do
-            dict_config[k] = v
-          end
-          -- Deep copy features to avoid modifying global
-          dict_config.features = {}
-          if configuration.features then
-            for k, v in pairs(configuration.features) do
-              dict_config.features[k] = v
-            end
-          end
-
-          -- Clear context flags to ensure highlight context
-          dict_config.features.is_general_context = nil
-          dict_config.features.is_book_context = nil
-          dict_config.features.is_multi_book_context = nil
-
-          -- Set dictionary-specific values
-          dict_config.features.dictionary_context = (context_mode ~= "none") and context or ""
-          dict_config.features._original_context = context
-          dict_config.features._original_context_mode = extraction_mode
-          dict_config.features.dictionary_language = dict_language
-          dict_config.features.dictionary_context_mode = features.dictionary_context_mode or "none"
-          -- Store selection_data for "Save to Note" feature (word position only)
-          dict_config.features.selection_data = selection_data
-
-          -- Keep the dictionary's request policies independent of the selected action's view.
-          if features.dictionary_disable_auto_save ~= false then
-            dict_config.features.storage_key = "__SKIP__"
-          end
-          if features.dictionary_enable_streaming == false then
-            dict_config.features.enable_streaming = false
-          end
-          if bypass_action.compact_view or bypass_action.dictionary_view then
-            dict_config.features.minimal_buttons = bypass_action.minimal_buttons ~= false
-          end
-
+          local dict_config = Request.dictionary(configuration, bypass_action, features, dict_language,
+            selection_data, context, context_mode)
           -- Execute the action
           Dialogs.executeDirectAction(
             self_ref.ui,
@@ -9425,12 +9281,12 @@ function AskGPT:syncHighlightBypass()
           end
         end
         logger.info("KOAssistant: Highlight bypass active, executing action: " .. action_id)
-        local selection = hl_self.selected_text
+        -- Direct highlight actions also consume the reader's action-specific fields.
+        local selection = Request.selectionData(hl_self.selected_text, true)
         -- Release the book selection before the action can fail or open a window.
         local nearby, mode
-        if require("koassistant_chatgptviewer").nearbyDefaultKey(action) then
-          mode = features.dictionary_context_mode or "none"
-          mode = mode == "none" and "sentence" or mode
+        if Request.nearbyDefaultKey(action) then
+          mode = Request.extractionMode(features.dictionary_context_mode)
           nearby = Dialogs.extractSurroundingContext(self_ref.ui, selection.text, mode, features.dictionary_context_chars)
         end
         hl_self:onClose()
@@ -9449,24 +9305,7 @@ function AskGPT:syncHighlightBypass()
 end
 
 function AskGPT:executeHighlightBypassAction(action, selected_text, selection, nearby, mode)
-  -- Build configuration
-  -- IMPORTANT: Create a proper shallow copy with a NEW features object
-  local config_copy = {}
-  for k, v in pairs(configuration) do
-    config_copy[k] = v
-  end
-  -- Create NEW features table (don't share reference with global configuration)
-  config_copy.features = {}
-  for k, v in pairs(configuration.features or {}) do
-    config_copy.features[k] = v
-  end
-  config_copy.features.selection_data = selection
-  if mode then
-    config_copy.features._original_context = nearby
-    config_copy.features._original_context_mode = mode
-    config_copy.features.dictionary_context = (config_copy.features.dictionary_context_mode or "none") ~= "none" and nearby or ""
-  end
-  config_copy.context = "highlight"
+  local config_copy = Request.highlightBypass(configuration, selection, nearby, mode)
 
   -- Block actions when declared requirements are unmet
   if self:_checkRequirements(action) then
@@ -9597,18 +9436,7 @@ end
 -- @param selection_data: Optional selection position data (for "Save to Note" feature)
 function AskGPT:executeQuickAction(action, highlighted_text, context, selection_data, nearby, nearby_mode)
   if self:_checkRequirements(action) then return end
-  local request = {}
-  for key, value in pairs(configuration) do request[key] = value end
-  local features = {}
-  for key, value in pairs(configuration.features or {}) do features[key] = value end
-  request.features = features
-  features.is_general_context = nil
-  features.is_book_context = nil
-  features.is_multi_book_context = nil
-  features.dictionary_context = context or ""
-  features._original_context = nearby
-  features._original_context_mode = nearby_mode
-  features.selection_data = selection_data
+  local request = Request.quick(configuration, selection_data, context, nearby, nearby_mode)
   Dialogs.executeDirectAction(self.ui, action, highlighted_text, request, self)
 end
 
