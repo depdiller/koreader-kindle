@@ -79,7 +79,8 @@ patches.mkdir(parents=True)
                 for group in run_acceptance.GROUPS:
                     for side in ("base", "candidate"):
                         home = self.prepare(side, profile=profile, assistant_standalone=group == "history-standalone")
-                        self.assertEqual({p.name for p in home.iterdir()}, {"squashfs-root", "from-distribution"})
+                        self.assertEqual({p.name for p in home.iterdir()},
+                                         {"squashfs-root", "from-distribution", "overlay", "koreader.AppImage"})
                         subprocess.run(["sh", "-ec", """
                             test -L squashfs-root/link
                             test "$(cat squashfs-root/link)" = pristine
@@ -89,6 +90,20 @@ patches.mkdir(parents=True)
                             mkdir profile
                         """], cwd=home, check=True)
         self.assertEqual(len(self.counter.read_text().splitlines()), 2 * len(run_acceptance.PROFILES))
+
+    def test_library_has_the_same_entries_before_and_after_caching(self):
+        def contents(workspace):
+            return {str(p.relative_to(workspace)): (p.stat().st_mode, sha256(p) if p.is_file() else None)
+                    for p in workspace.rglob("*")}
+
+        with patch.dict(os.environ, KINDLEHF_UI_CACHE=""):
+            expected = contents(self.prepare())
+        first = self.prepare()
+        self.assertEqual(contents(first), expected)
+        (first / "overlay/koreader/patches/test.lua").unlink()
+        (first / "koreader.AppImage").unlink()
+        self.assertEqual(contents(self.prepare()), expected)
+        self.assertEqual(len(self.counter.read_text().splitlines()), 2)
 
     def test_live_copies_share_no_inodes(self):
         with ThreadPoolExecutor(max_workers=3) as pool:

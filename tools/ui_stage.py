@@ -10,7 +10,7 @@ from dependencies import sha256
 
 
 def stage(root, workspace, source, distribution_digest, image, image_digest, prepare):
-    """Populate a new workspace. Only the two inputs below survive the first launch."""
+    """Restore the complete pre-launch directory shown by the library."""
     import fcntl  # UI runs on Linux, other tools also import ui_test.
     if not root.is_absolute() or root.is_symlink():
         raise ValueError("KINDLEHF_UI_CACHE must be an absolute directory, not a symlink")
@@ -41,7 +41,10 @@ def stage(root, workspace, source, distribution_digest, image, image_digest, pre
                 pending = Path(scratch) / key
                 pending.mkdir()
                 snapshot = pending / archive.name
-                subprocess.run(["tar", "-cf", snapshot, "squashfs-root", overlay.name],
+                # The file chooser opens the workspace. Omitting the source
+                # overlay shifts every visible row below it by one position.
+                subprocess.run(["tar", "-cf", snapshot, "squashfs-root", overlay.name,
+                                "overlay", "koreader.AppImage"],
                                cwd=workspace, check=True, timeout=90)
                 seal = pending / "SHA256SUMS"
                 seal.write_text(f"{sha256(snapshot)}  {key}\n")

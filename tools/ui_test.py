@@ -222,10 +222,6 @@ def prepare_workspace(workspace, args, source, version, digest, distribution_dig
             stderr=log, check=True, timeout=90,
         )
         check_version()
-        if use_cache:
-            # Keep HOME identical on the first run and every restore.
-            image.unlink()
-            shutil.rmtree(workspace / "overlay")
         return staged
 
     cache = os.environ.get("KINDLEHF_UI_CACHE")
