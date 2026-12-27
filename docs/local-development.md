@@ -15,6 +15,7 @@ make ui SCENARIO=assistant-stream PROFILE=compact
 | `make test MODULE=…` | Запускает контракты одного модуля и общие примеры изолированных ядер. |
 | `make test` | Запускает все локальные контракты, проверки строк и якорей, тесты поставки. |
 | `make ui` | Выполняет один цикл `highlight` на `paperwhite12` через `tools/ui_test.py --worktree`. |
+| `make rollback` | Проверяет сбои KUAL и оба перехода №40 ↔ №39 на точных ZIP. Для сохранения [проверенного USB-комплекта](kual-rollback.md) укажи `OUTPUT=новый-файл.zip`. |
 | `make check` | Запускает полный `bash tools/check.sh` на чистых входах текущего коммита с повторной сборкой и сравнением ZIP. |
 
 ## Контракты по модулям

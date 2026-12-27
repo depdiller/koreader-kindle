@@ -22,6 +22,7 @@ make test                 All local core contracts
 make test MODULE=...      Module contracts plus common tests
 make ui SCENARIO=... PROFILE=...   Worktree UI, one cycle, temporary output
 make check                Full tools/check.sh on clean HEAD
+make rollback             KUAL failure tests and offline 40 -> 39 -> 40, optional OUTPUT=new.zip
 
 MODULE     {', '.join(suites.MODULES)}
 SCENARIO   {', '.join(desktop.SCENARIOS)}
@@ -77,12 +78,16 @@ def execute(target, scratch, env):
     elif target == "test":
         cases = suites.tests_for(env.get("MODULE", ""), suites.contracts(ROOT / "tools"))
         suites.run_tests(run, cases)
+    elif target == "rollback":
+        run([sys.executable, "-B", "tools/test-rollback.py"])
+        output = ["--output", env["OUTPUT"]] if env.get("OUTPUT") else []
+        run([sys.executable, "-B", "tools/check-rollback.py", *output])
     elif target == "check":
         check_commit(git, run)
     elif target == "ui":
         desktop.launch(ROOT, scratch, env, run, git)
     else:
-        raise ValueError("Expected fast, test, check, ui or help")
+        raise ValueError("Expected fast, test, check, rollback, ui or help")
 
 
 def interrupted(signum, frame):

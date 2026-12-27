@@ -55,6 +55,11 @@ runs:
       env:
         KINDLEHF_VOCAB_V2_PEER_ZIP: ${{ runner.temp }}/main-reference/kindle.zip
       run: bash tools/check.sh --output "$RUNNER_TEMP/checked-package"
+    - name: Verify both offline KUAL transitions on the released ZIPs
+      shell: bash
+      run: |
+        python3 -B tools/check-rollback.py "$RUNNER_TEMP/main-reference/kindle.zip" \
+          "$RUNNER_TEMP/checked-package/kindle.zip"
     - name: Verify native PDF rollback and retry from the checked ARM archive
       shell: bash
       run: |

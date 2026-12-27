@@ -99,11 +99,12 @@ except BlockingIOError:
             shutil.copyfile(reference, target)
         (self.assets / "SHA256SUMS").write_text(lines({package: target.read_bytes()}))
 
-    def start(self, fault="", action="update_koreader", *args):
+    def start(self, fault="", action="update_koreader", *args, entry=None, cwd=None):
         env = dict(os.environ, PATH=f"{self.tools}:{os.environ['PATH']}",
                    TEST_ASSETS=str(self.assets), TEST_ROOT=str(self.base), FAULT=fault,
                    REAL_MV=shutil.which("mv"), REAL_DF=shutil.which("df"))
-        return subprocess.Popen(["/bin/sh", self.driver, action, *args], env=env,
+        command = entry if entry else ["/bin/sh", self.driver]
+        return subprocess.Popen([*command, action, *args], env=env, cwd=cwd,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, start_new_session=True)
 
