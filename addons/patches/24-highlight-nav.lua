@@ -19,10 +19,22 @@ local installPdf = dofile(modules .. "pdf/highlight.lua")
 installPdf(ReaderHighlight, dofile(modules .. "pdf/selection.lua"), dofile(modules .. "pdf/note-placements.lua"))
 
 local original_closeReader = ReaderUI.onClose
-function ReaderUI:onClose(full_refresh)
-    -- Cancel document-owned dialogs while the document and its annotations are still available.
+local function closeReader(self, full_refresh)
+    -- Release the selection and notes before CloseDocument and document:close().
     Windows.closeChildren(self)
     return original_closeReader(self, full_refresh)
+end
+
+local function finishClose(reader, ok, ...)
+    reader._kindle_closing_document = nil
+    if not ok then error(..., 0) end
+    return ...
+end
+
+function ReaderUI:onClose(full_refresh)
+    if self._kindle_closing_document then return end
+    self._kindle_closing_document = true
+    return finishClose(self, pcall(closeReader, self, full_refresh))
 end
 
 function ReaderHighlight:removeBookNoteText(item)
@@ -99,7 +111,11 @@ end
 -- The native toolbar closes after each of these calls. Its replacements belong to Book note.
 ReaderHighlight.showHighlightStyleDialog = trackHighlightChild(ReaderHighlight.showHighlightStyleDialog)
 ReaderHighlight.showHighlightColorDialog = trackHighlightChild(ReaderHighlight.showHighlightColorDialog)
-ReaderHighlight.onShowHighlightMenu = trackHighlightChild(ReaderHighlight.onShowHighlightMenu)
+local showHighlightMenu = trackHighlightChild(ReaderHighlight.onShowHighlightMenu)
+function ReaderHighlight:onShowHighlightMenu(...)
+    if not self.ui or not self.ui.document or self.ui._kindle_closing_document then return end
+    return showHighlightMenu(self, ...)
+end
 
 local function noteActions(reader)
     return {
