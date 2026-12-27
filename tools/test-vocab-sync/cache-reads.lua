@@ -128,3 +128,77 @@ do
         end)
     end
 end
+
+-- A v2 ancestor with a damaged group must not downgrade a rename to an
+-- unchanged card. The peer has already deleted that card.
+for _, fault in ipairs({
+    {"no-title", "DROP TABLE title"},
+    {"no-row", "DELETE FROM title"},
+    {"no-name", "UPDATE title SET name=NULL"},
+    {"no-reference", "UPDATE vocabulary SET title_id=NULL"},
+    {"no-link", "ALTER TABLE vocabulary RENAME COLUMN title_id TO broken"},
+}) do
+    for _, deletion in ipairs({"live", "cloud"}) do
+        local path = t.fixture("v2-" .. deletion .. "-" .. fault[1], {lead="guide"}, false, false, true)
+        local cloud, cache = path .. ".remote", path .. ".sync"
+        t.writeFile(cloud, t.readFile(path))
+        -- Establish a real guarded ancestor before editing either copy.
+        local requests = t.transport(path, {{ remote = cloud, upload_status = 204,
+            on_upload = function(staged) t.writeFile(cloud, t.readFile(staged)) end }})
+        assert(t.run(path))
+        local gets, puts = requests()
+        assert(gets == 1 and puts == 1)
+        edit(deletion == "live" and path or cloud, "DELETE FROM vocabulary")
+        edit(deletion == "live" and cloud or path, "UPDATE title SET name='Renamed'")
+        edit(cache, fault[2])
+        verify(path, cloud, cache)
+    end
+end
+
+-- Also reject malformed copies when the records would otherwise agree.
+-- A column missing on disk is different from a valid nullable value.
+for _, fault in ipairs({
+    {"no-title", "DROP TABLE title"},
+    {"no-row", "DELETE FROM title"},
+    {"no-name", "UPDATE title SET name=NULL"},
+    {"name-column", "ALTER TABLE title RENAME COLUMN name TO broken"},
+    {"filter-column", "ALTER TABLE title RENAME COLUMN filter TO broken"},
+    {"identity", "ALTER TABLE vocabulary RENAME COLUMN id TO broken"},
+    {"group", "ALTER TABLE vocabulary RENAME COLUMN title_id TO broken"},
+    {"text", "ALTER TABLE vocabulary RENAME COLUMN note TO broken"},
+    {"provenance", "ALTER TABLE vocabulary RENAME COLUMN source TO broken"},
+    {"definition", "ALTER TABLE vocabulary RENAME COLUMN definition_word TO broken"},
+    {"schedule", "ALTER TABLE vocabulary RENAME COLUMN review_time TO broken"},
+    {"progress", "ALTER TABLE vocabulary RENAME COLUMN streak_count TO broken"},
+    {"guard", "CREATE TABLE kindlehf_sync_v2_guard (broken INTEGER)"},
+}) do
+    for _, side in ipairs({"live", "cloud", "cache"}) do
+        local path = t.fixture("v2-damaged-" .. side .. "-" .. fault[1], {lead="guide"}, false, false, true)
+        edit(path, "PRAGMA user_version=20261214")
+        local cloud, cache = path .. ".remote", path .. ".sync"
+        t.writeFile(cloud, t.readFile(path))
+        t.seedCache(path, cloud)
+        edit(({live=path, cloud=cloud, cache=cache})[side], fault[2])
+        verify(path, cloud, cache)
+    end
+end
+
+-- Migrated cards can legitimately have no book. Deletion of a card that
+-- remains ungrouped on both sides must still propagate.
+do
+    local path = t.fixture("v2-ungrouped", {lead="guide"}, false, false, true)
+    edit(path, "UPDATE vocabulary SET title_id=NULL")
+    local cloud = path .. ".remote"
+    t.writeFile(cloud, t.readFile(path))
+    t.seedCache(path, cloud)
+    edit(cloud, "DELETE FROM vocabulary")
+    local requests = t.transport(path, {{remote=cloud, upload_status=204, expected={}}})
+    assert(t.run(path))
+    local gets, puts = requests()
+    assert(gets == 1 and puts == 1)
+    for _, copy in ipairs({path, path .. ".sync", cloud}) do
+        t.withDatabase(copy, function(db)
+            assert(tonumber(db:rowexec("SELECT count(*) FROM vocabulary")) == 0)
+        end)
+    end
+end

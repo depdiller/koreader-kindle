@@ -39,8 +39,11 @@ local function reconcile(conn, schema, rules, incoming_columns, cached_columns)
             local unsafe = conn:rowexec(rules.unguardedChange)
             if unsafe then return unsafe, "older-writer" end
         end
-        local conflict = conn:rowexec(rules.deletionConflict(schema.fields, "main.vocabulary", "incoming_vocabulary"))
-            or conn:rowexec(rules.deletionConflict(schema.fields, "incoming_vocabulary", "main.vocabulary"))
+        local function deletionConflict(survivor, missing)
+            return conn:rowexec(rules.deletionConflict(schema.fields, survivor, missing, cached_columns.id))
+        end
+        local conflict = deletionConflict("main.vocabulary", "incoming_vocabulary")
+            or deletionConflict("incoming_vocabulary", "main.vocabulary")
         if conflict then return conflict, "delete-edit" end
         conflict = conn:rowexec(rules.groupConflict)
         if conflict then return conflict, "group" end
@@ -89,6 +92,10 @@ return function(ports, local_path, cached_path, income_path, received)
 
         conn:exec("BEGIN IMMEDIATE")
         started = true
+        local guard = ports.rules.guard
+        schema.validateSync(conn, "main", guard)
+        if cached.word then schema.validateSync(conn, "cached_db", guard, cached) end
+        if incoming then schema.validateSync(conn, "income_db", guard, incoming) end
         schema.migrate(conn)
         if incoming then
             conflict, conflict_kind = reconcile(conn, schema, ports.rules, incoming, cached)

@@ -96,6 +96,31 @@ end
 local function requireSupportedSchema(conn, schema)
     local version = tonumber(conn:rowexec("PRAGMA " .. schema .. ".user_version"))
     assert(version and version <= DB_SCHEMA_VERSION, "Vocabulary requires a newer version of KOReader")
+    return version
+end
+
+-- Legacy snapshots may omit whole features. Once a database uses card IDs,
+-- filling in missing columns or a dangling book link would hide edits.
+local function validateSync(conn, schema, guard, columns)
+    columns = columns or vocabularyColumns(conn, schema)
+    local marker = tableColumns(conn, schema, guard)
+    if not (columns.id or columns.definition_kind or columns.definition_word or next(marker))
+            and requireSupportedSchema(conn, schema) ~= DB_SCHEMA_VERSION then return end
+    assert(not next(marker) or marker.version, "Invalid vocabulary sync guard")
+    for _, field in ipairs(vocabulary_fields) do
+        assert(columns[field], "Missing vocabulary column: " .. field)
+    end
+    local titles = tableColumns(conn, schema, "title")
+    assert(titles.id and titles.name and titles.filter, "Invalid vocabulary title table")
+    local invalid = conn:rowexec(([[
+        SELECT 1 FROM %s.vocabulary AS card LEFT JOIN %s.title AS book ON book.id = card.title_id
+        WHERE (card.title_id IS NOT NULL AND (book.name IS NULL OR book.filter IS NULL))
+            OR card.id IS NULL OR card.id = '' OR card.word IS NULL
+            OR card.create_time IS NULL OR card.due_time IS NULL
+            OR card.review_count IS NULL OR card.streak_count IS NULL
+        LIMIT 1
+    ]]):format(schema, schema))
+    assert(not invalid, "Invalid vocabulary row or book reference")
 end
 
 local function migrateVocabulary(conn)
@@ -163,6 +188,7 @@ return {
     tableColumns = tableColumns,
     vocabularyColumns = vocabularyColumns,
     check = requireSupportedSchema,
+    validateSync = validateSync,
     migrate = migrateVocabulary,
     attach = attachVocabulary,
     stage = stageVocabulary,

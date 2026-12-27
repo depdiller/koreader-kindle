@@ -90,8 +90,8 @@ Rules.resolveGroups = [[
 ]]
 
 -- Deletion propagates only while the other copy still agrees with the
--- confirmed ancestor. Numeric book IDs are local to each database.
-function Rules.deletionConflict(vocabulary_fields, survivor, missing)
+-- confirmed ancestor. Only v2 distinguishes an ungrouped card from a missing legacy title.
+function Rules.deletionConflict(vocabulary_fields, survivor, missing, has_card_ids)
     local function content(side)
         local fields = {}
         for _, name in ipairs(vocabulary_fields) do
@@ -105,7 +105,7 @@ function Rules.deletionConflict(vocabulary_fields, survivor, missing)
         .. "JOIN " .. survivor .. " AS card ON card.id = base.id "
         .. "LEFT JOIN " .. missing .. " AS gone ON gone.id = base.id "
         .. "WHERE gone.id IS NULL AND (" .. content("card") .. " IS NOT " .. content("base")
-        .. " OR " .. group .. " <> base.book_title)"
+        .. " OR " .. group .. (has_card_ids and " IS NOT " or " <> ") .. "base.book_title)"
         .. firstCard
 end
 
