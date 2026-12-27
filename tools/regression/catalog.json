@@ -1101,6 +1101,8 @@
         "tools/test-koassistant-storage.lua",
         "tools/ui/check_assistant_flows.py",
         "tools/ui/assistant-document-lifetime.lua",
+        "tools/ui/window-stack/retention.lua",
+        "tools/test-window-retention-contract.lua",
         "addons/modules/kindlehf/assistant/definition.lua",
         "addons/modules/kindlehf/assistant/selection-actions.lua",
         "addons/plugins/koassistant.koplugin/koassistant_book_sources.lua",

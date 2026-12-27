@@ -1,5 +1,3 @@
-local UIManager = require("ui/uimanager")
-
 local function collect()
     -- A compiled LuaJIT trace can root a widget even after every Lua owner
     -- detached it. Keep real owners (including queued tasks) intact.
@@ -18,6 +16,7 @@ end
 
 local function referencePath(root, target)
     if not target then return end
+    local UIManager = require("ui/uimanager")
     local next_node = 1
     local nodes, seen = {}, { [UIManager] = true, [_G] = true, [package.loaded] = true }
     local function add(value, path)
@@ -53,7 +52,7 @@ end
 local function readerTasks(reader, excluded)
     if not reader then return "" end
     local found = {}
-    for _, task in ipairs(UIManager._task_queue) do
+    for _, task in ipairs(require("ui/uimanager")._task_queue) do
         if task.action ~= excluded then
             local path = referencePath(task.action, reader)
             if path then
@@ -68,7 +67,7 @@ end
 
 local function taskQueued(action)
     if action then
-        for _, task in ipairs(UIManager._task_queue) do
+        for _, task in ipairs(require("ui/uimanager")._task_queue) do
             if task.action == action then return true end
         end
     end

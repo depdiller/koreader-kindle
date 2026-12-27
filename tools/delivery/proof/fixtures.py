@@ -58,7 +58,7 @@ def fixture_sources(files, root=ROOT, read_harness=None):
     if "tools/ui/acceptance.lua" in entries:
         lua += ("tools/ui/",)
     if "tools/check.sh" in entries:
-        lua += ("tools/test-",)
+        lua += ("tools/test-", "tools/ui/window-stack/retention.lua")
     packages = ("tools/delivery/",)
     if (any(name.startswith(("tools/ui/", "tools/ui_test.py")) for name in entries)
             or "tools/test-action-layout-compat.lua" in entries or "tools/check.sh" in entries):

@@ -83,6 +83,16 @@ class FixtureSources(unittest.TestCase):
         self.assertEqual(fixture_sources(files, read_harness=self.snapshot()), expected)
         self.assertNotIn(parts[0], fixture_sources(self.files, self.root))
 
+    def test_shared_retention_probe_is_part_of_host_and_ui_checks(self):
+        from ui.check_assistant_flows import FIXTURES as flows
+        from ui.check_window_stack import FIXTURES as stack
+        helper = "tools/ui/window-stack/retention.lua"
+        self.write(helper)
+        for suite in (("tools/check.sh",), flows, stack):
+            with self.subTest(suite=suite[0]):
+                self.assertEqual(fixture_sources(suite, self.root).count(helper), 1)
+                self.assertEqual(fixture_sources(suite, read_harness=self.snapshot()).count(helper), 1)
+
     def test_historical_vocabulary_uses_only_the_staged_probe_versions(self):
         for name in FIXTURES:
             self.write(name)

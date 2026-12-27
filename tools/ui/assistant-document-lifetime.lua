@@ -4,6 +4,7 @@ local Geom = require("ui/geometry")
 local UIManager = require("ui/uimanager")
 local ReaderUI = require("apps/reader/readerui")
 local time = require("ui/time")
+local collect = dofile(assert(os.getenv("KINDLE_UI_DIR")) .. "/window-stack/retention.lua")
 
 local function tap(button)
     local box = button.dimen
@@ -107,10 +108,10 @@ return function(original, output, finish)
             if type(object) == "table" then
                 local meta = getmetatable(object)
                 if type(meta) == "table" then visit(meta, path .. " (metatable)") end
-                if not (type(meta) == "table" and meta.__mode) then
-                    for key, child in pairs(object) do
-                        visit(child, path .. "." .. tostring(key))
-                    end
+                local mode = type(meta) == "table" and meta.__mode or ""
+                for key, child in pairs(object) do
+                    if not mode:find("k", 1, true) then visit(key, path .. " (key)") end
+                    if not mode:find("v", 1, true) then visit(child, path .. "." .. tostring(key)) end
                 end
             else
                 local upvalue = 1
@@ -175,8 +176,7 @@ return function(original, output, finish)
                 menu_hidden = not UIManager:isWidgetShown(watched.menu),
             }
             untilReady(function()
-                collectgarbage("collect")
-                collectgarbage("collect")
+                collect()
                 retained = 0
                 for _ in pairs(watched) do retained = retained + 1 end
                 return retained == 0

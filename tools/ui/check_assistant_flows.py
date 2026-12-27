@@ -36,7 +36,7 @@ CASE_NORMALIZATIONS = {
 ALLOWED_DELTAS: dict[str, list[str]] = {case: [] for case in CASES}
 FIXTURES = (RUNNER, "tools/ui/highlight.lua", "tools/ui/assistant-chat.lua", "tools/ui/assistant-stream.lua",
             "tools/ui/assistant-source.lua", "tools/ui/assistant-history-bulk.lua", "tools/ui/quote-scroll.lua",
-            "tools/ui/koassistant-four-actions.lua", DOCUMENT_SCENARIO,
+            "tools/ui/koassistant-four-actions.lua", DOCUMENT_SCENARIO, "tools/ui/window-stack/retention.lua",
             "tools/ui/check_assistant_integration.py", "tools/ui/check_assistant_flows.py")
 
 
