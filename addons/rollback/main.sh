@@ -16,34 +16,18 @@ reader_idle() {
     esac
 }
 
-show_current() {
-    previous_package=
-    read_install_state || stop 'Cannot read installed release records.'
-    [ -n "$installed_record" ] || stop 'No installation record. Choose a version to check files.'
-    select_record || stop 'Cannot read installed release records.'
-    case "$(digest "$stage/selected")" in
-        "$state39") label="2025.10-39 + Sync" ;;
-        "$stock39") label="2025.10-39 (stock). Upgrade to 40 for sync safety" ;;
-        "$state40") label="2025.10-40" ;;
-        *) stop 'Unknown or incomplete installation record.' ;;
-    esac
-    (cd "$storage" && sha256sum -c "$stage/previous" >/dev/null) ||
-        stop 'Installed files differ from recorded release.'
-    say "Verified KOReader $label. No pending recovery."
-}
-
 # A choice expires on reboot, on another action, or after two minutes.
 consume_choice() {
     [ -f "$ticket" ] && [ ! -L "$ticket" ] || return 1
     saved=$(cat "$ticket") || return 1
     rm -f "$ticket" || return 1
     now=$(date +%s) || return 1
-    printf '%s\n' "$saved" | awk -v t="$now" -v hash="$expected_hash" '
+    printf '%s\n' "$saved" | awk -v t="$now" -v hash="$profile-$expected_hash" '
         NR == 1 && NF == 2 && $1 == hash && $2 ~ /^[0-9]+$/ && t >= $2 && t - $2 <= 120 { ok=1 }
         END { exit !(NR==1 && ok) }'
 }
 
-need awk cat cmp cp date df dirname find flock mkdir mv pidof rm sed sha256sum sync unzip
+need awk cat cmp cp date df dirname find flock grep mkdir mv pidof rm sed sha256sum sort sync unzip wc
 [ ! -L "$lock" ] || stop 'Invalid lock file.'
 exec 9>>"$lock"
 flock -n 9 || stop 'KOReader or another operation is running.'
@@ -62,22 +46,7 @@ clean_staging || stop 'Cannot clean up previous staging files.'
 if [ "${1:-}" != confirm ]; then rm -f "$ticket" || exit 1; fi
 case "${1:-}" in
     cancel) say 'Selection cancelled.'; exit 0 ;;
-    status) ;;
-    choose|confirm)
-        case "${2:-}" in
-            39) target=39; source_version=40; expected_hash=$hash39; route=39 ;;
-            40)
-                target=40; source_version=39; expected_hash=$hash40; route=40
-                db=$storage/koreader/plugins/vocabbuilder.koplugin/db.lua
-                if [ -f "$db" ] && [ "$(digest "$db")" = "$old_db" ]; then
-                    expected_hash=$hashstock; route=stock
-                fi ;;
-            *) stop 'Unsupported release.' ;;
-        esac
-        if [ "$1" = confirm ]; then
-            consume_choice || stop "Prepare $target again before confirming."
-        fi
-        ;;
+    open|status|choose|confirm) ;;
     *) stop 'Unknown rollback action.' ;;
 esac
 [ -z "${KO_HOME:-}" ] || stop 'Custom KO_HOME needs a manual backup and USB install.'
@@ -88,12 +57,47 @@ done
 mkdir "$stage" || stop 'Cannot create staging directory.'
 trap 'finish_update' EXIT
 trap 'exit 1' HUP INT TERM
-[ "$1" != status ] || { show_current; exit 0; }
+manifest=KOReader-UPDATE.sha256
+resolve_source || stop 'Cannot identify installed release.'
+case "$1" in
+    status)
+        (cd "$storage" && sha256sum -c "$stage/before" >/dev/null) ||
+            stop 'Installed files differ from recorded release.'
+        say "Verified KOReader 2025.10-$label. No pending recovery."
+        exit 0 ;;
+    open)
+        list_versions || stop 'Could not load compatible releases.'
+        pick_version || stop 'Could not open the rollback picker.'
+        [ -f "$stage/choice" ] || exit 0
+        target=$(cat "$stage/choice") || exit 1
+        case "$target" in ''|*[!0-9]*) stop 'Invalid release choice.' ;; esac
+        [ "$target" -lt "$source_version" ] && grep -Fxq "$target" "$stage/choices" ||
+            stop 'Release not available for rollback.' ;;
+    *)
+        # Retain the two-step command contract for v2 callers. Neither command
+        # is a KUAL item. The new picker confirms in a single locked session.
+        target=${2:-}
+        case "$target" in
+            39|40) ;;
+            *) stop 'Unsupported release.' ;;
+        esac ;;
+esac
+expected_hash=$(awk -v n="$target" '$1==n {print $3}' "$stage/index")
+if [ "$1" = confirm ]; then
+    consume_choice || stop "Prepare $target again before confirming."
+fi
+
+if [ "$1" != open ]; then
+    case "$target" in
+        39) [ "$source_version" = 40 ] || stop 'Requires 2025.10-40. Check installed version.' ;;
+        40) [ "$source_version" -lt 40 ] || stop 'Requires 2025.10-39. Check installed version.' ;;
+    esac
+fi
 say "Checking installed release $source_version..."
 open_transition
 if [ "$1" = choose ]; then
     now=$(date +%s) || exit 1
-    (set -C; printf '%s %s\n' "$expected_hash" "$now" > "$ticket") || stop 'Cannot save selection.'
+    (set -C; printf '%s %s\n' "$profile-$expected_hash" "$now" > "$ticket") || stop 'Cannot save selection.'
     if [ "$target" = 39 ]; then
         say '40 to 39 + Sync. Confirm 39 within 2 min. Vocabulary sync stays available.'
     else

@@ -13,7 +13,7 @@ from zipfile import ZipFile
 from delivery.device.update_fixture import Fixture
 from delivery.device.update_data import MANUAL_STATE, SCRIPT, STAGING, USER_FILES, write, expect
 from .package import FOLDER, digest
-from .usb import FILES, Volume, install
+from .usb import Volume, install, unpack
 
 
 def vocabulary(path, version=20261214):
@@ -63,29 +63,27 @@ class Device(Fixture):
         (self.usb if usb else self.state).write_bytes(current.state)
         with ZipFile(BytesIO(kit)) as extension:
             assert all(p.startswith(FOLDER + "/") for p in extension.namelist())
-            script = FOLDER + "/bin/switch.sh"
+            script = FOLDER + "/bin/rollback.sh"
             assert (extension.getinfo(script).external_attr >> 16) & 0o111
         label, writes = install(Volume(self.storage), kit, digest(kit), apply=True)
-        assert label.startswith(current.number) and writes == len(FILES)
+        assert label.startswith(current.number) and writes == len(unpack(kit, digest(kit)))
         assert install(Volume(self.storage), kit, digest(kit)) == (label, 0)
         self.root = self.storage / FOLDER
         xml = ET.parse(self.root / "config.xml")
         menu = json.loads((self.root / xml.findtext("menus/menu")).read_text())
-        items = menu["items"][0]["items"]
-        self.actions = {item["params"]: item for item in items}
-        assert "39 + Sync" in self.actions["confirm 39"]["name"]
-        assert len(items) == len(self.actions) == 6 and all(not item["exitmenu"] for item in items)
-        assert all(item["action"] == "./bin/switch.sh" for item in items)
+        self.entry, = menu["items"]
+        assert self.entry["name"] == "Откатить KOReader…" and self.entry["params"] == "open"
+        assert self.entry["action"] == "./bin/rollback.sh" and self.entry["exitmenu"]
         self.driver = self.storage / script
         program = self.driver.read_text()
         # Run the same Lua probe against host SQLite. ARM builds in CI use the
         # exact two binaries from the pinned ZIP via QEMU.
         if (self.storage / "koreader/luajit").exists() and shutil.which("qemu-arm"):
             (self.storage / "koreader/luajit").chmod(0o755)
-            program = program.replace('./luajit "', 'qemu-arm -cpu cortex-a9 -L /usr/arm-linux-gnueabihf ./luajit "')
+            program = program.replace('./luajit "$bin/', 'qemu-arm -cpu cortex-a9 -L /usr/arm-linux-gnueabihf ./luajit "$bin/')
         else:
             library = "libsqlite3.dylib" if sys.platform == "darwin" else "libsqlite3.so.0"
-            program = program.replace('./luajit "', 'luajit "').replace("./libs/libsqlite3.so.0", library)
+            program = program.replace('./luajit "$bin/', 'luajit "$bin/').replace("./libs/libsqlite3.so.0", library)
         self.driver.write_text(program.replace("storage=/mnt/us", f"storage='{self.storage}'")
                                .replace("lock=/tmp/koreader-project.lock", f"lock='{self.lock}'")
                                .replace("ticket=/tmp/kindlehf-rollback-confirm", f"ticket='{self.ticket}'"))
@@ -95,12 +93,12 @@ class Device(Fixture):
     def start(self, fault="", action="update_koreader", *args):
         if self.driver == self.stock:
             return super().start(fault, action, *args)
-        item = self.actions[" ".join((action, *args))]
         self.driver.chmod(0o755)
-        return super().start(fault, *item["params"].split(), entry=[item["action"]], cwd=self.root)
+        if action == "open":
+            action = self.entry["params"]
+        return super().start(fault, action, *args, entry=[self.entry["action"]], cwd=self.root)
 
     def click(self, action, message, error=False, fault=""):
-        assert action in self.actions
         process = self.start(fault, *action.split())
         try:
             stdout, _ = process.communicate(timeout=480)

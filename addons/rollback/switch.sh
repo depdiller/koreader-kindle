@@ -18,26 +18,13 @@ check_space() {
         stop 'Need 32 MiB free in addition to the data backup.'
 }
 
-# The SHA pins cover the complete patch (including paths and both manifests).
-# Check the archived copy before extraction. No GitHub or Wi-Fi dependency.
 open_transition() {
     check_space
-    [ "$(digest "$bin/schema.lua")" = "$probe_hash" ] &&
-        cp "$bin/to-$route.zip" "$stage/change.zip" &&
-        [ "$(digest "$stage/change.zip")" = "$expected_hash" ] ||
-        stop 'Damaged rollback kit. Copy it again over USB.'
-    unzip -oq "$stage/change.zip" -d "$stage" ||
-        stop 'Cannot unpack rollback files. Check free space.'
+    [ "$(digest "$bin/schema.lua")" = "$schema_hash" ] || stop 'Damaged database probe.'
+    load_target || stop 'Cannot prepare release files.'
     manifest_paths "$stage/before" > "$stage/old-paths" && validate_paths "$stage/old-paths" 0 &&
         manifest_paths "$stage/after" > "$stage/new-paths" && validate_paths "$stage/new-paths" 0 ||
         stop 'Invalid release manifest.'
-    previous_package=
-    read_install_state || stop 'Cannot read installed release records.'
-    if [ -n "$installed_record" ]; then
-        select_record &&
-            cmp -s "$stage/selected" "$stage/source.state" ||
-            stop "Requires 2025.10-$source_version. Check installed version."
-    fi
     [ ! -L "$storage/koreader" ] && [ ! -L "$storage/extensions" ] &&
         (cd "$storage" && sha256sum -c "$stage/before" >/dev/null) ||
         stop 'Installed files changed or missing. No switch.'
@@ -60,7 +47,11 @@ prepare_transition() {
     cp "$stage/target.state" "$stage/payload/$state" &&
         cmp -s "$stage/target.state" "$stage/payload/$state" || return 1
     # Reserve room for recovery even on a full disk.
-    cp "$stage/change.zip" "$stage/reserve" || return 1
+    if [ -f "$stage/change.zip" ]; then
+        cp "$stage/change.zip" "$stage/reserve" || return 1
+    else
+        cp "$stage/target.state" "$stage/reserve" || return 1
+    fi
     check_space
 }
 
@@ -81,9 +72,9 @@ switch_release() {
         cmp -s "$pending/target.state" "$storage/$state" ||
         stop 'Switch failed. Restoring previous release.'
     settle || stop 'Could not close recovery journal.'
-    if [ "$target" = 39 ]; then
-        say 'Installed 39 + Sync. Start KOReader.'
+    if [ "$target" -lt 40 ]; then
+        say "Installed $target + Sync. Start KOReader."
     else
-        say 'Installed 40. Start KOReader.'
+        say "Installed $target. Start KOReader."
     fi
 }

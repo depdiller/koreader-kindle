@@ -13,8 +13,11 @@ KUAL = ROOT / "addons/kual"
 SOURCE = ROOT / "addons/rollback"
 FOLDER = "extensions/kindlehf-rollback"
 MANIFEST = "KOReader-UPDATE.sha256"
-# Allow only this reviewed pair. Both use journal v1 and Vocabulary 20261214.
+# Exact published archives for the offline cache.
 RELEASES = {
+    "36": "b1655929a23e474fb3f917a8a55aea32c802f096f358f21c6a1e2b2e2219c9d3",
+    "37": "77f2416e1372f277a5e60c8b217c795df762b879eec9da10047950d279845cb2",
+    "38": "26740ebff0872ef1ce7835478a2b0f0d44a0eb89ed499571a17889a7fb07ed98",
     "39": "0cc8813bf1cfedea59f961af204fa57364d445858fb0faae8e7a1bafbca0a338",
     "40": "a0c9691c643878dd5c0f4616c0ff78ea93bef1b8260349bb086b749808e945a8",
 }
@@ -82,8 +85,8 @@ SYNC_FILES = {
 
 
 def compatible(stock, newer):
-    """Keep the complete 40 writer and its dependencies on the 39 UI."""
-    if (stock.number, newer.number) != ("39", "40") or stock.hashes[DB] == newer.hashes[DB]:
+    """Keep the complete 40 writer and its dependencies on the selected UI."""
+    if newer.number != "40" or stock.number not in RELEASES or stock.number == newer.number or stock.hashes[DB] == newer.hashes[DB]:
         raise ValueError("Unreviewed release pair")
     files, executable = {}, []
     for path in sorted(stock.hashes.keys() | newer.hashes.keys()):
@@ -104,62 +107,64 @@ def compatible(stock, newer):
     files[MANIFEST] = manifest
     blob = pack(files, executable)
     header = f"{digest(blob)}  koreader-kindlehf-v2025.10.0-40.zip\n".encode()
-    return Release("39", header + manifest, manifest, hashes, ZipFile(BytesIO(blob)))
+    return Release(stock.number, header + manifest, manifest, hashes, ZipFile(BytesIO(blob)))
 
 
-def transition(current, target):
-    """Emit reversible file operations, including removals and expected old hashes."""
-    files = {"before": current.manifest, "after": target.manifest,
-             "source.state": current.state, "target.state": target.state}
-    paths = sorted(current.hashes.keys() | target.hashes.keys())
+def transition(sources, target, stock):
+    """One payload per target, independent of how many other profiles can select it."""
+    files = {"target.state": target.state}
+    if target.number == "40":
+        files["stock.state"] = stock.state
+    paths = sorted(set().union(*(s.hashes for s in sources)))
     if len(set(p.lower() for p in paths)) != len(paths):
         raise ValueError("Ambiguous paths on Kindle storage")
-    operations = []
     executable = []
     for path in paths:
-        left, right = current.hashes.get(path, "-"), target.hashes.get(path, "-")
-        if left == right:
+        if all(s.hashes.get(path) == target.hashes.get(path) for s in sources):
             continue
-        if not path.startswith("koreader/"):
+        if not path.startswith("koreader/") or path == "koreader/koreader.sh":
             raise ValueError("The pair must preserve the recovery launcher")
-        operations.append(f"{left} {right} {path}\n")
-        if right != "-":
+        if path in target.hashes:
             files["payload/" + path] = target.archive.read(path)
             if (target.archive.getinfo(path).external_attr >> 16) & 0o111:
                 executable.append("payload/" + path)
-    files["plan"] = "".join(operations).encode("ascii")
     return pack(files, executable)
 
 
 def menu():
-    actions = [("Check installation / recover", "status"),
-               ("1. Prepare 39 + Sync", "choose 39"),
-               ("2. Confirm 39 + Sync", "confirm 39"),
-               ("1. Prepare return to 40", "choose 40"),
-               ("2. Confirm return to 40", "confirm 40"),
-               ("Cancel selection", "cancel")]
-    items = [{"name": label, "priority": priority, "params": args,
-              "action": "./bin/switch.sh", "exitmenu": False, "status": False,
-              "internal": "status KOReader Rollback"} for priority, (label, args) in enumerate(actions, 1)]
-    return json.dumps({"items": [{"name": "KOReader Rollback", "items": items}]}, indent=2).encode()
+    entry = {"name": "Откатить KOReader…", "action": "./bin/rollback.sh",
+             "params": "open", "status": False, "exitmenu": True}
+    return json.dumps({"items": [entry]}, ensure_ascii=False, indent=2).encode()
 
 
-def assemble(stock, newer):
-    older = compatible(stock, newer)
-    files = {"config.xml": (SOURCE / "config.xml").read_bytes(), "menu.json": menu(),
-             "bin/schema.lua": (SOURCE / "schema.lua").read_bytes()}
-    helper = newer.hashes.get("extensions/koreader/bin/libkohelper.sh", "-")
-    script = ["#!/bin/sh", "# Includes KOReader KUAL updater modules (AGPL-3.0).",
-              "umask 077", f"helper_hash={helper}",
-              f"state39={digest(older.state)}", f"state40={digest(newer.state)}",
-              f"stock39={digest(stock.state)}", f"old_db={stock.hashes[DB]}"]
-    for key, current, target in (("40", older, newer), ("39", newer, older), ("stock", stock, newer)):
-        data = transition(current, target)
-        files[f"bin/to-{key}.zip"] = data
-        script.append(f"hash{key}={digest(data)}")
-    script.append(f'probe_hash={digest(files["bin/schema.lua"])}')
+def assemble(stock, newer, history=()):
+    profiles = [newer, compatible(stock, newer)] + [compatible(s, newer) for s in history]
+    if len({s.number for s in profiles}) != len(profiles):
+        raise ValueError("Duplicate rollback profile")
+    files = {"config.xml": (SOURCE / "config.xml").read_bytes(), "menu.json": menu()}
+    script = ["#!/bin/sh", "# Includes KOReader KUAL updater modules (AGPL-3.0).", "umask 077"]
+    for module in ("schema", "dialog", "picker", "catalog"):
+        name = f"bin/{module}.lua"
+        files[name] = (SOURCE / f"{module}.lua").read_bytes()
+        script.append(f"{module}_hash={digest(files[name])}")
+    for key, path in (("helper", "extensions/koreader/bin/libkohelper.sh"),
+                      ("launcher", "koreader/koreader.sh")):
+        script.append(f"{key}_hash={newer.hashes.get(path, '-')}")
+    script.extend(["write_index() {", "cat <<'PROFILES'",
+                   f"stock {digest(stock.state)} - {RELEASES['39']}"])
+    for target in profiles:
+        data = transition([stock, *profiles], target, stock)
+        files[f"bin/v3-{target.number}.zip"] = data
+        script.append(f"{target.number} {digest(target.state)} {digest(data)} {RELEASES[target.number]}")
+    script.extend(["PROFILES", "}", "protected_files() {", "cat <<'PROTECTED'"])
+    # Future transitions must preserve the launcher and the data/sync contract.
+    for path, checksum in sorted(newer.hashes.items()):
+        if path in SYNC_FILES or path.startswith(("koreader/patches/kindlehf/vocabulary/storage/",
+                                                "extensions/koreader/")) or path == "koreader/koreader.sh":
+            script.append(f"{checksum}  {path}")
+    script.extend(["PROTECTED", "}"])
     for folder, modules in ((KUAL, ("status", "payload", "installed", "transaction")),
-                            (SOURCE, ("backup", "switch", "main"))):
+                            (SOURCE, ("backup", "catalog", "remote", "switch", "main"))):
         script.extend((folder / f"{module}.sh").read_text() for module in modules)
-    files["bin/switch.sh"] = ("\n".join(script) + "\n").encode()
-    return pack({f"{FOLDER}/{name}": data for name, data in files.items()}, {f"{FOLDER}/bin/switch.sh"})
+    files["bin/rollback.sh"] = ("\n".join(script) + "\n").encode()
+    return pack({f"{FOLDER}/{name}": data for name, data in files.items()}, {f"{FOLDER}/bin/rollback.sh"})

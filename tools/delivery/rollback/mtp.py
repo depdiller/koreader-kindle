@@ -58,6 +58,9 @@ class Mtp:
         info = self.metadata(name)
         if info is None:
             return None
+        return self.read_object(name, info)
+
+    def read_object(self, name, info):
         if info["is_folder"] or info["size"] > 8 * 1024 * 1024:
             raise OSError("Unexpected MTP object: " + name)
         stream = BytesIO()
@@ -80,4 +83,28 @@ class Mtp:
         if self.metadata(name) is not None:
             raise FileExistsError(name)
         parent, leaf = self.parent(name)
-        checked(self.device.put_file(self.storage, parent, leaf, BytesIO(data), len(data)))
+        return checked(self.device.put_file(self.storage, parent, leaf, BytesIO(data), len(data)))
+
+    def replace_menu(self, name, source, data):
+        # calibre's libmtp provides no rename. Only delete the object whose
+        # bytes we just inspected by ID. Leave all other files in place.
+        info = self.metadata(name)
+        if not info or self.read_object(name, info) != source:
+            raise OSError("Menu changed before publication")
+        try:
+            checked(self.device.delete_object(info["id"]))
+            uploaded = self.create(name, data)
+            current = self.metadata(name)
+            if not current or current["id"] != uploaded["id"]:
+                raise OSError("Unexpected MTP menu object")
+            if self.read_object(name, current) != data:
+                checked(self.device.delete_object(uploaded["id"]))
+                raise OSError("Failed MTP menu read-back")
+        except OSError:
+            # If still connected, close the gap immediately. A disconnect
+            # here is recoverable on the next verified --previous run.
+            if self.metadata(name) is None:
+                self.create(name, source)
+                if self.read(name) != source:
+                    raise OSError("Failed to restore prior MTP menu")
+            raise

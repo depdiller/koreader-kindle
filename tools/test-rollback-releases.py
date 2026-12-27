@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Verify both published release archives on the same simulated Kindle."""
+"""Verify all cached release profiles on the same simulated Kindle."""
 from pathlib import Path
 import os
 import shutil
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from delivery.device.update_data import expect, MANUAL_STATE, STATE
 from delivery.rollback.harness import Device
+from delivery.rollback.catalog_cases import history_cycle, verify_feed
 from delivery.rollback.package import Release, assemble, compatible, digest, ROOT
 
 
@@ -40,23 +41,22 @@ def interrupt_without_extension(device, old, new):
 
 
 def sync(device, phase):
-    scratch = device.base / phase
-    scratch.mkdir()
+    scratch = Path(mkdtemp(prefix=phase, dir=device.base))
     subprocess.run(["luajit", ROOT / "tools/test-rollback-sync.lua", device.storage / "koreader",
                     scratch, device.db, device.base / "remote.sqlite3", phase], check=True)
     for path in (device.db, device.cache):
         device.personal[path.relative_to(device.storage)] = path.read_bytes()
 
 
-def sync_suites(device, stock):
-    peer = device.base / "stock"
+def sync_suites(device, stock, label="39"):
+    peer = device.base / ("stock-" + label)
     stock.archive.extractall(peer)
     for name, flags in (("normal", []), ("faults", ["--transport-faults", "candidate-switch"])):
-        scratch = device.base / name
+        scratch = device.base / (name + label)
         scratch.mkdir()
         subprocess.run(["luajit", ROOT / "tools/test-vocab-sync.lua", device.storage / "koreader",
                         scratch, *flags], check=True, env=dict(os.environ, KINDLEHF_VOCAB_V2_PEER=str(peer / "koreader")))
-    print("WebDAV, Dropbox, stale clients, conflict and failure cases passed on 39 + Sync")
+    print(f"WebDAV, Dropbox, stale clients, conflict and failure cases passed on {label} + Sync")
 
 
 def roundtrip(root, stock, new, kit):
@@ -98,8 +98,12 @@ def roundtrip(root, stock, new, kit):
 
 if __name__ == "__main__":
     older, newer = [Release.load(n, Path(p).read_bytes()) for n, p in zip(("39", "40"), sys.argv[1:3])]
-    candidate = assemble(older, newer)
-    if len(sys.argv) == 4:
+    verify_feed()
+    history = [Release.load(str(36+i), Path(p).read_bytes()) for i, p in enumerate(sys.argv[4:])]
+    candidate = assemble(older, newer, history)
+    if len(sys.argv) >= 4:
         assert Path(sys.argv[3]).read_bytes() == candidate
     with TemporaryDirectory(prefix="kindlehf-pair-") as tmp:
-        roundtrip(Path(tmp), older, newer, candidate)
+        if history:
+            history_cycle(Path(tmp) / "catalog", older, newer, history, candidate, sync, sync_suites)
+        roundtrip(Path(tmp) / "pair", older, newer, candidate)

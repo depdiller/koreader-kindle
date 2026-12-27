@@ -4,7 +4,8 @@ from unittest.mock import Mock
 
 from .mtp import Mtp, open_kindle
 from .package import FOLDER, digest
-from .usb import FILES, PROBES, Volume, install
+from .usb import PROBES, Volume, install, unpack
+from .upgrade_cases import UpgradeCases
 
 
 class FakeMtp:
@@ -42,8 +43,19 @@ class FakeMtp:
         self.items[path] = data if name != self.fail_at else data[:-1] + bytes([data[-1] ^ 1])
         return {"id": path}, []
 
+    def delete_object(self, key):
+        assert key == FOLDER + "/menu.json"
+        del self.items[key]
+        return True, []
 
-class UsbCases:
+
+class UsbCases(UpgradeCases):
+    mtp_device = FakeMtp
+
+    @property
+    def usb_files(self):
+        return unpack(self.kit, digest(self.kit))
+
     def test_device_selection_and_storage(self):
         raw = FakeMtp(self.new)
         lib = SimpleNamespace(Device=Mock(return_value=raw), LIBMTP_FILES_AND_FOLDERS_ROOT=0xFFFFFFFF)
@@ -57,7 +69,7 @@ class UsbCases:
         raw.storage_info = [{"id": 2, "rw": False}, {"id": 1, "rw": True}]
         storage = open_kindle([other, kindle], lib)
         lib.Device.assert_called_once_with(8, 9, 0x1949, 12, "Amazon", "Kindle Paperwhite", "fixture")
-        self.assertEqual(install(storage, self.kit, digest(self.kit)), ("40", len(FILES)))
+        self.assertEqual(install(storage, self.kit, digest(self.kit)), ("40", len(self.usb_files)))
         for stores in ([], [{"rw": False}], [{"rw": True}, {"rw": True}]):
             raw.storage_info = stores
             with self.assertRaisesRegex(ValueError, "one writable"):
@@ -69,12 +81,12 @@ class UsbCases:
             dev = FakeMtp(release)
             storage = Mtp(dev, 1, 0xFFFFFFFF)
             args = storage, self.kit, digest(self.kit)
-            self.assertEqual(install(*args), (label, len(FILES)))
+            self.assertEqual(install(*args), (label, len(self.usb_files)))
             self.assertFalse(dev.writes)
-            self.assertEqual(install(*args, apply=True), (label, len(FILES)))
+            self.assertEqual(install(*args, apply=True), (label, len(self.usb_files)))
             self.assertEqual(dev.writes[-1], FOLDER + "/config.xml")
             self.assertEqual(install(*args, apply=True), (label, 0))
-            self.assertEqual(len(dev.writes), len(FILES))
+            self.assertEqual(len(dev.writes), len(self.usb_files))
 
     def test_mtp_reconnect_only_writes_remaining_files(self):
         dev = FakeMtp(self.new)
@@ -92,12 +104,12 @@ class UsbCases:
         self.assertNotIn(FOLDER + "/config.xml", dev.items)
         dev.put_file = original
         resumed = Mtp(dev, 1, 0xFFFFFFFF)
-        self.assertEqual(install(resumed, *args[1:], apply=True), ("40", len(FILES) - 1))
-        self.assertEqual(dev.writes, [FOLDER + "/" + name for name in FILES])
+        self.assertEqual(install(resumed, *args[1:], apply=True), ("40", len(self.usb_files) - 1))
+        self.assertEqual(dev.writes, [FOLDER + "/" + name for name in self.usb_files])
         self.assertEqual(install(resumed, *args[1:]), ("40", 0))
 
     def test_mtp_never_publishes_corrupt_or_unverified_kit(self):
-        dev = FakeMtp(self.new, "to-39.zip")
+        dev = FakeMtp(self.new, "v3-39.zip")
         storage = Mtp(dev, 1, 0xFFFFFFFF)
         with self.assertRaises(ValueError):
             install(storage, self.kit, "not verified", apply=True)

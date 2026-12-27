@@ -10,13 +10,15 @@ from delivery.archive.distribution import install_updater
 from delivery.device.update_data import (ADDED, FIRST, LAUNCHER, LAUNCH_STUB, MENU, RETIRED, SCRIPT,
                                          SECOND, lines, expect, write)
 from delivery.rollback.database_cases import DatabaseCases
+from delivery.rollback.remote_cases import RemoteCases
 from delivery.rollback.harness import Device
 from delivery.rollback.usb_cases import UsbCases
 from delivery.rollback.package import DB, KUAL, Release, assemble, compatible, digest, pack
 
 
 def example(number, script):
-    files = {DB: number.encode(), FIRST: number.encode(), SECOND: b"v" + number.encode(), LAUNCHER: LAUNCH_STUB,
+    files = {DB: number.encode(), FIRST: number.encode(), SECOND: b"v" + number.encode(),
+             LAUNCHER: LAUNCH_STUB + b'exit 0\n    ./reader.lua "$@" >>crash.log 2>&1\n',
              SCRIPT: script, "koreader/data/ca-bundle.crt": b"test", "koreader/ffi/util.lua": number.encode(),
              MENU: b"{}", (ADDED if number == "40" else RETIRED): b"unique"}
     manifest = lines(files).encode()
@@ -25,7 +27,7 @@ def example(number, script):
                    ZipFile(BytesIO(pack(files))))
 
 
-class Rollback(DatabaseCases, UsbCases, unittest.TestCase):
+class Rollback(DatabaseCases, RemoteCases, UsbCases, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as tmp:
@@ -45,7 +47,7 @@ class Rollback(DatabaseCases, UsbCases, unittest.TestCase):
         d = self.device
         d.state.write_bytes(b"".join(self.new.state.splitlines(keepends=True)[:2]))
         d.click("status", "incomplete installation record", True)
-        d.click("choose 39", "Requires 2025.10-40", True)
+        d.click("choose 39", "incomplete installation record", True)
 
     def test_explicit_choice_lifetime(self):
         d = self.device
@@ -77,7 +79,7 @@ class Rollback(DatabaseCases, UsbCases, unittest.TestCase):
         for fault, message in (("running", "Exit KOReader"), ("no-space", "32 MiB")):
             d.click("choose 39", message, True, fault)
         d.click("choose 40", "Requires 2025.10-39", True)
-        write(d.root / "bin/to-39.zip", b"truncated")
+        write(d.root / "bin/v3-39.zip", b"truncated")
         d.click("choose 39", "Damaged rollback kit", True)
         d.verify(self.new, self.old)
 
