@@ -16,7 +16,10 @@ end
 local pending, queries, saves, notices = {}, {}, {}, {}
 local partial
 local reader = { document = { file = "A.epub" }, doc_props = { title = "Book", authors = "Writer" } }
-local plugin = { action_service = { getInputActionObjects = empty, _getEligibleInputActionIds = empty } }
+local plugin = { action_service = {
+    getInputActionObjects = empty, _getEligibleInputActionIds = empty,
+    getAllPrompts = empty, getAllActions = empty,
+} }
 local ui = { unschedule = noop }
 function ui:show(widget)
     widget.visible = true
@@ -50,6 +53,7 @@ end
 local History = {}
 function History:new() return setmetatable({ messages = {} }, { __index = self }) end
 function History:getMessages() return self.messages end
+function History:getModel() return "test-model" end
 function History:getSuggestedTitle() return self.source_input end
 function History:createResultText() return self.messages[2].content end
 function History:addUserMessage(text, context, question, sources)
@@ -63,6 +67,8 @@ function store:saveChat(path, title, history, metadata)
 end
 
 local modules = {
+    ["ffi/util"] = { template = function(text, count) return (text:gsub("%%1", tostring(count))) end },
+    ["apps/filemanager/filemanager"] = {},
     device = { screen = { getWidth = function() return 600 end } },
     ["ui/uimanager"] = ui, ["ui/widget/inputdialog"] = Input, ["ui/widget/infomessage"] = { new = spec },
     ["ui/font"] = { getFace = noop }, ["apps/reader/readerui"] = { instance = reader },
@@ -82,7 +88,8 @@ local globals = {}
 local env = setmetatable({ _G = globals, package = { loaded = modules }, dofile = empty,
     require = function(name)
         if modules[name] then return modules[name] end
-        if name == "koassistant_compose" or name == "koassistant_request_owner" or name == "koassistant_request" then
+        if name == "koassistant_compose" or name == "koassistant_chat_save"
+                or name == "koassistant_request_owner" or name == "koassistant_request" then
             return dofile(root .. name .. ".lua")
         end
         return {}
@@ -213,4 +220,9 @@ assert(book.messages[1].content == '[Context]\nBook: "Book"\n' and book.messages
 local xray = History:new()
 Compose.addQuestion(xray, {}, "ask", "text", nil, "X-Ray")
 assert(#xray.messages[1].sources == 0 and xray.messages[1].content:find("X-Ray", 1, true))
+dofile("tools/test-assistant-compose-contract/autosave.lua")({
+    reader = reader, reader_class = class, files_class = modules["apps/filemanager/filemanager"],
+    plugin = plugin, globals = globals, ui = ui, store = store, saves = saves,
+    show = show, send = send, tick = tick,
+})
 print("KOAssistant composer preserves ownership, scoped auto-save, rotation, retry and request sources")

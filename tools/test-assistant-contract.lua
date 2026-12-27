@@ -26,7 +26,7 @@ local ui = { document = {} }
 local check = start(ui, ui)
 assert(not check(ui, {}) and not check({}))
 local from_manager = start({}, nil)
-assert(from_manager(nil))
+assert(from_manager(nil) and not from_manager(ui))
 -- Retain a real popup command across two selections on the same viewer.
 local Viewer, writes = {}, {}
 local function noop() end

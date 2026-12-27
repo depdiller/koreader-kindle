@@ -1237,7 +1237,8 @@
         "addons/modules/kindlehf/assistant/selection-actions.lua",
         "addons/plugins/koassistant.koplugin/koassistant_answer.lua",
         "addons/plugins/koassistant.koplugin/koassistant_request.lua",
-        "addons/plugins/koassistant.koplugin/koassistant_compose.lua"
+        "addons/plugins/koassistant.koplugin/koassistant_compose.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_chat_save.lua"
       ],
       "contracts": ["assistant.flows", "lookup.results", "windows.stack", "assistant.configuration"],
       "states": [
@@ -1343,7 +1344,8 @@
         "addons/plugins/koassistant.koplugin/koassistant_ui/reply_composer.lua",
         "addons/plugins/koassistant.koplugin/koassistant_compose.lua",
         "addons/plugins/koassistant.koplugin/koassistant_request_owner.lua",
-        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_actions.lua"
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_actions.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_chat_save.lua"
       ],
       "contracts": ["assistant.flows", "windows.stack"],
       "states": [
@@ -1433,7 +1435,8 @@
         "addons/plugins/koassistant.koplugin/koassistant_ui/composer_overlay.lua",
         "addons/plugins/koassistant.koplugin/koassistant_ui/reply_composer.lua",
         "addons/plugins/koassistant.koplugin/koassistant_compose.lua",
-        "addons/plugins/koassistant.koplugin/koassistant_request_owner.lua"
+        "addons/plugins/koassistant.koplugin/koassistant_request_owner.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_chat_save.lua"
       ],
       "contracts": ["assistant.flows", "windows.stack", "assistant.book-picker"],
       "states": [
@@ -1616,7 +1619,8 @@
         "addons/plugins/koassistant.koplugin/koassistant_book_sources.lua",
         "addons/plugins/koassistant.koplugin/koassistant_history_batches.lua",
         "addons/plugins/koassistant.koplugin/koassistant_history_rules.lua",
-        "addons/plugins/koassistant.koplugin/koassistant_ui/history_delete.lua"
+        "addons/plugins/koassistant.koplugin/koassistant_ui/history_delete.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_chat_save.lua"
       ],
       "contracts": ["assistant.integration-modes", "assistant.flows"],
       "states": [

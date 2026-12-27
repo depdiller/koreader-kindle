@@ -8,7 +8,7 @@ return function()
         return function(current_reader, current_viewer)
             if latest ~= token then return false end
             if ui and ui.document ~= document then return false end
-            if reader and reader == ui and current_reader ~= reader then return false end
+            if current_reader ~= reader then return false end
             if current_viewer and current_viewer ~= active then return false end
             return true
         end

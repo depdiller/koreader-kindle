@@ -12,8 +12,21 @@ function Compose.source(ui, path, reader)
     end
     return {
         valid = valid,
-        book = document and file and file == path and owner == ui and path or nil,
+        path = (not document or (file == path and owner == ui)) and path or nil,
     }
+end
+
+-- Preserve the storage order used by ordinary Send, including file manager chats.
+local function defaultPath(document_path, features)
+    return document_path
+        or (features.is_general_context and "__GENERAL_CHATS__")
+        or (features.is_multi_book_context and "__MULTI_BOOK_CHATS__")
+        or nil
+end
+
+function Compose.autoPath(document_path, features)
+    if features.storage_key == "__SKIP__" then return false end
+    return features.storage_key or defaultPath(document_path, features)
 end
 
 function Compose.begin(state, focused, current, shown, features)
@@ -37,11 +50,10 @@ function Compose.begin(state, focused, current, shown, features)
         if not live() then return end
         local complete = success and answer and answer ~= ""
         if current() then return complete and "show" or "error" end
-        -- A newer conversation owns the screen. Only a completed book chat may
-        -- still follow the original auto-save route, never a different storage key.
-        if complete and source.book and features.auto_save_all_chats
-            and not features.is_multi_book_context and not features.is_general_context
-            and (not features.storage_key or features.storage_key == source.book) then
+        -- A later draft owns the screen. Keep the original destination and
+        -- reject a redirected key, an absent destination or an explicit opt-out.
+        local path = Compose.autoPath(source.path, features)
+        if complete and features.auto_save_all_chats and path and path == defaultPath(source.path, features) then
             return "save"
         end
     end

@@ -15,7 +15,7 @@
   "koassistant_chatgptviewer.lua": 3789,
   "koassistant_context_extractor.lua": 1326,
   "koassistant_debug_utils.lua": 310,
-  "koassistant_dialogs.lua": 5082,
+  "koassistant_dialogs.lua": 4790,
   "koassistant_export.lua": 647,
   "koassistant_gpt_query.lua": 458,
   "koassistant_message_history.lua": 711,

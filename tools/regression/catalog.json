@@ -1140,7 +1140,10 @@
         "tools/test-assistant-actions-contract.lua",
         "tools/test-assistant-compose-contract.lua",
         "tools/test-assistant-selection-contract.lua",
-        "tools/ui/assistant-chat/composer-ownership.lua"
+        "tools/ui/assistant-chat/composer-ownership.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_chat_save.lua",
+        "tools/test-assistant-compose-contract/autosave.lua",
+        "tools/test-assistant-save-contract.lua"
       ],
       "cases": [
         {
@@ -1622,7 +1625,10 @@
         "tools/test-assistant-actions-contract.lua",
         "tools/test-assistant-compose-contract.lua",
         "tools/test-assistant-selection-contract.lua",
-        "tools/ui/assistant-chat/composer-ownership.lua"
+        "tools/ui/assistant-chat/composer-ownership.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_chat_save.lua",
+        "tools/test-assistant-compose-contract/autosave.lua",
+        "tools/test-assistant-save-contract.lua"
       ],
       "cases": [
         {

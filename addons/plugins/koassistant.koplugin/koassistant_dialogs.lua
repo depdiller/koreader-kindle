@@ -983,25 +983,31 @@ local function captureVocabularySource(text, ui, features, metadata)
     return { word = text, book_title = metadata and metadata.title or _("AI lookup") }
 end
 
-local autoSaveResponse
+local newChatSave = require("koassistant_chat_save")
 
-local function saveMetadataFor(history, highlightedText, book_metadata, launch_context)
-    return function(features)
-        return {
-            id = history.chat_id,
-            book_title = book_metadata and book_metadata.title,
-            book_author = book_metadata and book_metadata.author,
-            launch_context = launch_context,
-            domain = history.domain,
-            original_highlighted_text = highlightedText ~= "" and highlightedText or nil,
-            books_info = features and features.is_multi_book_context and features.books_info or nil,
-        }
+local function autoSaveResponse(writer, config, document_path, history)
+    local path = Compose.autoPath(document_path, config.features)
+    if path == false then
+        logger.info("KOAssistant: Chat not saved (storage_key = __SKIP__)")
+        return
     end
+    local id = writer(path, config, history:getSuggestedTitle())
+    if id then
+        logger.info("KOAssistant: Auto-saved chat with id: " .. tostring(id))
+    else
+        logger.warn("KOAssistant: Failed to auto-save chat")
+    end
+end
+
+local function scheduleSave(writer, config, document_path, history, valid)
+    if not (config and config.features and config.features.auto_save_all_chats) then return end
+    UIManager:scheduleIn(0.1, function()
+        if not valid or valid() then autoSaveResponse(writer, config, document_path, history) end
+    end)
 end
 
 local function showResponseDialog(title, history, highlightedText, addMessage, temp_config, document_path,
         plugin, book_metadata, launch_context, ui_instance, vocabulary_entry, vocabulary_parent, can_save)
-    local buildSaveMetadata = saveMetadataFor(history, highlightedText, book_metadata, launch_context)
     local result_features = (temp_config or CONFIGURATION).features or {}
     if highlightedText and highlightedText ~= "" and not (result_features.is_book_context
             or result_features.is_multi_book_context or result_features.translate_view
@@ -1028,6 +1034,9 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
     local result_text = history:createResultText(highlightedText, config_for_text)
     -- Initialize chat history manager
     local chat_history_manager = ChatHistoryManager:new()
+    local writer = newChatSave(chat_history_manager, ui_instance, history, {
+        highlight = highlightedText, book = book_metadata, launch = launch_context,
+    })
 
     -- Keep the viewer that supplied a nested request visible underneath its result.
     local active = _G.ActiveChatViewer
@@ -1387,121 +1396,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
                         end
                     end
 
-                    -- Auto-save after each follow-up message if enabled
-                    if should_auto_save then
-                        local is_general_context = cfg.features.is_general_context or false
-                        local suggested_title = history:getSuggestedTitle()
-
-                        local metadata = buildSaveMetadata(cfg.features)
-
-                        -- Determine save path: check for action storage_key override
-                        local storage_key = cfg.features and cfg.features.storage_key
-                        local save_path
-                        local should_save = true
-                        local is_multi_book = cfg.features.is_multi_book_context or false
-
-                        if storage_key == "__SKIP__" then
-                            -- Don't save this chat
-                            should_save = false
-                            logger.info("KOAssistant: Skipping auto-save due to storage_key = __SKIP__")
-                        elseif storage_key then
-                            -- Use custom storage location
-                            save_path = storage_key
-                        else
-                            -- Default: document path, general chats, or multi-book chats
-                            save_path = document_path
-                                or (is_general_context and "__GENERAL_CHATS__")
-                                or (is_multi_book and "__MULTI_BOOK_CHATS__")
-                                or nil
-                        end
-
-                        if not should_save then
-                            -- Skip saving, but still consider it successful
-                            logger.info("KOAssistant: Chat not saved (storage_key = __SKIP__)")
-                        else
-                            local save_result
-                            -- Check storage version and route to appropriate method
-                            if chat_history_manager:useDocSettingsStorage() then
-                                -- v2: DocSettings-based storage
-                                local chat_id = metadata.id or history.chat_id or chat_history_manager:generateChatId()
-
-                                -- Preserve existing tags, starred, and title when updating an existing chat
-                                local existing_tags = {}
-                                local existing_starred
-                                local existing_title = suggested_title
-                                local effective_chat_id = metadata.id or history.chat_id
-                                if effective_chat_id and save_path then
-                                    local existing = chat_history_manager:getChatById(save_path, effective_chat_id)
-                                    if existing then
-                                        existing_tags = existing.tags or {}
-                                        existing_starred = existing.starred
-                                        existing_title = existing.title or suggested_title
-                                    end
-                                end
-
-                                local chat_data = {
-                                    id = chat_id,
-                                    title = existing_title or "Conversation",
-                                    document_path = save_path,
-                                    timestamp = os.time(),
-                                    messages = history:getMessages(),
-                                    model = history:getModel(),
-                                    metadata = metadata,
-                                    book_title = metadata.book_title,
-                                    book_author = metadata.book_author,
-                                    prompt_action = history.prompt_action,
-                                    launch_context = metadata.launch_context,
-                                    domain = metadata.domain,
-                                    tags = existing_tags,
-                                    starred = existing_starred,
-                                    original_highlighted_text = metadata.original_highlighted_text,
-                                    -- Store system prompt metadata for debug display
-                                    system_metadata = cfg.system,
-                                    -- Store cache continuation info (for "Updated from X% cache" notice)
-                                    used_cache = history.used_cache,
-                                    cached_progress = history.cached_progress,
-                                    cache_action_id = history.cache_action_id,
-                                    -- Store book text truncation info
-                                    book_text_truncated = history.book_text_truncated,
-                                    book_text_coverage_start = history.book_text_coverage_start,
-                                    book_text_coverage_end = history.book_text_coverage_end,
-                                    -- Store unavailable data info
-                                    unavailable_data = history.unavailable_data,
-                                }
-
-                                if save_path == "__GENERAL_CHATS__" then
-                                    save_result = chat_history_manager:saveGeneralChat(chat_data)
-                                elseif save_path == "__MULTI_BOOK_CHATS__" then
-                                    save_result = chat_history_manager:saveMultiBookChat(chat_data)
-                                else
-                                    save_result = chat_history_manager:saveChatToDocSettings(ui_instance, chat_data)
-                                end
-                            else
-                                -- v1: Legacy hash-based storage
-                                save_result = chat_history_manager:saveChat(
-                                    save_path,
-                                    suggested_title,
-                                    history,
-                                    metadata
-                                )
-                            end
-
-                            if save_result and save_result ~= false then
-                                -- Store the chat ID in history for future saves (prevents duplicates)
-                                if not history.chat_id then
-                                    history.chat_id = save_result
-                                end
-                                history.saved_document_path = save_path
-                                -- Mark chat as saved so auto_save_chats applies to future replies
-                                if cfg.features then
-                                    cfg.features.chat_saved = true
-                                end
-                                logger.info("KOAssistant: Auto-saved chat after follow-up with id: " .. tostring(save_result))
-                            else
-                                logger.warn("KOAssistant: Failed to auto-save chat after follow-up")
-                            end
-                        end
-                    end
+                    if should_auto_save then autoSaveResponse(writer, cfg, document_path, history) end
                 else
                     closeLoadingDialog()
                     viewer.reply_draft = viewer.reply_draft or question
@@ -1517,83 +1412,12 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
 
             local function save(viewer, chat_title)
                 local viewer_features = viewer.configuration and viewer.configuration.features
-                local metadata = buildSaveMetadata(viewer_features)
-                local save_path = getSavedPath()
-                local viewer_config = viewer.configuration
-                local success, save_result = pcall(function()
-                    -- Check storage version and route to appropriate method
-                    if chat_history_manager:useDocSettingsStorage() then
-                        -- v2: DocSettings-based storage
-                        local chat_id = metadata.id or history.chat_id or chat_history_manager:generateChatId()
-
-                        -- Preserve existing tags, starred, and title when updating an existing chat
-                        local existing_tags = {}
-                        local existing_starred
-                        local existing_title = chat_title or suggested_title
-                        local effective_chat_id = metadata.id or history.chat_id
-                        if effective_chat_id then
-                            local existing = chat_history_manager:getChatById(save_path, effective_chat_id)
-                            if existing then
-                                existing_tags = existing.tags or {}
-                                existing_starred = existing.starred
-                                existing_title = existing.title or suggested_title
-                            end
-                        end
-
-                        local chat_data = {
-                            id = chat_id,
-                            title = existing_title or "Conversation",
-                            document_path = save_path,
-                            timestamp = os.time(),
-                            messages = history:getMessages(),
-                            model = history:getModel(),
-                            metadata = metadata,
-                            book_title = metadata.book_title,
-                            book_author = metadata.book_author,
-                            prompt_action = history.prompt_action,
-                            launch_context = metadata.launch_context,
-                            domain = metadata.domain,
-                            tags = existing_tags,
-                            starred = existing_starred,
-                            original_highlighted_text = metadata.original_highlighted_text,
-                            -- Store system prompt metadata for debug display
-                            system_metadata = viewer_config and viewer_config.system,
-                            -- Store cache continuation info (for "Updated from X% cache" notice)
-                            used_cache = history.used_cache,
-                            cached_progress = history.cached_progress,
-                            cache_action_id = history.cache_action_id,
-                            -- Store book text truncation info
-                            book_text_truncated = history.book_text_truncated,
-                            book_text_coverage_start = history.book_text_coverage_start,
-                            book_text_coverage_end = history.book_text_coverage_end,
-                            -- Store unavailable data info
-                            unavailable_data = history.unavailable_data,
-                        }
-
-                        if save_path == "__GENERAL_CHATS__" then
-                            return chat_history_manager:saveGeneralChat(chat_data)
-                        elseif save_path == "__MULTI_BOOK_CHATS__" then
-                            return chat_history_manager:saveMultiBookChat(chat_data)
-                        else
-                            return chat_history_manager:saveChatToDocSettings(ui_instance, chat_data)
-                        end
-                    else
-                        -- v1: Legacy hash-based storage
-                        return chat_history_manager:saveChat(save_path, chat_title or suggested_title, history, metadata)
-                    end
-                end)
-                if success and save_result then
-                    if not history.chat_id then
-                        history.chat_id = save_result
-                    end
-                    if viewer_features then
-                        viewer_features.chat_saved = true
-                        viewer_features.expanded_from_skip = nil
-                    end
+                local success, saved = pcall(writer, getSavedPath(), viewer.configuration, suggested_title, chat_title)
+                if success and saved then
+                    if viewer_features then viewer_features.expanded_from_skip = nil end
                     viewer:markChatSaved(viewer_features and viewer_features.storage_key ~= "__SKIP__" and (
                         viewer_features.auto_save_all_chats or viewer_features.auto_save_chats ~= false
                     ))
-                    history.saved_document_path = save_path
                     if on_saved then
                         on_saved(viewer)
                     elseif chat_title then
@@ -1725,124 +1549,7 @@ local function showResponseDialog(title, history, highlightedText, addMessage, t
     -- Show the viewer
     UIManager:show(chatgpt_viewer)
 
-    autoSaveResponse(history, temp_config, document_path, chat_history_manager, ui_instance, buildSaveMetadata, can_save)
-end
-
-autoSaveResponse = function(history, temp_config, document_path, chat_history_manager, ui_instance, buildSaveMetadata, can_save)
-    if temp_config and temp_config.features and temp_config.features.auto_save_all_chats then
-        UIManager:scheduleIn(0.1, function()
-            if can_save and not can_save() then return end
-            local is_general_context = temp_config.features.is_general_context or false
-            local suggested_title = history:getSuggestedTitle()
-
-            local metadata = buildSaveMetadata(temp_config.features)
-
-            -- Determine save path: check for action storage_key override
-            local storage_key = temp_config.features and temp_config.features.storage_key
-            local save_path
-            local should_save = true
-            local is_multi_book = temp_config.features.is_multi_book_context or false
-
-            if storage_key == "__SKIP__" then
-                -- Don't save this chat
-                should_save = false
-                logger.info("KOAssistant: Skipping auto-save due to storage_key = __SKIP__")
-            elseif storage_key then
-                -- Use custom storage location
-                save_path = storage_key
-            else
-                -- Default: document path, general chats, or multi-book chats
-                save_path = document_path
-                    or (is_general_context and "__GENERAL_CHATS__")
-                    or (is_multi_book and "__MULTI_BOOK_CHATS__")
-                    or nil
-            end
-
-            if should_save then
-                local result
-                -- Check storage version and route to appropriate method
-                if chat_history_manager:useDocSettingsStorage() then
-                    -- v2: DocSettings-based storage
-                    local chat_id = metadata.id or history.chat_id or chat_history_manager:generateChatId()
-
-                    -- Preserve existing tags, starred, and title when updating an existing chat
-                    local existing_tags = {}
-                    local existing_starred
-                    local existing_title = suggested_title
-                    local effective_chat_id = metadata.id or history.chat_id
-                    if effective_chat_id and save_path then
-                        local existing = chat_history_manager:getChatById(save_path, effective_chat_id)
-                        if existing then
-                            existing_tags = existing.tags or {}
-                            existing_starred = existing.starred
-                            existing_title = existing.title or suggested_title
-                        end
-                    end
-
-                    local chat_data = {
-                        id = chat_id,
-                        title = existing_title or "Conversation",
-                        document_path = save_path,
-                        timestamp = os.time(),
-                        messages = history:getMessages(),
-                        model = history:getModel(),
-                        metadata = metadata,
-                        book_title = metadata.book_title,
-                        book_author = metadata.book_author,
-                        prompt_action = history.prompt_action,
-                        launch_context = metadata.launch_context,
-                        domain = metadata.domain,
-                        tags = existing_tags,
-                        starred = existing_starred,
-                        original_highlighted_text = metadata.original_highlighted_text,
-                        -- Store system prompt metadata for debug display
-                        system_metadata = temp_config.system,
-                        -- Store cache continuation info (for "Updated from X% cache" notice)
-                        used_cache = history.used_cache,
-                        cached_progress = history.cached_progress,
-                        cache_action_id = history.cache_action_id,
-                        -- Store book text truncation info
-                        book_text_truncated = history.book_text_truncated,
-                        book_text_coverage_start = history.book_text_coverage_start,
-                        book_text_coverage_end = history.book_text_coverage_end,
-                        -- Store unavailable data info
-                        unavailable_data = history.unavailable_data,
-                    }
-
-                    if save_path == "__GENERAL_CHATS__" then
-                        result = chat_history_manager:saveGeneralChat(chat_data)
-                    elseif save_path == "__MULTI_BOOK_CHATS__" then
-                        result = chat_history_manager:saveMultiBookChat(chat_data)
-                    else
-                        result = chat_history_manager:saveChatToDocSettings(ui_instance, chat_data)
-                    end
-                else
-                    -- v1: Legacy hash-based storage
-                    result = chat_history_manager:saveChat(
-                        save_path,
-                        suggested_title,
-                        history,
-                        metadata
-                    )
-                end
-
-                if result and result ~= false then
-                    -- Store the chat ID in history for future saves (prevents duplicates)
-                    if not history.chat_id then
-                        history.chat_id = result
-                    end
-                    history.saved_document_path = save_path
-                    -- Mark as saved so auto_save_chats applies to future replies
-                    temp_config.features.chat_saved = true
-                    logger.info("KOAssistant: Auto-saved chat with id: " .. tostring(result) .. ", title: " .. suggested_title)
-                else
-                    logger.warn("KOAssistant: Failed to auto-save chat")
-                end
-            else
-                logger.info("KOAssistant: Chat not saved (storage_key = __SKIP__)")
-            end
-        end)
-    end
+    scheduleSave(writer, temp_config, document_path, history, can_save)
 end
 
 -- Helper function to build consolidated messages
@@ -3593,9 +3300,10 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
                         if outcome ~= "error" then
                             history:addAssistantMessage(answer, ConfigHelper:getModelInfo(configuration), reasoning, ConfigHelper:buildDebugInfo(configuration), web_search_used)
                             if outcome == "save" then
-                                local metadata = saveMetadataFor(history, highlighted_text, book_metadata, launch_context)
-                                autoSaveResponse(history, configuration, document_path, ChatHistoryManager:new(),
-                                    ui_instance, metadata, compose_state.source.valid)
+                                local writer = newChatSave(ChatHistoryManager:new(), ui_instance, history, {
+                                    highlight = highlighted_text, book = book_metadata, launch = launch_context,
+                                })
+                                scheduleSave(writer, configuration, document_path, history, compose_state.source.valid)
                                 return
                             end
                             if focused then UIManager:close(active_composer) end
