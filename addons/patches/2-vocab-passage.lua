@@ -1,5 +1,6 @@
 local BD = require("ui/bidi")
 local DataStorage = require("datastorage")
+local ReaderView = require("apps/reader/modules/readerview")
 local UIManager = require("ui/uimanager")
 local Layout = require("kindle_action_layout")
 local Ownership = require("kindle_dialog_ownership")
@@ -40,11 +41,19 @@ installNavigation(Passage, {
     end,
 })
 
--- Rotation is broadcast from the top of the window stack. Detach before
--- ReaderView lays out the new page, so its full refresh contains that page.
--- Keep the paint-time fallback for resizes without a rotation event.
-function Passage:onSetRotationMode(mode)
-    if mode ~= nil and mode ~= self.rotation then self:onClose() end
+-- A device's SetRotationMode can stop at the modal preview. ReaderView calls
+-- rotate only after changing the screen, before requesting its full refresh.
+local rotate = ReaderView.rotate
+function ReaderView:rotate(...)
+    local stale = {}
+    for widget in UIManager:topdown_widgets_iter() do
+        if getmetatable(widget) == Passage and widget.reader == self.ui and widget:viewportChanged() then
+            stale[#stale + 1] = widget
+        end
+    end
+    -- Closing a window may remove other widgets from the stack.
+    for _, widget in ipairs(stale) do widget:onClose() end
+    return rotate(self, ...)
 end
 
 function Passage:onPrevPage()
