@@ -5,6 +5,7 @@ local _ = require("koassistant_gettext")
 
 local ChapterPicker = require("koassistant.reading.browser.menus").chapters
 local Action = require("koassistant.reading.browser.chapter_action")
+local Windows = require("koassistant.reading.browser.chapter_windows")
 
 local RangePicker = {}
 
@@ -70,13 +71,10 @@ function RangePicker:_showFlatChapterPicker(chunks, current_chapter)
         return true
     end
 
-    toc_menu.close_callback = function()
-        UIManager:close(menu_container)
-    end
     toc_menu.show_parent = menu_container
 
     toc_menu:switchItemTable(nil, items, items.current or -1)
-    UIManager:show(menu_container)
+    Windows.showPicker(self, menu_container, toc_menu)
 end
 
 return RangePicker

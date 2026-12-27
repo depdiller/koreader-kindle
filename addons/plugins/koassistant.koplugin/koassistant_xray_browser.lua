@@ -43,6 +43,7 @@ require("koassistant_ui.xray_connections")
 XrayBrowser._watchViewport = Viewport.watch
 
 local Overlay = require("koassistant.reading.browser.overlay")
+local Windows = require("koassistant.reading.browser.chapter_windows")
 local prepare = require("koassistant.reading.browser.setup")
 local openMenu = require("koassistant.reading.browser.main_menu")
 local Navigation = require("koassistant.reading.browser.navigation")
@@ -107,6 +108,7 @@ XrayBrowser._buildDistributionView = Distribution._buildDistributionView
 --- @param on_delete function|nil Callback to delete this cache
 --- @param target table|nil Position to restore for this opening only
 function XrayBrowser:show(xray_data, metadata, ui, on_delete, target)
+    Windows.dismiss(self)
     prepare(self, xray_data, metadata, ui, on_delete)
     openMenu(self)
 
@@ -119,8 +121,9 @@ end
 function XrayBrowser:releaseReader(plugin)
     if not self.metadata or self.metadata.plugin ~= plugin then return end
     Overlay.dismiss(self)
+    Windows.dismiss(self)
     for _, key in ipairs{
-        "_spoiler_dialog", "_search_picker", "_artifacts_dialog", "_pinned_group_dialog",
+        "_search_picker", "_artifacts_dialog", "_pinned_group_dialog",
         "_section_group_dialog", "_wiki_group_dialog", "options_dialog", "_source_viewer",
         "_detail_viewer", "menu",
     } do
@@ -132,6 +135,8 @@ function XrayBrowser:releaseReader(plugin)
     self.metadata = nil
     self.xray_data = nil
     self.scope = nil
+    self._mentions_spoiler_warned = nil
+    self._scope_reveal_warned = nil
     self._cleanup_widgets = nil
     self._dist_cache = nil
     self._text_cache = nil

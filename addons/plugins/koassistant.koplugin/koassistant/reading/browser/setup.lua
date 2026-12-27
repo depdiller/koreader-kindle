@@ -7,12 +7,20 @@ local Chapters = require("koassistant.reading.browser.chapters")
 local Coverage = require("koassistant.reading.chapters.coverage")
 
 local function prepare(self, xray_data, metadata, ui, on_delete)
+    -- Reopening the same X-Ray can reuse the reader, document and metadata.
+    self._opening = {}
+    local picker = self._search_picker
+    self._search_picker = nil
+    if picker and UIManager:isWidgetShown(picker) then UIManager:close(picker) end
+
     self.xray_data = xray_data
     self.metadata = metadata
     self.ui = ui
     self.on_delete = on_delete
     self.nav_stack = {}
+    -- Consent covers repeated selections in this browser visit only.
     self._mentions_spoiler_warned = nil
+    self._scope_reveal_warned = nil
     -- Widgets to close when launching book text search (e.g., dictionary popup, cross-section results)
     self._cleanup_widgets = metadata._cleanup_widgets
 

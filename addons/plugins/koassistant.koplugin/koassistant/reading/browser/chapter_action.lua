@@ -1,7 +1,7 @@
-local ButtonDialog = require("ui/widget/buttondialog")
 local UIManager = require("ui/uimanager")
 local _ = require("koassistant_gettext")
 local T = require("ffi/util").template
+local Windows = require("koassistant.reading.browser.chapter_windows")
 
 local Action = {}
 
@@ -47,7 +47,8 @@ end
 local function warning(self, item)
     if item._is_all_chapters then return end
     if item._is_all_reveal then
-        local warned = self.scope and self._scope_reveal_warned or self._mentions_spoiler_warned
+        local warned = self._mentions_spoiler_warned
+        if self.scope then warned = self._scope_reveal_warned end
         if not warned then
             return self.scope
                 and _("This will scan beyond this Section X-Ray's scope.\n\nReveal all mentions?")
@@ -84,28 +85,14 @@ function Action.select(self, menu_container, item)
     end
     local message = warning(self, chapter)
     if not message then return open() end
-    local function close()
-        UIManager:close(self._spoiler_dialog)
-    end
-    self._spoiler_dialog = ButtonDialog:new{
-        text = message,
-        buttons = {
-            {{ text = _("Cancel"), callback = close }},
-            {{
-                text = _("Reveal"),
-                callback = function()
-                    close()
-                    if item._is_all_reveal and self.scope or chapter.out_of_scope then
-                        self._scope_reveal_warned = true
-                    else
-                        self._mentions_spoiler_warned = true
-                    end
-                    open()
-                end,
-            }},
-        },
-    }
-    UIManager:show(self._spoiler_dialog)
+    Windows.confirm(self, message, function()
+        if item._is_all_reveal and self.scope or chapter.out_of_scope then
+            self._scope_reveal_warned = true
+        else
+            self._mentions_spoiler_warned = true
+        end
+        open()
+    end, true)
 end
 
 return Action

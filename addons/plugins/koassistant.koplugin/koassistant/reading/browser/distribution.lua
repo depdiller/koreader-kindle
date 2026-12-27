@@ -1,10 +1,10 @@
-local ButtonDialog = require("ui/widget/buttondialog")
 local Notification = require("ui/widget/notification")
 local UIManager = require("ui/uimanager")
 local _ = require("koassistant_gettext")
 local T = require("ffi/util").template
 
 local Scan = require("koassistant.reading.browser.scan")
+local Windows = require("koassistant.reading.browser.chapter_windows")
 local Counts = require("koassistant.reading.chapters.distribution")
 local scheduleForMenu = require("koassistant.reading.browser.schedule")
 local searchChapter = require("koassistant.reading.browser.chapter_search")
@@ -28,27 +28,10 @@ local function reveal(self_ref, data, captured_i, item, category_key, item_title
         local warn_text = self_ref.scope
             and _("This chapter is outside this Section X-Ray's scope.\n\nReveal mentions?")
             or _("This chapter is beyond your X-Ray coverage and may contain spoilers.\n\nReveal mentions?")
-        local confirm_dialog
-        confirm_dialog = ButtonDialog:new{
-            text = warn_text,
-            buttons = {{
-                {
-                    text = _("Cancel"),
-                    callback = function()
-                        UIManager:close(confirm_dialog)
-                    end,
-                },
-                {
-                    text = _("Reveal"),
-                    callback = function()
-                        UIManager:close(confirm_dialog)
-                        data.spoiler_warned = true
-                        do_reveal()
-                    end,
-                },
-            }},
-        }
-        UIManager:show(confirm_dialog)
+        Windows.confirm(self_ref, warn_text, function()
+            data.spoiler_warned = true
+            do_reveal()
+        end)
     else
         do_reveal()
     end
@@ -62,7 +45,7 @@ end
 --- @param data table Mutable distribution state {chapters, chapter_counts, max_count, ...}
 --- @param is_refresh boolean If true, update menu in-place; if false, navigateForward
 function Distribution:_buildDistributionView(item, category_key, item_title, data, is_refresh, detail_context)
-    local self_ref = self
+    local self_ref, menu = self, self.menu
     local chapters = data.chapters
     local chapter_counts = data.chapter_counts
     local count_width = data.max_count > 0 and #tostring(data.max_count) or 1
@@ -73,6 +56,20 @@ function Distribution:_buildDistributionView(item, category_key, item_title, dat
     if data.has_unread then
         local scan_text = self.scope and _("Scan beyond scope") or _("Scan entire document")
         local scan_hint = self.scope and _("outside section scope") or _("may contain spoilers")
+        local function scanAll()
+            UIManager:show(Notification:new{ text = _("Scanning document…") })
+            scheduleForMenu(self_ref, 0.2, function()
+                for j = 1, #chapters do
+                    if chapter_counts[j] == nil then
+                        Scan.count(self_ref, item, data, j)
+                    end
+                end
+                data.has_unread = false
+                data.spoiler_warned = true
+                data._focus_idx = nil  -- reset to top after scanning all
+                self_ref:_buildDistributionView(item, category_key, item_title, data, true)
+            end)
+        end
         table.insert(items, {
             text = scan_text,
             mandatory = scan_hint,
@@ -80,20 +77,13 @@ function Distribution:_buildDistributionView(item, category_key, item_title, dat
             bold = true,
             separator = true,
             callback = function()
-                UIManager:show(Notification:new{
-                    text = _("Scanning document…"),
-                })
-                scheduleForMenu(self_ref, 0.2, function()
-                    for j = 1, #chapters do
-                        if chapter_counts[j] == nil then
-                            Scan.count(self_ref, item, data, j)
-                        end
-                    end
-                    data.has_unread = false
-                    data.spoiler_warned = true
-                    data._focus_idx = nil  -- reset to top after scanning all
-                    self_ref:_buildDistributionView(item, category_key, item_title, data, true)
-                end)
+                if self_ref.menu ~= menu then return end
+                if self_ref.scope and not data.has_toc and not data.spoiler_warned then
+                    Windows.confirm(self_ref,
+                        _("This will scan beyond this Section X-Ray's scope.\n\nReveal all mentions?"), scanAll)
+                else
+                    scanAll()
+                end
             end,
         })
     end
@@ -127,6 +117,7 @@ function Distribution:_buildDistributionView(item, category_key, item_title, dat
                 mandatory_dim = true,
                 dim = true,
                 callback = function()
+                    if self_ref.menu ~= menu then return end
                     reveal(self_ref, data, captured_i, item, category_key, item_title)
                 end,
             })
@@ -141,6 +132,7 @@ function Distribution:_buildDistributionView(item, category_key, item_title, dat
                 mandatory = Counts.bar(count, data.max_count, nil, count_width),
                 mandatory_dim = (count == 0),
                 callback = function()
+                    if self_ref.menu ~= menu then return end
                     if count > 0 then
                         searchChapter(self_ref, captured_chapter, item, category_key, item_title)
                     else

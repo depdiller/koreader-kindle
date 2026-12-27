@@ -3,6 +3,7 @@ local UIManager = require("ui/uimanager")
 
 local SectionMenu = require("koassistant.reading.browser.menus").section
 local Overlay = require("koassistant.reading.browser.overlay")
+local Windows = require("koassistant.reading.browser.chapter_windows")
 
 local function openMenu(self)
     local items = self:buildCategoryItems()
@@ -34,6 +35,11 @@ local function openMenu(self)
     -- Hook into onCloseWidget for cleanup (only fires when widget is actually removed)
     local orig_onCloseWidget = self.menu.onCloseWidget
     self.menu.onCloseWidget = function(menu_self)
+        if self_ref.menu ~= menu_self then
+            if orig_onCloseWidget then return orig_onCloseWidget(menu_self) end
+            return
+        end
+        Windows.dismiss(self_ref)
         self_ref.menu = nil
         local source_viewer = self_ref._source_viewer
         self_ref._source_viewer = nil

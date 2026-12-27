@@ -49,7 +49,7 @@ function Scan:showItemDistribution(item, category_key, item_title, detail_contex
         -- Get all chapters (pass coverage_page for spoiler gating)
         local chapters, toc_info = Chapters.all(self_ref.ui, nil, self_ref.coverage_page, self_ref.scope)
         if not chapters then
-            chapters, toc_info = Chapters.ranges(self_ref.ui, self_ref.coverage_page)
+            chapters, toc_info = Chapters.ranges(self_ref.ui, self_ref.coverage_page, self_ref.scope)
         end
         if not chapters or #chapters == 0 then
             UIManager:show(InfoMessage:new{

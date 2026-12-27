@@ -7,6 +7,7 @@ local T = require("ffi/util").template
 
 local ChapterPicker = require("koassistant.reading.browser.menus").chapters
 local Action = require("koassistant.reading.browser.chapter_action")
+local Windows = require("koassistant.reading.browser.chapter_windows")
 local Chapters = require("koassistant.reading.browser.chapters")
 local Tree = require("koassistant.reading.chapters.tree")
 
@@ -70,10 +71,6 @@ local function bindGestures(self_ref, toc_menu, menu_container, BD)
         end
         return true
     end
-
-    toc_menu.close_callback = function()
-        UIManager:close(menu_container)
-    end
 end
 
 function Picker:showChapterPicker(current_chapter)
@@ -91,7 +88,7 @@ function Picker:showChapterPicker(current_chapter)
     local entries, max_depth = Chapters.hierarchy(self.ui, self.coverage_page, self.scope)
     if not entries or #entries == 0 then
         -- Fallback: page-range chunks (flat, no hierarchy)
-        local chunks = Chapters.ranges(self.ui, self.coverage_page)
+        local chunks = Chapters.ranges(self.ui, self.coverage_page, self.scope)
         if not chunks or #chunks == 0 then return end
         self:_showFlatChapterPicker(chunks, current_chapter)
         return
@@ -188,7 +185,7 @@ function Picker:showChapterPicker(current_chapter)
     toc_menu.show_parent = menu_container
 
     toc_menu:switchItemTable(nil, collapsed_toc, collapsed_toc.current or -1)
-    UIManager:show(menu_container)
+    Windows.showPicker(self, menu_container, toc_menu)
 end
 
 return Picker

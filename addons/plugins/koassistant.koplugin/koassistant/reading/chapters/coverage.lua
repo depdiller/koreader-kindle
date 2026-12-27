@@ -37,14 +37,26 @@ function Coverage.range(current_page, total_pages)
     }
 end
 
-function Coverage.ranges(current_page, total_pages, coverage_page)
-    local gate = Coverage.gate(current_page, coverage_page)
+function Coverage.ranges(current_page, total_pages, coverage_page, scope)
+    local gate = Coverage.gate(current_page, coverage_page, scope)
     local chapters = {}
     local first = 1
     while first <= total_pages do
         local chapter = Coverage.range(first, total_pages)
-        chapter.unread = first > gate
-        chapter.is_current = not chapter.unread and current_page >= first and current_page <= chapter.end_page
+        if scope then
+            -- Split a boundary chunk so reading its visible part never reads
+            -- pages from outside the section, even when both edges share a chunk.
+            chapter.start_page = first
+            chapter.out_of_scope = first < scope.start_page or first > scope.end_page
+            if first < scope.start_page then
+                chapter.end_page = math.min(chapter.end_page, scope.start_page - 1)
+            elseif first <= scope.end_page then
+                chapter.end_page = math.min(chapter.end_page, scope.end_page)
+            end
+        end
+        chapter.unread = not scope and first > gate
+        chapter.is_current = not chapter.unread and not chapter.out_of_scope
+            and current_page >= first and current_page <= chapter.end_page
         chapters[#chapters + 1] = chapter
         first = chapter.end_page + 1
     end

@@ -62,14 +62,14 @@ function Chapters.hierarchy(ui, coverage_page, scope)
 end
 
 --- Get ALL page-range chunks for books without usable TOC
---- Chunks past current reading position are marked unread
+--- Scoped chunks stop at both section boundaries. Unscoped chunks use reading progress.
 --- @param ui table KOReader UI instance
---- @return table chapters Array of {title, start_page, end_page, depth, is_current, unread}
+--- @return table chapters Array of {title, start_page, end_page, depth, is_current, unread, out_of_scope}
 --- @return table toc_info {has_toc = false, max_depth = 0}
-function Chapters.ranges(ui, coverage_page)
+function Chapters.ranges(ui, coverage_page, scope)
     local total_pages = ui.document.info.number_of_pages or 0
     local current_page = Chapters.page(ui)
-    local chapters = Coverage.ranges(current_page, total_pages, coverage_page)
+    local chapters = Coverage.ranges(current_page, total_pages, coverage_page, scope)
     for _idx, chapter in ipairs(chapters) do
         chapter.title = T(_("Pages %1–%2"), chapter.start_page, chapter.end_page)
     end
