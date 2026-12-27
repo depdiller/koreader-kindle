@@ -2,16 +2,14 @@
 """Replay full ZIP and add-on copies against a temporary Kindle volume."""
 
 import argparse
-from contextlib import redirect_stdout
 import hashlib
-import io
 import json
 from pathlib import Path
 import shutil
 import tempfile
 from zipfile import ZipFile
 
-import compare_install
+from delivery.device.manual_install import verify_runbook
 from regression_evidence import file_inventory
 from ui_test import checked_distribution
 
@@ -23,6 +21,11 @@ USER_PATHS = (
     "koreader/history.lua",
     "koreader/settings/statistics.sqlite3",
     "koreader/settings/vocabulary_builder.sqlite3",
+    "koreader/settings/vocabulary_builder.sqlite3-wal",
+    "koreader/settings/vocabulary_builder.sqlite3-shm",
+    "koreader/plugins/koassistant.koplugin/apikeys.lua",
+    "koreader/plugins/koassistant.koplugin/configuration.lua",
+    "koreader/plugins/koassistant.koplugin/custom_actions.lua",
     "koreader/data/dict/custom.dict",
     "koreader/koassistant_chats/chat.md",
     "koreader/patches/299-local.lua",
@@ -74,26 +77,22 @@ def verify(volume, expected):
     return inventory_digest(actual)
 
 
-def verify_runbook(volume, archive):
-    expected = {name: digest for name, digest in compare_install.read_references([archive]).items()
-                if name.as_posix().startswith(("koreader/", "extensions/koreader/"))}
-    with redirect_stdout(io.StringIO()):
-        if compare_install.compare(volume.resolve(), expected):
-            raise ValueError(f"Runbook SHA comparison failed for {archive}")
-
-
-def manual_copy(volume, stage, obsolete, version=None):
+def manual_copy(volume, stage, obsolete):
     shutil.copytree(stage, volume, dirs_exist_ok=True)
     for name in obsolete:
         (volume / name).unlink()
-    state = {}
-    if version is not None:
-        digest, manifest, label = version
-        record = f"{digest}  koreader-kindlehf-v{label}.zip\n".encode() + manifest
-        path = volume / STATE
-        path.write_bytes(record)
-        state[STATE] = [hashlib.sha256(record).hexdigest(), path.stat().st_mode & 0o7777]
-    return state
+
+
+def install_release(volume, stage, obsolete, archive, version, *, check_partial=False):
+    manual_copy(volume, stage, obsolete)
+    observations = verify_runbook(volume, archive, check_partial=check_partial)
+    # Publish the matching USB state only after the installed files have passed.
+    digest, manifest, label = version
+    record = f"{digest}  koreader-kindlehf-v{label}.zip\n".encode() + manifest
+    path = volume / STATE
+    path.write_bytes(record)
+    state = {STATE: [hashlib.sha256(record).hexdigest(), path.stat().st_mode & 0o7777]}
+    return state, observations
 
 
 def replay(root, base_zip, candidate_zip, base_addons, candidate_addons):
@@ -114,16 +113,16 @@ def replay(root, base_zip, candidate_zip, base_addons, candidate_addons):
         raise ValueError("Fixture user files collide with packaged paths")
     base_version = (base_sha, base_manifest, "2025.10-7")
     candidate_version = (candidate_sha, candidate_manifest, "2025.10-8")
-    state = manual_copy(volume, stages["base"], (), base_version)
+    state, initial = install_release(volume, stages["base"], (), base_zip, base_version)
     full_initial = verify(volume, local | base | state)
-    state = manual_copy(volume, stages["candidate"], base.keys() - candidate.keys(), candidate_version)
+    state, completeness = install_release(volume, stages["candidate"], base.keys() - candidate.keys(),
+                                          candidate_zip, candidate_version, check_partial=True)
     full_updated = verify(volume, local | candidate | state)
-    verify_runbook(volume, candidate_zip)
-    state = manual_copy(volume, stages["base"], candidate.keys() - base.keys(), base_version)
+    state, restored = install_release(volume, stages["base"], candidate.keys() - base.keys(),
+                                      base_zip, base_version)
     full_rollback = verify(volume, local | base | state)
-    if full_initial != full_rollback:
+    if full_initial != full_rollback or initial != restored:
         raise ValueError("Full ZIP rollback differs from initial installation")
-    verify_runbook(volume, base_zip)
 
     volume = root / "addons-volume"
     local = seed_user_files(volume)
@@ -150,6 +149,7 @@ def replay(root, base_zip, candidate_zip, base_addons, candidate_addons):
     return {
         "base_zip_sha256": base_sha, "candidate_zip_sha256": candidate_sha,
         "user_paths": sorted(local),
+        "completeness": {"candidate": completeness, "rollback": restored},
         "full": {"initial": full_initial, "updated": full_updated, "rollback": full_rollback,
                  "removed_on_rollback": sorted(candidate.keys() - base.keys())},
         "addons-only": {"initial": initial_addons, "updated": updated_addons, "rollback": rolled_back_addons,
