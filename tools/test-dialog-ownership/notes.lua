@@ -78,9 +78,9 @@ local function testNotes()
     end
     local function install(name)
         local chunk = assert(loadfile(addons .. "/patches/" .. name .. ".lua"))
-        if addons == "addons" then
+        if fixture.source then
             local function sourceModule(path)
-                return dofile((path:gsub("^addons/patches/kindlehf/", "addons/modules/kindlehf/")))
+                return dofile((path:gsub("/patches/kindlehf/", "/modules/kindlehf/")))
             end
             setfenv(chunk, setmetatable({dofile = sourceModule}, {__index = _G}))
         end

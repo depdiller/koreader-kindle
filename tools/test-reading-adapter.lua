@@ -1,4 +1,5 @@
--- Run from the repository root with luajit tools/test-reading-adapter.lua.
+local tools = arg[0]:match("^(.*[/])") or "./"
+local root = tools .. "../"
 -- Exercise the real highlight, layout and ownership patches with a synchronous window stack.
 local function noop() end
 local function translate(_, text) return text end
@@ -57,20 +58,20 @@ local native = {
     device = { screen = Screen, getDeviceScreenDPI = function() return 160 end,
         hasClipboard = function() return true end },
     gettext = setmetatable({ pgettext = translate }, { __call = translate }),
-    datastorage = { getDataDir = function() return "addons" end },
+    datastorage = { getDataDir = function() return root .. "addons" end },
 }
 local env
 env = setmetatable({
     package = { loaded = native },
     require = function(name) return native[name] or {} end,
     dofile = function(path)
-        local file = path:gsub("^addons/patches/kindlehf/", "addons/modules/kindlehf/")
+        local file = path:gsub("/patches/kindlehf/", "/modules/kindlehf/")
         return setfenv(assert(loadfile(file)), env)()
     end,
     G_reader_settings = { isTrue = function() return true end },
 }, { __index = _G })
 for _, patch in ipairs({ "action-layout", "dialog-ownership", "highlight-compact" }) do
-    setfenv(assert(loadfile("addons/patches/2-" .. patch .. ".lua")), env)()
+    setfenv(assert(loadfile(root .. "addons/patches/2-" .. patch .. ".lua")), env)()
 end
 local Windows, Layout = native.kindle_dialog_ownership, native.kindle_action_layout
 
@@ -170,6 +171,6 @@ assert(latest and latest ~= current and shown[latest] and searches == before)
 UIManager:close(latest)
 assert(not next(shown), "Reentrant close left a panel on the stack")
 
-assert(loadfile(assert(arg[0]:match("^(.*[/])")) .. "test-reading-adapter/repaint.lua")){
+assert(loadfile(tools .. "test-reading-adapter/repaint.lua")){
     noop = noop, ReaderHighlight = ReaderHighlight, shown = shown, UIManager = UIManager,
 }

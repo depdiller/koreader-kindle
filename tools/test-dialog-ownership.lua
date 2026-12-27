@@ -1,7 +1,8 @@
--- Run from the repository root with luajit tools/test-dialog-ownership.lua.
+local tools = arg[0]:match("^(.*[/])") or "./"
+local root = tools .. "../"
 local packaged = arg[2]
-local core = (packaged or "runtime/kindlehf-v2025.10/koreader") .. "/frontend/"
-local addons = packaged or "addons"
+local core = (packaged or root .. "runtime/kindlehf-v2025.10/koreader") .. "/frontend/"
+local addons = packaged or root .. "addons"
 local plugin = addons .. "/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua"
 
 local function loadMethod(file, class, method, env)
@@ -184,8 +185,8 @@ local function testShow()
     print("Dialog ownership show and retry passed")
 end
 
-local testNotes = assert(loadfile(assert(arg[0]:match("^(.*[/])")) .. "test-dialog-ownership/notes.lua")){
-    addons = addons, assertStack = assertStack, core = core, Event = Event,
+local testNotes = assert(loadfile(tools .. "test-dialog-ownership/notes.lua")){
+    source = not packaged, addons = addons, assertStack = assertStack, core = core, Event = Event,
     identity = identity, loadMethod = loadMethod, logger = logger, noop = noop,
     plugin = plugin, UIManager = UIManager, widget = widget,
 }

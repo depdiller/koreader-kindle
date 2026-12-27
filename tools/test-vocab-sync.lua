@@ -1,6 +1,7 @@
 local options = ...
 local arg = type(options) == "table" and options.args or arg
-local directory = assert(arg[0]:match("^(.*[/])")) .. "test-vocab-sync/"
+local helper_dir = arg[0]:match("^(.*[/])") or "./"
+local directory = helper_dir .. "test-vocab-sync/"
 local function scenario(name, inputs)
     return assert(loadfile(directory .. name .. ".lua"))(inputs)
 end
@@ -63,7 +64,6 @@ local hasTargetMarker, seedCache, withCache = scenario("cache", {
     warnings = warnings, withDatabase = withDatabase, writeFile = writeFile,
 })
 if arg[3] == "--mixed-versions" or arg[3] == "--transport-faults" then
-    local helper_dir = assert(arg[0]:match("^(.*[/])"))
     local mixed = arg[3] == "--mixed-versions"
     local helper = mixed and "test-vocab-mixed.lua" or "test-vocab-transports.lua"
     local execute = type(options) == "table" and options.transport or assert(loadfile(helper_dir .. helper))

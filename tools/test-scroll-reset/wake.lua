@@ -57,7 +57,7 @@ return function()
         load_methods("ui/screensaver.lua", "Screensaver", screensaver, { "close" },
             { UIManager = UIManager, logger = logger })
         if arg[1] ~= "--baseline-wake" then
-            dofile("addons/patches/29-refresh-after-kindle-screensaver.lua")
+            dofile(fixture.root .. "addons/patches/29-refresh-after-kindle-screensaver.lua")
         end
         device:setEventHandlers(UIManager)
         local function send(name, argument)

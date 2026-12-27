@@ -1,6 +1,7 @@
--- Run from the repository root with luajit tools/test-scroll-reset.lua.
+local tools = arg[0]:match("^(.*[/])") or "./"
+local root = tools .. "../"
 -- Pass --baseline or --baseline-wake to omit the corresponding add-on.
-local core = "runtime/kindlehf-v2025.10/koreader/frontend/"
+local core = root .. "runtime/kindlehf-v2025.10/koreader/frontend/"
 package.path = core .. "?.lua;" .. package.path
 
 local function noop() end
@@ -75,7 +76,7 @@ require("apps/reader/readerui")
 load_methods("device/input.lua", "Input", Input,
     { "newFrame", "clearTimeouts", "resetState", "inhibitInput" }, { logger = logger })
 if arg[1] ~= "--baseline" then
-    dofile("addons/patches/28-reset-scroll-on-input-reset.lua")
+    dofile(root .. "addons/patches/28-reset-scroll-on-input-reset.lua")
 end
 
 local function expect_refresh(label, expected)
@@ -225,7 +226,7 @@ Input:resetState()
 expect_refresh("input reset outside Reader", nil)
 print("Scroll reset behavior verified with both avoid_flashing_ui settings")
 
-assert(loadfile(assert(arg[0]:match("^(.*[/])")) .. "test-scroll-reset/wake.lua")){
-    Device = Device, expect_refresh = expect_refresh, load_methods = load_methods,
+assert(loadfile(tools .. "test-scroll-reset/wake.lua")){
+    root = root, Device = Device, expect_refresh = expect_refresh, load_methods = load_methods,
     logger = logger, noop = noop, preload = preload, Screen = Screen, UIManager = UIManager,
 }()

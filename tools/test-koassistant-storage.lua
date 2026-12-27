@@ -1,4 +1,4 @@
-local directory = assert(arg[0]:match("^(.*[/])")) .. "test-koassistant-storage/"
+local directory = (arg[0]:match("^(.*[/])") or "./") .. "test-koassistant-storage/"
 local function scenario(name, inputs)
     return assert(loadfile(directory .. name .. ".lua"))(inputs)
 end
