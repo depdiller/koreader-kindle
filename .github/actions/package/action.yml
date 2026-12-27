@@ -17,7 +17,7 @@ runs:
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends luajit lua-lpeg python3-jsonschema python3-pypdf qemu-user libc6-armhf-cross libgcc-s1-armhf-cross python3-pil
+        sudo apt-get install -y --no-install-recommends luajit lua-lpeg libutf8proc-dev python3-jsonschema python3-pypdf qemu-user libc6-armhf-cross libgcc-s1-armhf-cross python3-pil
     - name: Validate UI surface registration
       shell: bash
       run: |
