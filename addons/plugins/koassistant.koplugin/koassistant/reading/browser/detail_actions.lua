@@ -6,6 +6,7 @@ local Occurrences = require("koassistant.reading.parser.occurrences")
 
 local function addSearch(self, buttons_rows, item, category_key, title, source, nav_context, currentViewer)
     local self_ref = self
+    local menu = self.menu
     -- Book locations and search terms for searchable categories.
     if not Occurrences.excluded[category_key] then
         local search_row = {}
@@ -13,6 +14,7 @@ local function addSearch(self, buttons_rows, item, category_key, title, source, 
         table.insert(search_row, {
             text = _("Appearances"),
             callback = function()
+                if not self_ref:_ownsMenu(menu) or self_ref._detail_viewer ~= currentViewer() then return end
                 if self_ref.ui and self_ref.ui.document then
                     -- Don't close viewer here; it stays visible as a loading screen
                     -- while distribution computes, then closes in _buildDistributionView

@@ -69,8 +69,12 @@ local function session()
         json = {}, logger = {}, koassistant_gettext = identity,
         koassistant_action_cache = { getUserAliases = empty, getAvailableArtifactsWithPinned = empty },
         koassistant_constants = { getEmojiText = function(_, text) return text end },
-        ["koassistant_ui.action_grid"] = {}, ["koassistant_ui.action_menu"] = {},
-        ["koassistant_ui.xray_viewport"] = { watch = identity },
+        ["koassistant_ui.action_grid"] = { buttonHeight = function() return 40 end },
+        ["koassistant_ui.action_menu"] = {},
+        ["koassistant_ui.xray_viewport"] = {
+            watch = identity,
+            Viewer = Widget:extend{ onClose = function(viewer) ui:close(viewer) end },
+        },
         ["koassistant_ui.xray_connections"] = {},
     }
     for name in ("menu buttondialog button textwidget container/centercontainer infomessage"):gmatch("%S+") do

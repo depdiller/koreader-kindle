@@ -5,6 +5,32 @@ local T = require("ffi/util").template
 
 local Navigation = {}
 
+-- A library X-Ray has no document. In a reader the instance AND its path
+-- must still match the opening, including when a file is reopened in place.
+function Navigation.ownsOpening(self, opening)
+    if not opening or self._opening ~= opening or not rawequal(self.ui, opening.ui) then return false end
+    local document = self.ui and self.ui.document
+    return rawequal(document, opening.document) and (not document or document.file == opening.file)
+end
+
+function Navigation.ownsMenu(self, menu)
+    return menu and self.menu == menu and self:_ownsOpening(self._opening)
+end
+
+-- A menu is reused when navigating between lists. Wrap newly built rows once,
+-- before they can be tapped. Returning to a saved list reuses its callbacks.
+function Navigation.bindRows(self, items)
+    local menu = self.menu
+    for _, row in ipairs(items) do
+        local callback = row.callback
+        if callback then
+            row.callback = function(...)
+                if self:_ownsMenu(menu) and menu.item_table == items then return callback(...) end
+            end
+        end
+    end
+end
+
 --- Build the main title for the browser
 --- @return string title
 function Navigation:buildMainTitle()
@@ -56,6 +82,7 @@ function Navigation:navigateForward(title, items, focus_idx)
 
     -- Add to paths so back arrow becomes enabled via updatePageInfo
     table.insert(self.menu.paths, true)
+    self:_bindRows(items)
     self.menu:switchItemTable(title, items, focus_idx)
 end
 
@@ -77,6 +104,7 @@ function Navigation:navigateBack()
     if #self.nav_stack == 0 then
         -- Back at root — rebuild to reflect any new artifacts (wiki, pins)
         local fresh_items = self:buildCategoryItems()
+        self:_bindRows(fresh_items)
         self.menu:switchItemTable(self:buildMainTitle(), fresh_items, -1)
     else
         self.menu:switchItemTable(prev.title, prev.items)

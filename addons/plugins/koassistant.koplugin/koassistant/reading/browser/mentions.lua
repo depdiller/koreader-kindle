@@ -79,7 +79,6 @@ local function showResults(self_ref, chapter, is_all, chapter_title, found)
     local items = {}
 
     -- Chapter picker button at top
-    local menu = self_ref.menu
     local picker_label
     local chapter_depth = type(chapter) == "table" and chapter.depth or nil
     if is_all then
@@ -102,7 +101,6 @@ local function showResults(self_ref, chapter, is_all, chapter_title, found)
         mandatory_dim = true,
         bold = true,
         callback = function()
-            if self_ref.menu ~= menu then return end
             self_ref:showChapterPicker(chapter)
         end,
         separator = true,

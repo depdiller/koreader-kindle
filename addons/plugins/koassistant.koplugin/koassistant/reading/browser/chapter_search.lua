@@ -37,6 +37,8 @@ local function pickTerm(self_ref, ch_text_lower, search_name, alias_terms, navig
 end
 
 local function searchChapter(self_ref, captured_chapter, item, category_key, item_title)
+    local opening, menu = self_ref._opening, self_ref.menu
+    if not self_ref:_ownsMenu(menu) then return end
     local captured_ui = self_ref.ui
     local document = captured_ui and captured_ui.document
     if not document or not captured_ui.search then return end
@@ -45,13 +47,10 @@ local function searchChapter(self_ref, captured_chapter, item, category_key, ite
 
     -- The browser menu closes before the search. ReaderUI can outlive or
     -- replace its document, including a new instance at the very same path.
-    local opening, menu = self_ref._opening, self_ref.menu
-    local file, search = document.file, captured_ui.search
+    local search = captured_ui.search
     local plugin, scope = self_ref.metadata.plugin, self_ref.scope
     local function isCurrent()
-        return self_ref._opening == opening and self_ref.ui == captured_ui
-            and rawequal(captured_ui.document, document)
-            and document.file == file and captured_ui.search == search
+        return self_ref:_ownsOpening(opening) and captured_ui.search == search
             and self_ref.metadata and self_ref.metadata.plugin == plugin and self_ref.scope == scope
     end
 
@@ -66,6 +65,7 @@ local function searchChapter(self_ref, captured_chapter, item, category_key, ite
             end
         end
         UIManager:close(menu)
+        if not isCurrent() then return end
         captured_ui:handleEvent(Event:new("GotoPage", captured_chapter.start_page))
         UIManager:scheduleIn(0.2, function()
             if not isCurrent() then return end

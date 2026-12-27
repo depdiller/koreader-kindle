@@ -13,6 +13,7 @@ end
 function Windows.dismiss(browser)
     close(browser, "_spoiler_dialog")
     close(browser, "_chapter_picker")
+    close(browser, "_search_picker")
 end
 
 -- Both forms of the TOC are separate full-screen containers above the browser.
@@ -20,16 +21,17 @@ end
 function Windows.showPicker(browser, container, picker)
     Windows.dismiss(browser)
     local menu = browser.menu
-    local function guard(callback)
+    local function guard(callback, closing)
         return function(...)
             if browser.menu ~= menu or browser._chapter_picker ~= container
                     or not UIManager:isWidgetShown(container) then return true end
+            if not closing and not browser:_ownsMenu(menu) then return true end
             return callback(...)
         end
     end
     picker.onMenuSelect = guard(picker.onMenuSelect)
     picker.onMenuHold = guard(picker.onMenuHold)
-    picker.close_callback = guard(function() Windows.dismiss(browser) end)
+    picker.close_callback = guard(function() Windows.dismiss(browser) end, true)
     local on_close = container.onCloseWidget
     container.onCloseWidget = function(widget)
         if browser._chapter_picker == widget then
@@ -49,7 +51,7 @@ function Windows.confirm(browser, message, reveal, stacked)
     local function dismiss()
         if browser._spoiler_dialog ~= dialog or not UIManager:isWidgetShown(dialog) then return false end
         close(browser, "_spoiler_dialog")
-        return browser.menu == menu and browser._chapter_picker == picker
+        return browser:_ownsMenu(menu) and browser._chapter_picker == picker
     end
     local cancel = { text = _("Cancel"), callback = dismiss }
     local accept = {

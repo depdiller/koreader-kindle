@@ -46,6 +46,8 @@ function Scan:showItemDistribution(item, category_key, item_title, detail_contex
 
     local self_ref = self
     scheduleForMenu(self_ref, 0.2, function()
+        local viewer = detail_context and detail_context.dismiss_viewer
+        if viewer and self_ref._detail_viewer ~= viewer then return end
         -- Get all chapters (pass coverage_page for spoiler gating)
         local chapters, toc_info = Chapters.all(self_ref.ui, nil, self_ref.coverage_page, self_ref.scope)
         if not chapters then

@@ -132,6 +132,13 @@ local function stalePicker(change)
         browser:show(browser.xray_data, browser.metadata, reader)
     elseif change == "release" then
         plugin:onCloseDocument()
+    elseif change == "close" then
+        ui:close(browser.menu)
+        assert(not old.shown and not browser._search_picker)
+    elseif change == "path" then
+        reader.document.file = "B"
+    elseif change == "A" or change == "B" then
+        reader.document = document(change, true)
     else
         ui:close(old)
     end
@@ -176,7 +183,7 @@ check(scopes, "cancel")
 check(scopes, "dismiss")
 check(scopes, "book")
 check(scopes, "scope")
-for _, change in ipairs{ "dismiss", "replace", "reopen", "release" } do
+for _, change in ipairs{ "dismiss", "replace", "reopen", "release", "close", "path", "A", "B" } do
     check(stalePicker, change)
 end
 for _, mode in ipairs{ "plain", "regex", "pdf" } do

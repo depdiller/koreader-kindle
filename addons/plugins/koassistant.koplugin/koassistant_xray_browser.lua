@@ -100,6 +100,9 @@ XrayBrowser.showMentions = Mentions.showMentions
 XrayBrowser.showChapterItemsAt = ChapterItems.showChapterItemsAt
 XrayBrowser.showItemDistribution = Scan.showItemDistribution
 XrayBrowser._buildDistributionView = Distribution._buildDistributionView
+XrayBrowser._ownsOpening = Navigation.ownsOpening
+XrayBrowser._ownsMenu = Navigation.ownsMenu
+XrayBrowser._bindRows = Navigation.bindRows
 
 --- Show the top-level X-Ray category menu
 --- @param xray_data table Parsed JSON structure
@@ -126,7 +129,7 @@ function XrayBrowser:releaseReader(plugin)
     Overlay.dismiss(self)
     Windows.dismiss(self)
     for _, key in ipairs{
-        "_search_picker", "_artifacts_dialog", "_pinned_group_dialog",
+        "_artifacts_dialog", "_pinned_group_dialog",
         "_section_group_dialog", "_wiki_group_dialog", "options_dialog", "_source_viewer",
         "_detail_viewer", "menu",
     } do

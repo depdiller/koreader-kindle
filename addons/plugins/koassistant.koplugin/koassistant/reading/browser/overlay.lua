@@ -19,7 +19,7 @@ local function showSearchReturnButton(browser, return_state)
 
     local document = return_state.ui and return_state.ui.document
     local margin = Screen:scaleBySize(12)
-    local opening, file = browser._opening, document and document.file
+    local opening = browser._opening
     local btn
     btn = Button:new{
         text = _("← X-Ray"),
@@ -32,8 +32,7 @@ local function showSearchReturnButton(browser, return_state)
             -- the window stack during UIManager's toast event dispatch phase
             UIManager:nextTick(function()
                 local ui = return_state.ui
-                if browser._opening ~= opening or browser.ui ~= ui or not document
-                        or not rawequal(ui.document, document) or document.file ~= file
+                if not browser:_ownsOpening(opening) or not rawequal(browser.ui, ui) or not document
                         or not browser.metadata or browser.metadata.plugin ~= return_state.plugin_ref then return end
                 -- Close KOReader's search dialog(s) if still open
                 if ui and ui.search then
@@ -99,7 +98,7 @@ local function showSearchReturnButton(browser, return_state)
     local function pollSearchActive()
         if browser._search_return_overlay ~= btn then return end
         local search = return_state.ui and return_state.ui.search
-        if not search then
+        if not browser:_ownsOpening(opening) or not search then
             dismissSearchReturnButton(browser)
             return
         end

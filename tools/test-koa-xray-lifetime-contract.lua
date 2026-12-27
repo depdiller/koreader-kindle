@@ -111,6 +111,86 @@ local function staleReturn()
     assert(not next(ui.windows) and not next(ui.tasks))
 end
 
+-- A result can still be on screen when ReaderUI replaces its document. Exercise
+-- the tap itself, before the search or the PDF alias chooser has been created.
+local function staleTap(mode, change)
+    local ui, browser, reader, plugin, open = fixture.session()
+    local pdf = mode == "pdf" or mode == "alias"
+    local original = fixture.document("A", pdf)
+    reader.document = original
+    open("second")
+    local action
+    if mode == "mentions" then
+        for _, row in ipairs(browser.menu.item_table) do
+            if row.text == "Mentions" then action = row.callback end
+        end
+    elseif mode == "back" then
+        action = browser.menu.onReturn
+    else
+        local item = { name = "Alice" }
+        if mode == "alias" or mode == "regex" then item.aliases = { "Lila" } end
+        if pdf then
+            browser:showItemDistribution(item, "characters", item.name)
+            ui:take(0.2)()
+            action = browser.menu.item_table[3].callback
+            -- A missing cache entry must not cause a stale PDF read.
+            browser._text_cache, original.last_read = nil, 0
+        else
+            browser:_buildDistributionView(item, "characters", item.name, {
+                chapters = {{ start_page = 3, end_page = 4, title = "Three" }},
+                chapter_counts = { 1 }, max_count = 1, has_toc = true,
+            }, false)
+            action = browser.menu.item_table[1].callback
+        end
+    end
+    if change == "reopen" then open("second")
+    elseif change == "release" then plugin:onCloseDocument()
+    elseif change == "close" then ui:close(browser.menu)
+    elseif change == "path" then original.file = "B"
+    elseif change == "missing" then reader.document = nil
+    else reader.document = fixture.document(change, pdf) end
+    local menu, last = browser.menu, ui.last
+    action()
+    local reason = mode .. " tap after " .. change
+    assert(not reader.jumped and not next(ui.tasks) and not next(reader.search.calls), reason)
+    assert(original.last_read == 0 and (not reader.document or reader.document.last_read == 0), reason)
+    assert(menu == browser.menu and ui.last == last and not browser._search_picker, reason)
+    plugin:onCloseDocument()
+    assert(not next(ui.windows))
+end
+
+local function leftResults()
+    local ui, browser, reader, plugin = start()
+    local item = { name = "Alice" }
+    local function appearances()
+        browser:showItemDetail(item, "characters", item.name)
+        local button = browser._detail_viewer.buttons_table[1][1]
+        assert(button.text == "Appearances")
+        button.callback()
+        return button.callback
+    end
+    local stale = appearances()
+    ui:close(browser._detail_viewer)
+    ui:take(0.2)()
+    stale()
+    assert(reader.document.last_read == 0 and not next(browser.nav_stack) and not next(ui.tasks))
+
+    -- Back replaces the list inside the same Menu. Neither a saved row nor
+    -- an already confirmed scan may operate on the restored list.
+    appearances()
+    ui:take(0.2)()
+    local scan = browser.menu.item_table[1].callback
+    scan()
+    ui.last.buttons[1][2].callback()
+    browser.menu.onReturn()
+    local restored = browser.menu.item_table
+    scan()
+    ui:take(0.2)()
+    assert(reader.document.last_read == 2 and browser.menu.item_table == restored)
+    assert(not browser._spoiler_dialog and not next(ui.tasks))
+    plugin:onCloseDocument()
+end
+
 local function pending()
     local ui, browser, reader, plugin = start()
     local refs = setmetatable({ reader = reader, document = reader.document }, { __mode = "v" })
@@ -140,6 +220,13 @@ for _, kind in ipairs{ "mentions", "chapter", "distribution" } do
 end
 for _, change in ipairs{ "same", "A", "B" } do check(reopen, change) end
 check(staleReturn)
+for _, mode in ipairs{ "mentions", "plain", "regex", "pdf", "alias" } do
+    for _, change in ipairs{ "missing", "path", "A", "B", "reopen", "release", "close" } do
+        check(staleTap, mode, change)
+    end
+end
+check(staleTap, "back", "reopen")
+check(leftResults)
 check(released)
 assert(#errors == 0, table.concat(errors, "\n"))
 print("KOAssistant X-Ray scan ownership, reopened menus and per-visit caches passed")

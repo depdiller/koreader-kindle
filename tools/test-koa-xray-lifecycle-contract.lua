@@ -43,6 +43,7 @@ local modules = {
     ["koassistant.app.cache.staleness"] = function(_, _, _, info) assert(info.skip_stale_popup) end,
     ["koassistant.reading.browser.setup"] = function(browser, data, metadata, reader)
         browser.ui, browser.metadata, browser.xray_data = reader, metadata, data
+        browser._opening = { ui = reader, document = reader.document, file = reader.document.file }
     end,
     ["koassistant.reading.browser.main_menu"] = function(browser)
         opened[#opened + 1] = browser.metadata.book_file

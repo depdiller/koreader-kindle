@@ -45,7 +45,7 @@ end
 --- @param data table Mutable distribution state {chapters, chapter_counts, max_count, ...}
 --- @param is_refresh boolean If true, update menu in-place; if false, navigateForward
 function Distribution:_buildDistributionView(item, category_key, item_title, data, is_refresh, detail_context)
-    local self_ref, menu = self, self.menu
+    local self_ref = self
     local chapters = data.chapters
     local chapter_counts = data.chapter_counts
     local count_width = data.max_count > 0 and #tostring(data.max_count) or 1
@@ -77,7 +77,6 @@ function Distribution:_buildDistributionView(item, category_key, item_title, dat
             bold = true,
             separator = true,
             callback = function()
-                if self_ref.menu ~= menu then return end
                 if self_ref.scope and not data.spoiler_warned then
                     Windows.confirm(self_ref,
                         _("This will scan beyond this Section X-Ray's scope.\n\nReveal all mentions?"), scanAll)
@@ -123,7 +122,6 @@ function Distribution:_buildDistributionView(item, category_key, item_title, dat
                 mandatory_dim = true,
                 dim = true,
                 callback = function()
-                    if self_ref.menu ~= menu then return end
                     reveal(self_ref, data, captured_i, item, category_key, item_title)
                 end,
             })
@@ -138,7 +136,6 @@ function Distribution:_buildDistributionView(item, category_key, item_title, dat
                 mandatory = Counts.bar(count, data.max_count, nil, count_width),
                 mandatory_dim = (count == 0),
                 callback = function()
-                    if self_ref.menu ~= menu then return end
                     if count > 0 then
                         searchChapter(self_ref, captured_chapter, item, category_key, item_title)
                     else
@@ -163,6 +160,7 @@ function Distribution:_buildDistributionView(item, category_key, item_title, dat
     if is_refresh then
         -- Update menu in-place, preserving scroll position
         self.current_title = title
+        self:_bindRows(items)
         self.menu:switchItemTable(title, items, data._focus_idx)
     else
         -- For section X-Rays, scroll to current chapter (or first in-scope)
