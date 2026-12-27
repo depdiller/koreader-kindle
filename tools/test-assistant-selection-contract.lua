@@ -1,5 +1,6 @@
 -- Drive the installed callbacks, including the point where KOReader discards a selection.
-local root = "addons/plugins/koassistant.koplugin/"
+local tools = arg[0]:match("^(.*[/])") or "./"
+local fixture = dofile(tools .. "test-assistant-fixture.lua")
 local function noop() end
 local function identity(v) return v end
 local widget = { extend = function(_, spec) return spec end }
@@ -78,15 +79,14 @@ local modules = {
     ["prompts.system_prompts"] = { getEffectiveDictionaryLanguage = function() return "French" end },
     device = { hasClipboard = function() return true end }, logger = { info = noop, warn = noop },
     koassistant_languages = { getAllIds = noop }, koassistant_gettext = identity,
-    koassistant_dialogs = dialogs, koassistant_request = dofile(root .. "koassistant_request.lua"),
+    koassistant_dialogs = dialogs, koassistant_constants = {}, koassistant_settings_schema = {},
+    ["koassistant_ui.prompts_manager"] = {}, ["koassistant_ui.settings_manager"] = {},
+    doi_resolver = {},
     action_service = { new = function() return service end, getActionDisplayText = function(a) return a.id end },
 }
-local env = setmetatable({
-    require = function(name) return modules[name] or {} end,
-    dofile = function(path) assert(path == root .. "configuration.lua") return base end,
-}, { __index = _G })
-local plugin = setfenv(assert(loadfile(root .. "main.lua")), env)()
-plugin.ui = ui
+local env = fixture(modules, base)
+local plugin = setmetatable({ ui = ui }, { __index = env.loadMain() })
+assert(env.configuration_loaded, "Plugin did not read its own configuration")
 plugin.settings = { readSetting = function(_, key) assert(key == "features") return settings end }
 for _, method in ipairs({
     "initSettings", "onDispatcherRegisterActions", "patchDocSettingsForChatIndex", "registerToMainMenu",

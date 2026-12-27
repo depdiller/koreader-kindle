@@ -1,6 +1,7 @@
 -- Run from the repository root with luajit tools/test-assistant-compose-contract.lua.
 -- Drive the real Send button and response dialog with simulated windows, storage and provider.
-local root = "addons/plugins/koassistant.koplugin/"
+local tools = arg[0]:match("^(.*[/])") or "./"
+local fixture = dofile(tools .. "test-assistant-fixture.lua")
 local function empty() return {} end
 local function noop() end
 local function spec(_, opts) return opts end
@@ -73,7 +74,9 @@ local modules = {
     ["ui/uimanager"] = ui, ["ui/widget/inputdialog"] = Input, ["ui/widget/infomessage"] = { new = spec },
     ["ui/font"] = { getFace = noop }, ["apps/reader/readerui"] = { instance = reader },
     logger = { info = noop, warn = noop }, koassistant_gettext = function(text) return text end,
-    koassistant_constants = { getEmojiText = spec },
+    koassistant_constants = { getEmojiText = spec }, action_service = {}, message_builder = {},
+    koassistant_pinned_manager = {},
+    ["prompts.system_prompts"] = { buildUnifiedSystem = function() return "Test system prompt" end },
     ["koassistant_ui.action_menu"] = { close = noop }, ["koassistant_ui.reply_composer"] = { focusedButtons = function(rows) return rows end },
     koassistant_chatgptviewer = { new = spec, closeComposerOverlay = noop,
         showPartialResponse = function(text, options) partial = { text = text, options = options } end },
@@ -84,21 +87,9 @@ local modules = {
     end },
 }
 modules["koassistant_ui.answer_windows"] = { shown = function(widget) return ui:isWidgetShown(widget) end }
-local globals = {}
-local env = setmetatable({ _G = globals, package = { loaded = modules }, dofile = empty,
-    require = function(name)
-        if modules[name] then return modules[name] end
-        if name == "koassistant_compose" or name == "koassistant_chat_save"
-                or name == "koassistant_request_owner" or name == "koassistant_request" then
-            return dofile(root .. name .. ".lua")
-        end
-        return {}
-    end,
-}, { __index = _G })
-local show = setfenv(assert(loadfile(root .. "koassistant_dialogs.lua")), env)().showChatGPTDialog
-for i = 1, debug.getinfo(show, "u").nups do
-    if debug.getupvalue(show, i) == "buildUnifiedRequestConfig" then debug.setupvalue(show, i, noop) end
-end
+local globals = fixture(modules, {})
+local show = globals.require("koassistant_dialogs").showChatGPTDialog
+assert(globals.configuration_loaded, "Dialogs did not read the plugin configuration")
 local function open(focused, autosave)
     local features = { _focused_composer = focused, _hide_artifacts = true, auto_save_all_chats = autosave,
         _compose_include_nearby = true, _compose_nearby_text = "Before. After." }
@@ -116,6 +107,7 @@ end
 
 local first = open(false, true)
 local a = send(first)
+assert(a.config.system == "Test system prompt", "Composer skipped the request configuration")
 local second = send(open(false, false))
 second.done(true, "answer B")
 local b = assert(globals.ActiveChatViewer)
@@ -204,7 +196,7 @@ tick()
 assert(globals.ActiveChatViewer == active and #saves == 2 and #notices == 0)
 
 -- Exercise the isolated state machine and request formatting without UI fixtures.
-local Compose = dofile(root .. "koassistant_compose.lua")
+local Compose = globals.require("koassistant_compose")
 local function current() return false end
 local function getReader() return reader end
 local state = { source = Compose.source(reader, "A.epub", getReader) }
@@ -220,7 +212,7 @@ assert(book.messages[1].content == '[Context]\nBook: "Book"\n' and book.messages
 local xray = History:new()
 Compose.addQuestion(xray, {}, "ask", "text", nil, "X-Ray")
 assert(#xray.messages[1].sources == 0 and xray.messages[1].content:find("X-Ray", 1, true))
-dofile("tools/test-assistant-compose-contract/autosave.lua")({
+dofile(tools .. "test-assistant-compose-contract/autosave.lua")({
     reader = reader, reader_class = class, files_class = modules["apps/filemanager/filemanager"],
     plugin = plugin, globals = globals, ui = ui, store = store, saves = saves,
     show = show, send = send, tick = tick,

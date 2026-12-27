@@ -1,9 +1,9 @@
 local tools = arg[0]:match("^(.*[/])") or "./"
 local root = tools .. "../"
 local packaged = arg[2]
+if arg[1] == "--packaged" then assert(packaged, "Expected --packaged KOREADER_DIRECTORY") end
 local core = (packaged or root .. "runtime/kindlehf-v2025.10/koreader") .. "/frontend/"
 local addons = packaged or root .. "addons"
-local plugin = addons .. "/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua"
 
 local function loadMethod(file, class, method, env)
     local stream = assert(io.open(file))
@@ -185,14 +185,15 @@ local function testShow()
     print("Dialog ownership show and retry passed")
 end
 
-local testNotes = assert(loadfile(tools .. "test-dialog-ownership/notes.lua")){
-    source = not packaged, addons = addons, assertStack = assertStack, core = core, Event = Event,
-    identity = identity, loadMethod = loadMethod, logger = logger, noop = noop,
-    plugin = plugin, UIManager = UIManager, widget = widget,
-}
-
 if arg[1] ~= "--notes" then
     testLifecycle()
     testShow()
 end
-if arg[1] ~= "--lifecycle" then testNotes() end
+if arg[1] ~= "--lifecycle" then
+    local testNotes = assert(loadfile(tools .. "test-dialog-ownership/notes.lua")){
+        source = not packaged, addons = addons, assertStack = assertStack, core = core, Event = Event,
+        identity = identity, loadMethod = loadMethod, logger = logger, noop = noop,
+        assistant = dofile(tools .. "test-assistant-fixture.lua"), UIManager = UIManager, widget = widget,
+    }
+    testNotes()
+end

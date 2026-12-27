@@ -9,7 +9,7 @@ local tap = controls.tap
 local dismiss = controls.dismiss
 local row = controls.row
 local saved = controls.saved
-local replace = controls.replace
+local replaceQuery = controls.replaceQuery
 
 return function(plugin, probe)
     local fixture = "offline-fixture-123456"
@@ -39,15 +39,20 @@ return function(plugin, probe)
     press(target)
     assert(saved(plugin).features.model == model and not ui:isWidgetShown(picker))
     dismiss("Model: ")
-    local query = require("koassistant_gpt_query")
     for _, success in ipairs({true, false}) do
         local observed
-        replace(query, "query", function(messages, config, callback)
+        local restore = replaceQuery(function(messages, config, callback)
             observed = config
             callback(success, success and "Connection successful" or nil, "offline")
-        end, function() plugin:testProviderConnection() end)
-        dismiss("Testing connection...")
-        coroutine.yield(0.15)
+        end)
+        local ok, err = xpcall(function()
+            plugin:testProviderConnection()
+            dismiss("Testing connection...")
+            -- The connection probe sends on a 100 ms timer.
+            coroutine.yield(0.15)
+        end, debug.traceback)
+        restore()
+        assert(ok, err)
         assert(observed and observed.model == model and observed.provider == "openai" and not observed.features.enable_streaming)
         local result = top(success and "Connection test successful!" or "Connection test failed: offline")
         if success then assert(result.text:find(model, 1, true) and result.text:find("Connection successful", 1, true)) end

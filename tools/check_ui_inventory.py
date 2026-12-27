@@ -2,11 +2,13 @@
 """Measure the exact installed UI owners and verify UI impact selection."""
 
 import argparse
+import hashlib
 import json
 import subprocess
 from pathlib import Path
 from zipfile import ZipFile
 
+from delivery.proof.contracts import PLUGIN, owner_source
 from delivery.proof.fixtures import fixture_sha256
 from dependencies import ROOT
 from regression_evidence import CATALOG, REGISTRY, changed_paths, commit_id, git, impact, read_json
@@ -23,32 +25,62 @@ FIXTURES = ("tools/regression/ui-surfaces.json", "tools/validate_ui_registry.py"
             "tools/regression_evidence.py", "tools/check_ui_inventory.py")
 
 
-def installed_project_sources(archive):
-    patches = "koreader/patches/"
-    with ZipFile(archive) as distribution:
-        inventory = {name.removeprefix(patches) for name in distribution.namelist()
-                     if name.startswith(patches) and name.endswith(".lua")}
-        core = distribution.read("koreader/git-rev").decode("ascii").strip()
-    return core, {("addons/modules/" if name.startswith("kindlehf/") else "addons/patches/") + name: patches + name
-                  for name in inventory}
+def tracked_lua(commit):
+    # One tree read for all modules instead of spawning git show for each source.
+    records = git("ls-tree", "-r", "-z", commit, "--", "addons/patches", "addons/modules", PLUGIN)
+    result = {}
+    for entry in records.split(b"\0"):
+        if entry.endswith(b".lua"):
+            metadata, name = entry.decode().split("\t", 1)
+            result[name] = metadata.split()[2]
+    return result
+
+
+def shipped_path(name):
+    if not name.endswith(".lua"):
+        return None
+    if name.startswith("koreader/patches/"):
+        relative = name.removeprefix("koreader/patches/")
+        return ("addons/modules/" if relative.startswith("kindlehf/") else "addons/patches/") + relative
+    if name.startswith(PLUGIN.replace("addons/", "koreader/", 1)):
+        return "addons/" + name.removeprefix("koreader/")
+    return None
+
+
+def verify_lua(distribution, tracked, owners):
+    sources = {}
+    for name in distribution.namelist():
+        path = shipped_path(name)
+        if path is not None:
+            if path in sources:
+                raise ValueError(f"Duplicate installed Lua source {path}")
+            sources[path] = name
+    if not tracked or tracked.keys() != sources.keys():
+        raise ValueError(f"Installed project Lua differs from committed paths: {sorted(tracked.keys() ^ sources.keys())}")
+    result = {}
+    for path, oid in sorted(tracked.items()):
+        source = owner_source(path)
+        if not owners.get(source):
+            raise ValueError(f"Missing registered owners for {path}")
+        data = distribution.read(sources[path])
+        header = f"blob {len(data)}\0".encode()
+        # Git object identity, matching this repository's object format.
+        digest = hashlib.new("sha1" if len(oid) == 40 else "sha256", usedforsecurity=False)
+        digest.update(header)
+        digest.update(data)
+        if digest.hexdigest() != oid:
+            raise ValueError(f"Shipped content differs from {path}")
+        result[path] = sorted(owners[source])
+    return result
 
 
 def observe(archive, ref, owners):
     commit = commit_id(ref)
-    core, sources = installed_project_sources(archive)
-    tracked = {name.decode("utf-8") for name in
-               git("ls-tree", "-r", "--name-only", "-z", commit, "--", "addons/patches", "addons/modules").split(b"\0")
-               if name.endswith(b".lua")}
-    if not tracked or tracked != sources.keys():
-        raise ValueError(f"{archive}: installed project Lua differs from committed paths")
-    if unmapped := tracked - owners.keys():
-        raise ValueError(f"{archive}: missing registered owners for {sorted(unmapped)}")
     with ZipFile(archive) as distribution:
-        for path, entry in sources.items():
-            if distribution.read(entry) != git("show", f"{commit}:{path}"):
-                raise ValueError(f"{archive}: shipped content differs from {path}")
+        core = distribution.read("koreader/git-rev").decode("ascii").strip()
+        verified = verify_lua(distribution, tracked_lua(commit), owners)
     return {"source": commit, "distribution_sha256": checked_distribution(archive), "core": core,
-            "owners": {path: sorted(owners[path]) for path in sorted(tracked)}}
+            "owners": verified}
 
 
 def exercise_controls(catalog, registry):
@@ -114,7 +146,7 @@ def build_row(directory, root, archives, refs, write=False):
             "distribution_sha256": observation["distribution_sha256"],
         }
     comparison = directory / f"{CASE}.json"
-    covered = {side: sorted(owners.keys() & set(observed[side]["owners"])) for side in SIDES}
+    covered = {side: sorted(observed[side]["owners"]) for side in SIDES}
     if set(covered["base"]) - set(covered["candidate"]):
         raise ValueError("The candidate dropped a reviewed UI owner from the ZIP")
     changed = changed_paths(observed["base"]["source"], observed["candidate"]["source"])

@@ -1,0 +1,97 @@
+return function(_)
+    -- Content Format submenu
+    return {
+        id = "content_format",
+        type = "submenu",
+        text = _("Content Format"),
+        items = {
+            {
+                id = "output_format",
+                type = "dropdown",
+                text = _("LLM Output Format"),
+                path = "features.output_format",
+                default = "markdown",
+                options = {
+                    { value = "markdown", label = _("Markdown") },
+                    { value = "plain_text", label = _("Structured Plain Text") },
+                },
+                help_text = _("Controls how the AI formats its responses.\n\nMarkdown: standard formatting with # headers, **bold**, etc. Best when rendered.\n\nStructured Plain Text: uses ALL CAPS headings, dashes for lists, indentation for code. Better for KOReader notes and plain text display."),
+                separator = true,
+            },
+            {
+                id = "export_style",
+                type = "dropdown",
+                text = _("Export Style"),
+                path = "features.export_style",
+                default = "markdown",
+                options = {
+                    { value = "markdown", label = _("Markdown") },
+                    { value = "text", label = _("Plain Text") },
+                },
+                help_text = _("Markdown uses # headers and **bold**. Plain text uses simple formatting."),
+            },
+            {
+                id = "copy_content",
+                type = "dropdown",
+                text = _("Copy Content"),
+                path = "features.copy_content",
+                default = "full",
+                options = {
+                    { value = "ask", label = _("Ask every time") },
+                    { value = "full", label = _("Full (metadata + chat)") },
+                    { value = "qa", label = _("Question + Response") },
+                    { value = "response", label = _("Last response only") },
+                    { value = "everything", label = _("Everything (debug)") },
+                },
+                help_text = _("What to include when copying chat to clipboard."),
+            },
+            {
+                id = "note_content",
+                type = "dropdown",
+                text = _("Note Content"),
+                path = "features.note_content",
+                default = "qa",
+                options = {
+                    { value = "ask", label = _("Ask every time") },
+                    { value = "full", label = _("Full (metadata + chat)") },
+                    { value = "qa", label = _("Question + Response") },
+                    { value = "response", label = _("Last response only") },
+                    { value = "everything", label = _("Everything (debug)") },
+                },
+                help_text = _("What to include when saving to note."),
+            },
+            {
+                id = "export_content",
+                type = "dropdown",
+                text = _("Save to File Content"),
+                path = "features.export_content",
+                default = "global",
+                options = {
+                    { value = "global", label = _("Follow Copy Content") },
+                    { value = "ask", label = _("Ask every time") },
+                    { value = "full", label = _("Full (metadata + chat)") },
+                    { value = "qa", label = _("Question + Response") },
+                    { value = "response", label = _("Last response only") },
+                    { value = "everything", label = _("Everything (debug)") },
+                },
+                help_text = _("What to include when saving chat to file. 'Follow Copy Content' uses your Copy Content setting."),
+            },
+            {
+                id = "history_copy_content",
+                type = "dropdown",
+                text = _("Chat History Export"),
+                path = "features.history_copy_content",
+                default = "ask",
+                options = {
+                    { value = "global", label = _("Follow Copy Content") },
+                    { value = "ask", label = _("Ask every time") },
+                    { value = "full", label = _("Full (metadata + chat)") },
+                    { value = "qa", label = _("Question + Response") },
+                    { value = "response", label = _("Last response only") },
+                    { value = "everything", label = _("Everything (debug)") },
+                },
+                help_text = _("What to include when exporting from Chat History."),
+            },
+        },
+    }
+end

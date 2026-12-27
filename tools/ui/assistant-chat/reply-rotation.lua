@@ -10,31 +10,20 @@ return function(reader, output, finish)
     local screen = Device.screen
     local original_rotation = screen:getRotationMode()
     local original_width = screen:getWidth()
-    local query_index, original_query
-    local index = 1
-    while true do
-        local name, value = debug.getupvalue(launch, index)
-        if not name then break end
-        if name == "queryChatGPT" then
-            query_index, original_query = index, value
-            break
-        end
-        index = index + 1
-    end
+    local restore
 
     local function run(action)
         local ok, err = xpcall(action, debug.traceback)
         if not ok then
-            if query_index then debug.setupvalue(launch, query_index, original_query) end
+            if restore then restore() end
             finish(false, err)
         end
     end
 
     run(function()
-        assert(query_index, "Could not install the local reply fixture")
         local pending, calls
         calls = 0
-        debug.setupvalue(launch, query_index, function(messages, _, callback)
+        restore = controls.replaceQuery(function(messages, _, callback)
             calls = calls + 1
             if calls == 1 then
                 callback(true, "Original answer before rotation.")
@@ -85,7 +74,8 @@ return function(reader, output, finish)
                 local complete = pending
                 pending = nil
                 complete(true, "Reply arrived while rotating.")
-                debug.setupvalue(launch, query_index, original_query)
+                restore()
+                restore = nil
                 UIManager:scheduleIn(0.3, function()
                     run(function()
                         local restored = assert(_G.ActiveChatViewer)

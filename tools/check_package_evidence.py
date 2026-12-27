@@ -34,7 +34,7 @@ __all__ = [
 SIDES = ("base", "candidate")
 COMMANDS = {
     "distribution": ("tools/check.sh", "tools/build.py", "tools/test-pdf-note-native.py",
-                     "tools/check_module_boundaries.py", "tools/regression/koassistant-limits.json",
+                     "tools/check_module_boundaries.py",
                      "tools/regression/ui-surfaces.json",
                      "tools/native_pdf_evidence.py", "tools/test-pdf-note-native.lua",
                      "tools/ui/fixtures/pdf-note-transaction.pdf"),

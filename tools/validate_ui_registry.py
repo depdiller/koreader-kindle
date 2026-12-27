@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 import dependencies
+from delivery.proof.contracts import PACKAGES
 from regression_evidence import CATALOG, REGISTRY, changed_paths, commit_id, impact, read_json, safe_relative
 from ui_test import argument_parser
 
@@ -32,10 +33,14 @@ def ids(values, context):
         raise ValueError(f"{context}: malformed ID")
 
 
-def paths(values, context):
+def paths(values, context, *, packages=False):
     words(values, context)
     for value in values:
         path = dependencies.ROOT / safe_relative(value)
+        if packages and value.startswith(PACKAGES) and "/" not in value[len(PACKAGES):] and path.is_dir():
+            if not any(path.rglob("*.lua")):
+                raise ValueError(f"{context}: empty assistant package {value}")
+            continue
         if not path.is_file():
             raise ValueError(f"{context}: unknown source {value}")
 
@@ -115,7 +120,7 @@ def validate(data, catalog):
     for group in groups:
         label = group["id"]
         fields(group, "id sources consumers", label)
-        paths(group["sources"], label)
+        paths(group["sources"], label, packages=True)
         ids(group["consumers"], label)
         if unknown := set(group["consumers"]) - set(surface_ids):
             raise ValueError(f"{label}: unknown UI consumers {sorted(unknown)}")

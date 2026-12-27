@@ -48,6 +48,14 @@ return function(session)
                     "Wrong partial response state")
                 assert(not _G.KOAssistantStreaming, "Stream still marked active")
                 assert(UIManager:getTopmostVisibleWidget() == reader, "Stream dialog still open")
+                -- A missing trace must never look like a clean shutdown.
+                local poll, animation
+                for action, delay in pairs(tasks) do
+                    if delay == 0.025 then poll = action end
+                    if delay == 0.4 then animation = action end
+                end
+                assert(poll and animation and poll ~= animation,
+                    ("Stream case %d missed the polling or animation callback"):format(index))
                 local retained = 0
                 for _, queued in ipairs(UIManager._task_queue) do
                     local delay = tasks[queued.action]

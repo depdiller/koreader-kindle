@@ -26,20 +26,9 @@ local function tapButton(button)
     tap(box.x + math.floor(box.w / 2), box.y + 2)
 end
 
-local function replaceQuery(query)
-    local scope = require("koassistant_dialogs").launchArtifactChat
-    for index = 1, debug.getinfo(scope, "u").nups do
-        local name, original = debug.getupvalue(scope, index)
-        if name == "queryChatGPT" then
-            debug.setupvalue(scope, index, query)
-            return function() debug.setupvalue(scope, index, original) end
-        end
-    end
-    error("Could not install the local KOAssistant request fixture")
-end
-
 local assets = os.getenv("KINDLE_UI_DIR") or debug.getinfo(1, "S").source:match("^@(.+)/") or "."
 local dir = assets .. "/assistant-chat/"
+local replaceQuery = dofile(assets .. "/highlight/assistant-query.lua")
 
 local openMatchingCard, selectDefinition = assert(loadfile(dir .. "selection.lua"))(UIManager, Event, Geom, time, tapButton)
 

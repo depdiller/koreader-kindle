@@ -33,24 +33,21 @@ cmp "$temp/first/kindle.zip" "$temp/second/kindle.zip"
 unzip -q "$temp/first/kindle.zip" -d "$temp/install"
 python3 tools/test-kual-update.py "$temp/first/kindle.zip"
 
-find "$temp/install/koreader/patches" "$temp/install/koreader/plugins/koassistant.koplugin" \
-    "$temp/install/optional-plugins" -name '*.lua' -print0 |
-    while IFS= read -r -d '' file; do
-        luajit -b "$file" "$temp/compiled"
-    done
-for name in main.lua db.lua; do
-    luajit -b "$temp/install/koreader/plugins/vocabbuilder.koplugin/$name" "$temp/compiled"
-done
-for name in cloudstorage.lua dropbox.lua webdav.lua syncservice.lua webdavapi.lua dropboxapi.lua; do
-    luajit -b "$temp/install/koreader/frontend/apps/cloudstorage/$name" "$temp/compiled"
-done
-luajit -b "$temp/install/koreader/frontend/ui/otamanager.lua" "$temp/compiled"
+{
+    find "$temp/install/koreader/patches" "$temp/install/koreader/plugins/koassistant.koplugin" \
+        "$temp/install/optional-plugins" -name '*.lua' -print0 || exit 1
+    printf '%s\0' "$temp/install/koreader/plugins/vocabbuilder.koplugin/"{main,db}.lua
+    printf '%s\0' "$temp/install/koreader/frontend/apps/cloudstorage/"{cloudstorage,dropbox,webdav,syncservice,webdavapi,dropboxapi}.lua
+    printf '%s\0' "$temp/install/koreader/frontend/ui/otamanager.lua"
+} | luajit tools/test-lua-sources.lua
 sh -n "$temp/install/koreader/koreader.sh"
 sh -n "$temp/install/extensions/koreader/bin/koreader-ext.sh"
 luajit tools/test-scroll-reset.lua
 luajit tools/test-locked-pdf-release.lua
 luajit tools/test-pdf-write-block.lua "$temp/install/koreader"
 luajit tools/test-dialog-ownership.lua --packaged "$temp/install/koreader"
+luajit tools/test-assistant-compose-contract.lua --packaged "$temp/install/koreader"
+luajit tools/test-assistant-selection-contract.lua --packaged "$temp/install/koreader"
 luajit tools/test-reading-adapter.lua
 luajit tools/test-action-layout-compat.lua "$temp/install/koreader" > "$temp/installed-rows.tsv"
 python3 -B tools/ui/row_allocations.py "$temp/first/kindle.zip" > "$temp/replayed-rows.tsv"

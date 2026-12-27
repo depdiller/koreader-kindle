@@ -9,12 +9,11 @@ local identity = fixture.identity
 local loadMethod = fixture.loadMethod
 local logger = fixture.logger
 local noop = fixture.noop
-local plugin = fixture.plugin
 local UIManager = fixture.UIManager
 local widget = fixture.widget
 
 local function testNotes()
-    local ReaderUI, ReaderBookmark, ReaderHighlight, ChatGPTViewer = {}, {}, {}, {}
+    local ReaderUI, ReaderBookmark, ReaderHighlight = {}, {}, {}
     local function new(class, opts)
         return setmetatable(widget(opts), { __index = class })
     end
@@ -31,7 +30,7 @@ local function testNotes()
         hasClipboard = function() return false end,
         screen = { getWidth = function() return 600 end, scaleBySize = function(_, value) return value end },
     }
-    local ActionMenu = { close = noop }
+    local installPopup
     local fixtures = {
         ["datastorage"] = { getDataDir = function() return addons end },
         ["logger"] = logger,
@@ -41,8 +40,11 @@ local function testNotes()
         ["ui/widget/infomessage"] = {},
         ["ui/widget/inputdialog"] = InputDialog,
         ["ui/widget/notification"] = {},
-        ["ui/widget/textviewer"] = {},
-        ["ui/size"] = {},
+        ["ui/widget/textviewer"] = { extend = function(_, class) return class end },
+        ["ui/size"] = { padding = {}, margin = {} },
+        ["ui/uimanager"] = UIManager,
+        ["ui/font"] = { getFace = noop },
+        ["ui/widget/container/inputcontainer"] = { extend = function(_, class) return class end },
         ["apps/reader/modules/readerbookmark"] = ReaderBookmark,
         ["apps/reader/modules/readerhighlight"] = ReaderHighlight,
         ["apps/reader/readerui"] = ReaderUI,
@@ -50,14 +52,20 @@ local function testNotes()
         ["gettext"] = identity,
         ["kindle_action_layout"] = Layout,
         ["kindle_book_passage"] = { close = noop, closeConfirmation = noop },
-        ["koassistant_chatgptviewer"] = ChatGPTViewer,
+        ["kindle_dialog_ownership"] = Windows,
+        ["koassistant_gettext"] = identity,
+        ["koassistant_languages"] = {},
         ["koassistant_export"] = {
             fromHistory = identity,
             format = function() return "AI draft" end,
         },
-        ["userpatch"] = { registerPatchPluginFunc = function(_, install) install() end },
+        ["userpatch"] = { registerPatchPluginFunc = function(name, install)
+            assert(name == "koassistant")
+            installPopup = install
+        end },
     }
-    for name, value in pairs(fixtures) do package.loaded[name] = value end
+    local env = fixture.assistant(fixtures, {}, addons)
+    local ChatGPTViewer = env.require("koassistant_chatgptviewer")
     local bookmark_path = core .. "apps/reader/modules/readerbookmark.lua"
     loadMethod(bookmark_path, "ReaderBookmark", "setBookmarkNote",
         { ReaderBookmark = ReaderBookmark, UIManager = UIManager, InputDialog = InputDialog,
@@ -72,22 +80,18 @@ local function testNotes()
     function ReaderBookmark.getBookmarkType(annotation)
         return annotation.note and "note" or "highlight"
     end
-    local chat_env = { ChatGPTViewer = ChatGPTViewer, UIManager = UIManager, ActionMenu = ActionMenu, _ = identity }
-    for _, method in ipairs({ "saveToNote", "_cancelPendingScroll", "onCloseWidget", "_handleScreenChange", "onScreenResize" }) do
-        loadMethod(plugin, "ChatGPTViewer", method, chat_env)
+    local patches = setmetatable({}, { __index = env })
+    function patches.dofile(path)
+        if fixture.source then path = path:gsub("/patches/kindlehf/", "/modules/kindlehf/") end
+        return setfenv(assert(loadfile(path)), patches)()
     end
-    local function install(name)
-        local chunk = assert(loadfile(addons .. "/patches/" .. name .. ".lua"))
-        if fixture.source then
-            local function sourceModule(path)
-                return dofile((path:gsub("/patches/kindlehf/", "/modules/kindlehf/")))
-            end
-            setfenv(chunk, setmetatable({dofile = sourceModule}, {__index = _G}))
-        end
-        chunk()
-    end
-    install("25-editnote-margins")
-    install("23-koa-popup")
+    patches.dofile(addons .. "/patches/25-editnote-margins.lua")
+    patches.dofile(addons .. "/patches/23-koa-popup.lua")
+    installPopup()
+    local handler = assert(ChatGPTViewer.handleEvent)
+    installPopup()
+    assert(env.require("koassistant_chatgptviewer") == ChatGPTViewer and ChatGPTViewer.handleEvent == handler,
+        "Creating a second instance reinstalled the selection hook")
 
     local function openBook()
         local annotations = {}

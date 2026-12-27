@@ -16,17 +16,6 @@ local function tapButton(button)
     local box = button.dimen
     tap(box.x + math.floor(box.w / 2), box.y + 2)
 end
-local function replaceQuery(query)
-    local scope = require("koassistant_dialogs").launchArtifactChat
-    for index = 1, debug.getinfo(scope, "u").nups do
-        local name, original = debug.getupvalue(scope, index)
-        if name == "queryChatGPT" then
-            debug.setupvalue(scope, index, query)
-            return function() debug.setupvalue(scope, index, original) end
-        end
-    end
-    error("Could not install the local KOAssistant request fixture")
-end
 
 local screen = Device.screen
 local function top()
@@ -94,7 +83,7 @@ local controls = {
     UIManager = UIManager,
     time = time,
     tapButton = tapButton,
-    replaceQuery = replaceQuery,
+    replaceQuery = dofile(dir .. "../highlight/assistant-query.lua"),
     screen = screen,
     top = top,
     bounds = bounds,

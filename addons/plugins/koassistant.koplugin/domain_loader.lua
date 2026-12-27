@@ -18,6 +18,8 @@
 --   islamic_studies.md -> "Islamic Studies"
 
 local lfs = require("libs/libkoreader-lfs")
+local DomainText = require("koassistant.editors.domain.text")
+local Catalog = require("koassistant.editors.domain.catalog")
 
 local DomainLoader = {}
 
@@ -35,85 +37,6 @@ local function readFile(path)
     local content = file:read("*a")
     file:close()
     return content
-end
-
--- Convert filename to display name (snake_case to Title Case)
--- e.g., "islamic_studies" -> "Islamic Studies"
-local function filenameToDisplayName(filename)
-    return filename:gsub("_", " "):gsub("(%a)([%w]*)", function(first, rest)
-        return first:upper() .. rest
-    end)
-end
-
--- Parse metadata from HTML comments
--- Returns: metadata table and content with comments stripped
-local function parseMetadata(text)
-    local metadata = {}
-
-    -- Extract metadata from HTML-style comments <!-- ... -->
-    for comment in text:gmatch("<!%-%-(.-)%-%->") do
-        -- Parse key: value pairs
-        for line in comment:gmatch("[^\n]+") do
-            local key, value = line:match("^%s*([^:]+):%s*(.+)%s*$")
-            if key and value then
-                key = key:lower():gsub("^%s*", ""):gsub("%s*$", "")
-                value = value:gsub("^%s*", ""):gsub("%s*$", "")
-                metadata[key] = value
-            end
-        end
-    end
-
-    -- Remove HTML-style comments <!-- ... -->
-    local stripped = text:gsub("<!%-%-.-%-%->\n?", "")
-
-    return metadata, stripped
-end
-
--- Parse a domain file
--- Returns: { name = "Display Name", context = "...", metadata = {...} } or nil
-local function parseDomainFile(content, fallback_name, source)
-    if not content or content == "" then
-        return nil
-    end
-
-    local name, context
-
-    -- Check for markdown heading on first line
-    local first_line, rest = content:match("^([^\n]*)\n(.*)$")
-    if not first_line then
-        -- Single line file
-        first_line = content
-        rest = ""
-    end
-
-    local heading = first_line:match("^#%s*(.+)%s*$")
-    if heading then
-        name = heading
-        context = rest
-    else
-        -- No heading found, use filename as name
-        name = fallback_name
-        context = content
-    end
-
-    -- Parse and strip metadata comments from context
-    local metadata, stripped = parseMetadata(context)
-    context = stripped
-
-    -- Trim whitespace from context
-    context = context:match("^%s*(.-)%s*$") or ""
-
-    if context == "" then
-        return nil
-    end
-
-    return {
-        name = name,
-        context = context,
-        metadata = metadata,  -- Tokens, Notes, etc.
-        external = true,  -- Mark as loaded from external file
-        source = source or "folder",
-    }
 end
 
 -- Load domains from a specific folder path
@@ -138,8 +61,7 @@ local function loadFromFolder(folder_path, source)
             local content = readFile(folder_path .. file)
 
             if content then
-                local fallback_name = filenameToDisplayName(id)
-                local domain = parseDomainFile(content, fallback_name, source)
+                local domain = DomainText.parse(content, id, source)
 
                 if domain then
                     domains[id] = domain
@@ -223,63 +145,14 @@ end
 -- @param custom_domains: Array of UI-created domains from settings (optional)
 -- @return table: { id = { id, name, context, source, display_name } }
 function DomainLoader.getAllDomains(custom_domains)
-    local all_domains = {}
-
-    -- Load all file-based domains (builtin + user folder)
-    local file_domains = DomainLoader.loadAll()
-
-    for id, domain in pairs(file_domains) do
-        local display_suffix = domain.source == "builtin" and "" or " (file)"
-        all_domains[id] = {
-            id = id,
-            name = domain.name,
-            context = domain.context,
-            source = domain.source,
-            display_name = domain.name .. display_suffix,
-            external = domain.source ~= "builtin",
-            metadata = domain.metadata,  -- Tokens, Notes from file comments
-        }
-    end
-
-    -- Add UI-created domains
-    if custom_domains and type(custom_domains) == "table" then
-        for _, domain in ipairs(custom_domains) do
-            if domain.id and domain.context then
-                all_domains[domain.id] = {
-                    id = domain.id,
-                    name = domain.name or domain.id,
-                    context = domain.context,
-                    source = "ui",
-                    display_name = (domain.name or domain.id) .. " (custom)",
-                }
-            end
-        end
-    end
-
-    return all_domains
+    return Catalog.collect(DomainLoader.loadAll(), custom_domains)
 end
 
 -- Get sorted list of domain entries for UI display
 -- @param custom_domains: Array of UI-created domains from settings (optional)
 -- @return table: Array of domain entries sorted by display_name
 function DomainLoader.getSortedDomains(custom_domains)
-    local all = DomainLoader.getAllDomains(custom_domains)
-    local sorted = {}
-
-    for _, domain in pairs(all) do
-        table.insert(sorted, domain)
-    end
-
-    table.sort(sorted, function(a, b)
-        -- Built-ins first, then folders, then UI
-        local order = { builtin = 1, folder = 2, ui = 3 }
-        if order[a.source] ~= order[b.source] then
-            return order[a.source] < order[b.source]
-        end
-        return (a.display_name or a.name) < (b.display_name or b.name)
-    end)
-
-    return sorted
+    return Catalog.sorted(DomainLoader.getAllDomains(custom_domains))
 end
 
 -- Get a specific domain by ID
@@ -288,39 +161,7 @@ end
 -- @return table or nil: Domain entry or nil if not found
 function DomainLoader.getDomainById(id, custom_domains)
     if not id then return nil end
-
-    -- Check all file-based domains (builtin + user folder)
-    local file_domains = DomainLoader.loadAll()
-    if file_domains[id] then
-        local domain = file_domains[id]
-        local display_suffix = domain.source == "builtin" and "" or " (file)"
-        return {
-            id = id,
-            name = domain.name,
-            context = domain.context,
-            source = domain.source,
-            display_name = domain.name .. display_suffix,
-            external = domain.source ~= "builtin",
-            metadata = domain.metadata,  -- Tokens, Notes from file comments
-        }
-    end
-
-    -- Check UI-created domains
-    if custom_domains and type(custom_domains) == "table" then
-        for _, domain in ipairs(custom_domains) do
-            if domain.id == id then
-                return {
-                    id = domain.id,
-                    name = domain.name or domain.id,
-                    context = domain.context,
-                    source = "ui",
-                    display_name = (domain.name or domain.id) .. " (custom)",
-                }
-            end
-        end
-    end
-
-    return nil
+    return Catalog.find(id, DomainLoader.loadAll(), custom_domains)
 end
 
 return DomainLoader

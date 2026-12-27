@@ -166,6 +166,39 @@ class SurfaceChecks:
         self.assertLess(set(scoped["surfaces"]), set(release["surfaces"]))
         self.assertEqual(set(release["profiles"]["compact"]), set(assurance["requiredStates"]))
 
+    def test_assistant_packages_keep_the_consumers_of_their_public_entry_points(self):
+        registry = evidence.read_json(evidence.REGISTRY)
+        plugin = "addons/plugins/koassistant.koplugin/"
+        # Every public module retains its scope after code moves below its package.
+        packages = {
+            "app": "main",
+            "viewer": "koassistant_chatgptviewer",
+            "dialogs": "koassistant_dialogs",
+            "actions": "action_service",
+            "catalog": ("prompts/actions prompts/templates prompts/system_prompts koassistant_model_lists "
+                        "koassistant_settings_schema model_constraints"),
+            "storage": ("koassistant_chat_history_dialog koassistant_chat_history_manager koassistant_action_cache "
+                        "koassistant_backup_manager koassistant_message_history"),
+            "notes": ("koassistant_artifact_browser koassistant_export koassistant_notebook "
+                      "koassistant_notebook_manager koassistant_pinned_manager"),
+            "transport": ("stream_handler koassistant_api/anthropic_request koassistant_api/defaults "
+                          "koassistant_api/gemini koassistant_api/openai_compatible koassistant_api/response_parser "
+                          "koassistant_debug_utils koassistant_gpt_query koassistant_update_checker message_builder"),
+            "reading": ("koassistant_book_picker koassistant_context_extractor "
+                        "koassistant_xray_browser koassistant_xray_parser"),
+            "editors": ("domain_loader koassistant_ui/behavior_manager koassistant_ui/domain_manager "
+                        "koassistant_ui/prompts_manager koassistant_ui/settings_manager"),
+        }
+        for package, entries in packages.items():
+            child = evidence.impact(self.catalog, registry, [plugin + f"koassistant/{package}/a/new.lua"])
+            self.assertEqual(child["method"], "scoped")
+            self.assertLess(len(child["surfaces"]), len(registry["surfaces"]))
+            for entry in entries.split():
+                with self.subTest(package=package, entry=entry):
+                    public = evidence.impact(self.catalog, registry, [plugin + entry + ".lua"])
+                    self.assertLessEqual(set(public["surfaces"]), set(child["surfaces"]))
+                    self.assertLessEqual(set(public["contracts"]), set(child["contracts"]))
+
     def test_ui_consumers_expand_the_same_contract_scope(self):
         registry = evidence.read_json(evidence.REGISTRY)
         affected = evidence.impact(self.catalog, registry, ["addons/patches/27-vocab-anki.lua"])

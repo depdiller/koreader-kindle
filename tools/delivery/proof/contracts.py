@@ -78,6 +78,19 @@ DISTRIBUTION_CASES = {
 INVENTORY_VARIANTS = {"distribution", "addons-only", "full"}
 
 
+PLUGIN = "addons/plugins/koassistant.koplugin/"
+PACKAGES = PLUGIN + "koassistant/"
+
+
+def owner_source(path):
+    """Own new Lua files at the domain boundary. Other paths require exact registration."""
+    if path.startswith(PACKAGES) and path.endswith(".lua"):
+        domain, sep, _ = path[len(PACKAGES):].partition("/")
+        if sep:
+            return PACKAGES + domain
+    return path
+
+
 def under(path, source):
     return path == source or path.startswith(source + "/")
 
@@ -101,10 +114,11 @@ def impact(catalog, registry, changed):
     surfaced = registry["surfaces"]
     groups = registry["sharedImpact"]
     registered = {path for entry in surfaced + groups for path in entry["sources"]}
-    unknown_project = {path for path in paths if under(path, "addons") and path not in registered}
+    sources = {owner_source(path) for path in paths}
+    unknown_project = {path for path in paths if under(path, "addons") and owner_source(path) not in registered}
     affected = {entry["id"] for entry in surfaced if paths.intersection(entry["sources"])}
     for group in groups:
-        if paths.intersection(group["sources"]):
+        if sources.intersection(group["sources"]):
             affected.update(group["consumers"])
 
     contracts_by_path = {
@@ -112,7 +126,7 @@ def impact(catalog, registry, changed):
                if any(under(path, source) for source in contract["sources"])}
         for path in paths
     }
-    unknown = {path for path, names in contracts_by_path.items() if not names and path not in registered}
+    unknown = {path for path, names in contracts_by_path.items() if not names and owner_source(path) not in registered}
     full = not paths or unknown or unknown_project or any(
         under(path, source) for path in paths for source in shared
     )

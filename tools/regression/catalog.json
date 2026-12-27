@@ -38,8 +38,13 @@
         "tools/delivery/device",
         "tools/delivery/proof",
         "tools/delivery/tests",
-        "tools/regression/koassistant-limits.json",
-        "tools/test-fixture-sources.py"
+        "tools/test-fixture-sources.py",
+        "tools/test-lua-sources.lua",
+        "tools/test-module-boundaries.py",
+        "tools/test-linked-worktree.py",
+        "tools/test-dev-loop.py",
+        "tools/dev",
+        "Makefile"
       ],
       "cases": [
         {
@@ -1095,6 +1100,14 @@
         "xray"
       ],
       "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/app",
+        "addons/plugins/koassistant.koplugin/koassistant/dialogs",
+        "addons/plugins/koassistant.koplugin/koassistant/viewer",
+        "addons/plugins/koassistant.koplugin/koassistant/transport",
+        "addons/plugins/koassistant.koplugin/koassistant/reading",
+        "addons/plugins/koassistant.koplugin/koassistant/storage",
+        "addons/plugins/koassistant.koplugin/koassistant/actions",
+        "addons/plugins/koassistant.koplugin/koassistant/catalog",
         "addons/plugins/koassistant.koplugin",
         "tools/ui/assistant-chat.lua",
         "tools/ui/assistant-stream.lua",
@@ -1140,6 +1153,7 @@
         "addons/plugins/koassistant.koplugin/koassistant_request_owner.lua",
         "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_actions.lua",
         "tools/test-assistant-actions-contract.lua",
+        "tools/test-assistant-fixture.lua",
         "tools/test-assistant-compose-contract.lua",
         "tools/test-assistant-selection-contract.lua",
         "tools/ui/assistant-chat/composer-ownership.lua",
@@ -1399,6 +1413,7 @@
         "library"
       ],
       "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/app",
         "addons/overrides/sidecar-copy.patch",
         "addons/overrides/cover-screenshot.patch",
         "addons/plugins/koassistant.koplugin/main.lua",
@@ -1525,6 +1540,7 @@
         "refresh"
       ],
       "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/reading",
         "tools/ui_test.py",
         "tools/ui/epub-selection.lua",
         "tools/ui/pdf-selection.lua",
@@ -1604,6 +1620,12 @@
         "history"
       ],
       "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/app",
+        "addons/plugins/koassistant.koplugin/koassistant/viewer",
+        "addons/plugins/koassistant.koplugin/koassistant/dialogs",
+        "addons/plugins/koassistant.koplugin/koassistant/storage",
+        "addons/plugins/koassistant.koplugin/koassistant/notes",
+        "addons/plugins/koassistant.koplugin/koassistant/actions",
         "tools/ui_test.py",
         "tools/ui/assistant-chat.lua",
         "tools/ui/assistant-history-bulk.lua",
@@ -1625,6 +1647,7 @@
         "addons/plugins/koassistant.koplugin/koassistant_request_owner.lua",
         "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_actions.lua",
         "tools/test-assistant-actions-contract.lua",
+        "tools/test-assistant-fixture.lua",
         "tools/test-assistant-compose-contract.lua",
         "tools/test-assistant-selection-contract.lua",
         "tools/ui/assistant-chat/composer-ownership.lua",
@@ -1672,6 +1695,9 @@
         "export"
       ],
       "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/storage",
+        "addons/plugins/koassistant.koplugin/koassistant/viewer",
+        "addons/plugins/koassistant.koplugin/koassistant/dialogs",
         "addons/plugins/koassistant.koplugin/koassistant_chat_history_dialog.lua",
         "addons/plugins/koassistant.koplugin/koassistant_chatgptviewer.lua",
         "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua",
@@ -1793,6 +1819,7 @@
         "library"
       ],
       "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/app",
         "addons/plugins/koassistant.koplugin/main.lua",
         "tools/ui/assistant-startup.lua",
         "tools/ui/check_assistant_startup.py",
@@ -1853,6 +1880,10 @@
         "geometry"
       ],
       "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/editors",
+        "addons/plugins/koassistant.koplugin/koassistant/storage",
+        "addons/plugins/koassistant.koplugin/koassistant/catalog",
+        "addons/plugins/koassistant.koplugin/koassistant/app",
         "tools/ui/check_assistant_configuration.py",
         "tools/ui/assistant-configuration.lua",
         "addons/plugins/koassistant.koplugin",
@@ -1884,6 +1915,9 @@
         "geometry"
       ],
       "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/app",
+        "addons/plugins/koassistant.koplugin/koassistant/transport",
+        "addons/plugins/koassistant.koplugin/koassistant/catalog",
         "tools/ui/check_assistant_configuration.py",
         "tools/ui/assistant-configuration.lua",
         "addons/plugins/koassistant.koplugin/main.lua"
@@ -1912,6 +1946,9 @@
         "geometry"
       ],
       "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/app",
+        "addons/plugins/koassistant.koplugin/koassistant/transport",
+        "addons/plugins/koassistant.koplugin/koassistant/catalog",
         "tools/ui/check_assistant_configuration.py",
         "tools/ui/assistant-configuration.lua",
         "addons/plugins/koassistant.koplugin/main.lua"
@@ -1941,6 +1978,8 @@
         "library"
       ],
       "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/reading",
+        "addons/plugins/koassistant.koplugin/koassistant/dialogs",
         "tools/ui/check_assistant_book_picker.py",
         "tools/ui/assistant-book-picker.lua",
         "addons/plugins/koassistant.koplugin"
@@ -1967,6 +2006,9 @@
       "mode": "parity",
       "surfaces": ["assistant", "geometry", "library"],
       "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/app",
+        "addons/plugins/koassistant.koplugin/koassistant/dialogs",
+        "addons/plugins/koassistant.koplugin/koassistant/actions",
         "tools/ui/check_file_manager_actions.py",
         "tools/ui/file-manager-actions.lua",
         "addons/plugins/koassistant.koplugin/main.lua",
@@ -2025,6 +2067,9 @@
         "geometry"
       ],
       "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/app",
+        "addons/plugins/koassistant.koplugin/koassistant/transport",
+        "addons/plugins/koassistant.koplugin/koassistant/catalog",
         "tools/ui/check_local_provider.py",
         "tools/ui/local-provider.lua",
         "addons/plugins/koassistant.koplugin/main.lua"
@@ -2052,6 +2097,9 @@
         "assistant"
       ],
       "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/editors",
+        "addons/plugins/koassistant.koplugin/koassistant/actions",
+        "addons/plugins/koassistant.koplugin/koassistant/catalog",
         "addons/plugins/koassistant.koplugin/koassistant_ui/prompts_manager.lua",
         "tools/ui/assistant-action-edit.lua",
         "tools/ui/check_assistant_action_edit.py",

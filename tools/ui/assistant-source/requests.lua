@@ -193,7 +193,7 @@ return function(reader, output, replaceQuery, tap, checkSavedRetry)
             local saved_panel = openSource(saved_viewer, tap)
             assert(saved_panel.text == panel.text, "Restoring history lost the sent book text")
             close(saved_viewer)
-            if include then checkSavedRetry(reader, saved) end
+            if include then checkSavedRetry(reader, saved, replaceQuery) end
         end
     end, debug.traceback)
     restore()

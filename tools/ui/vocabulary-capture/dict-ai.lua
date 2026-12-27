@@ -28,13 +28,13 @@ return function(root, child, selection)
     assistant.settings:saveSetting("dictionary_popup_actions", { "dictionary" })
     local response = "To move or travel to another place.\n\nExample: We go home together."
     local function requestAnswer()
+        local ai = assert(child.button_table:getButtonById("koa_dictionary_dictionary"), "No Dict AI button")
         local complete
         local restore = replaceQuery(function(_, config, callback)
             assert(not config.features.selection_data or not config.features.selection_data.text
                 or config.features.selection_data.text == "go", "Dict AI queried the book's original word")
             complete = callback
         end)
-        local ai = assert(child.button_table:getButtonById("koa_dictionary_dictionary"), "No Dict AI button")
         local defer, online = NetworkMgr.willRerunWhenOnline, NetworkMgr.runWhenOnline
         NetworkMgr.willRerunWhenOnline = function() return false end
         NetworkMgr.runWhenOnline = function(_, run) run() end
@@ -48,7 +48,7 @@ return function(root, child, selection)
         UIManager:forceRePaint()
         local area = viewer.scroll_text_w.dimen
         viewer:showTextSelectionPopup(query, Geom:new{ x = area.x + 40, y = area.y + 20 })
-        local translate = assert(viewer._text_selection_popup):getButtonById("translate_selection")
+        local translate = assert(assert(viewer._text_selection_popup):getButtonById("translate_selection"), "No Translate button")
         local complete
         local restore = replaceQuery(function(messages, config, callback)
             assert(messages[#messages].content:find(query, 1, true))

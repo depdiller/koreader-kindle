@@ -2,15 +2,7 @@ local controls = ...
 local UIManager = controls.UIManager
 local close = controls.close
 
-local function findUpvalue(scope, name)
-    for index = 1, debug.getinfo(scope, "u").nups do
-        local key, value = debug.getupvalue(scope, index)
-        if key == name then return index, value end
-    end
-    error("Could not find " .. name)
-end
-
-return function(reader, history)
+return function(reader, history, replaceQuery)
     local browser = setmetatable({}, { __index = require("koassistant_chat_history_dialog") })
     local chat = { id = "saved-retry", timestamp = os.time(), messages = history:getMessages() }
     local manager = {
@@ -21,11 +13,9 @@ return function(reader, history)
         auto_save_chats = false, auto_save_all_chats = false,
     } })
     local owner = assert(browser.current_chat_viewer)
-    local _, add = findUpvalue(owner.onAskQuestion, "addMessage")
-    local slot, query = findUpvalue(add, "queryChatGPT")
     local requests = 0
     local expected_messages = #chat.messages + 1
-    debug.setupvalue(add, slot, function(messages, _, callback)
+    local restore = replaceQuery(function(messages, _, callback)
         requests = requests + 1
         assert(#messages == expected_messages, "A failed saved-chat question persisted into the next request")
         assert(messages[#messages].content == (requests == 1 and "First question" or "Retry question"))
@@ -57,6 +47,6 @@ return function(reader, history)
         assert(#replied.original_history:getMessages() == expected_messages + 1)
         close(replied)
     end, debug.traceback)
-    debug.setupvalue(add, slot, query)
+    restore()
     assert(ok, err)
 end

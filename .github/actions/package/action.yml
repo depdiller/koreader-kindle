@@ -28,6 +28,8 @@ runs:
       run: |
         /usr/bin/python3 tools/test-fixture-sources.py
         /usr/bin/python3 tools/test-module-boundaries.py
+        /usr/bin/python3 tools/test-dev-loop.py
+        /usr/bin/python3 tools/test-linked-worktree.py
         /usr/bin/python3 tools/test-regression-evidence.py
         /usr/bin/python3 tools/test-evidence-artifacts.py
         /usr/bin/python3 tools/test-ui-stage.py
@@ -37,8 +39,6 @@ runs:
         /usr/bin/python3 tools/test-display.py
         /usr/bin/python3 tools/test-compare-install.py
     - name: Verify the full installation archive
-      env:
-        KINDLEHF_MODULE_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || env.MAIN_PARITY_REF }}
       shell: bash
       run: bash tools/check.sh --output "$RUNNER_TEMP/checked-package"
     - name: Verify native PDF rollback and retry from the checked ARM archive

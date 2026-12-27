@@ -4,7 +4,7 @@
   "notes": [
     "Профили AppImage задают размеры, DPI и ориентацию. Физические свойства панели находятся за границей модели.",
     "Строка evidence обозначает конкретный assert или парный сравниватель в названном сценарии. Сохранённый PNG сам по себе не означает проверку пикселей. Строка не утверждает, что сценарий обязателен в CI или прошёл на каждом профиле.",
-    "Сопоставление влияния идёт по точному пути: surface.sources добавляет свою поверхность, sharedImpact.sources добавляет всех перечисленных consumers. Неизвестный новый UI-источник или изменение границы распространения требует явного инвентаря и выбора полной матрицы.",
+    "surface.sources связывает файл с экраном. sharedImpact.sources задаёт потребителей файла или пакета Lua внутри koassistant/. Неизвестный новый UI-источник или изменение границы распространения требует явного инвентаря и выбора полной матрицы.",
     "Состояния группируют экраны и элементы с одинаковым владельцем и точкой входа. Пробелы перечислены в соответствующем состоянии и не закрываются доказательствами соседних состояний.",
     "Потребители sharedImpact задают консервативную область повторной проверки с транзитивными вызовами. Для action-layout native Button/ButtonTable охраняют паритет штатных виджетов и не заявлены как прямой consumer."
   ],
@@ -2392,6 +2392,219 @@
     }
   ],
   "sharedImpact": [
+    {
+      "id": "assistant-package-app",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/app",
+        "addons/plugins/koassistant.koplugin/_meta.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_config_helper.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_constants.lua"
+      ],
+      "consumers": [
+        "reader.selection",
+        "lookup.dictionary",
+        "vocabulary.capture",
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.composer",
+        "assistant.stream",
+        "assistant.quick-panels",
+        "assistant.history",
+        "assistant.export",
+        "assistant.notebook-and-metadata",
+        "assistant.artifacts",
+        "assistant.book-picker",
+        "assistant.settings",
+        "assistant.action-and-prompt-management",
+        "assistant.behaviors-and-domains",
+        "assistant.file-manager-actions",
+        "xray.details"
+      ]
+    },
+    {
+      "id": "assistant-package-dialogs",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/dialogs",
+        "addons/plugins/koassistant.koplugin/doi_resolver.lua"
+      ],
+      "consumers": [
+        "lookup.dictionary",
+        "vocabulary.capture",
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.composer",
+        "assistant.stream",
+        "assistant.quick-panels",
+        "assistant.history",
+        "assistant.artifacts",
+        "assistant.book-picker",
+        "assistant.settings",
+        "assistant.file-manager-actions"
+      ]
+    },
+    {
+      "id": "assistant-package-viewer",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/viewer"
+      ],
+      "consumers": [
+        "lookup.dictionary",
+        "vocabulary.capture",
+        "notes.editor",
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.composer",
+        "assistant.stream",
+        "assistant.quick-panels",
+        "assistant.history",
+        "assistant.export",
+        "assistant.notebook-and-metadata"
+      ]
+    },
+    {
+      "id": "assistant-package-editors",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/editors"
+      ],
+      "consumers": [
+        "assistant.quick-panels",
+        "assistant.settings",
+        "assistant.action-and-prompt-management",
+        "assistant.behaviors-and-domains"
+      ]
+    },
+    {
+      "id": "assistant-package-reading",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/reading",
+        "addons/plugins/koassistant.koplugin/koassistant_context_extractor.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_xray_parser.lua"
+      ],
+      "consumers": [
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.composer",
+        "assistant.artifacts",
+        "assistant.book-picker",
+        "assistant.file-manager-actions",
+        "xray.details"
+      ]
+    },
+    {
+      "id": "assistant-package-storage",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/storage",
+        "addons/plugins/koassistant.koplugin/koassistant_action_cache.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_file_storage.lua"
+      ],
+      "consumers": [
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.composer",
+        "assistant.history",
+        "assistant.export",
+        "assistant.notebook-and-metadata",
+        "assistant.artifacts",
+        "assistant.settings",
+        "xray.details"
+      ]
+    },
+    {
+      "id": "assistant-package-notes",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/notes"
+      ],
+      "consumers": [
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.history",
+        "assistant.export",
+        "assistant.notebook-and-metadata",
+        "assistant.artifacts",
+        "assistant.file-manager-actions",
+        "xray.details"
+      ]
+    },
+    {
+      "id": "assistant-package-actions",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/actions"
+      ],
+      "consumers": [
+        "lookup.dictionary",
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.composer",
+        "assistant.quick-panels",
+        "assistant.settings",
+        "assistant.action-and-prompt-management",
+        "assistant.file-manager-actions"
+      ]
+    },
+    {
+      "id": "assistant-package-catalog",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/catalog",
+        "addons/plugins/koassistant.koplugin/model_constraints.lua",
+        "addons/plugins/koassistant.koplugin/prompts/system_prompts.lua"
+      ],
+      "consumers": [
+        "lookup.dictionary",
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.composer",
+        "assistant.stream",
+        "assistant.quick-panels",
+        "assistant.settings",
+        "assistant.action-and-prompt-management",
+        "assistant.behaviors-and-domains",
+        "assistant.file-manager-actions"
+      ]
+    },
+    {
+      "id": "assistant-package-transport",
+      "sources": [
+        "addons/plugins/koassistant.koplugin/koassistant/transport",
+        "addons/plugins/koassistant.koplugin/koassistant_api/anthropic.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/anthropic_request.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/base.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/cohere.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/custom_openai.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/deepseek.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/defaults.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/doubao.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/fireworks.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/gemini.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/groq.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/kimi.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/mistral.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/ollama.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/openai.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/openai_compatible.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/openrouter.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/perplexity.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/qwen.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/request_builder.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/response_parser.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/sambanova.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/together.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/xai.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_api/zai.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_debug_utils.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_gpt_query.lua",
+        "addons/plugins/koassistant.koplugin/message_builder.lua"
+      ],
+      "consumers": [
+        "lookup.dictionary",
+        "assistant.popup",
+        "assistant.viewer",
+        "assistant.composer",
+        "assistant.stream",
+        "assistant.quick-panels",
+        "assistant.settings",
+        "assistant.file-manager-actions"
+      ]
+    },
     {
       "id": "action-layout-and-rows",
       "sources": [

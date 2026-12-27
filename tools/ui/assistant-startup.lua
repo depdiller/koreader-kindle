@@ -20,16 +20,22 @@ local function record(...)
     trace:flush()
 end
 
+local function registration(delay, callback, ...)
+    local source = debug.getinfo(callback, "S").source
+    if not source:find("koassistant.koplugin/", 1, true) then return false end
+    -- The reviewed ZIP scheduled three anonymous callbacks without arguments.
+    -- Current registrations pass their own deadline and share one callback.
+    if select("#", ...) == 0 then return source:match("/main%.lua$") ~= nil end
+    return select("#", ...) == 1 and (...) == delay
+end
+
 function UIManager:scheduleIn(delay, callback, ...)
-    if deadlines[delay] then
-        local origin = debug.getinfo(callback, "S")
-        if origin.source:match("koassistant%.koplugin/main%.lua$") and origin.linedefined < 370 then
-            jobs[stage] = jobs[stage] or {}
-            local stage_jobs = jobs[stage]
-            assert(not stage_jobs[delay], "Test witnessed duplicate registration deadline")
-            stage_jobs[delay] = setmetatable({ callback }, { __mode = "v" })
-            record("schedule", stage, delay)
-        end
+    if deadlines[delay] and registration(delay, callback, ...) then
+        jobs[stage] = jobs[stage] or {}
+        local stage_jobs = jobs[stage]
+        assert(not stage_jobs[delay], "Test witnessed duplicate registration deadline")
+        stage_jobs[delay] = setmetatable({ callback }, { __mode = "v" })
+        record("schedule", stage, delay)
     end
     return original_schedule(self, delay, callback, ...)
 end
@@ -73,6 +79,13 @@ end
 
 local function observeAttempts(instance, name, on_attempt)
     local plugin = assert(instance.koassistant)
+    local scheduled = assert(jobs[name], "No file registrations for " .. name)
+    if plugin._file_dialog_registration then
+        for delay in pairs(deadlines) do
+            assert(scheduled[delay] and scheduled[delay][1] == plugin._file_dialog_registration,
+                "Unexpected file registration callback at " .. delay)
+        end
+    end
     local original = plugin.addFileDialogButtons
     local count = 0
     function plugin:addFileDialogButtons()

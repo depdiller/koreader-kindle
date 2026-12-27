@@ -12,17 +12,7 @@ local checkLookups = dofile(directory .. "lookup-results.lua")
 local checkAssistant = dofile(directory .. "assistant-actions.lua")
 local checkDictionaryAI = dofile(directory .. "dictionary-ai.lua")
 
-local function replaceQuery(query)
-    local scope = require("koassistant_dialogs").launchArtifactChat
-    for index = 1, debug.getinfo(scope, "u").nups do
-        local name, original = debug.getupvalue(scope, index)
-        if name == "queryChatGPT" then
-            debug.setupvalue(scope, index, query)
-            return function() debug.setupvalue(scope, index, original) end
-        end
-    end
-    error("Could not install the local KOAssistant request fixture")
-end
+local replaceQuery = dofile(assert(os.getenv("KINDLE_UI_DIR")) .. "/highlight/assistant-query.lua")
 
 return function(reader, point, output, finish, repaint)
     local screen = Device.screen

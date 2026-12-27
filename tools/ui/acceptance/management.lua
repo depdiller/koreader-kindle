@@ -117,6 +117,7 @@ local controls = {
     row = row,
     saved = saved,
     replace = replace,
+    replaceQuery = dofile(dir .. "../highlight/assistant-query.lua"),
 }
 
 local manage = assert(loadfile(scenarios .. "behaviors-and-domains.lua"))(controls)

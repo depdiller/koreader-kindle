@@ -39,7 +39,9 @@ return function(reader, _, output, finish)
     local shorten_update_timeout = false
     function UIManager:scheduleIn(seconds, action, ...)
         local source = debug.getinfo(action, "S").source
-        if source:match("/stream_handler%.lua$") and seconds ~= 0.1 then
+        local streaming = source:match("/stream_handler%.lua$")
+            or source:match("/koassistant/transport/stream_[^/]+%.lua$")
+        if streaming and seconds ~= 0.1 then
             -- The 0.1s child reaper is allowed to outlive the dialog.
             queue.tasks[action] = seconds
         elseif source:match("/koassistant_async_pipe%.lua$") and seconds == 15 then
