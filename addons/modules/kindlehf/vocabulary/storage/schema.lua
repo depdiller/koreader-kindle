@@ -121,6 +121,7 @@ local function validateSync(conn, schema, guard, columns)
         LIMIT 1
     ]]):format(schema, schema))
     assert(not invalid, "Invalid vocabulary row or book reference")
+    return marker
 end
 
 local function migrateVocabulary(conn)

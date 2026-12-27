@@ -43,9 +43,8 @@ local function scheduleTuple(side)
     return "(" .. side .. "." .. table.concat(schedule_columns, ", " .. side .. ".") .. ")"
 end
 
--- Only staged v2 snapshots carry this empty capability table. No device identity.
+-- Only staged v2 snapshots carry a sync lineage. It identifies no device.
 Rules.guard = "kindlehf_sync_v2_guard"
-Rules.markSnapshot = "CREATE TABLE IF NOT EXISTS main." .. Rules.guard .. " (version INTEGER)"
 
 local groups = [[
     SELECT card.word FROM cached_vocabulary AS base
@@ -66,7 +65,7 @@ Rules.unguardedChange = groups .. [[
 
 -- Keep an independent local move when the peer still has the old name.
 -- Rename in place only when the entire local group moved to one unused name.
--- Its local ID and filter survive, and the previous name becomes available.
+-- Keep the filter when a shared card still points to the same book.
 Rules.resolveGroups = [[
     UPDATE incoming_vocabulary AS incoming SET book_title = local_group.name
     FROM cached_vocabulary AS base
@@ -81,6 +80,8 @@ Rules.resolveGroups = [[
         LEFT JOIN incoming_vocabulary AS incoming ON incoming.id = base.id AND incoming.book_title <> base.book_title
         GROUP BY card.title_id
         HAVING COUNT(*) = COUNT(incoming.book_title) AND MIN(incoming.book_title) = MAX(incoming.book_title)
+            AND MAX(CASE WHEN incoming.source IS base.source THEN 1
+                WHEN incoming.id IS NOT NULL THEN vocab_same_book(base.source, incoming.source) END)
     ), unique_names AS (
         SELECT name, MIN(title_id) AS id FROM renames GROUP BY name HAVING COUNT(*) = 1
     )

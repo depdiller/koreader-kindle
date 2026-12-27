@@ -171,6 +171,13 @@ for _, fault in ipairs({
     {"schedule", "ALTER TABLE vocabulary RENAME COLUMN review_time TO broken"},
     {"progress", "ALTER TABLE vocabulary RENAME COLUMN streak_count TO broken"},
     {"guard", "CREATE TABLE kindlehf_sync_v2_guard (broken INTEGER)"},
+    {"empty-lineage", "CREATE TABLE kindlehf_sync_v2_guard (version INTEGER, lineage TEXT)"},
+    {"broken-lineage", [[CREATE TABLE kindlehf_sync_v2_guard (version INTEGER, lineage TEXT);
+        INSERT INTO kindlehf_sync_v2_guard VALUES(1,'truncated')]]},
+    {"unknown-lineage", [[CREATE TABLE kindlehf_sync_v2_guard (version INTEGER, lineage TEXT);
+        INSERT INTO kindlehf_sync_v2_guard VALUES(2,lower(hex(randomblob(16))))]]},
+    {"duplicate-lineage", [[CREATE TABLE kindlehf_sync_v2_guard (version INTEGER, lineage TEXT);
+        INSERT INTO kindlehf_sync_v2_guard VALUES(1,lower(hex(randomblob(16)))),(1,lower(hex(randomblob(16))))]]},
 }) do
     for _, side in ipairs({"live", "cloud", "cache"}) do
         local path = t.fixture("v2-damaged-" .. side .. "-" .. fault[1], {lead="guide"}, false, false, true)

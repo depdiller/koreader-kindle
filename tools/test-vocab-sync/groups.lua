@@ -156,6 +156,32 @@ do
     end
 end
 
+-- A replaced last card must not hide an unrelated book. A different
+-- passage in the same renamed book keeps the device's filter.
+for name, origin in pairs({
+    different = '"/old.epub","abc"', changed = '"/new.epub","abc"', same = '"/new.epub","def"',
+}) do
+    local a, b, cloud = peers("replace-last-" .. name)
+    local original_source = [[UPDATE vocabulary SET source='[]] .. origin .. [[,"/one","lead","Fixture",""]'
+        WHERE id='verb']]
+    for _, path in ipairs({a, b, cloud, a .. ".sync", b .. ".sync"}) do edit(path, original_source) end
+    local source = '["/new.epub","def","/two","lead","New",""]'
+    edit(b, [[INSERT INTO title (name) VALUES ('New');
+        UPDATE vocabulary SET title_id=(SELECT id FROM title WHERE name='New'),note='direct',
+            source=']] .. source .. [[',review_time=100,due_time=400,review_count=0,streak_count=0 WHERE id='verb';
+        DELETE FROM title WHERE name='Fixture';
+        INSERT INTO vocabulary (id,word,title_id,create_time,due_time,note,source,definition_kind,definition_word)
+            SELECT 'new','also',title_id,101,401,'too','["/new.epub","def","/three","also","New",""]',
+                'dictionary','also' FROM vocabulary WHERE id='verb']])
+    local suffix = "/direct/" .. source .. "/dictionary/lead/400"
+    local group = name == "same" and "New/0" or "New/1"
+    sync(b, cloud, "New/1" .. suffix, 1)
+    sync(a, cloud, group .. suffix, 0)
+    for _, path in ipairs({a, a .. ".sync", cloud}) do
+        assert(card(path, "new"):find(group .. "/too/", 1, true) == 1)
+    end
+end
+
 -- Exercise DB.onSync directly against real pre-ID layouts, independently of
 -- both the current schema fixture and the service's upload/notification path.
 local function legacy(name, book)

@@ -6,15 +6,17 @@ local updated = "/edited/anchor/dictionary/lead/50"
 local peer = os.getenv("KINDLEHF_VOCAB_V2_PEER")
 
 local function markers(path, guarded, bound)
-    t.withDatabase(path, function(db)
+    return t.withDatabase(path, function(db)
         local function has(name)
             return db:rowexec("SELECT name FROM sqlite_master WHERE type='table' AND name='" .. name .. "'") ~= nil
         end
         assert(has("kindlehf_sync_v2_guard") == guarded, path)
         assert(has("kindlehf_sync_target") == bound, path)
         if guarded then
-            assert(tonumber(db:rowexec("SELECT count(*) FROM kindlehf_sync_v2_guard")) == 0)
+            local version, id = db:rowexec("SELECT version, lineage FROM kindlehf_sync_v2_guard")
+            assert(tonumber(version) == 1 and #id == 32 and id:match("^[0-9a-f]+$"))
             assert(tonumber(db:rowexec("PRAGMA user_version")) == 20261214)
+            return id
         end
     end)
 end
@@ -55,21 +57,28 @@ local function oldWriter(path, cloud, action)
     markers(path .. ".sync", false, true)
 end
 
-for _, operation in ipairs({"delete", "rename", "edit"}) do
-    local here, there, cloud = peers("v2-" .. operation)
+local function mixed(operation, upgrade_first)
+    local here, there, cloud = peers("v2-" .. operation .. (upgrade_first and "-upgraded" or ""))
     local deleted, renamed = operation == "delete", operation == "rename"
     if deleted then edit(here, change) end
     if renamed then edit(here, rename) end
     local expected = (renamed and "Renamed/0" or "Fixture/0") .. (deleted and updated or original)
     sync(here, cloud, expected, 0)
     markers(here, false, false)
-    markers(cloud, true, false)
-    markers(here .. ".sync", true, true)
+    local prior = markers(cloud, true, false)
+    assert(prior == markers(here .. ".sync", true, true))
     oldWriter(there, cloud, deleted and remove or change)
     if deleted then
         assert(not card(cloud, "verb"))
     else
         assert(card(cloud, "verb") == "Fixture/1" .. updated)
+    end
+    -- B can upgrade and republish the old writer's result before A sees it.
+    if upgrade_first then
+        local remaining
+        if not deleted then remaining = "Fixture/1" .. updated end
+        sync(there, cloud, remaining, 1)
+        assert(prior ~= markers(cloud, true, false))
     end
     if deleted or renamed then
         for _ = 1, 2 do blocked(here, cloud, "update all devices") end
@@ -97,6 +106,11 @@ for _, operation in ipairs({"delete", "rename", "edit"}) do
     end
 end
 
+for _, operation in ipairs({"delete", "rename", "edit"}) do
+    mixed(operation, false)
+    mixed(operation, true)
+end
+
 -- A first conditional create has no incoming database. Its snapshot must
 -- already be guarded. A second upgraded device can then propagate a deletion.
 do
@@ -108,12 +122,22 @@ do
     local gets, puts = requests()
     assert(gets == 1 and puts == 1)
     markers(here, false, false)
-    markers(cloud, true, false)
-    markers(here .. ".sync", true, true)
+    local lineage = markers(cloud, true, false)
+    assert(lineage == markers(here .. ".sync", true, true))
+    -- B joins with no prior cache or local cards. Its first upload must
+    -- inherit the cloud lineage for A to accept subsequent renames and deletions.
+    assert(os.remove(there .. ".sync"))
+    edit(there, "DELETE FROM vocabulary; DELETE FROM title")
     sync(there, cloud, "Fixture/1" .. original, 1)
+    assert(lineage == markers(there .. ".sync", true, true))
+    edit(there, rename)
+    sync(there, cloud, "Renamed/1" .. original, 1)
+    sync(here, cloud, "Renamed/0" .. original, 0)
     edit(there, remove)
     sync(there, cloud, nil, 1)
     sync(here, cloud, nil, 0)
+    assert(lineage == markers(cloud, true, false))
+    assert(lineage == markers(here .. ".sync", true, true))
 end
 
 print(peer and "Vocabulary v2 protected against the released 8d22a5e writer"
