@@ -113,8 +113,8 @@ local selection_icons = {
     highlight_ai = "hl.ai",
 }
 
-function Labels.selectionIcon(action, role)
-    local icon = selection_icons[role or action.id]
+function Labels.selectionIcon(action, role, icons)
+    local icon = (icons or selection_icons)[role or action.id]
     if not icon then return end
     local label = action.text
     action.text = nil

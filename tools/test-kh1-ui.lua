@@ -22,9 +22,9 @@ local function checkRows()
     local lookup = { id = "lookup_selection", text = "Look up" }
     local label = { id = "save_definition", text = "Save" }
     local actions = { copy, label, { icon = "other" }, lookup, copy }
-    local icons, labels = rows.selectionActions(actions)
+    local icons, labels = rows.selectionActions(actions, { "lookup_selection", "copy_selection", "copy_selection" })
     assert(#icons == 2 and icons[1] == lookup and icons[2] == copy)
-    assert(#labels == 1 and labels[1] == label)
+    assert(#labels == 2 and labels[1] == label and labels[2].icon == "other")
     assert(not copy.icon and copy.text == "Copy" and not label.font_bold)
     assert(rows.actionOrMenu({}, "menu") == nil)
     assert(rows.actionOrMenu({ copy }, "menu") == copy)

@@ -149,11 +149,38 @@ function Layout.selectionRows(icons, labels, max_width, on_label_overflow, show_
     return rows, inner + frame
 end
 
-function Layout.selectionMenu(actions, width)
-    local icons, labels = Rows.selectionActions(actions)
-    for i, action in ipairs(icons) do icons[i] = Layout.selectionIcon(action) end
-    for _, action in ipairs(labels) do
-        if action.id == "save_definition" then action.font_bold = true end
+-- The two-argument API preserves the released selection popup. Other screens
+-- own their order and artwork and can reuse the same command descriptors.
+local selection_order = { "lookup_selection", "translate_selection", "save_book_highlight",
+    "book_note", "search_selection", "copy_selection" }
+
+local function menuItems(actions)
+    local items = {}
+    for i, action in ipairs(actions) do
+        local item = {}
+        for key, value in pairs(action) do item[key] = value end
+        items[i] = item
+    end
+    return items
+end
+
+function Layout.selectionMenu(actions, width, style)
+    local items = style and menuItems(actions) or actions
+    local primary, rest = Rows.selectionActions(items, style and (style.primary or {}) or selection_order)
+    local icons, labels = {}, {}
+    for _, action in ipairs(primary) do
+        local button = Layout.selectionIcon(action, nil, style and style.icons)
+        if button or action.icon then
+            icons[#icons + 1] = action
+        else
+            labels[#labels + 1] = action
+        end
+    end
+    for _, action in ipairs(rest) do
+        if style or not action.icon then
+            if not style and action.id == "save_definition" then action.font_bold = true end
+            labels[#labels + 1] = action
+        end
     end
     return Layout.selectionRows(icons, labels, width, nil, true)
 end

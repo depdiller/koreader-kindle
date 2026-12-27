@@ -120,25 +120,21 @@ function Rows.actionOrMenu(actions, menu)
     return menu
 end
 
--- Text selection menus have a fixed primary order. Already decorated actions
--- and repeated references to a primary button do not become secondary labels.
-local primary = { "lookup_selection", "translate_selection", "save_book_highlight",
-    "book_note", "search_selection", "copy_selection" }
-
-function Rows.selectionActions(actions)
+-- Primary order is a screen decision. Keep unassigned commands in input order.
+function Rows.selectionActions(actions, primary)
     local by_id, selected, icons, labels = {}, {}, {}, {}
     for _, action in ipairs(actions) do
         if type(action.id) == "string" then by_id[action.id] = action end
     end
     for _, id in ipairs(primary) do
         local action = by_id[id]
-        if action then
+        if action and not selected[action] then
             icons[#icons + 1] = action
             selected[action] = true
         end
     end
     for _, action in ipairs(actions) do
-        if not selected[action] and not action.icon then labels[#labels + 1] = action end
+        if not selected[action] then labels[#labels + 1] = action end
     end
     return icons, labels
 end
