@@ -218,3 +218,4 @@ elseif scenario == "mixed" and expectation == "require-safe" then
     assert(features.backup_probe == "archive", "BACKUP_SELECTED_SETTINGS_NOT_RESTORED")
     assert(dofile(profile_plugin .. "/apikeys.lua").sample == "current-file-fake-key", "BACKUP_REPLACE_CHANGED_KEY_FILE")
 end
+if expectation == "require-safe" then print("BACKUP_SAFE_OK", scenario) end

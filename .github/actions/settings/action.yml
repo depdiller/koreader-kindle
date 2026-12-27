@@ -1,0 +1,118 @@
+name: Verify grades, settings and assistant lifecycle
+description: Verify grades, settings and assistant lifecycle for KindleHF
+inputs:
+  profile:
+    description: KOReader screen profile
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Verify Vocabulary grades and source identity against the ZIPs
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        base="$MAIN_PARITY_REF"
+        root=builds/ui-state-evidence
+        for case in write-and-grade source-identity
+        do
+          pair="$root/vocabulary-review/$PROFILE/$case"
+          /usr/bin/python3 tools/ui/check_vocab_review_passage.py "$pair" \
+            --case "$case" --profile "$PROFILE" --base "$base" --candidate "$GITHUB_SHA" --evidence-root "$root" \
+            --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --appimage "$RUNNER_TEMP/KOReader.AppImage"
+        done
+    - name: Verify that an early Reader close releases the assistant and its actions
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+        root=builds/ui-state-evidence
+        pair="$root/assistant-startup/$PROFILE"
+        base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+        candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+        image="$RUNNER_TEMP/KOReader.AppImage"
+        mkdir -p "$pair"
+        /usr/bin/python3 tools/ui/check_assistant_startup.py run --ref "$base" --distribution-zip "$base_zip" \
+          --profile "$PROFILE" --appimage "$image" --output "$pair/base"
+        /usr/bin/python3 tools/ui/check_assistant_startup.py run --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" \
+          --profile "$PROFILE" --appimage "$image" --output "$pair/candidate"
+        /usr/bin/python3 tools/ui/check_assistant_startup.py compare "$pair" --profile "$PROFILE" \
+          --evidence-root "$root" --base-ref "$base" --base-zip "$base_zip" \
+          --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" > "$pair/row.json"
+    - name: Verify provider and assistant configuration editors and Vocabulary Sync dialogs
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        history=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+        root=builds/ui-state-evidence
+        base="$MAIN_PARITY_REF"
+        base_zip="$RUNNER_TEMP/main-reference/kindle.zip"
+        candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+        image="$RUNNER_TEMP/KOReader.AppImage"
+        configuration=(--profile "$PROFILE" --evidence-root "$root")
+        if [[ "$PROFILE" == paperwhite12-landscape ]]; then
+          configuration+=(--case editors-and-dictionary)
+          /usr/bin/python3 tools/ui/check_assistant_configuration.py "$root/assistant-configuration/$PROFILE-repair" \
+            --case provider-form --profile "$PROFILE" --evidence-root "$root" \
+            --base "$history" --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --candidate "$GITHUB_SHA" --candidate-zip "$candidate_zip" --appimage "$image"
+        fi
+        /usr/bin/python3 tools/ui/check_assistant_configuration.py "$root/assistant-configuration/$PROFILE" \
+          "${configuration[@]}" --base "$base" --base-zip "$base_zip" \
+          --candidate "$GITHUB_SHA" --candidate-zip "$candidate_zip" --appimage "$image"
+        pair="$root/assistant-book-picker/$PROFILE"
+        picker_args=(--profile "$PROFILE" --evidence-root "$root" --base "$base" --base-zip "$base_zip"
+          --candidate "$GITHUB_SHA" --candidate-zip "$candidate_zip")
+        /usr/bin/python3 tools/ui/check_assistant_book_picker.py "$pair" "${picker_args[@]}" --appimage "$image"
+        /usr/bin/python3 tools/ui/check_assistant_book_picker.py "$pair" "${picker_args[@]}" --record
+        pair="$root/file-manager-actions/$PROFILE"
+        /usr/bin/python3 tools/ui/check_file_manager_actions.py run --profile "$PROFILE" --output "$pair/base" \
+          --ref "$base" --distribution-zip "$base_zip" --appimage "$image"
+        /usr/bin/python3 tools/ui/check_file_manager_actions.py run --profile "$PROFILE" --output "$pair/candidate" \
+          --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" --appimage "$image"
+        /usr/bin/python3 tools/ui/check_file_manager_actions.py compare "$pair" --profile "$PROFILE" \
+          --evidence-root "$root" --base-ref "$base" --base-zip "$base_zip" \
+          --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip"
+        if [[ "$PROFILE" == compact ]]; then
+          /usr/bin/python3 tools/ui/check_local_provider.py "$root/local-provider/$PROFILE" \
+            --profile "$PROFILE" --evidence-root "$root" --base "$history" --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --candidate "$GITHUB_SHA" --candidate-zip "$candidate_zip" --appimage "$image"
+        fi
+        pair="$root/vocab-sync-settings/$PROFILE"
+        /usr/bin/python3 tools/ui/check_vocab_sync_settings.py run --profile "$PROFILE" \
+          --ref "$base" --archive "$base_zip" --appimage "$image" --output "$pair/base"
+        /usr/bin/python3 tools/ui/check_vocab_sync_settings.py run --profile "$PROFILE" \
+          --ref "$GITHUB_SHA" --archive "$candidate_zip" --appimage "$image" --output "$pair/candidate"
+        /usr/bin/python3 tools/ui/check_vocab_sync_settings.py compare "$pair" --profile "$PROFILE" \
+          --evidence-root "$root" --base-zip "$base_zip" --candidate-zip "$candidate_zip" > "$pair/row.json"
+    - name: Verify that renaming an action preserves its request settings across restart
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+        root=builds/ui-state-evidence
+        pair="$root/assistant-action-repair/$PROFILE"
+        base_zip="$RUNNER_TEMP/checked-baseline/kindle.zip"
+        candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+        image="$RUNNER_TEMP/KOReader.AppImage"
+        /usr/bin/python3 tools/ui/check_assistant_action_edit.py run --ref "$base" --distribution-zip "$base_zip" \
+          --profile "$PROFILE" --appimage "$image" --output "$pair/base" --expect-regression
+        if [[ "$PROFILE" == compact ]]; then
+          /usr/bin/python3 tools/ui/check_assistant_action_edit.py run --pinned --ref "$base" --distribution-zip "$base_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$pair/pinned-base" --expect-regression
+          /usr/bin/python3 tools/ui/check_assistant_action_edit.py run --pinned --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" \
+            --profile "$PROFILE" --appimage "$image" --output "$pair/pinned-candidate"
+        fi
+        /usr/bin/python3 tools/ui/check_assistant_action_edit.py run --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" \
+          --profile "$PROFILE" --appimage "$image" --output "$pair/candidate"
+        /usr/bin/python3 tools/ui/check_assistant_action_edit.py compare "$pair" --profile "$PROFILE" \
+          --evidence-root "$root" --base-ref "$base" --base-zip "$base_zip" \
+          --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip"

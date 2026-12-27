@@ -1,37 +1,55 @@
 --- a/koreader/ffi/util.lua
 +++ b/koreader/ffi/util.lua
-@@ -382,15 +382,23 @@
+@@ -298,6 +298,25 @@
+     _run_in_subprocess_after_fork_funcs[id] = nil
+ end
+
++-- POSIX can interrupt a blocking wait. A nonblocking caller retries on its
++-- next poll and must not report a live child as collected.
++local function waitForChild(pid, wait)
++    local status = ffi.new('int[1]')
++    local ret, err
++    repeat
++        ret = C.waitpid(pid, status, wait and 0 or C.WNOHANG)
++        err = ffi.errno()
++    until ret ~= -1 or err ~= C.EINTR or not wait
++    return ret, err
++end
++
++local function failedFork(stage, err, read_fd, write_fd)
++    -- close() can overwrite errno. Report the failure captured by the caller.
++    if read_fd then C.close(read_fd) end
++    if write_fd then C.close(write_fd) end
++    return false, stage .. " failed: " .. ffi.string(C.strerror(err))
++end
++
+ --- Run lua code (func) in a forked subprocess
+ --
+ -- With with_pipe=true, sets up a pipe for communication
+@@ -382,15 +401,13 @@
      end
      -- parent/main process
      if pid < 0 then -- on failure, fork() returns -1
 -        return false, "fork failed: "..ffi.string(C.strerror(ffi.errno()))
-+        local err = ffi.errno()
-+        if parent_read_fd then C.close(parent_read_fd) end
-+        if child_write_fd then C.close(child_write_fd) end
-+        return false, "fork failed: "..ffi.string(C.strerror(err))
++        return failedFork("fork", ffi.errno(), parent_read_fd, child_write_fd)
      end
      -- If we double-fork, reap the outer fork now, since its only purpose is fork -> _exit
      if double_fork then
-         local status = ffi.new('int[1]')
+-        local status = ffi.new('int[1]')
 -        local ret = C.waitpid(pid, status, 0)
 -        -- Returns pid on success, -1 on failure
-+        local ret, err
-+        repeat
-+            ret = C.waitpid(pid, status, 0)
-+            err = ffi.errno()
-+        until ret >= 0 or err ~= C.EINTR
++        local ret, err = waitForChild(pid, true)
          if ret < 0 then
 -            return false, "double fork failed: "..ffi.string(C.strerror(ffi.errno()))
-+            if parent_read_fd then C.close(parent_read_fd) end
-+            if child_write_fd then C.close(child_write_fd) end
-+            return false, "double fork failed: "..ffi.string(C.strerror(err))
++            return failedFork("double fork", err, parent_read_fd, child_write_fd)
          end
      end
      if child_write_fd then
-@@ -405,15 +413,12 @@
+@@ -404,16 +421,8 @@
+ -- This does not block, unless `wait` is `true`.
  -- Returns true if process was collected or has already exited, false if process is still running.
  function util.isSubProcessDone(pid, wait)
-     local status = ffi.new('int[1]')
+-    local status = ffi.new('int[1]')
 -    local ret = C.waitpid(pid, status, wait and 0 or C.WNOHANG)
 -    -- status = tonumber(status[0])
 -    -- If still running: ret = 0 , status = 0
@@ -41,11 +59,7 @@
 -        return true
 -    end
 -    return false
-+    local ret, err
-+    repeat
-+        ret = C.waitpid(pid, status, wait and 0 or C.WNOHANG)
-+        err = ffi.errno()
-+    until ret ~= -1 or err ~= C.EINTR or not wait
++    local ret, err = waitForChild(pid, wait)
 +    return ret == pid or (ret == -1 and err ~= C.EINTR)
  end
 

@@ -1,0 +1,174 @@
+name: Replay and verify release evidence
+description: Replay and verify release evidence for KindleHF
+outputs:
+  installable_sha256:
+    description: Verified installable_sha256
+    value: ${{ steps.verify-archive.outputs.installable_sha256 }}
+runs:
+  using: composite
+  steps:
+    - name: Verify report schema, artifact hashes and rendered measurements
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends luajit lua-lpeg libutf8proc-dev python3-jsonschema python3-pypdf python3-pil
+        base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+        /usr/bin/python3 tools/regression_evidence.py assemble evidence/*/row.json \
+          --base "$base" --phase local > evidence/pencil-repair.json
+        /usr/bin/python3 tools/regression_evidence.py verify evidence/pencil-repair.json \
+          --root evidence --phase local --base "$base" \
+          --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
+        /usr/bin/python3 tools/regression_evidence.py assemble evidence-pdf/*/row-*.json \
+          --base "$base" --phase local > evidence-pdf/pdf-repair.json
+        /usr/bin/python3 tools/regression_evidence.py verify evidence-pdf/pdf-repair.json \
+          --root evidence-pdf --phase local --base "$base" \
+          --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
+        /usr/bin/python3 tools/regression_evidence.py assemble evidence-vocabulary/*/*/row.json \
+          --base "$base" --phase local > evidence-vocabulary/vocabulary-repairs.json
+        /usr/bin/python3 tools/regression_evidence.py verify evidence-vocabulary/vocabulary-repairs.json \
+          --root evidence-vocabulary --phase local --base "$base" \
+          --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
+        /usr/bin/python3 tools/regression_evidence.py assemble evidence-selection/*/*-row.json \
+          --base "$base" --phase local > evidence-selection/selection-parity.json
+        /usr/bin/python3 tools/regression_evidence.py verify --main-zip "main-reference/kindle.zip" evidence-selection/selection-parity.json \
+          --root evidence-selection --phase local --base "$base" \
+          --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip
+    - name: Verify the combined archive evidence and packaging inventories
+      id: verify-archive
+      shell: bash
+      run: |
+        base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+        /usr/bin/python3 tools/regression_evidence.py assemble evidence-first-book/*/row.json \
+          --base "$base" --phase local > evidence-first-book/first-book.json
+        /usr/bin/python3 tools/regression_evidence.py assemble evidence-rendered-geometry/*/*-row.json \
+          --base "$base" --phase local > evidence-rendered-geometry/geometry.json
+        /usr/bin/python3 tools/regression_evidence.py assemble evidence-window-budget/*/row.json \
+          --base "$base" --phase local > evidence-window-budget/window-budget.json
+        /usr/bin/python3 tools/regression_evidence.py assemble evidence-window-ownership/*/row.json \
+          --base "$base" --phase local > evidence-window-ownership/ai-note.json
+        /usr/bin/python3 tools/regression_evidence.py assemble evidence-pdf-persistence/*/row.json \
+          --base "$base" --phase local > evidence-pdf-persistence/pdf-persistence.json
+        /usr/bin/python3 tools/regression_evidence.py assemble evidence-page-preview/*/row.json \
+          --base "$base" --phase local > evidence-page-preview/page-preview.json
+        /usr/bin/python3 tools/regression_evidence.py assemble evidence-note-editor/*/row.json \
+          --base "$base" --phase local > evidence-note-editor/note-editor.json
+        /usr/bin/python3 tools/regression_evidence.py assemble evidence-lookup-results/*/row.json \
+          --base "$base" --phase local > evidence-lookup-results/lookup-results.json
+        for profile in compact paperwhite12 paperwhite12-landscape
+        do
+          pair="evidence-patch-hooks/$profile"
+          /usr/bin/python3 tools/ui/check_patch_hooks.py "$pair" --profile "$profile" \
+            --evidence-root . --base-zip main-reference/kindle.zip \
+            --candidate-zip checked-package/kindle.zip > "$pair/row.json"
+        done
+        mkdir -p evidence-window-ownership/host
+        /usr/bin/python3 tools/ui/check_ownership_repair.py evidence-window-ownership/host child-close-throws \
+          --profile host --evidence-root . --base-zip checked-baseline/kindle.zip \
+          --candidate-zip checked-package/kindle.zip > evidence-window-ownership/host/row.json
+        mkdir -p evidence-vocabulary-reset
+        /usr/bin/python3 tools/check_vocab_reset_evidence.py evidence-vocabulary-reset \
+          --evidence-root . --base-zip checked-baseline/kindle.zip \
+          --candidate-zip checked-package/kindle.zip > evidence-vocabulary-reset/row.json
+        mkdir -p evidence-statistics-sync
+        /usr/bin/python3 tools/check_vocab_stats_evidence.py evidence-statistics-sync \
+          --evidence-root . --base-zip main-reference/kindle.zip \
+          --candidate-zip checked-package/kindle.zip > evidence-statistics-sync/row.json
+        for case in transport-faults mixed-versions
+        do
+          pair="evidence-vocabulary-compatibility/$case"
+          mkdir -p "$pair"
+          /usr/bin/python3 tools/check_vocab_compatibility.py "$pair" "$case" \
+            --evidence-root . --base-zip main-reference/kindle.zip \
+            --legacy-zip checked-baseline/kindle.zip \
+            --candidate-zip checked-package/kindle.zip > "$pair/row.json"
+        done
+        /usr/bin/python3 tools/regression_evidence.py assemble evidence-ui-state/window-stack/*/row.json \
+          evidence-ui-state/locale-library/*/row-*.json evidence-ui-state/assistant/*/*/row.json \
+          evidence-ui-state/reader-variants/*/*/row.json evidence-ui-state/assistant-flows/*/*/row.json \
+          evidence-ui-state/platform-reader/*/row-*.json evidence-ui-state/scroll-reset/*/row-*.json \
+          evidence-ui-state/data-overrides/*/row-*.json evidence-ui-state/native-primitives/*/row-*.json \
+          evidence-ui-state/assistant-startup/*/row.json evidence-ui-state/vocabulary-review/*/source-identity/row.json \
+          evidence-ui-state/vocabulary-review/*/write-and-grade/row.json \
+          evidence-ui-state/assistant-configuration/*/row-*.json evidence-ui-state/vocab-sync-settings/*/row.json \
+          evidence-ui-state/assistant-book-picker/*/row.json evidence-ui-state/file-manager-actions/*/row-*.json \
+          evidence-ui-state/local-provider/*/row-*.json \
+          evidence-ui-state/rows/*/review/row-vocabulary-*.json \
+          evidence-ui-state/assistant-action-repair/*/row-*.json \
+          --base "$base" --phase local > evidence-ui-state/ui-state.json
+        mkdir -p evidence-ui-inventory
+        /usr/bin/python3 tools/check_ui_inventory.py evidence-ui-inventory --evidence-root . \
+          --base "$MAIN_PARITY_REF" --candidate "$GITHUB_SHA" --base-zip main-reference/kindle.zip \
+          --candidate-zip checked-package/kindle.zip > evidence-ui-inventory/row.json
+        mkdir -p evidence-vocabulary-reads
+        /usr/bin/python3 tools/check_vocab_reads.py evidence-vocabulary-reads --evidence-root . \
+          --base-zip main-reference/kindle.zip --candidate-zip checked-package/kindle.zip > evidence-vocabulary-reads/row.json
+        mkdir -p evidence-ui-row-allocations
+        /usr/bin/python3 tools/ui/check_row_layout.py evidence-ui-row-allocations \
+          --case allocations-and-thresholds --profile host --evidence-root . \
+          --base "$MAIN_PARITY_REF" --candidate "$GITHUB_SHA" --base-zip main-reference/kindle.zip \
+          --candidate-zip checked-package/kindle.zip > evidence-ui-row-allocations/row.json
+        /usr/bin/python3 tools/regression_evidence.py assemble evidence-ui-state/rows/*/*/row.json \
+          --base "$base" --phase local > evidence-ui-state/rows.json
+        combined=(
+          checked-package/package-evidence/*-row.json evidence-window-ownership/host/row.json
+          checked-package/release-inputs/*-row.json
+          evidence-vocabulary-reset/row.json evidence-statistics-sync/row.json evidence-patch-hooks/*/row.json
+          evidence-vocabulary-compatibility/*/row.json evidence-ui-row-allocations/row.json
+          evidence-vocabulary-reads/row.json evidence-ui-inventory/row.json
+          --group evidence-first-book/first-book.json
+          --group evidence-window-ownership/ai-note.json
+          --group evidence-window-budget/window-budget.json
+          --group evidence-page-preview/page-preview.json
+          --group evidence-note-editor/note-editor.json
+          --group evidence-lookup-results/lookup-results.json
+          --group evidence-ui-state/ui-state.json
+          --group evidence-ui-state/rows.json
+          --group evidence-rendered-geometry/geometry.json
+          --group evidence/pencil-repair.json
+          --group evidence-pdf/pdf-repair.json
+          --group evidence-pdf-persistence/pdf-persistence.json
+          --group evidence-vocabulary/vocabulary-repairs.json
+          --group evidence-selection/selection-parity.json
+          --inventory checked-package/inventory/distribution-item.json
+          --inventory checked-package/inventory/full-item.json
+          --inventory checked-package/inventory/addons-only-item.json
+          --base "$base")
+        /usr/bin/python3 tools/regression_evidence.py assemble --root . "${combined[@]}" --phase local > combined-regression-evidence.json
+        /usr/bin/python3 tools/check_ui_surface_scope.py --main-zip main-reference/kindle.zip combined-regression-evidence.json --root . \
+          --base-zip checked-baseline/kindle.zip --candidate-zip checked-package/kindle.zip \
+          --rows-out evidence-ui-coverage > ui-coverage.json
+        for phase in pr release; do
+          replay="$RUNNER_TEMP/verified-evidence"
+          if [[ "$phase" == release ]]; then replay="$RUNNER_TEMP/verified-release-evidence"; fi
+          report="$phase-regression-evidence.json"
+          /usr/bin/python3 tools/regression_evidence.py assemble --root . evidence-ui-coverage/*-row.json "${combined[@]}" \
+            --phase "$phase" > "$report"
+          /usr/bin/python3 -B tools/stage_regression_replay.py --main-zip main-reference/kindle.zip "$report" --root . --output "$replay"
+          /usr/bin/python3 tools/regression_evidence.py verify --main-zip "$replay/main-reference/kindle.zip" "$replay/combined-regression-evidence.json" \
+            --root "$replay" --phase "$phase" --base "$base" \
+            --base-zip "$replay/checked-baseline/kindle.zip" --candidate-zip "$replay/checked-package/kindle.zip"
+          cp ui-coverage.json "$replay/"
+        done
+        printf 'verified=true\n' >> "$GITHUB_OUTPUT"
+        sha=$(sha256sum "$replay/checked-package/kindle.zip" | cut -d ' ' -f 1)
+        printf 'installable_sha256=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+    - name: Save the verified regression replay bundle
+      if: always() && steps.verify-archive.outputs.verified == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: measured-repair-evidence-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/verified-evidence/
+        if-no-files-found: error
+        include-hidden-files: true
+        compression-level: 1
+        retention-days: 30
+    - name: Save the verified installation evidence
+      if: steps.verify-archive.outputs.installable_sha256 != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: verified-installation-evidence-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/verified-release-evidence/
+        if-no-files-found: error
+        include-hidden-files: true
+        compression-level: 1
+        retention-days: 30

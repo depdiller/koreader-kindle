@@ -1,0 +1,146 @@
+name: Verify dictionary and vocabulary actions
+description: Verify dictionary and vocabulary actions for KindleHF
+inputs:
+  profile:
+    description: KOReader screen profile
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Verify the manual dictionary action and nested lookup
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+          --profile "$PROFILE" --vocabulary manual --output builds/ui-ci/vocabulary-manual
+    - name: Record the Dictionary pencil repair against both ZIPs
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+        if python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --profile "$PROFILE" --vocabulary pencil --output builds/ui-ci/vocabulary-pencil-baseline
+        then
+          echo "Baseline should fail the measured pencil-target assertion." >&2
+          exit 1
+        fi
+        python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+          --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+          --profile "$PROFILE" --vocabulary pencil --output builds/ui-ci/vocabulary-pencil
+        root=builds/pencil-evidence
+        mkdir -p "$root/$PROFILE"/{base,candidate}
+        files=(run.log profile.json dictionary-pencil.tsv dictionary-pencil-glyph.png)
+        for file in "${files[@]}"
+        do
+          cp "builds/ui-ci/vocabulary-pencil-baseline/$file" "$root/$PROFILE/base/"
+          cp "builds/ui-ci/vocabulary-pencil/$file" "$root/$PROFILE/candidate/"
+        done
+        cp builds/ui-ci/vocabulary-pencil/dictionary-pencil-input.tsv "$root/$PROFILE/candidate/"
+        python3 tools/ui/check_pencil_repair.py "$root/$PROFILE/base" "$root/$PROFILE/candidate" \
+          --evidence-root "$root" --comparison "$root/$PROFILE/comparison.json" > "$root/$PROFILE/row.json"
+    - name: Save Dictionary repair evidence in this profile
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: pencil-repair-${{ inputs.profile }}-${{ github.run_attempt }}
+        path: builds/pencil-evidence/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Verify a legacy automatic setting
+      if: inputs.profile == 'paperwhite12'
+      shell: bash
+      run: |
+        python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+          --profile paperwhite12 --vocabulary manual-legacy --legacy-russian-ui \
+          --output builds/ui-ci/vocabulary-manual-legacy
+    - name: Measure Vocabulary window repair and row input for both ZIPs
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+        root=builds/vocabulary-repair-evidence
+        for scenario in bootstrap words-boundary
+        do
+          pair="$root/$PROFILE/$scenario"
+          results="builds/ui-ci/vocabulary-repair-$scenario"
+          mkdir -p "$pair"/{base,candidate}
+          if KINDLE_DESIGN_BASELINE=1 python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+              --profile "$PROFILE" --vocabulary "$scenario" --output "$results/base"
+          then
+            echo "Baseline should reproduce the Vocabulary failure for $scenario." >&2
+            exit 1
+          fi
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --profile "$PROFILE" --vocabulary "$scenario" --output "$results/candidate"
+          files=(vocabulary-bootstrap.tsv)
+          images=(vocabulary-bootstrap-native.png vocabulary-bootstrap-retry.png)
+          if [[ "$scenario" == words-boundary ]]; then
+            files=(vocabulary-list-input.tsv)
+            images=(vocabulary-list-first.png vocabulary-list-last.png vocabulary-list-selected.png)
+          fi
+          for side in base candidate
+          do
+            for file in run.log profile.json "${files[@]}"
+            do
+              cp "$results/$side/$file" "$pair/$side/"
+            done
+          done
+          for file in "${images[@]}"
+          do
+            cp "$results/candidate/$file" "$pair/candidate/"
+          done
+          python3 tools/ui/check_vocabulary_repairs.py "$scenario" "$pair/base" "$pair/candidate" \
+            --evidence-root "$root" --comparison "$pair/comparison.json" > "$pair/row.json"
+        done
+    - name: Save Vocabulary repair evidence in this profile
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: vocabulary-repair-${{ inputs.profile }}-${{ github.run_attempt }}
+        path: builds/vocabulary-repair-evidence/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Verify the first definition and compare Review with the checked baseline
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+          --profile "$PROFILE" --vocabulary definition --output builds/ui-ci/vocabulary-definition
+        baseline="$MAIN_PARITY_REF"
+        python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+          --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
+          --profile "$PROFILE" --vocabulary definition --output builds/ui-ci/vocabulary-definition-baseline
+        python3 tools/ui/compare_renders.py --scene review \
+          builds/ui-ci/vocabulary-definition-baseline builds/ui-ci/vocabulary-definition \
+          > builds/ui-ci/vocabulary-review-comparison.json
+    - name: Measure Review rows and Vocabulary geometry from the definition pair
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        root=builds/ui-replay-evidence
+        layout="$root/rows/$PROFILE"
+        mkdir -p "$layout/review"
+        cp -R builds/ui-ci/vocabulary-definition-baseline "$layout/review/base"
+        cp -R builds/ui-ci/vocabulary-definition "$layout/review/candidate"
+        /usr/bin/python3 tools/ui/check_row_layout.py "$layout/review" --case review-rating-inset \
+          --profile "$PROFILE" --evidence-root "$root" --base "$MAIN_PARITY_REF" --candidate "$GITHUB_SHA" \
+          --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" > "$layout/review/row.json"
+        for case in vocabulary-backdrop vocabulary-review-prompt vocabulary-search-and-filter
+        do
+          /usr/bin/python3 tools/ui/check_rendered_geometry.py "$layout/review" "$case" \
+            --profile "$PROFILE" --evidence-root "$root" > "$layout/review/row-$case.json"
+        done

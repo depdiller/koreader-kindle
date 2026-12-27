@@ -1,6 +1,7 @@
--- Run from the repository root with luajit tools/test-scroll-reset.lua.
+local tools = arg[0]:match("^(.*[/])") or "./"
+local root = tools .. "../"
 -- Pass --baseline or --baseline-wake to omit the corresponding add-on.
-local core = "runtime/kindlehf-v2025.10/koreader/frontend/"
+local core = root .. "runtime/kindlehf-v2025.10/koreader/frontend/"
 package.path = core .. "?.lua;" .. package.path
 
 local function noop() end
@@ -55,6 +56,7 @@ local UIManager
 local ReaderUI = {
     onClose = function(self)
         self.saved_xpointer = self.rolling and self.rolling.xpointer
+        self.saved_page_position = self.paging and self.paging.current_pos
         UIManager:close(self.dialog, "full")
     end,
 }
@@ -74,20 +76,21 @@ require("apps/reader/readerui")
 load_methods("device/input.lua", "Input", Input,
     { "newFrame", "clearTimeouts", "resetState", "inhibitInput" }, { logger = logger })
 if arg[1] ~= "--baseline" then
-    dofile("addons/patches/28-reset-scroll-on-input-reset.lua")
+    dofile(root .. "addons/patches/28-reset-scroll-on-input-reset.lua")
 end
 
 local function expect_refresh(label, expected)
     UIManager:_checkTasks()
     UIManager:forceRePaint()
     assert(last_mode == expected, label .. " should use " .. tostring(expected) .. ", got " .. tostring(last_mode))
+    if arg[1] == "--trace" then print("refresh", avoid_flashing, label, tostring(last_mode)) end
     last_mode = nil
 end
 
 local scrolling = {
     SCROLL_METHOD_CLASSIC = 1,
     SCROLL_METHOD_ON_RELEASE = 2,
-    cancelInertialScroll = noop,
+    cancelInertialScroll = function(self) self.inertia = false end,
     cancelledByTouch = noop,
     accountManualScroll = noop,
     startInertialScroll = noop,
@@ -130,8 +133,10 @@ local function verify_reader(kind, class_name)
 
     pan(reader)
     expect_refresh(kind .. " pan before input is blocked", "Fast")
+    scrolling.inertia = true
     Input:inhibitInput(true)
     Input:inhibitInput(false)
+    assert(not scrolling.inertia, "Input reset did not cancel inertia")
     expect_refresh(kind .. " final repaint from input reset", "Partial")
     if kind == "rolling" then
         assert(reader.xpointer == document:getXPointer(), "input reset left the old reading position")
@@ -174,7 +179,9 @@ local function verify_reader(kind, class_name)
     assert(UIManager.currently_scrolling and reader._pan_started)
 
     -- Closing a reader and cancelling its replacement leaves no subsequent input reset.
+    scrolling.inertia = true
     window:onClose()
+    assert(not scrolling.inertia, "Closing during a pan did not cancel inertia")
     if kind == "rolling" then
         assert(window.saved_xpointer == document:getXPointer(), "closing saved the old reading position")
     end
@@ -183,6 +190,27 @@ local function verify_reader(kind, class_name)
     ReaderUI.instance = nil
     UIManager:setDirty(nil, "full")
     expect_refresh(kind .. " full in file manager after cancellation", "Full")
+    -- Reconstruct the controller with the persisted location, as on a new book open.
+    local saved = kind == "rolling" and tonumber(window.saved_xpointer:match("^position%-(%d+)$")) or window.saved_page_position
+    local next_reader = setmetatable({ current_pos = saved, ui = reader.ui, view = reader.view,
+        scroll_method = scrolling.SCROLL_METHOD_CLASSIC, scroll_activation_delay = 1, pan_interval = 1,
+        _gotoPos = reader._gotoPos, onPanningRel = reader.onPanningRel }, { __index = class })
+    document.getXPointer = function() return "position-" .. next_reader.current_pos end
+    ReaderUI.instance = setmetatable({ [kind] = next_reader, dialog = dialog, document = document, scrolling = scrolling },
+        { __index = ReaderUI })
+    UIManager:show(dialog, "full")
+    expect_refresh(kind .. " reopen", "Full")
+    pan(next_reader)
+    assert(next_reader.current_pos == saved + 20)
+    expect_refresh(kind .. " first reopened pan", "Fast")
+    next_reader:onPanRelease()
+    expect_refresh(kind .. " first reopened release", "Partial")
+    ReaderUI.instance:onClose()
+    expect_refresh(kind .. " close reopened reader", "Full")
+    ReaderUI.instance = nil
+    if arg[1] == "--trace" then
+        print("position", avoid_flashing, kind, reader.current_pos, tostring(window.saved_xpointer), scrolling.inertia)
+    end
 end
 
 for _, avoid in ipairs({ false, true }) do
@@ -198,142 +226,7 @@ Input:resetState()
 expect_refresh("input reset outside Reader", nil)
 print("Scroll reset behavior verified with both avoid_flashing_ui settings")
 
-local cover = {
-    paintTo = noop,
-    handleEvent = function(_, event)
-        if event.handler == "onCloseWidget" then
-            UIManager:setDirty(nil, "full")
-            Device.screen_saver_mode = false
-        end
-    end,
-}
-local screensaver = {
-    setup = noop,
-    show = function(self)
-        self.screensaver_widget = cover
-        Device.screen_saver_mode = true
-        UIManager:show(cover, "full")
-    end,
-    close_widget = function(self)
-        UIManager:close(self.screensaver_widget)
-        self.screensaver_widget = nil
-    end,
-    cleanup = function()
-        Device.screen_saver_mode = false
-    end,
-}
-preload("ui/screensaver", screensaver)
-local settings_delay = "disable"
-G_reader_settings.readSetting = function(_, key)
-    if key == "screensaver_delay" then
-        return settings_delay
-    end
-end
-local function run_wake_sequence(target_model, supports_screensaver)
-    local class = {}
-    local device = setmetatable({
-        model = target_model,
-        screen = Screen,
-        input = { fake_event_args = {} },
-        powerd = { beforeSuspend = noop, afterResume = noop },
-        supportsScreensaver = supports_screensaver,
-    }, { __index = class })
-    Device = device
-    package.loaded.device = device
-    load_methods("device/kindle/device.lua", "Kindle", class,
-        { "intoScreenSaver", "outofScreenSaver", "exitingScreenSaver", "setEventHandlers" },
-        { UIManager = UIManager, logger = logger, POWERD_EVENT_SOURCES = {} })
-    load_methods("ui/screensaver.lua", "Screensaver", screensaver, { "close" },
-        { UIManager = UIManager, logger = logger })
-    if arg[1] ~= "--baseline-wake" then
-        dofile("addons/patches/29-refresh-after-kindle-screensaver.lua")
-    end
-    device:setEventHandlers(UIManager)
-    local function send(name, argument)
-        if argument then
-            table.insert(device.input.fake_event_args[name], argument)
-        end
-        UIManager.event_handlers[name](name)
-    end
-    return send
-end
-
-local book = { paintTo = noop, handleEvent = noop }
-UIManager:show(book, "full")
-expect_refresh("show book before sleep", "Full")
-local send = run_wake_sequence("KindlePaperWhite6", function() return true end)
-
-local function verify_wake(label, output)
-    send("IntoSS", 2)
-    expect_refresh(label .. " opens cover", "Full")
-    send("OutOfSS", 1)
-    expect_refresh(label .. " retains normal wake refresh", "Full")
-    send("ExitingSS")
-    expect_refresh(label .. " after native dismissal", output)
-end
-
-send("ExitingSS")
-expect_refresh("unpaired native dismissal", nil)
-verify_wake("Paperwhite 12", "Full")
-send("ExitingSS")
-expect_refresh("repeated native dismissal", nil)
-
-for _, delay in ipairs({ "3", "tap", "gesture" }) do
-    settings_delay = delay
-    send("IntoSS", 2)
-    expect_refresh(delay .. " opens cover", "Full")
-    send("OutOfSS", 1)
-    send("ExitingSS")
-    expect_refresh(delay .. " preserves visible cover", nil)
-    assert(Device.screen_saver_mode)
-    UIManager:unschedule(screensaver.close_widget)
-    screensaver:close_widget()
-    expect_refresh(delay .. " still dismisses the cover normally", "Full")
-end
-
-settings_delay = "disable"
-send("IntoSS", 2)
-expect_refresh("cover before early ExitingSS", "Full")
-send("ExitingSS")
-expect_refresh("early ExitingSS preserves the cover", nil)
-send("OutOfSS", 1)
-expect_refresh("OutOfSS still refreshes after early ExitingSS", "Full")
-
-send("IntoSS", 2)
-expect_refresh("cover before batched wake", "Full")
-send("OutOfSS", 1)
-send("ExitingSS")
-expect_refresh("batched wake coalesces the full requests", "Full")
-
-send("IntoSS", 2)
-expect_refresh("cover before a new pan", "Full")
-send("OutOfSS", 1)
-expect_refresh("wake before a new pan", "Full")
-UIManager.currently_scrolling = true
-send("ExitingSS")
-expect_refresh("late ExitingSS respects a live pan", "Fast")
-assert(UIManager.currently_scrolling)
-UIManager.currently_scrolling = false
-
-send("IntoSS", 2)
-expect_refresh("cover before missing ExitingSS", "Full")
-send("OutOfSS", 1)
-expect_refresh("native dismissal can be absent", "Full")
-send("IntoSS", 2)
-expect_refresh("next sleep after missing ExitingSS", "Full")
-send("ExitingSS")
-expect_refresh("old ExitingSS while asleep", nil)
-send("OutOfSS", 1)
-expect_refresh("next wake after missing ExitingSS", "Full")
-send("ExitingSS")
-expect_refresh("next paired ExitingSS", "Full")
-
-send = run_wake_sequence("KindlePaperWhite5", function() return true end)
-verify_wake("Paperwhite 11", nil)
-send = run_wake_sequence("KindlePaperWhite6", function() return false end)
-send("IntoSS", 2)
-expect_refresh("ad-supported native cover", nil)
-send("OutOfSS", 1)
-send("ExitingSS")
-expect_refresh("ad-supported keeps the original delayed repaint", nil)
-print("Kindle wake refresh verified across native event sequences")
+assert(loadfile(tools .. "test-scroll-reset/wake.lua")){
+    root = root, Device = Device, expect_refresh = expect_refresh, load_methods = load_methods,
+    logger = logger, noop = noop, preload = preload, Screen = Screen, UIManager = UIManager,
+}()

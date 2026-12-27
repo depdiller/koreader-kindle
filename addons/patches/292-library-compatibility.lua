@@ -1,211 +1,104 @@
+local root = require("datastorage"):getDataDir() .. "/patches/kindlehf/platform/"
+local Library = dofile(root .. "library.lua")
 local PluginLoader = require("pluginloader")
-local UIManager = require("ui/uimanager")
+-- Load the UI dependencies in their original order, before FileManager.
+require("ui/uimanager")
 local sha256 = require("ffi/sha2").sha256
-local _ = require("gettext")
+require("gettext")
 
-local installed = { standard = true }
 local stock_browser_preference = "kindle_library_stock_coverbrowser_disabled"
 local manual_migration = "kindle_library_legacy_projecttitle_migrated"
--- main.lua from the optional Project: Title 2025.10-v3.6 distributed with KindleHF.
-local legacy_projecttitle_sha256 = "d0ee38248c1792f8dae2ac629c8dd1d721c9d695bb51949757b2757f1c3b8209"
+local function disabledPlugins()
+    return G_reader_settings:readSetting("plugins_disabled") or {}
+end
 
--- Earlier builds disabled CoverBrowser when Project: Title was selected.
-if G_reader_settings:has(stock_browser_preference) then
-    local disabled = G_reader_settings:readSetting("plugins_disabled") or {}
-    disabled.coverbrowser = G_reader_settings:readSetting(stock_browser_preference) or nil
-    disabled.projecttitle = true
+local ports = { discover = PluginLoader._discover }
+
+function ports.stockPreference()
+    return G_reader_settings:readSetting(stock_browser_preference)
+end
+
+function ports.restoreBrowser(change)
+    local disabled = disabledPlugins()
+    disabled.coverbrowser = change.coverbrowser
+    disabled.projecttitle = change.projecttitle
     G_reader_settings:saveSetting("plugins_disabled", disabled)
     G_reader_settings:delSetting(stock_browser_preference)
     G_reader_settings:flush()
 end
 
-local function isLegacyProjectTitle(entry)
-    if entry.name ~= "projecttitle.koplugin" then return false end
-    local file = io.open(entry.path .. "/main.lua", "rb")
-    if not file then return false end
+function ports.digest(path)
+    local file = io.open(path .. "/main.lua", "rb")
+    if not file then return end
     local source = file:read("*a")
     file:close()
-    return source and sha256(source) == legacy_projecttitle_sha256
+    return source and sha256(source)
 end
 
-local discover = PluginLoader._discover
-local function discoverLibraryPlugins(loader)
-    local discovered = discover(loader)
-    local manual_projecttitle
-    for i = #discovered, 1, -1 do
-        local entry = discovered[i]
-        if entry.name == "simpleui.koplugin" then
-            installed.simpleui = true
-        elseif isLegacyProjectTitle(entry) then
-            manual_projecttitle = manual_projecttitle or not entry.disabled
-            table.remove(discovered, i)
-        end
-    end
-    return discovered, manual_projecttitle
+function ports.manualMigrated()
+    return G_reader_settings:isTrue(manual_migration)
 end
 
+function ports.browserDisabled()
+    return disabledPlugins().coverbrowser
+end
+
+function ports.enableBrowser()
+    local disabled = disabledPlugins()
+    disabled.coverbrowser = nil
+    G_reader_settings:saveSetting("plugins_disabled", disabled)
+end
+
+function ports.finishMigration()
+    G_reader_settings:makeTrue(manual_migration)
+    G_reader_settings:flush()
+end
+
+function ports.preference()
+    return disabledPlugins().simpleui, G_reader_settings:readSetting("simpleui_enabled")
+end
+
+function ports.saveChoice(change)
+    local disabled = disabledPlugins()
+    disabled.simpleui = change.disable_simpleui
+    if change.enable_simpleui then G_reader_settings:makeTrue("simpleui_enabled") end
+    G_reader_settings:saveSetting("plugins_disabled", disabled)
+    G_reader_settings:flush()
+end
+
+function ports.invalidatePlugins()
+    PluginLoader.all_plugins = nil
+end
+
+local service = dofile(root .. "library-service.lua")(Library, ports)
+service.restoreBrowser()
 function PluginLoader:_discover()
-    local discovered, manual_projecttitle = discoverLibraryPlugins(self)
-    if manual_projecttitle and not G_reader_settings:isTrue(manual_migration) then
-        -- The previous release told users to disable CoverBrowser in Plugin management.
-        local disabled = G_reader_settings:readSetting("plugins_disabled") or {}
-        if disabled.coverbrowser then
-            disabled.coverbrowser = nil
-            G_reader_settings:saveSetting("plugins_disabled", disabled)
-            discovered = discoverLibraryPlugins(self)
-        end
-        G_reader_settings:makeTrue(manual_migration)
-        G_reader_settings:flush()
-    end
-    return discovered
+    return service.discover(self)
 end
 
 local FileManager = require("apps/filemanager/filemanager")
+local Hooks = dofile(root .. "simpleui-hooks.lua")
 local setupLayout = FileManager.setupLayout
 function FileManager:setupLayout()
-    if self.simpleui and self.simpleui._orig_fm_setup then
-        -- Simple UI wraps the chooser and instance event handlers after each build.
-        self._navbar_inner = nil
-        local handlers = self._kindle_simpleui_layout_handlers
-        if handlers then
-            self.onShow = handlers.onShow
-            self.onCloseAllMenus = handlers.onCloseAllMenus
-        else
-            self._kindle_simpleui_layout_handlers = {
-                onShow = rawget(self, "onShow"),
-                onCloseAllMenus = rawget(self, "onCloseAllMenus"),
-            }
-        end
-    end
+    Hooks.prepareLayout(self)
     return setupLayout(self)
 end
 
 local createPluginInstance = PluginLoader.createPluginInstance
-local simpleui_setup, previous_simpleui_setup
+local createSimpleUI = Hooks.constructor(FileManager, createPluginInstance)
 function PluginLoader:createPluginInstance(plugin, attr)
     if plugin.name ~= "simpleui" then return createPluginInstance(self, plugin, attr) end
-    -- Moving between the reader and library creates a fresh Simple UI instance
-    -- while the preceding instance's FileManager hook is still installed.
-    if FileManager.setupLayout == simpleui_setup then
-        FileManager.setupLayout = previous_simpleui_setup
-    end
-    local previous_setup = FileManager.setupLayout
-    local ok, instance = createPluginInstance(self, plugin, attr)
-    if ok and instance._orig_fm_setup == previous_setup and FileManager.setupLayout ~= previous_setup then
-        previous_simpleui_setup = previous_setup
-        simpleui_setup = FileManager.setupLayout
-    end
-    return ok, instance
+    return createSimpleUI(self, plugin, attr)
 end
 
 local FileManagerMenu = require("apps/filemanager/filemanagermenu")
-local ButtonDialog = require("ui/widget/buttondialog")
-local Device = require("device")
-local Layout = require("kindle_action_layout")
-local T = require("ffi/util").template
+local makeLibraryMenu = dofile(root .. "library-menu.lua")
 local library_order = require("ui/elements/filemanager_menu_order").filemanager_settings
 table.insert(library_order, 1, "kindle_library_layout")
 
-local layouts = {
-    { key = "simpleui", label = _("Simple UI") },
-    { key = "standard", label = _("Standard KOReader") },
-}
-
-local function makeLibraryMenu(filemanager)
-    local browser = PluginLoader:getPluginInstance("coverbrowser")
-    local active = filemanager._simpleui_plugin and "simpleui" or "standard"
-    local function selectedLayout()
-        local settings = G_reader_settings:readSetting("plugins_disabled") or {}
-        if installed.simpleui and not settings.simpleui
-                and G_reader_settings:nilOrTrue("simpleui_enabled") then return "simpleui" end
-        return "standard"
-    end
-    local function confirmRestart(label)
-        local dialog
-        local height = Layout.buttonHeight()
-        dialog = ButtonDialog:new{
-            title = T(_("%1 will be active after restart."), label),
-            width_factor = 0.8,
-            modal = true,
-            buttons = {{
-                {
-                    text = _("Later"),
-                    id = "later",
-                    height = height,
-                    font_bold = false,
-                    callback = function() UIManager:close(dialog) end,
-                },
-                {
-                    text = _("Restart KOReader"),
-                    id = "restart",
-                    height = height,
-                    callback = function()
-                        UIManager:close(dialog)
-                        UIManager:restartKOReader()
-                    end,
-                },
-            }},
-        }
-        UIManager:show(dialog)
-    end
-
-    local items = {}
-    for _index, layout in ipairs(layouts) do
-        if installed[layout.key] then
-            items[#items + 1] = {
-                text_func = function()
-                    local selected = selectedLayout() == layout.key
-                    if active == layout.key then
-                        return T(_("%1 · Active now"), layout.label)
-                    elseif selected then
-                        return T(_("%1 · After restart"), layout.label)
-                    end
-                    return layout.label
-                end,
-                radio = true,
-                checked_func = function() return active == layout.key end,
-                callback = function(menu)
-                    local changed = selectedLayout() ~= layout.key
-                    if changed then
-                        local settings = G_reader_settings:readSetting("plugins_disabled") or {}
-                        if installed.simpleui then settings.simpleui = layout.key ~= "simpleui" or nil end
-                        if layout.key == "simpleui" then G_reader_settings:makeTrue("simpleui_enabled") end
-                        G_reader_settings:saveSetting("plugins_disabled", settings)
-                        G_reader_settings:flush()
-                        PluginLoader.all_plugins = nil
-                        if menu then menu:updateItems() end
-                    end
-                    if layout.key ~= active and Device:canRestart() then confirmRestart(layout.label) end
-                end,
-            }
-        end
-    end
-    if browser and type(browser.setDisplayMode) == "function" then
-        local manager = require("bookinfomanager")
-        items[#items].separator = true
-        for _, mode in ipairs({ { _("List"), "list_image_meta" }, { _("Grid"), "mosaic_image" } }) do
-            local function isActive()
-                local current = manager:getSetting("filemanager_display_mode") or ""
-                local grid = current:match("^mosaic_") ~= nil
-                return grid == (mode[2] == "mosaic_image")
-            end
-            items[#items + 1] = {
-                text = mode[1],
-                radio = true,
-                checked_func = isActive,
-                callback = function(menu)
-                    if isActive() then return end
-                    browser:setDisplayMode(mode[2])
-                    if menu then menu:updateItems() end
-                end,
-            }
-        end
-    end
-    return { text = _("Library layout"), sub_item_table = items }
-end
-
 local setUpdateItemTable = FileManagerMenu.setUpdateItemTable
 function FileManagerMenu:setUpdateItemTable()
-    self.menu_items.kindle_library_layout = makeLibraryMenu(self.ui)
+    local browser = PluginLoader:getPluginInstance("coverbrowser")
+    self.menu_items.kindle_library_layout = makeLibraryMenu(self.ui, service, browser)
     return setUpdateItemTable(self)
 end

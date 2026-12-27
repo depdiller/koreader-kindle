@@ -123,6 +123,16 @@
      end
      return true
  end
+@@ -1083,3 +1108,3 @@
+     UIManager:setDirty(nil, function()
+-        return "flashui", nil
++        return (self.is_wiki or self.is_wiki_fullpage) and "flashui" or "ui", nil
+     end)
+@@ -1089,3 +1114,3 @@
+     UIManager:setDirty(self, function()
+-        return "flashui", self.dict_frame.dimen
++        return (self.is_wiki or self.is_wiki_fullpage) and "flashui" or "ui", self.dict_frame.dimen
+     end)
 @@ -1451,7 +1476,7 @@
                      if text ~= "" then
                          UIManager:close(self.input_dialog)

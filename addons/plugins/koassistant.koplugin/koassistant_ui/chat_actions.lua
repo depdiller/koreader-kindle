@@ -1,3 +1,4 @@
+local History = require("koassistant_history_rules")
 local ActionMenu = require("koassistant_ui.action_menu")
 local ButtonDialog = require("ui/widget/buttondialog")
 local InfoMessage = require("ui/widget/infomessage")
@@ -48,7 +49,7 @@ function ChatActions.showTags(owner, document_path, chat_id, history, navigation
             confirm_text = _("Add"),
             confirm_on_enter = true,
             confirm = function(owner_ignored, raw_tag)
-                local tag = raw_tag:match("^%s*#?%s*(.-)%s*$")
+                local tag = History.normalizeTag(raw_tag)
                 if tag ~= "" then changeTag(tag, false) end
             end,
             reopen = function(new_owner, new_state)
@@ -60,21 +61,15 @@ function ChatActions.showTags(owner, document_path, chat_id, history, navigation
     local function addRow(text, callback)
         rows[#rows + 1] = { { text = text, enabled = callback ~= nil, callback = callback } }
     end
-    local current = {}
     local tags = chat.tags or {}
     if #tags > 0 then addRow(_("Current tags:")) end
     for _, tag in ipairs(tags) do
-        current[tag] = true
         addRow("#" .. tag .. " ✕", function() changeTag(tag, true) end)
     end
-    local remaining = 5
-    for _, tag in ipairs(history:getAllTags()) do
-        if remaining == 0 then break end
-        if not current[tag] then
-            if remaining == 5 then addRow(_("Add existing tag:")) end
-            addRow("#" .. tag, function() changeTag(tag, false) end)
-            remaining = remaining - 1
-        end
+    local available = History.availableTags(tags, history:getAllTags())
+    if #available > 0 then addRow(_("Add existing tag:")) end
+    for _, tag in ipairs(available) do
+        addRow("#" .. tag, function() changeTag(tag, false) end)
     end
     addRow(_("+ Add new tag"), function() showNewTag() end)
     addRow(_("Done"), function()
@@ -95,33 +90,14 @@ function ChatActions.showTags(owner, document_path, chat_id, history, navigation
     if draft then showNewTag(draft) end
 end
 
-local function getLastAnswer(history)
-    local messages = history:getMessages()
-    for i = #messages, 1, -1 do
-        local message = messages[i]
-        if message.role == "assistant" and message.content and message.content ~= "" then
-            for j = i - 1, 1, -1 do
-                local prompt = messages[j]
-                if prompt.role == "user" and not prompt.is_context then
-                    return message.content, prompt.content or ""
-                end
-            end
-            return message.content, ""
-        end
-    end
-end
-
 function ChatActions.getPinState(document_path, history)
-    local answer = getLastAnswer(history)
+    local answer = History.lastAnswer(history:getMessages())
     if not answer then return false end
-    for _, pin in ipairs(PinnedManager.getPinnedForDocument(document_path)) do
-        if pin.result == answer or pin.result == answer .. "\n" then return true, pin.id end
-    end
-    return false
+    return History.findPin(answer, PinnedManager.getPinnedForDocument(document_path))
 end
 
 function ChatActions.togglePin(owner, document_path, history, book)
-    local answer, prompt = getLastAnswer(history)
+    local answer, prompt = History.lastAnswer(history:getMessages())
     if not answer then
         notify(_("No response to pin"))
         return

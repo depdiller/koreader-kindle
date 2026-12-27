@@ -1,0 +1,166 @@
+name: Build and verify the three distributions
+description: Build and verify the three distributions for KindleHF
+outputs:
+  main_id:
+    description: Verified main_id
+    value: ${{ steps.main-artifact.outputs.artifact-id }}
+  artifact_id:
+    description: Verified artifact_id
+    value: ${{ steps.package-artifact.outputs.artifact-id }}
+  baseline_id:
+    description: Verified baseline_id
+    value: ${{ steps.baseline-artifact.outputs.artifact-id }}
+runs:
+  using: composite
+  steps:
+    - name: Install Lua and evidence validator dependencies
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends luajit lua-lpeg libutf8proc-dev python3-jsonschema python3-pypdf qemu-user libc6-armhf-cross libgcc-s1-armhf-cross python3-pil
+    - name: Validate UI surface registration
+      shell: bash
+      run: |
+        baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+        python3 tools/validate_ui_registry.py --base "$baseline"
+    - name: Test the evidence verifier
+      shell: bash
+      run: |
+        /usr/bin/python3 tools/test-fixture-sources.py
+        /usr/bin/python3 tools/test-module-boundaries.py
+        /usr/bin/python3 tools/test-dev-loop.py
+        /usr/bin/python3 tools/test-linked-worktree.py
+        /usr/bin/python3 tools/test-regression-evidence.py
+        /usr/bin/python3 tools/test-evidence-artifacts.py
+        /usr/bin/python3 tools/test-ui-stage.py
+        /usr/bin/python3 tools/test-lookup-reuse.py
+        /usr/bin/python3 tools/test-library-reuse.py
+        /usr/bin/python3 tools/test-native-pdf-evidence.py
+        /usr/bin/python3 tools/test-display.py
+        /usr/bin/python3 tools/test-compare-install.py
+    - name: Build and reproduce the main reference for parity
+      shell: bash
+      run: |
+        main="$RUNNER_TEMP/main-reference"
+        TZ=UTC python3 tools/build.py --ref "$MAIN_PARITY_REF" --distribution --package kindle.zip --output "$main"
+        TZ=Pacific/Honolulu python3 tools/build.py --ref "$MAIN_PARITY_REF" --distribution --package kindle.zip \
+          --output "$RUNNER_TEMP/repeated-main"
+        cmp "$main/kindle.zip" "$RUNNER_TEMP/repeated-main/kindle.zip"
+        mv "$RUNNER_TEMP/repeated-main/kindle.zip" "$main/repeat-kindle.zip"
+        python3 tools/build.py --ref "$MAIN_PARITY_REF" --addons-only --with-koassistant \
+          --output "$RUNNER_TEMP/main-addons-only"
+        python3 tools/regression_evidence.py inventory "$RUNNER_TEMP/main-addons-only" > "$main/addons-only.json"
+    - name: Verify the full installation archive
+      shell: bash
+      env:
+        KINDLEHF_VOCAB_V2_PEER_ZIP: ${{ runner.temp }}/main-reference/kindle.zip
+      run: bash tools/check.sh --output "$RUNNER_TEMP/checked-package"
+    - name: Verify native PDF rollback and retry from the checked ARM archive
+      shell: bash
+      run: |
+        /usr/bin/python3 tools/test-pdf-note-native.py "$RUNNER_TEMP/checked-package/kindle.zip" \
+          --sysroot /usr/arm-linux-gnueabihf --output "$RUNNER_TEMP/checked-package/arm-pdf"
+    - name: Check both Kindle launch modes and OTA offline
+      shell: bash
+      run: |
+        docker build -t kindlehf-verify tools/ui
+        docker run --rm --network none \
+          -v "$PWD/tools:/tools:ro" \
+          -v "$RUNNER_TEMP/checked-package:/package:ro" \
+          kindlehf-verify python3 /tools/test-kindle-launch.py \
+          /package/kindle.zip --sha256-file /package/SHA256SUMS \
+          > "$RUNNER_TEMP/checked-package/launcher.json"
+    - name: Save the exact main reference
+      id: main-artifact
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: kindlehf-main-reference-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/main-reference/
+        if-no-files-found: error
+        retention-days: 7
+        compression-level: 0
+    - name: Build the reviewed baseline for upgrade replay
+      shell: bash
+      run: |
+        baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+        TZ=UTC python3 tools/build.py --ref "$baseline" --distribution --package kindle.zip \
+          --output "$RUNNER_TEMP/checked-baseline"
+        TZ=Pacific/Honolulu python3 tools/build.py --ref "$baseline" --distribution --package kindle.zip \
+          --output "$RUNNER_TEMP/repeated-baseline"
+        cmp "$RUNNER_TEMP/checked-baseline/kindle.zip" "$RUNNER_TEMP/repeated-baseline/kindle.zip"
+        mv "$RUNNER_TEMP/repeated-baseline/kindle.zip" "$RUNNER_TEMP/checked-baseline/repeat-kindle.zip"
+    - name: Compare all staged file contents and permissions with the reviewed baseline
+      shell: bash
+      run: |
+        baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+        reports="$RUNNER_TEMP/checked-package"
+        rules=tools/regression/install-delta.json
+        python3 tools/regression_evidence.py compare-inventory \
+          "$RUNNER_TEMP/checked-baseline/kindle.zip" "$reports/kindle.zip" \
+          --rules "$rules" --variant distribution \
+          --evidence-root "$RUNNER_TEMP" --evidence-dir "$reports/inventory" > "$reports/inventory-distribution.json"
+        for variant in full addons-only
+        do
+          args=()
+          if [[ "$variant" == addons-only ]]; then
+            args=(--addons-only --with-koassistant)
+          fi
+          python3 tools/build.py --ref "$baseline" "${args[@]}" --output "$RUNNER_TEMP/base-$variant"
+          python3 tools/build.py --ref HEAD "${args[@]}" --output "$RUNNER_TEMP/candidate-$variant"
+          python3 tools/regression_evidence.py compare-inventory \
+            "$RUNNER_TEMP/base-$variant" "$RUNNER_TEMP/candidate-$variant" \
+            --rules "$rules" --variant "$variant" \
+            --evidence-root "$RUNNER_TEMP" --evidence-dir "$reports/inventory" > "$reports/inventory-$variant.json"
+        done
+    - name: Replay manual installation and rollback on a temporary volume
+      shell: bash
+      run: |
+        python3 tools/test-manual-install.py \
+          --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
+          --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+          --base-addons "$RUNNER_TEMP/main-addons-only" \
+          --candidate-addons "$RUNNER_TEMP/candidate-addons-only" \
+          > "$RUNNER_TEMP/checked-package/manual-install.json"
+    - name: Record archive reproducibility, updater recovery and manual-copy evidence
+      shell: bash
+      run: |
+        reports="$RUNNER_TEMP/checked-package/package-evidence"
+        mkdir "$reports"
+        python3 tools/test-kual-update.py "$RUNNER_TEMP/main-reference/kindle.zip" > "$reports/base-upgrade.log"
+        python3 tools/test-kual-update.py "$RUNNER_TEMP/checked-package/kindle.zip" > "$reports/candidate-upgrade.log"
+        python3 tools/check_package_evidence.py "$RUNNER_TEMP"
+    - name: Record applied override order and offline launcher behavior on both ZIPs
+      shell: bash
+      run: |
+        root="$RUNNER_TEMP/checked-package/release-inputs"
+        mkdir "$root"
+        cp "$RUNNER_TEMP/checked-package/launcher.json" "$root/candidate-launcher.json"
+        cp "$RUNNER_TEMP/checked-package/package-evidence/"*-upgrade.log "$root/"
+        docker run --rm --network none \
+          -v "$PWD/tools:/tools:ro" \
+          -v "$RUNNER_TEMP/main-reference:/package:ro" \
+          kindlehf-verify python3 /tools/test-kindle-launch.py /package/kindle.zip \
+          --sha256-file /package/SHA256SUMS > "$root/base-launcher.json"
+        python3 tools/check_build_composition.py --base "$MAIN_PARITY_REF" --candidate "$GITHUB_SHA" --output "$root"
+        python3 tools/check_release_inputs.py "$root" --evidence-root "$RUNNER_TEMP" \
+          --base "$MAIN_PARITY_REF" --candidate "$GITHUB_SHA" \
+          --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
+          --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip"
+    - name: Save the reviewed baseline for upgrade replay
+      id: baseline-artifact
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: checked-kindlehf-baseline-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/checked-baseline/
+        if-no-files-found: error
+        retention-days: 7
+        compression-level: 0
+    - name: Save the exact archive verified by the package check
+      id: package-artifact
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: checked-kindlehf-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/checked-package/
+        if-no-files-found: error
+        retention-days: 7
+        compression-level: 0

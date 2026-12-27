@@ -2,92 +2,31 @@
 """Stage a KindleHF installation or just this project's overlay."""
 
 import argparse
-import json
 from pathlib import Path
 import shutil
-import stat
 import subprocess
 import tarfile
 import tempfile
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import dependencies
 
+from delivery.archive.distribution import package_distribution, stage_distribution, write_update_manifest
+from delivery.archive.overlay import (
+    DISTRIBUTION, IGNORED, LEGACY_OPTIONAL_PLUGINS, LEGACY_RUNTIME, LOCAL_PLUGIN_FILES,
+    MUPDF_WRAPPER, PATCHED_RUNTIME_FILES, PDF_NOTE_RUNTIME, RUNTIME_OVERRIDES,
+    VOCAB_BUILDER_FILES, copy_entries, copy_plugin, stage_overlay, stage_pdf_note_runtime,
+)
+
+
+__all__ = [
+    "ROOT", "LEGACY_RUNTIME", "DISTRIBUTION", "PDF_NOTE_RUNTIME", "MUPDF_WRAPPER", "LEGACY_OPTIONAL_PLUGINS",
+    "VOCAB_BUILDER_FILES", "RUNTIME_OVERRIDES", "PATCHED_RUNTIME_FILES", "IGNORED", "LOCAL_PLUGIN_FILES",
+    "copy_plugin", "copy_entries", "extract_ref", "apply_patch", "stage_pdf_note_runtime",
+    "write_update_manifest", "package_distribution", "main",
+]
+
 
 ROOT = Path(__file__).resolve().parents[1]
-LEGACY_RUNTIME = Path("runtime/kindlehf-v2025.10")
-DISTRIBUTION = Path("runtime/distribution")
-PDF_NOTE_RUNTIME = Path("addons/native/pdf-note")
-MUPDF_WRAPPER = Path("libs/libwrap-mupdf.so")
-LEGACY_OPTIONAL_PLUGINS = ("projecttitle.koplugin", "simpleui.koplugin")
-VOCAB_BUILDER_FILES = (
-    Path("koreader/plugins/vocabbuilder.koplugin/main.lua"),
-    Path("koreader/plugins/vocabbuilder.koplugin/db.lua"),
-    Path("koreader/frontend/apps/cloudstorage/cloudstorage.lua"),
-    Path("koreader/frontend/apps/cloudstorage/dropbox.lua"),
-    Path("koreader/frontend/apps/cloudstorage/webdav.lua"),
-    Path("koreader/frontend/apps/cloudstorage/syncservice.lua"),
-    Path("koreader/frontend/apps/cloudstorage/webdavapi.lua"),
-    Path("koreader/frontend/apps/cloudstorage/dropboxapi.lua"),
-    Path("koreader/frontend/ui/widget/button.lua"),
-    Path("koreader/frontend/ui/widget/buttontable.lua"),
-)
-RUNTIME_OVERRIDES = {
-    "vocabbuilder.patch": VOCAB_BUILDER_FILES,
-    "ffi-subprocess.patch": (Path("koreader/ffi/util.lua"),),
-    "sidecar-copy.patch": (
-        Path("koreader/ffi/util.lua"),
-        Path("koreader/frontend/docsettings.lua"),
-        Path("koreader/frontend/util.lua"),
-    ),
-    # Kept to reproduce earlier design-audit revisions via --ref.
-    "reader-menu-widgets.patch": (
-        Path("koreader/frontend/ui/widget/dictquicklookup.lua"),
-        Path("koreader/frontend/ui/widget/sortwidget.lua"),
-    ),
-    "dictionary-edit-button.patch": (
-        Path("koreader/frontend/ui/widget/dictquicklookup.lua"),
-        Path("koreader/frontend/apps/reader/modules/readerdictionary.lua"),
-    ),
-    "quote-background.patch": (
-        Path("koreader/frontend/ui/widget/scrollhtmlwidget.lua"),
-        Path("koreader/frontend/ui/widget/scrolltextwidget.lua"),
-        Path("koreader/frontend/ui/widget/textviewer.lua"),
-    ),
-    "pdf-note-transaction.patch": (
-        Path("koreader/frontend/document/pdfdocument.lua"),
-        Path("koreader/frontend/apps/reader/modules/readerbookmark.lua"),
-    ),
-    "cover-screenshot.patch": (
-        Path("koreader/frontend/apps/filemanager/filemanagerbookinfo.lua"),
-        Path("koreader/frontend/document/document.lua"),
-        Path("koreader/frontend/document/koptinterface.lua"),
-        Path("koreader/frontend/document/pdfdocument.lua"),
-        Path("koreader/frontend/ui/widget/screenshoter.lua"),
-    ),
-}
-PATCHED_RUNTIME_FILES = tuple(dict.fromkeys(path for paths in RUNTIME_OVERRIDES.values() for path in paths))
-IGNORED = shutil.ignore_patterns(
-    ".git", ".claude", ".DS_Store", "__pycache__",
-)
-
-LOCAL_PLUGIN_FILES = {"apikeys.lua", "configuration.lua", "custom_actions.lua", "behaviors", "domains"}
-
-
-def copy_plugin(source, destination):
-    def ignore(path, names):
-        ignored = IGNORED(path, names)
-        if Path(path) == source:
-            ignored.update(LOCAL_PLUGIN_FILES.intersection(names))
-        return ignored
-
-    shutil.copytree(source, destination, ignore=ignore)
-
-
-def copy_entries(source, destination):
-    destination.mkdir(parents=True, exist_ok=True)
-    for entry in source.iterdir():
-        shutil.copy2(entry, destination / entry.name)
 
 
 def extract_ref(ref, destination):
@@ -125,70 +64,7 @@ def apply_patch(patch_file, destination):
     )
 
 
-def stage_pdf_note_runtime(sources, runtime, stage, core_commit):
-    native = sources / PDF_NOTE_RUNTIME
-    patch = sources / "addons/overrides/pdf-note-transaction.patch"
-    module = sources / "addons/modules/kindlehf/pdf/note-contents.lua"
-    lock_path = native / "lock.json"
-    notices = native / "MUPDF-NOTICES.txt"
-    if not any(path.exists() for path in (patch, module, native)):
-        return  # Historical refs ship the upstream wrapper.
-    if not all(path.is_file() for path in (patch, module, lock_path)):
-        raise ValueError("Incomplete PDF note runtime overlay")
-    lock = json.loads(lock_path.read_text())
-    if lock["koreader_commit"] != core_commit:
-        raise ValueError("PDF note wrapper and KindleHF runtime use different upstream revisions")
-    for filename in ("note-transaction.c", "note-transaction.h"):
-        if dependencies.sha256(native / filename) != lock["source_sha256"][filename]:
-            raise ValueError(f"{filename} differs from the PDF note native build lock")
-    arm = lock["targets"]["kindlehf"]
-    original = sources / runtime / "koreader" / MUPDF_WRAPPER
-    replacement = native / "kindlehf" / MUPDF_WRAPPER.name
-    if dependencies.sha256(original) != arm["stock_sha256"]:
-        raise ValueError("Stock KindleHF MuPDF differs from the PDF note native build lock")
-    if dependencies.sha256(replacement) != arm["binary_sha256"]:
-        raise ValueError("Rebuilt KindleHF MuPDF differs from the PDF note native build lock")
-    target = stage / "koreader" / MUPDF_WRAPPER
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(replacement, target)
-    module_dir = stage / "koreader/patches/kindlehf/pdf"
-    module_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(module, module_dir)
-    if "notices_sha256" in lock:
-        if not notices.is_file() or dependencies.sha256(notices) != lock["notices_sha256"]:
-            raise ValueError("MuPDF attribution differs from the native build lock")
-        shutil.copy2(notices, stage / "koreader")
-
-
-def write_update_manifest(stage):
-    paths = sorted(
-        path for directory in ("koreader", "extensions/koreader")
-        for path in (stage / directory).rglob("*")
-        if path.is_file() and path != stage / "koreader/update_once.marker"
-    )
-    manifest = "".join(
-        f"{dependencies.sha256(path)}  {path.relative_to(stage).as_posix()}\n"
-        for path in paths
-    )
-    (stage / "KOReader-UPDATE.sha256").write_text(manifest, encoding="ascii")
-
-
-def package_distribution(stage, release, filename):
-    release.mkdir()
-    with ZipFile(release / filename, "w") as archive:
-        for path in sorted(stage.rglob("*"), key=lambda item: item.relative_to(stage).as_posix()):
-            if path.is_dir():
-                continue
-            entry = ZipInfo(path.relative_to(stage).as_posix())
-            entry.create_system = 3  # Store Unix permission bits on every host.
-            executable = path.stat().st_mode & stat.S_IXUSR
-            entry.external_attr = (stat.S_IFREG | (0o755 if executable else 0o644)) << 16
-            archive.writestr(entry, path.read_bytes(), compress_type=ZIP_DEFLATED)
-    checksum = dependencies.sha256(release / filename)
-    (release / "SHA256SUMS").write_bytes(f"{checksum}  {filename}\n".encode("utf-8"))
-
-
-def main():
+def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--ref", default="HEAD", help="Git ref to build (default HEAD)")
@@ -213,7 +89,27 @@ def main():
     if args.output.is_symlink() or output.exists():
         parser.error(f"output already exists: {args.output}")
     output.parent.mkdir(parents=True, exist_ok=True)
+    return args, output, parser
 
+
+def resolve_packages(sources, commit, worktree):
+    runtime = LEGACY_RUNTIME
+    core_commit = None
+    plugin = Path("addons/plugins/koassistant.koplugin")
+    optional_plugins = [Path("runtime/plugins") / name for name in LEGACY_OPTIONAL_PLUGINS]
+    if worktree or (sources / dependencies.LOCK).is_file():
+        packages = dependencies.read_lock(sources)
+        dependencies.verify(sources, packages, commit)
+        runtime = Path(packages["kindlehf"]["path"])
+        core_commit = packages["kindlehf"]["commit"]
+        plugin = Path(packages["koassistant"]["path"])
+        optional_plugins = [Path(packages[name]["path"])
+                            for name in ("projecttitle", "simpleui") if name in packages]
+    return runtime, core_commit, plugin, optional_plugins
+
+
+def main():
+    args, output, parser = arguments()
     with tempfile.TemporaryDirectory(prefix=".kindle-build-", dir=output.parent) as temp:
         temp = Path(temp)
         sources = ROOT
@@ -225,68 +121,18 @@ def main():
             commit = extract_ref(args.ref, sources)
             label = commit
 
-        runtime = LEGACY_RUNTIME
-        core_commit = None
-        plugin = Path("addons/plugins/koassistant.koplugin")
-        optional_plugins = [Path("runtime/plugins") / name for name in LEGACY_OPTIONAL_PLUGINS]
-        if args.worktree or (sources / dependencies.LOCK).is_file():
-            try:
-                packages = dependencies.read_lock(sources)
-                dependencies.verify(sources, packages, commit)
-                runtime = Path(packages["kindlehf"]["path"])
-                core_commit = packages["kindlehf"]["commit"]
-                plugin = Path(packages["koassistant"]["path"])
-                optional_plugins = [Path(packages[name]["path"])
-                                    for name in ("projecttitle", "simpleui") if name in packages]
-            except (OSError, ValueError, KeyError) as error:
-                parser.error(str(error))
+        try:
+            runtime, core_commit, plugin, optional_plugins = resolve_packages(sources, commit, args.worktree)
+        except (OSError, ValueError, KeyError) as error:
+            parser.error(str(error))
 
         stage = temp / "output"
-        addons = sources / "addons"
-        if not args.addons_only:
-            shutil.copytree(sources / runtime, stage)
-            reader_patch = sources / "runtime/overrides/reader.patch"
-            if not reader_patch.is_file():
-                reader_patch = sources / "runtime/recovered/reader.patch"
-            apply_patch(reader_patch, stage)
-        for name, paths in RUNTIME_OVERRIDES.items():
-            override = addons / "overrides" / name
-            if not override.is_file() and name != "vocabbuilder.patch":
-                continue  # Historical refs predate these runtime patches.
-            if args.addons_only:
-                patch_lines = set(override.read_text().splitlines())
-                for path in paths:
-                    if f"+++ b/{path.as_posix()}" in patch_lines:
-                        target = stage / path
-                        if not target.is_file():
-                            target.parent.mkdir(parents=True, exist_ok=True)
-                            shutil.copy2(sources / runtime / path, target)
-            apply_patch(override, stage)
-        stage_pdf_note_runtime(sources, runtime, stage, core_commit)
-        copy_entries(addons / "patches", stage / "koreader/patches")
-        copy_entries(addons / "icons", stage / "koreader/icons")
+        stage_overlay(sources, stage, runtime, core_commit, args.addons_only, apply_patch)
         if args.with_koassistant or args.distribution:
             copy_plugin(sources / plugin, stage / "koreader/plugins" / plugin.name)
 
         if args.distribution:
-            updater = addons / "kual/koreader-ext.sh"
-            if updater.is_file():
-                shutil.copy2(updater, stage / "extensions/koreader/bin/koreader-ext.sh")
-            menu = addons / "kual/menu.json"
-            if menu.is_file():
-                shutil.copy2(menu, stage / "extensions/koreader/menu.json")
-                apply_patch(addons / "kual/project-launch.patch", stage)
-                write_update_manifest(stage)
-            optional = stage / "optional-plugins"
-            for optional_plugin in optional_plugins:
-                copy_plugin(sources / optional_plugin, optional / optional_plugin.name)
-            simpleui_override = addons / "overrides/simpleui-clock.patch"
-            if simpleui_override.is_file():
-                apply_patch(simpleui_override, optional)
-            legacy_license = sources / DISTRIBUTION / "ProjectTitle-LICENSE"
-            if legacy_license.is_file():
-                shutil.copy2(legacy_license, optional)
-            shutil.copy2(sources / DISTRIBUTION / "README-KINDLE.md", stage)
+            stage_distribution(sources, stage, optional_plugins, apply_patch)
 
         if args.package:
             release = temp / "release"

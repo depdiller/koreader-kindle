@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish to GitHub Releases (leave unchecked to build and verify a preview)
+        description: Publish the verified ZIP to GitHub Releases
         type: boolean
         default: false
 
@@ -20,10 +20,24 @@ defaults:
     shell: bash
 
 jobs:
+  target:
+    name: Require main before starting the release checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require main
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "Run this workflow on main." >&2
+            exit 1
+          fi
+
   checks:
+    needs: target
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/check-kindlehf.yml
-    with:
-      save_package: true
 
   prepare:
     name: Prepare release files
@@ -35,12 +49,6 @@ jobs:
       package: ${{ steps.stage.outputs.package }}
       artifact_id: ${{ steps.artifact.outputs.artifact-id }}
     steps:
-      - name: Require main
-        run: |
-          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
-            echo "Run this workflow on main." >&2
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -61,8 +69,18 @@ jobs:
           path: checked
       - name: Verify and name the checked ZIP
         id: stage
+        env:
+          INSTALLABLE_SHA256: ${{ needs.checks.outputs.installable_sha256 }}
         run: |
-          (cd checked && sha256sum --strict -c SHA256SUMS)
+          if [[ ! "$INSTALLABLE_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Missing SHA-256 from the full archive regression check." >&2
+            exit 1
+          fi
+          (
+            cd checked
+            sha256sum --strict -c SHA256SUMS
+            printf '%s  kindle.zip\n' "$INSTALLABLE_SHA256" | sha256sum --strict -c -
+          )
           version=$(python3 -c 'import json; print(json.load(open("runtime/dependencies.json"))["kindlehf"]["version"])')
           if [[ ! "$version" =~ ^v[0-9]+(\.[0-9]+)+$ ]]; then
             echo "Unsupported KindleHF release version: $version" >&2

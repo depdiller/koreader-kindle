@@ -49,110 +49,26 @@ local function startRange(reader)
     return start
 end
 
-local function checkReflow(reader, output)
-    local highlight = reader.highlight
-    gotoPage(reader, 1)
-    reader.paging:onToggleReflow()
-    UIManager:forceRePaint()
-    assert(reader.document.configurable.text_wrap == 1)
-    local kopt = require("document/koptinterface")
-    local lines = assert(kopt:getReflowedTextBoxesFromScratch(reader.document, 1))
-    local first_line = assert(lines[1])
-    local first_word = assert(first_line[1])
-    local rect = reader.view:pageToScreenTransform(1, Geom:new{
-        x = first_word.x0, y = first_line.y0, w = first_word.x1 - first_word.x0,
-        h = first_line.y1 - first_line.y0,
-    })
-    local point = center(assert(rect, "Reflowed PDF word is outside the viewport"))
-    gesture("hold", point)
-    local selection = assert(highlight.selected_text)
-    local word = assert(selection.text:match("^%a+"), "No reflowed PDF word was selected")
-    local expected = assert(reader.view:pageToScreenTransform(1, selection.sboxes[1]))
-    local native = selection.pboxes[1]
-    local misplaced = reader.view:pageToScreenTransform(1, native)
-    assert(not misplaced or misplaced.x ~= expected.x or misplaced.y ~= expected.y,
-        "Expected different PDF coordinates after reflow")
-    gesture("hold_release", point)
-    Device.screen:shot(output .. "/pdf-reflow-selection.png")
-
-    local lookup = reader.dictionary.onLookupWord
-    local function verify(box, index)
-        local lookup_count = 0
-        reader.dictionary.onLookupWord = function(_, text, _, boxes, source)
-            lookup_count = lookup_count + 1
-            assert(source == highlight and text == word)
-            local actual = assert(boxes[1], "Reflowed PDF word has no dictionary anchor")
-            assert(actual.x == box.x and actual.y == box.y and actual.w == box.w and actual.h == box.h,
-                ("Wrong reflowed PDF anchor: %s vs %s"):format(tostring(actual), tostring(box)))
-        end
-        tapButton(assert(highlight.highlight_dialog), "lookup_book_selection")
-        reader.dictionary.onLookupWord = lookup
-        assert(lookup_count == 1)
-        highlight:clear()
-        if index then assert(highlight:getHighlightVisibleBoxes(index)) end
+local function findEditor()
+    for widget in UIManager:topdown_widgets_iter() do
+        if widget.getInputText then return widget end
     end
-    verify(expected)
-
-    gesture("hold", point)
-    gesture("hold_release", point)
-    tapButton(highlight.highlight_dialog, "save_book_highlight")
-    local index = #reader.annotation.annotations
-    local visible = assert(highlight:getHighlightVisibleBoxes(index))
-    local saved_box = assert(reader.view:pageToScreenTransform(1, visible[1]))
-    gesture("tap", center(saved_box))
-    local editor = UIManager:getTopmostVisibleWidget()
-    assert(editor ~= reader and editor.buttons[1][6].text == "…")
-    gesture("tap", center(editor.buttontable.buttons_layout[1][6].dimen))
-    verify(saved_box, index)
 end
 
-local function checkVocabularyPreview(filename, selection, output, finish)
-    local reader = assert(ReaderUI.instance)
-    reader:onClose()
-    ReaderUI:doShowReader(filename)
-    UIManager:forceRePaint()
-    reader = assert(ReaderUI.instance)
-    local notes = require("vocab_notes")
-    local card = notes.capture("PDF source fixture", "A test definition", reader, selection)
-    local position, available, range = notes.resolveSource(card, reader)
-    assert(position == selection.pos0.page and range and range[2].page == selection.pos1.page,
-        "Vocabulary did not retain the PDF selection coordinates")
-    local previews = require("kindle_vocab_passage")
-    local preview = previews.show(reader, reader, position, reader.document:getPageCount(), available, { range = range })
-    local origin = reader.paging.current_page
-    local deadline = time.now() + time.s(12)
-    local function step()
-        if preview.page_request and time.now() < deadline then
-            UIManager:scheduleIn(0.05, step)
-            return
-        end
-        local ok, err = xpcall(function()
-            local image = assert(not preview.page_request and preview.image, "PDF source page did not render")
-            local gray = 0
-            for y = 0, image:getHeight() - 1, 3 do
-                for x = 0, image:getWidth() - 1, 3 do
-                    local shade = image:getPixel(x, y):getColor8().a
-                    if shade >= 140 and shade <= 210 then gray = gray + 1 end
-                end
-            end
-            assert((gray > 30) == (preview.page ~= 2), "Wrong highlight on PDF source page " .. preview.page)
-            UIManager:forceRePaint()
-            Device.screen:shot(output .. "/pdf-vocabulary-source-" .. preview.page .. ".png")
-            if preview.page < selection.pos1.page then
-                preview:onNextPage()
-                deadline = time.now() + time.s(12)
-                UIManager:nextTick(step)
-            else
-                preview:onClose()
-                assert(reader.paging.current_page == origin and #reader.annotation.annotations == 1,
-                    "Vocabulary preview changed the reader or its original annotations")
-                finish(true)
-            end
-        end, debug.traceback)
-        if not ok then finish(false, err) end
-    end
-    step()
-end
+local directory = assert(os.getenv("KINDLE_UI_DIR")) .. "/pdf-selection/"
+local checkPartialWrite = dofile(directory .. "partial-write.lua")
+local checkPersistence = dofile(directory .. "persistence.lua")
+local checkReflow = dofile(directory .. "reflow.lua")
+local checkVocabularyPreview = dofile(directory .. "vocabulary-preview.lua")
+
+local controls = {
+    gesture = gesture,
+    center = center,
+    tapButton = tapButton,
+    select = select,
+    gotoPage = gotoPage,
+    findEditor = findEditor,
+}
 
 return function(current_reader, _, output, finish)
     local ok, err = xpcall(function()
@@ -202,7 +118,11 @@ return function(current_reader, _, output, finish)
         assert(lookups == 1, "Unexpected number of PDF text box lookups: " .. lookups)
         assert(part.text ~= "" and selection.text:sub(1, #part.text) == part.text,
             "PDF extraction changed the first page of the range")
-        Device.screen:shot(output .. "/pdf-selection-end.png")
+        -- Only the regular range scenario consumes these two pre-fault frames.
+        local failure_case = os.getenv("KINDLE_PDF_WRITE_FAILURE_CASE")
+        if not failure_case then
+            Device.screen:shot(output .. "/pdf-selection-end.png")
+        end
 
         local lookup = reader.dictionary.onLookupWord
         local function checkLookup()
@@ -241,41 +161,19 @@ return function(current_reader, _, output, finish)
         local editor = UIManager:getTopmostVisibleWidget()
         assert(editor ~= reader and editor.buttons[1][6].text == "…")
         gesture("tap", center(editor.buttontable.buttons_layout[1][6].dimen))
-        Device.screen:shot(output .. "/pdf-saved-selection-end.png")
+        if not failure_case then
+            Device.screen:shot(output .. "/pdf-saved-selection-end.png")
+        end
         checkLookup()
         assert(#reader.annotation.annotations == 1)
 
-        local function pdfData(name)
-            local path = output .. "/" .. name .. ".pdf"
-            -- A fresh copy exposes the active object values after an incremental update.
-            reader.document._document:writeDocument(path)
-            local pdf = assert(io.open(path, "rb"))
-            local content = pdf:read("*a")
-            pdf:close()
-            return content
+        if failure_case then
+            checkPartialWrite(reader, saved, output, failure_case, findEditor)
+            return finish(true)
         end
-        local note = "Reviewing the coast"
-        saved.note = note
-        highlight:writePdfAnnotation("content", saved, note)
-        assert(pdfData("pdf-with-note"):find(note, 1, true), "MuPDF did not save note content in the annotation")
-        local origin = reader.paging.current_page
-        highlight:showHighlightNoteOrDialog(1)
-        local book_note = UIManager:getTopmostVisibleWidget()
-        UIManager:forceRePaint()
-        gesture("tap", center(assert(book_note.button_table:getButtonById("view_note_page")).dimen))
-        local preview = assert(book_note._book_passage)
-        assert(preview.page == saved.pos0.page and preview.page ~= origin, "PDF preview must open at the annotation start")
-        preview:onClose()
-        assert(UIManager:getTopmostVisibleWidget() == book_note and reader.paging.current_page == origin)
-        book_note:onClose()
-        highlight:removeBookNoteText(saved)
-        local content = pdfData("pdf-after-remove-note")
-        assert(not saved.note and content:find("/Subtype/Highlight", 1, true)
-            and not content:find(note, 1, true), "MuPDF did not clear the note and preserve highlight markup")
 
-        highlight:deleteHighlight(1)
-        UIManager:forceRePaint()
-        checkReflow(reader, output)
+        reader = checkPersistence(reader, filename, saved, output, controls)
+        checkReflow(reader, output, controls)
         checkVocabularyPreview(filename, selection, output, finish)
     end, debug.traceback)
     if not ok then finish(false, err) end

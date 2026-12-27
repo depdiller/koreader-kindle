@@ -16,9 +16,7 @@ Storage locations:
 
 local DataStorage = require("datastorage")
 local DocSettings = require("docsettings")
-local lfs = require("libs/libkoreader-lfs")
-local logger = require("logger")
-local FileStorage = require("koassistant_file_storage")
+local Store = require("koassistant.notes.pin_store")
 
 local PinnedManager = {}
 
@@ -48,138 +46,6 @@ function PinnedManager.getPath(document_path)
     end
 end
 
---- Check alternate storage mode locations for a sidecar file (lazy migration on mode switch)
---- Only applies to book-context paths (not general/multi-book which use settings dir)
---- @param document_path string The document file path
---- @param current_path string The expected path in current storage mode
---- @param filename string The sidecar filename
---- @return boolean migrated Whether a file was migrated to current_path
-local function migrateSidecarIfNeeded(document_path, current_path, filename)
-    -- Skip for non-book contexts (stored in settings dir, not sidecar)
-    if document_path == PinnedManager.GENERAL_KEY
-        or document_path == PinnedManager.MULTI_BOOK_KEY then
-        return false
-    end
-    local current = G_reader_settings:readSetting("document_metadata_folder", "doc")
-    local alternates = { "doc", "dir" }
-    if DocSettings.isHashLocationEnabled() then
-        table.insert(alternates, "hash")
-    end
-    for _idx, loc in ipairs(alternates) do
-        if loc ~= current then
-            local alt_dir = DocSettings:getSidecarDir(document_path, loc)
-            local alt_path = alt_dir .. "/" .. filename
-            if lfs.attributes(alt_path, "mode") == "file" then
-                local util = require("util")
-                local dir = current_path:match("(.*/)") or ""
-                if dir ~= "" then util.makePath(dir) end
-                local ok, err = os.rename(alt_path, current_path)
-                if ok then
-                    logger.info("KOAssistant: Migrated sidecar file", filename, "from alternate storage location")
-                    return true
-                else
-                    logger.warn("KOAssistant: Failed to migrate sidecar file", filename, ":", err)
-                end
-            end
-        end
-    end
-    return false
-end
-
---- Load pinned artifacts from file.
---- @param document_path string Document path or special key
---- @return table Array of pinned entries
-local function loadPinned(document_path)
-    local path = PinnedManager.getPath(document_path)
-    if not path then return {} end
-
-    local attr = lfs.attributes(path)
-    if not attr or attr.mode ~= "file" then
-        -- Try alternate storage mode locations (lazy migration on mode switch)
-        if not migrateSidecarIfNeeded(document_path, path, "koassistant_pinned.lua") then
-            return {}
-        end
-    end
-
-    local ok, data = pcall(dofile, path)
-    if ok and type(data) == "table" then
-        return data
-    else
-        logger.warn("KOAssistant PinnedManager: Failed to load:", path)
-        return {}
-    end
-end
-
---- Save pinned artifacts to file with safe serialization.
---- @param document_path string Document path or special key
---- @param pinned table Array of pinned entries
---- @return boolean success
-local function savePinned(document_path, pinned)
-    local path = PinnedManager.getPath(document_path)
-    if not path then return false end
-
-    -- Ensure directory exists
-    local util = require("util")
-    local dir = path:match("(.*/)")
-    if dir then
-        util.makePath(dir)
-    end
-
-    local ok, err = FileStorage.writeTable(path, pinned)
-    if not ok then
-        logger.err("KOAssistant PinnedManager: Failed to save:", err)
-        return false
-    end
-
-    logger.info("KOAssistant PinnedManager: Saved pinned for", document_path)
-    return true
-end
-
---- Update the pinned index in G_reader_settings.
---- Tracks count and last modified timestamp per document.
---- @param document_path string Document path or special key
---- @param pinned table|nil Array of pinned entries (nil = removed)
-local function updatePinnedIndex(document_path, pinned)
-    local index = G_reader_settings:readSetting("koassistant_pinned_index", {})
-
-    local changed = false
-    if pinned and #pinned > 0 then
-        -- Find latest timestamp
-        local latest = 0
-        for _idx, entry in ipairs(pinned) do
-            if (entry.timestamp or 0) > latest then
-                latest = entry.timestamp or 0
-            end
-        end
-        local prev = index[document_path]
-        if not prev or prev.count ~= #pinned or prev.modified ~= latest then
-            index[document_path] = { count = #pinned, modified = latest }
-            changed = true
-        end
-    elseif index[document_path] then
-        index[document_path] = nil
-        changed = true
-    end
-
-    if changed then
-        G_reader_settings:saveSetting("koassistant_pinned_index", index)
-        G_reader_settings:flush()
-    end
-end
-
---- Invalidate file browser dialog row cache so pin changes are reflected.
---- The file browser caches button rows per-file; pin add/remove must clear it.
-local function invalidateFileDialogCache()
-    local ok1, FileManager = pcall(require, "apps/filemanager/filemanager")
-    if ok1 and FileManager.instance and FileManager.instance.koassistant then
-        FileManager.instance.koassistant._file_dialog_row_cache = { file = nil, rows = nil }
-    end
-    local ok2, ReaderUI = pcall(require, "apps/reader/readerui")
-    if ok2 and ReaderUI.instance and ReaderUI.instance.koassistant then
-        ReaderUI.instance.koassistant._file_dialog_row_cache = { file = nil, rows = nil }
-    end
-end
-
 --- Add a pinned artifact.
 --- @param document_path string Document path or special key
 --- @param entry table Pinned entry (must include id, result, action_text, etc.)
@@ -191,13 +57,12 @@ function PinnedManager.addPin(document_path, entry)
     entry.version = PINNED_VERSION
     entry.timestamp = entry.timestamp or os.time()
 
-    local pinned = loadPinned(document_path)
+    local pinned = Store.load(PinnedManager, G_reader_settings, document_path)
     table.insert(pinned, entry)
 
-    local ok = savePinned(document_path, pinned)
+    local ok = Store.save(PinnedManager, document_path, pinned)
     if ok then
-        updatePinnedIndex(document_path, pinned)
-        invalidateFileDialogCache()
+        Store.publish(G_reader_settings, document_path, pinned)
     end
     return ok
 end
@@ -209,7 +74,7 @@ end
 function PinnedManager.removePin(document_path, pin_id)
     if not document_path or not pin_id then return false end
 
-    local pinned = loadPinned(document_path)
+    local pinned = Store.load(PinnedManager, G_reader_settings, document_path)
     local found = false
     for i = #pinned, 1, -1 do
         if pinned[i].id == pin_id then
@@ -223,20 +88,13 @@ function PinnedManager.removePin(document_path, pin_id)
 
     local ok
     if #pinned == 0 then
-        -- Remove file entirely
-        local path = PinnedManager.getPath(document_path)
-        if path then
-            local err
-            ok, err = FileStorage.remove(path)
-            if not ok then logger.err("KOAssistant PinnedManager: Failed to remove:", err) end
-        end
+        ok = Store.remove(PinnedManager, document_path)
     else
-        ok = savePinned(document_path, pinned)
+        ok = Store.save(PinnedManager, document_path, pinned)
     end
 
     if ok then
-        updatePinnedIndex(document_path, #pinned > 0 and pinned or nil)
-        invalidateFileDialogCache()
+        Store.publish(G_reader_settings, document_path, #pinned > 0 and pinned or nil)
     end
     return ok or false
 end
@@ -249,13 +107,13 @@ end
 function PinnedManager.updatePin(document_path, pin_id, updates)
     if not document_path or not pin_id or not updates then return false end
 
-    local pinned = loadPinned(document_path)
+    local pinned = Store.load(PinnedManager, G_reader_settings, document_path)
     for _idx, entry in ipairs(pinned) do
         if entry.id == pin_id then
             for k, v in pairs(updates) do
                 entry[k] = v
             end
-            return savePinned(document_path, pinned) or false
+            return Store.save(PinnedManager, document_path, pinned) or false
         end
     end
     return false
@@ -265,7 +123,7 @@ end
 --- @param document_path string Document path or special key
 --- @return table Array of pinned entries (newest first)
 function PinnedManager.getPinnedForDocument(document_path)
-    local pinned = loadPinned(document_path)
+    local pinned = Store.load(PinnedManager, G_reader_settings, document_path)
     -- Sort newest first
     table.sort(pinned, function(a, b)
         return (a.timestamp or 0) > (b.timestamp or 0)

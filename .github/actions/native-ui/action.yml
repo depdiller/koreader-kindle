@@ -1,0 +1,146 @@
+name: Compare reader controls and integrated assistant actions
+description: Compare reader controls and integrated assistant actions for KindleHF
+inputs:
+  profile:
+    description: KOReader screen profile
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Verify Dictionary navigation
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        base="$MAIN_PARITY_REF"
+        root=builds/ui-state-evidence
+        layout="$root/rows/$PROFILE"
+        base_zip="$RUNNER_TEMP/main-reference/kindle.zip"
+        candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+        image="$RUNNER_TEMP/KOReader.AppImage"
+        mkdir -p "$layout/dictionary"
+        row_args=(--profile "$PROFILE" --evidence-root "$root" --base "$base" --candidate "$GITHUB_SHA"
+          --base-zip "$base_zip" --candidate-zip "$candidate_zip")
+        /usr/bin/python3 tools/ui/check_row_layout.py "$layout/dictionary" --case dictionary-navigation \
+          "${row_args[@]}" --appimage "$image" > "$layout/dictionary/row.json"
+    - name: Verify native reader variants
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        base="$MAIN_PARITY_REF"
+        root=builds/ui-state-evidence
+        base_zip="$RUNNER_TEMP/main-reference/kindle.zip"
+        candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+        image="$RUNNER_TEMP/KOReader.AppImage"
+        previous=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+        /usr/bin/python3 tools/ui/check_reader_variants.py run --case xray-details --profile "$PROFILE" \
+          --ref "$previous" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --appimage "$image" \
+          --output "$root/reader-variants/$PROFILE/xray-details/history" --timeout 420
+        for case in epub-selection pdf-range xray-details
+        do
+          pair="$root/reader-variants/$PROFILE/$case"
+          mkdir -p "$pair"
+          /usr/bin/python3 tools/ui/check_reader_variants.py run --case "$case" --profile "$PROFILE" --ref "$base" \
+            --distribution-zip "$base_zip" --appimage "$image" --output "$pair/base" --timeout 420
+          /usr/bin/python3 tools/ui/check_reader_variants.py run --case "$case" --profile "$PROFILE" --ref "$GITHUB_SHA" \
+            --distribution-zip "$candidate_zip" --appimage "$image" --output "$pair/candidate" --timeout 420
+          /usr/bin/python3 tools/ui/check_reader_variants.py compare "$pair" --case "$case" --profile "$PROFILE" \
+            --base-ref "$base" --base-zip "$base_zip" --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" \
+            --evidence-root "$root" > "$pair/row.json"
+        done
+    - name: Verify integrated assistant flows
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        base="$MAIN_PARITY_REF"
+        root=builds/ui-state-evidence
+        base_zip="$RUNNER_TEMP/main-reference/kindle.zip"
+        candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+        image="$RUNNER_TEMP/KOReader.AppImage"
+        for case in chat-and-stream document-lifetime
+        do
+          pair="$root/assistant-flows/$PROFILE/$case"
+          mkdir -p "$pair"
+          /usr/bin/python3 tools/ui/check_assistant_flows.py "$pair" --case "$case" --profile "$PROFILE" \
+            --base-ref "$base" --base-zip "$base_zip" --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" \
+            --evidence-root "$root" --appimage "$image" --run > "$pair/row.json"
+        done
+    - name: Measure both Quick Actions layouts from chat and standalone runs
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        root=builds/ui-state-evidence
+        layout="$root/rows/$PROFILE/quick"
+        for side in base candidate
+        do
+          chat="$root/assistant-flows/$PROFILE/chat-and-stream/$side/en"
+          mkdir -p "$layout/$side"
+          cp "$chat"/{profile.json,run.log,chat-geometry.tsv,quick-actions.png,quick-settings.png} "$layout/$side/"
+          cp -R "$root/assistant/$PROFILE/standalone-actions/$side" "$layout/$side/fallback"
+        done
+        /usr/bin/python3 tools/ui/check_row_layout.py "$layout" --case assistant-quick-grid \
+          --profile "$PROFILE" --evidence-root "$root" --base "$MAIN_PARITY_REF" --candidate "$GITHUB_SHA" \
+          --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
+          --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" > "$layout/row.json"
+    - name: Verify reader wake, locking, locale and refresh
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        base=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+        root=builds/ui-state-evidence
+        profiles=("$PROFILE")
+        if [[ "$PROFILE" == compact ]]; then
+          profiles+=(host)
+        fi
+        for profile in "${profiles[@]}"
+        do
+          locale_args=()
+          if [[ "$profile" != host ]]; then
+            locale_args=(--locale-root "$root/locale-library/$PROFILE")
+          fi
+          /usr/bin/python3 tools/ui/check_platform_reader.py "$root/platform-reader/$profile" \
+            --profile "$profile" --base "$MAIN_PARITY_REF" --candidate "$GITHUB_SHA" \
+            --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --appimage "$RUNNER_TEMP/KOReader.AppImage" "${locale_args[@]}" --evidence-root "$root"
+          /usr/bin/python3 tools/ui/check_data_overrides.py "$root/data-overrides/$profile" --contract runtime.data-overrides \
+            --profile "$profile" --base "$MAIN_PARITY_REF" --candidate "$GITHUB_SHA" \
+            --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --appimage "$RUNNER_TEMP/KOReader.AppImage" --evidence-root "$root"
+          /usr/bin/python3 tools/ui/check_data_overrides.py "$root/data-overrides/$profile-repair" --contract runtime.data-repairs \
+            --profile "$profile" --base "$base" --candidate "$GITHUB_SHA" \
+            --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --appimage "$RUNNER_TEMP/KOReader.AppImage" --evidence-root "$root"
+        done
+    - name: Verify the first Reader gesture after an input reset
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        base="$MAIN_PARITY_REF"
+        root=builds/ui-state-evidence
+        /usr/bin/python3 tools/ui/check_scroll_reset.py "$root/scroll-reset/$PROFILE" \
+          --profile "$PROFILE" --base "$base" --candidate "$GITHUB_SHA" --evidence-root "$root" \
+          --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+          --appimage "$RUNNER_TEMP/KOReader.AppImage"
+    - name: Compare stock dialogs, titles and text widgets against the ZIPs
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        base="$MAIN_PARITY_REF"
+        root=builds/ui-state-evidence
+        /usr/bin/python3 tools/ui/check_native_primitives.py "$root/native-primitives/$PROFILE" \
+          --profile "$PROFILE" --base "$base" --candidate "$GITHUB_SHA" --evidence-root "$root" \
+          --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+          --appimage "$RUNNER_TEMP/KOReader.AppImage"
