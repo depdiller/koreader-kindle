@@ -128,33 +128,23 @@ function Chapters.all(effective_toc, current_page, total_pages, target_depth, co
         -- Skip ghost entries (pointers/markers sharing a page with a real chapter,
         -- e.g., Juz markers in Quran TOC) — end_page < start_page means no content
         if end_page < entry.page then goto continue end
-        local is_unread = entry.page > gate_page
-        -- Section scope: chapters outside scope are out_of_scope (not unread)
-        -- A chapter is in-scope only if it starts within [scope.start_page, scope.end_page]
-        -- This ensures sibling chapters at the same depth are properly excluded
-        local is_out_of_scope = false
-        if scope then
-            is_out_of_scope = entry.page < scope.start_page or entry.page > scope.end_page
-            is_unread = false  -- Scope replaces spoiler gating
+        local first = entry.page
+        while first <= end_page do
+            local last, outside = Coverage.segment(first, end_page, scope)
+            local unread = not scope and first > gate_page
+            table.insert(chapters, {
+                title = entry.title or "",
+                start_page = first,
+                end_page = last,
+                depth = entry.depth or 1,
+                is_current = not outside and not unread and current_page >= first and current_page <= last,
+                unread = unread,
+                out_of_scope = outside,
+                partial = first ~= entry.page or last ~= end_page,
+                parent_title = entry._parent_title,
+            })
+            first = last + 1
         end
-        -- is_current: only within scope (if scoped)
-        local is_current = false
-        if scope then
-            is_current = current_page >= entry.page and current_page <= end_page
-                and current_page >= scope.start_page and current_page <= scope.end_page
-        else
-            is_current = not is_unread and current_page >= entry.page and current_page <= end_page
-        end
-        table.insert(chapters, {
-            title = entry.title or "",
-            start_page = entry.page,
-            end_page = end_page,
-            depth = entry.depth or 1,
-            is_current = is_current or false,
-            unread = is_unread,
-            out_of_scope = is_out_of_scope,
-            parent_title = entry._parent_title,
-        })
         ::continue::
     end
 

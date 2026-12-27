@@ -78,7 +78,7 @@ function Distribution:_buildDistributionView(item, category_key, item_title, dat
             separator = true,
             callback = function()
                 if self_ref.menu ~= menu then return end
-                if self_ref.scope and not data.has_toc and not data.spoiler_warned then
+                if self_ref.scope and not data.spoiler_warned then
                     Windows.confirm(self_ref,
                         _("This will scan beyond this Section X-Ray's scope.\n\nReveal all mentions?"), scanAll)
                 else
@@ -89,6 +89,7 @@ function Distribution:_buildDistributionView(item, category_key, item_title, dat
     end
 
     -- Track parent headers and chapter-to-item index mapping (for focus after reveal)
+    local whole_chapters = data.has_toc
     local last_parent = false  -- false distinguishes from nil (no parent)
     local chapter_to_item = {}
 
@@ -105,6 +106,11 @@ function Distribution:_buildDistributionView(item, category_key, item_title, dat
 
         local count = chapter_counts[i]
         local display_title = chapter.title or ""
+        if chapter.partial then
+            whole_chapters = false
+            local pages = T(_("Pages %1–%2"), chapter.start_page, chapter.end_page)
+            display_title = display_title ~= "" and (display_title .. " (" .. pages .. ")") or pages
+        end
         local captured_chapter = chapter
 
         if not count then
@@ -151,7 +157,7 @@ function Distribution:_buildDistributionView(item, category_key, item_title, dat
         data._focus_idx = chapter_to_item[data._focus_idx]
     end
 
-    local title = T(data.has_toc and _("%1 — %2 chapters") or _("%1 — %2 page ranges"),
+    local title = T(whole_chapters and _("%1 — %2 chapters") or _("%1 — %2 page ranges"),
         item_title, data.has_unread and data.scanned_count or #chapters)
 
     if is_refresh then

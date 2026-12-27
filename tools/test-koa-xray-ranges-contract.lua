@@ -3,7 +3,7 @@ local tools = arg[0]:match("^(.*[/])") or "./"
 local fixture = dofile(tools .. "test-assistant-fixture.lua")
 local xray = dofile(tools .. "test-koa-xray-fixture.lua")
 
-local function session(toc)
+local function session(toc, unrestricted)
     local ui, browser, reader, plugin = xray.session()
     ui.reads = {}
     function ui:tick(delay)
@@ -25,12 +25,10 @@ local function session(toc)
     end
     reader.document = document
     reader.view = { state = { page = 77 } }
-    if toc then reader.toc = { toc = {
-        { title = "Intro", page = 1, depth = 1 }, { title = "Alice", page = 26, depth = 1 },
-        { title = "After", page = 47, depth = 1 },
-    } } end
+    if toc then reader.toc = { toc = toc } end
     local function open()
         local scope = { start_page = 26, end_page = 46, label = "middle", cache_key = "middle" }
+        if unrestricted then scope = nil end
         browser:show({ characters = {{ name = "Alice" }} },
             { scope = scope, book_file = document.file, plugin = plugin }, reader)
     end
@@ -108,14 +106,33 @@ local function inside()
     ui:pages(26, 40)
 end
 
-local function appearances(all)
-    local ui, browser, plugin = session(false)
+local function contents(first, after)
+    return {
+        { title = "Intro", page = 1, depth = 1 },
+        { title = "Alice", page = first, depth = 1 },
+        { title = "After", page = after or 61, depth = 1 },
+    }
+end
+
+local function appearances(all, toc, unrestricted)
+    local ui, browser, plugin = session(toc, unrestricted)
     browser:showItemDistribution({ name = "Alice" }, "characters", "Alice")
     ui:tick(0.2)
-    ui:pages(26, 46)
     local rows = browser.menu.item_table
-    assert(#rows == 7 and rows[1].text == "Scan beyond scope")
-    assert(rows[3].dim and not rows[4].dim and not rows[5].dim and rows[6].dim)
+    if unrestricted then
+        ui:pages(1, 80)
+        assert(#rows == 3 and not browser._spoiler_dialog)
+        return
+    end
+    ui:pages(26, 46)
+    assert(rows[1].text == "Scan beyond scope")
+    if toc then
+        local visible = toc[2].page == 26 and 3 or 4
+        assert(#rows == visible + 2)
+        for i = 2, #rows do assert((rows[i].dim or false) == (i ~= visible)) end
+    else
+        assert(#rows == 7 and rows[3].dim and not rows[4].dim and not rows[5].dim and rows[6].dim)
+    end
     local row = all and rows[1] or rows[3] -- reveal all or just 21–25
     row.callback()
     local canceled = ui.last
@@ -130,6 +147,20 @@ local function appearances(all)
     ui:pages(all and 1 or 21, all and 80 or 46)
     plugin:onCloseDocument()
     assert(not next(ui.windows))
+end
+
+local function chapterMentions(nested)
+    local toc = contents(11)
+    if nested then table.insert(toc, 3, { title = "Part", page = 29, depth = 2 }) end
+    local ui, browser = session(toc)
+    local picker = mentions(ui, browser)
+    local chapter = picker.item_table[4]
+    assert(chapter.text == "Alice" and not chapter.dim)
+    -- Clear the aggregate result to observe the real per-chapter read.
+    ui.reads, browser._text_cache = {}, {}
+    picker:onMenuSelect(chapter)
+    ui:tick(0.2)
+    ui:pages(26, 46)
 end
 
 local function closeReader(toc)
@@ -193,8 +224,13 @@ check("mentions", ranges)
 check("visible partial range", inside)
 check("appearances", appearances, false)
 check("scan beyond scope", appearances, true)
+check("TOC right edge", appearances, true, contents(26))
+check("TOC both edges", appearances, true, contents(11))
+check("TOC without scope", appearances, true, contents(11), true)
+check("TOC chapter mentions", chapterMentions, false)
+check("TOC parent mentions", chapterMentions, true)
 check("flat picker", closeReader, false)
-check("TOC picker", closeReader, true)
+check("TOC picker", closeReader, contents(26, 47))
 check("closed before reveal", closeDuringScan, false)
 check("closed after reveal", closeDuringScan, true)
 assert(#errors == 0, table.concat(errors, "\n"))

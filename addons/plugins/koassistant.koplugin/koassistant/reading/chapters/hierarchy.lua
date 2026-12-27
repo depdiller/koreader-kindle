@@ -24,29 +24,22 @@ local function hierarchy(effective_toc, current_page, total_pages, coverage_page
                 break
             end
         end
-        local is_unread = entry.page > gate_page
-        -- Section scope: a chapter is out_of_scope if it doesn't overlap with the scope
-        -- Overlap check: parent chapters that contain the scope stay in-scope (start before, end after)
-        local is_out_of_scope = false
-        if scope then
-            is_out_of_scope = entry.page > scope.end_page or end_page < scope.start_page
-            is_unread = false
+        -- Keep one node per TOC entry. Only the overlap is selectable without
+        -- consent, even for an ancestor that spans the whole section.
+        local start_page = entry.page
+        if scope and start_page < scope.start_page and end_page >= scope.start_page then
+            start_page = scope.start_page
         end
-        local is_current = false
-        if scope then
-            is_current = current_page >= entry.page and current_page <= end_page
-                and current_page >= scope.start_page and current_page <= scope.end_page
-        else
-            is_current = not is_unread and current_page >= entry.page and current_page <= end_page
-        end
+        local last, outside = Coverage.segment(start_page, end_page, scope)
+        local unread = not scope and start_page > gate_page
         table.insert(entries, {
             title = entry.title or "",
-            start_page = entry.page,
-            end_page = end_page,
+            start_page = start_page,
+            end_page = last,
             depth = d,
-            is_current = is_current,
-            unread = is_unread,
-            out_of_scope = is_out_of_scope,
+            is_current = not outside and not unread and current_page >= start_page and current_page <= last,
+            unread = unread,
+            out_of_scope = outside,
         })
         ::continue::
     end

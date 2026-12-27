@@ -37,6 +37,15 @@ function Coverage.range(current_page, total_pages)
     }
 end
 
+-- Stop at the next section edge. The next call resumes at last + 1 so
+-- an explicit reveal can still scan both hidden ends of a chapter.
+function Coverage.segment(first, last, scope)
+    if not scope then return last, false end
+    if first < scope.start_page then return math.min(last, scope.start_page - 1), true end
+    if first > scope.end_page then return last, true end
+    return math.min(last, scope.end_page), false
+end
+
 function Coverage.ranges(current_page, total_pages, coverage_page, scope)
     local gate = Coverage.gate(current_page, coverage_page, scope)
     local chapters = {}
@@ -44,15 +53,8 @@ function Coverage.ranges(current_page, total_pages, coverage_page, scope)
     while first <= total_pages do
         local chapter = Coverage.range(first, total_pages)
         if scope then
-            -- Split a boundary chunk so reading its visible part never reads
-            -- pages from outside the section, even when both edges share a chunk.
             chapter.start_page = first
-            chapter.out_of_scope = first < scope.start_page or first > scope.end_page
-            if first < scope.start_page then
-                chapter.end_page = math.min(chapter.end_page, scope.start_page - 1)
-            elseif first <= scope.end_page then
-                chapter.end_page = math.min(chapter.end_page, scope.end_page)
-            end
+            chapter.end_page, chapter.out_of_scope = Coverage.segment(first, chapter.end_page, scope)
         end
         chapter.unread = not scope and first > gate
         chapter.is_current = not chapter.unread and not chapter.out_of_scope
