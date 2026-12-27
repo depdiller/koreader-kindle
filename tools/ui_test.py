@@ -19,7 +19,7 @@ from delivery.desktop import profile, runtime, session
 from delivery.desktop.books import write_selection_epub, write_selection_pdf, write_test_book
 from delivery.desktop.environment import reader_environment
 from delivery.desktop.options import APPIMAGE_SHA256, PROFILES, argument_parser, validate_options
-from delivery.desktop.vocabulary import HISTORICAL, VOCABULARY_PROBES, historical_vocabulary_probe
+from delivery.desktop.vocabulary import HISTORICAL
 from delivery.desktop.workspace import (
     PROJECT_TREES, checked_distribution, git, install_profile_overlay, prepare_workspace,
     stage_from_distribution, stage_optional_plugin, stage_project,
@@ -27,8 +27,8 @@ from delivery.desktop.workspace import (
 
 
 __all__ = [
-    "ASSETS", "HISTORICAL", "VOCABULARY_PROBES", "PROFILES", "APPIMAGE_SHA256", "git",
-    "historical_vocabulary_probe", "write_selection_pdf", "write_selection_epub", "stage_from_distribution",
+    "ASSETS", "HISTORICAL", "PROFILES", "APPIMAGE_SHA256", "git",
+    "write_selection_pdf", "write_selection_epub", "stage_from_distribution",
     "stage_optional_plugin", "PROJECT_TREES", "checked_distribution", "stage_project",
     "install_profile_overlay", "prepare_workspace", "exercise", "argument_parser", "main",
 ]

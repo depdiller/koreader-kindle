@@ -5,6 +5,9 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+
+from delivery.desktop.vocabulary import install_vocabulary
 
 from delivery.proof.fixtures import CommittedHarness, fixture_sha256, fixture_sources
 from regression_evidence import verify_fixture
@@ -93,34 +96,48 @@ class FixtureSources(unittest.TestCase):
                 self.assertEqual(fixture_sources(suite, self.root).count(helper), 1)
                 self.assertEqual(fixture_sources(suite, read_harness=self.snapshot()).count(helper), 1)
 
-    def test_historical_vocabulary_uses_only_the_staged_probe_versions(self):
+    def test_historical_vocabulary_uses_the_checked_out_probes(self):
+        for scenario in ("pencil", "bootstrap", "words-boundary"):
+            with self.subTest(scenario=scenario):
+                home = self.root / scenario
+                (home / "settings").mkdir(parents=True)
+                (home / "settings.reader.lua").write_text("return {}")
+                env = {}
+                assets = self.root / "tools/ui"
+                # A squash merge may discard all intermediate PR commits.
+                with patch("subprocess.check_output", side_effect=AssertionError("unexpected checkout")):
+                    install_vocabulary(env, scenario, home, ui_test.HISTORICAL, assets)
+                self.assertEqual(env["KINDLE_VOCABULARY_SCENARIO"], str(assets / "vocabulary.lua"))
+                self.assertEqual(env.get("KINDLE_VOCABULARY_SINGLE_CARD"),
+                                 "1" if scenario == "words-boundary" else None)
+
+    def test_vocabulary_proof_binds_both_sides_to_the_same_split_probes(self):
         for name in FIXTURES:
             self.write(name)
         parts = {path: self.write(path[:-4] + "/body.lua") for path in FIXTURES if path.endswith(".lua")}
-        for scenario in ("pencil", "bootstrap", "words-boundary"):
-            with self.subTest(scenario=scenario):
-                measured = {"base": {"source": ui_test.HISTORICAL}, "candidate": {"source": "current"}}
-                digest = vocabulary_fixtures(measured, scenario, self.snapshot())
-                base = measured["fixtures"]["base"]
-                candidate = measured["fixtures"]["candidate"]
-                historical = ui_test.git("show", f"{ui_test.HISTORICAL}:tools/ui/highlight.lua")
-                self.assertEqual(base["tools/ui/highlight.lua"]["sha256"], hashlib.sha256(historical).hexdigest())
-                if scenario != "pencil":
-                    staged = ui_test.historical_vocabulary_probe(scenario)
-                    self.assertEqual(base["tools/ui/vocabulary.lua"]["sha256"], hashlib.sha256(staged).hexdigest())
-                for name, path in parts.items():
-                    part = path.relative_to(self.root).as_posix()
-                    self.assertIn(part, candidate)
-                    if name.endswith("/highlight.lua"):
-                        self.assertEqual(base[name]["revision"], ui_test.HISTORICAL)
-                        self.assertNotIn(part, base)
-                    elif scenario == "pencil":
-                        self.assertEqual(base[part], candidate[part])
-                    else:
-                        self.assertEqual(base[name]["revision"], ui_test.VOCABULARY_PROBES)
-                        self.assertNotIn(part, base)
-                self.assertEqual(digest, vocabulary_fixtures(
-                    measured, scenario, lambda name: (self.root / name).read_bytes(), self.root))
+        measured = {"base": {"source": ui_test.HISTORICAL}, "candidate": {"source": "current"}}
+        historical = ui_test.git("show", f"{ui_test.HISTORICAL}:tools/ui/highlight.lua")
+        with patch.object(ui_test, "git", return_value=historical) as checkout:
+            digest = vocabulary_fixtures(measured, self.snapshot())
+            checkout.assert_called_once_with("show", f"{ui_test.HISTORICAL}:tools/ui/highlight.lua")
+        base, candidate = (measured["fixtures"][key] for key in ("base", "candidate"))
+        self.assertEqual(base["tools/ui/highlight.lua"]["sha256"], hashlib.sha256(historical).hexdigest())
+        for name, path in parts.items():
+            part = path.relative_to(self.root).as_posix()
+            self.assertIn(part, candidate)
+            if name.endswith("/highlight.lua"):
+                self.assertEqual(base[name]["revision"], ui_test.HISTORICAL)
+                self.assertNotIn(part, base)
+            else:
+                self.assertEqual(base[name], candidate[name])
+                self.assertEqual(base[part], candidate[part])
+        self.assertEqual(digest, vocabulary_fixtures(
+            measured, lambda name: (self.root / name).read_bytes(), self.root))
+        parts["tools/ui/vocabulary.lua"].write_text("changed gesture")
+        self.assertNotEqual(digest, vocabulary_fixtures(measured, self.snapshot()))
+        for side in ("base", "candidate"):
+            self.assertEqual(measured["fixtures"][side]["tools/ui/vocabulary/body.lua"]["sha256"],
+                             hashlib.sha256(b"changed gesture").hexdigest())
 
 
 if __name__ == "__main__":

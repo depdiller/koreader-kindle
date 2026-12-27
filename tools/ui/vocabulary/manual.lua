@@ -4,7 +4,7 @@ local DictQuickLookup = require("ui/widget/dictquicklookup")
 local UIManager = require("ui/uimanager")
 
 local fixture, checkDictionaryXrayRelease,
-    checkVocabularyMenu, checkAiDictionary, checkConfiguredActions = ...
+    checkVocabularyMenu, checkAiDictionary, checkConfiguredActions, checkPagination = ...
 local baseline = fixture.baseline
 local tapCenter = fixture.controls.tapCenter
 local viewerAction = fixture.controls.viewerAction
@@ -25,6 +25,25 @@ return function(session, original_selection, mode, exact_boundary)
     button.callback()
     local row = assert(vocabularyRow("Reader"), "Manual dictionary action did not save")
     assert(row[2] == "Test book - Test author", "Dictionary action lost the book title or author")
+    if fixture.single_card then
+        -- The old schema cannot stage the multi-card review fixtures. Open its
+        -- saved row directly and drive the same pagination and gesture probes.
+        assert(exact_boundary and button.text == "View card" and popup._vocabulary_saved)
+        assert(row[3] == "A person who reads.")
+        popup:onClose()
+        reader:handleEvent(Event:new("ShowVocabBuilder"))
+        local widget = UIManager:getTopmostVisibleWidget()
+        assert(widget._view_mode == "list" and #widget._list_items == 1)
+        local function footer()
+            UIManager:forceRePaint()
+            if widget._list_pages == 1 then return widget.layout[#widget.layout] end
+            return widget.main_content[#widget.main_content - 1][1]
+        end
+        local path = require("datastorage"):getSettingsDir() .. "/vocabulary_builder.sqlite3"
+        local minimum = math.ceil(9.6 * (Device.display_dpi or Device.screen:getDPI()) / 25.4)
+        checkPagination(widget, output, path, minimum, footer, footer(), exact_boundary)
+        return finish(true)
+    end
     assert(button.text == "Add to Vocabulary" and popup._vocabulary_saved, "Saved word is missing its confirmation")
     UIManager:forceRePaint()
     Device.screen:shot(output .. "/dictionary-saved.png")

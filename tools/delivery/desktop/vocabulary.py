@@ -2,24 +2,7 @@
 
 import struct
 
-from .workspace import git
-
-
 HISTORICAL = "32335ffe8b81827dc6cb5f74f382a474c0b8328d"
-VOCABULARY_PROBES = "c91add1874456875a6acd9b3b4e2595e84b1b757"
-
-
-def historical_vocabulary_probe(scenario):
-    content = git("show", f"{VOCABULARY_PROBES}:tools/ui/vocabulary.lua")
-    if scenario != "words-boundary":
-        return content
-    # Match the live X-Ray weak-reference check. A compiled LuaJIT trace
-    # can retain a widget after the event loop has released its last owner.
-    check = (b'                collectgarbage("collect")\n' * 2
-             + b'                if not windows[key] then')
-    if content.count(check) != 1:
-        raise ValueError("Expected one X-Ray lifetime check in the historical Vocabulary probe")
-    return content.replace(check, b'                require("jit").flush()\n' + check)
 
 
 def definitions_for(scenario):
@@ -75,9 +58,8 @@ def write_dictionaries(home, fixtures):
         (dictionary / f"{stem}.dict").write_bytes(data)
 
 
-def install_vocabulary(env, scenario, workspace, home, source, assets):
+def install_vocabulary(env, scenario, home, source, assets):
     historical = source == HISTORICAL
-    probes = VOCABULARY_PROBES + ":tools/ui/"
     write_dictionaries(home, definitions_for(scenario))
     if scenario in ("manual-legacy", "words-boundary"):
         settings = home / "settings.reader.lua"
@@ -92,8 +74,5 @@ def install_vocabulary(env, scenario, workspace, home, source, assets):
     if historical and scenario == "words-boundary":
         # Single-card builds predate the frame refresh contract.
         env["KINDLE_DESIGN_BASELINE"] = "1"
-    if historical and scenario in ("words-boundary", "bootstrap"):
-        fixture_path = workspace / fixture_name
-        fixture_path.write_bytes(historical_vocabulary_probe(scenario))
-        (workspace / "action-geometry.lua").write_bytes(git("show", probes + "action-geometry.lua"))
+        env["KINDLE_VOCABULARY_SINGLE_CARD"] = "1"
     env["KINDLE_VOCABULARY_SCENARIO"] = str(fixture_path)

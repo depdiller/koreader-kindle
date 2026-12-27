@@ -98,7 +98,7 @@ def reader_environment(args, workspace, home, output, source, pins, assets, meta
     if metadata["legacy_russian_ui"]:
         env["KINDLE_LEGACY_RUSSIAN_UI"] = "1"
     if args.vocabulary:
-        install_vocabulary(env, args.vocabulary, workspace, home, source, assets)
+        install_vocabulary(env, args.vocabulary, home, source, assets)
     menu_probes(env, args, assets, workspace, source)
     selection_probes(env, args, assets, workspace)
     if args.library:

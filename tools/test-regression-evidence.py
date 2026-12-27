@@ -19,9 +19,10 @@ from delivery.tests.archives import ArchiveChecks
 from delivery.tests.evidence_case import EvidenceCase
 from delivery.tests.modules import ModuleChecks
 from delivery.tests.surfaces import SurfaceChecks
+from delivery.tests.vocabulary import VocabularyChecks
 
 
-class EvidenceTest(ArchiveChecks, ModuleChecks, SurfaceChecks, EvidenceCase):
+class EvidenceTest(ArchiveChecks, ModuleChecks, SurfaceChecks, VocabularyChecks, EvidenceCase):
     def test_oracle_dispatch_covers_catalog_and_rejects_unknown(self):
         for key in evidence.catalog_keys(self.catalog, []):
             self.assertTrue(callable(evidence.oracle_for(key)), key)

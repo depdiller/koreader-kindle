@@ -1,3 +1,4 @@
+local fixture = ...
 local DataStorage = require("datastorage")
 local SQ3 = require("lua-ljsqlite3/init")
 
@@ -15,11 +16,13 @@ end
 
 local function vocabularyRow(word)
     local db = SQ3.open(DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3")
+    -- The single-card release stores only the nine columns used by the boundary probe.
+    local metadata = fixture.single_card
+        and "" or ", vocabulary.id, vocabulary.definition_kind, vocabulary.definition_word"
     local query = db:prepare([[
         SELECT vocabulary.word, title.name, vocabulary.note,
             vocabulary.prev_context, vocabulary.next_context, vocabulary.highlight,
-            vocabulary.source, vocabulary.due_time, vocabulary.review_count,
-            vocabulary.id, vocabulary.definition_kind, vocabulary.definition_word
+            vocabulary.source, vocabulary.due_time, vocabulary.review_count]] .. metadata .. [[
         FROM vocabulary LEFT JOIN title ON vocabulary.title_id = title.id
         WHERE vocabulary.word = ?
     ]])

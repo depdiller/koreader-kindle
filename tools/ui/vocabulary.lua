@@ -20,11 +20,12 @@ end
 
 local fixture = {
     baseline = baseline,
+    single_card = os.getenv("KINDLE_VOCABULARY_SINGLE_CARD") == "1",
     dictionary_source_caption = dictionary_source_caption,
     target = target,
     action_geometry = action_geometry,
 }
-fixture.state = loadPart("state")
+fixture.state = loadPart("state", fixture)
 fixture.lookup = loadPart("lookup")
 fixture.controls = loadPart("controls", fixture)
 fixture.toolbar = loadPart("toolbar", fixture)
@@ -62,7 +63,7 @@ local checkDefinition = loadPart("definition",
     checkReviewScroll, checkReviewGrade, checkNestedLookup)
 local checkManual = loadPart("manual",
     fixture, checkDictionaryXrayRelease, checkVocabularyMenu,
-    checkAiDictionary, checkConfiguredActions)
+    checkAiDictionary, checkConfiguredActions, checkPagination)
 
 local turnOffVocabularyContext = fixture.controls.turnOffVocabularyContext
 local waitForLookup = fixture.lookup.waitForLookup

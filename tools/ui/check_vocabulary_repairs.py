@@ -6,7 +6,7 @@ import csv
 import hashlib
 import json
 from pathlib import Path
-import struct
+from io import BytesIO
 import subprocess
 import sys
 
@@ -37,6 +37,27 @@ CASES = {
 }
 
 
+def evidence_files(directory, case, failing):
+    names = ["profile.json", case["metrics"]]
+    if not failing:
+        names.extend(case["images"])
+    return directory / "run.log", [directory / name for name in names]
+
+
+def frame_digest(png, size, path):
+    from PIL import Image
+
+    try:
+        with Image.open(BytesIO(png), formats=["PNG"]) as image:
+            if image.size != size or getattr(image, "is_animated", False):
+                raise ValueError("unexpected frame geometry or animation")
+            image.verify()
+        with Image.open(BytesIO(png), formats=["PNG"]) as image:
+            return hashlib.sha256(image.convert("RGBA").tobytes()).digest()
+    except (OSError, SyntaxError, ValueError) as error:
+        raise ValueError(f"{path.parent}: invalid screenshot {path.name}") from error
+
+
 def read_run(directory, scenario, case, failing):
     profile = json.loads((directory / "profile.json").read_bytes())
     screen = [profile[name] for name in ("width", "height", "dpi")]
@@ -53,13 +74,12 @@ def read_run(directory, scenario, case, failing):
         rows = list(csv.reader(file, delimiter="\t"))
     images = {}
     if not failing:
+        frames = set()
         for name in case["images"]:
             png = (directory / name).read_bytes()
-            if (len(png) < 33 or png[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
-                    or struct.unpack(">II", png[16:24]) != tuple(screen[:2])):
-                raise ValueError(f"{directory}: invalid screenshot {name}")
+            frames.add(frame_digest(png, tuple(screen[:2]), directory / name))
             images[name] = hashlib.sha256(png).hexdigest()
-        if len(set(images.values())) != len(images):
+        if len(frames) != len(images):
             raise ValueError(f"{directory}: distinct UI states produced the same screenshot")
     return profile, rows, images
 
@@ -114,19 +134,17 @@ def compare(before, after, scenario):
 def build_row(before, after, scenario, comparison, root, harness):
     case = CASES[scenario]
     measured = compare(before, after, scenario)
-    fixture = vocabulary_fixtures(measured, scenario, lambda path: (harness / path).read_bytes(), harness)
+    fixture = vocabulary_fixtures(measured, lambda path: (harness / path).read_bytes(), harness)
     comparison.write_text(json.dumps(measured, indent=2) + "\n", encoding="utf-8")
 
     def run(directory, failing):
         profile = json.loads((directory / "profile.json").read_bytes())
-        names = ["profile.json", case["metrics"]]
-        if not failing:
-            names.extend(case["images"])
+        log, files = evidence_files(directory, case, failing)
         result = {
             "status": "expected-fail" if failing else "pass",
             "command_or_steps": vocabulary_command(scenario, "base" if failing else "candidate"),
-            "log": describe(directory / "run.log", root),
-            "observables": [describe(directory / name, root) for name in names],
+            "log": describe(log, root),
+            "observables": [describe(file, root) for file in files],
             "distribution_sha256": profile["distribution_sha256"], "appimage_sha256": profile["appimage_sha256"],
             "koreader_version": profile["core"],
             "environment": f"Linux {profile['arch']}, SDL {profile['width']}x{profile['height']} at {profile['dpi']} DPI",

@@ -7,7 +7,7 @@ from .row import Check
 def verify_vocabulary_inputs(row, read_harness, measured, scenario):
     from ui.check_pencil_repair import vocabulary_command, vocabulary_fixtures
 
-    expected = vocabulary_fixtures(measured, scenario, read_harness)
+    expected = vocabulary_fixtures(measured, read_harness)
     if row["input"]["fixture_sha256"] != expected:
         raise ValueError(f"Wrong fixture hash for {row['contract']}/{row['case']}")
     for side in ("base", "candidate"):
@@ -78,7 +78,9 @@ def vocabulary(check: Check):
     verify_vocabulary_inputs(row, read_harness, measured, scenario)
     if measured != read_json(comparison) or measured["profile"] != key[2]:
         raise ValueError(f"Wrong measured Vocabulary result for {'/'.join(key)}")
-    for side in ("base", "candidate"):
+    for side, directory in zip(("base", "candidate"), directories, strict=True):
         if (measured[side]["source"] != evidence[side]["commit"] or
                 measured[side]["distribution_sha256"] != row[side]["distribution_sha256"]):
             raise ValueError(f"Wrong {side} revision or ZIP for {'/'.join(key)}")
+        log, files = check_vocabulary_repairs.evidence_files(directory, case, side == "base")
+        check.verify_files(side, log, files, "Vocabulary")
