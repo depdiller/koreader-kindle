@@ -10,6 +10,7 @@ local function getAssistantRole(id)
     if id == "koassistant_dialog" then return "ask" end
     if id:match("^90_%d+_koassistant_quick_define$") then return "definition" end
     if id:match("^90_%d+_koassistant_explain$") then return "explain" end
+    if id:match("^90_%d+_koassistant_") then return "extra" end
 end
 
 local ICON_ACTIONS = {
@@ -40,33 +41,36 @@ local function copyButton(spec)
     return button
 end
 
--- Missing entries represent hidden or unavailable commands. Keep plugin order
--- within each group, except for the fixed book toolbar and the three AI roles.
-function Actions.group(ids, visible, labels)
-    local icons, tools, ai = {}, {}, {}
+-- Copy each visible result before the next factory can reuse its scratch table.
+-- Disabled assistant actions disappear, disabled book commands retain their place.
+local function classify(ids, visible, labels)
     local controls, roles, extras = {}, {}, {}
     for _, id in ipairs(ids) do
-        -- Copy each result before the next factory can reuse its scratch table.
         local spec = visible(id)
         if spec then
             local role = getAssistantRole(id)
-            if role then
-                if spec.enabled ~= false then
-                    local button = copyButton(spec)
+            if not role then
+                controls[id] = copyButton(spec)
+            elseif spec.enabled ~= false then
+                local button = copyButton(spec)
+                if role == "extra" then
+                    button.text = button.text and button.text:gsub(" %(KOA%)$", "")
+                    extras[#extras + 1] = button
+                else
                     button.text = labels[role]
                     roles[role] = button
                 end
-            elseif id:match("^90_%d+_koassistant_") then
-                if spec.enabled ~= false then
-                    local button = copyButton(spec)
-                    button.text = button.text and button.text:gsub(" %(KOA%)$", "")
-                    extras[#extras + 1] = button
-                end
-            else
-                controls[id] = copyButton(spec)
             end
         end
     end
+    return controls, roles, extras
+end
+
+-- Keep plugin order within each group, except for the fixed book toolbar
+-- and the three AI roles.
+function Actions.group(ids, visible, labels)
+    local controls, roles, extras = classify(ids, visible, labels)
+    local icons, tools, ai = {}, {}, {}
     for _, action in ipairs(ICON_ACTIONS) do
         local id, role = unpack(action)
         if controls[id] then

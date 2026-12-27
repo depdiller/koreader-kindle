@@ -9,7 +9,7 @@ Browser UI for viewing all notebooks across documents.
 @module koassistant_notebook_manager
 ]]
 
-local ActionMenu = require("koassistant_ui/action_menu")
+local ActionMenu = require("koassistant_ui.action_menu")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local DocSettings = require("docsettings")

@@ -4,11 +4,8 @@ function Queries.new(SQLite, open, db_location, lowercase, now, completeCards)
     local query = {}
 
     local function readVocabulary(action)
-        local opened, conn = pcall(open, db_location, "ro")
-        if not opened then return nil, conn end
-        local ok, result = pcall(action, conn)
-        pcall(conn.close, conn)
-        if not ok then return nil, result end
+        local result, err = SQLite.withConnection(open, db_location, "ro", action)
+        if result == nil then return nil, err end
         return result
     end
 

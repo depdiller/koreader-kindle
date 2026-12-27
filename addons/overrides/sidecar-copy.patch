@@ -1,8 +1,25 @@
 --- a/koreader/ffi/util.lua
 +++ b/koreader/ffi/util.lua
-@@ -211,24 +211,39 @@
+@@ -210,25 +210,37 @@
+     end
  end
 
++local function copyStream(source, destination)
++    while true do
++        local bytes, read_err = source:read(8192)
++        if not bytes then return read_err end
++        local written, write_err = destination:write(bytes)
++        if not written then return write_err end
++    end
++end
++
++local function flushCopy(destination)
++    local flushed, flush_err = destination:flush()
++    if not flushed then return flush_err end
++    local synced, sync_err = util.fsyncOpenedFile(destination)
++    if not synced then return sync_err end
++end
++
  --- Copies file.
 -function util.copyFile(from, to)
 -    local ffp, ferr = io.open(from, "rb")
@@ -12,6 +29,16 @@
 -    local tfp, terr = io.open(to, "wb")
 -    if not tfp then
 -        return terr
+-    end
+-    while true do
+-        local bytes = ffp:read(8192)
+-        if not bytes then
+-            ffp:close()
+-            break
+-        end
+-        tfp:write(bytes)
+-    end
+-    tfp:close()
 +function util.copyFile(from, to, sync)
 +    local source, err = io.open(from, "rb")
 +    if not source then return err end
@@ -20,34 +47,10 @@
 +    if not destination then
 +        source:close()
 +        return err
-     end
-     while true do
--        local bytes = ffp:read(8192)
-+        local bytes, read_err = source:read(8192)
-         if not bytes then
--            ffp:close()
-+            err = read_err
-             break
-         end
--        tfp:write(bytes)
--    end
--    tfp:close()
-+        local written, write_err = destination:write(bytes)
-+        if not written then
-+            err = write_err
-+            break
-+        end
 +    end
++    err = copyStream(source, destination)
 +    source:close()
-+    if not err and sync then
-+        local flushed, flush_err = destination:flush()
-+        if flushed then
-+            local synced, sync_err = util.fsyncOpenedFile(destination)
-+            if not synced then err = sync_err end
-+        else
-+            err = flush_err
-+        end
-+    end
++    if not err and sync then err = flushCopy(destination) end
 +    local closed, close_err = destination:close()
 +    return err or (not closed and close_err or nil)
  end
@@ -55,7 +58,7 @@
  --[[--
 --- a/koreader/frontend/docsettings.lua
 +++ b/koreader/frontend/docsettings.lua
-@@ -313,6 +313,24 @@
+@@ -313,6 +313,33 @@
      return new
  end
 
@@ -77,10 +80,19 @@
 +    return false
 +end
 +
++-- A move may purge the old path only when the two locations differ.
++local function copyToSidecar(source, directory, filename)
++    if not source then return true, source end
++    if not filename then filename = select(2, util.splitFilePathName(source)) end
++    local target = directory .. "/" .. filename
++    if source == target then return true, nil end
++    return copyCustomSidecar(source, target), source
++end
++
  --- Serializes settings and writes them to `metadata.lua`.
  function DocSettings:flush(data, no_custom_metadata)
      data = data or self.data
-@@ -344,8 +362,7 @@
+@@ -344,8 +371,7 @@
                  metadata_file = self:getCustomCoverFile()
                  if metadata_file then
                      filepath, filename = util.splitFilePathName(metadata_file)
@@ -90,7 +102,7 @@
                          os.remove(metadata_file)
                          self:getCustomCoverFile(true) -- reset cache
                      end
-@@ -354,8 +371,7 @@
+@@ -354,8 +380,7 @@
                  metadata_file = self:getCustomMetadataFile()
                  if metadata_file then
                      filepath, filename = util.splitFilePathName(metadata_file)
@@ -100,7 +112,7 @@
                          os.remove(metadata_file)
                          self:getCustomMetadataFile(true) -- reset cache
                      end
-@@ -437,7 +453,8 @@
+@@ -437,7 +462,8 @@
      if not (has_sidecar_file or custom_cover_file or custom_metadata_file) then return end
 
      local doc_settings = DocSettings:open(doc_path)
@@ -110,7 +122,7 @@
 
      if new_doc_path then -- copy/rename/move
          if G_reader_settings:readSetting("document_metadata_folder") ~= "hash" then -- keep hash location unchanged
-@@ -446,19 +463,28 @@
+@@ -446,19 +472,19 @@
                  local new_doc_settings = DocSettings:open(new_doc_path)
                  doc_settings.data.doc_path = new_doc_path
                  new_sidecar_dir = new_doc_settings:flush(doc_settings.data, true) -- without custom
@@ -124,22 +136,17 @@
                  new_sidecar_dir = DocSettings:getSidecarDir(new_doc_path)
                  util.makePath(new_sidecar_dir)
              end
-+            local cover_copied, metadata_copied = true, true
-             if custom_cover_file then
-                 local _, filename = util.splitFilePathName(custom_cover_file)
+-            if custom_cover_file then
+-                local _, filename = util.splitFilePathName(custom_cover_file)
 -                ffiutil.copyFile(custom_cover_file, new_sidecar_dir .. "/" .. filename)
-+                local new_cover = new_sidecar_dir .. "/" .. filename
-+                cover_copied = copyCustomSidecar(custom_cover_file, new_cover)
-+                if new_cover == custom_cover_file then cover_to_purge = nil end
-             end
-             if custom_metadata_file then
+-            end
+-            if custom_metadata_file then
 -                ffiutil.copyFile(custom_metadata_file, new_sidecar_dir .. "/" .. custom_metadata_filename)
 -            end
 -            do_purge = not copy
-+                local new_metadata = new_sidecar_dir .. "/" .. custom_metadata_filename
-+                metadata_copied = copyCustomSidecar(custom_metadata_file, new_metadata)
-+                if new_metadata == custom_metadata_file then metadata_to_purge = nil end
-+            end
++            local cover_copied, metadata_copied
++            cover_copied, cover_to_purge = copyToSidecar(custom_cover_file, new_sidecar_dir)
++            metadata_copied, metadata_to_purge = copyToSidecar(custom_metadata_file, new_sidecar_dir, custom_metadata_filename)
 +            do_purge = not copy and settings_copied and cover_copied and metadata_copied
          end
      else -- delete

@@ -11,7 +11,7 @@ Finished 75%+) and search by title/author.
 @module koassistant_book_picker
 ]]
 
-local ActionMenu = require("koassistant_ui/action_menu")
+local ActionMenu = require("koassistant_ui.action_menu")
 local ButtonDialog = require("ui/widget/buttondialog")
 local DocSettings = require("docsettings")
 local InfoMessage = require("ui/widget/infomessage")

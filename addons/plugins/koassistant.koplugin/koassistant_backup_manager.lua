@@ -1267,35 +1267,8 @@ function BackupManager:createRestorePoint()
     return self:createBackup(options)
 end
 
--- Keep each rollback file on the same filesystem as its destination so
--- rollback only needs rename or unlink, even after an out-of-space write.
-local function stageChatRestoreFile(path, suffix)
-    local attrs, err, errno = lfs.symlinkattributes(path)
-    if not attrs then
-        if errno == 2 then return { path = path } end
-        error(err, 0)
-    end
-    assert(attrs.mode == "file", "Cannot back up non-regular file: " .. path)
-    local saved = path .. suffix
-    assert(not lfs.symlinkattributes(saved), "Restore snapshot already exists: " .. saved)
-    local input = assert(io.open(path, "rb"))
-    local ok, copy_err = FileStorage.write(saved, function(write)
-        while true do
-            local block, read_err = input:read(65536)
-            assert(not read_err, read_err)
-            if not block then break end
-            write(block)
-        end
-    end)
-    input:close()
-    assert(ok, copy_err)
-    local touched, touch_err = lfs.touch(saved, attrs.access, attrs.modification)
-    if not touched then
-        FileStorage.remove(saved)
-        error(touch_err, 0)
-    end
-    return { path = path, saved = saved }
-end
+local RestoreFiles = require("koassistant_restore_files")
+local restoreChats = require("koassistant_restore_chats")
 
 function BackupManager:restoreChatsFromJSON(json_path, merge_mode)
     local ChatHistoryManager = require("koassistant_chat_history_manager")
@@ -1309,122 +1282,10 @@ function BackupManager:restoreChatsFromJSON(json_path, merge_mode)
         return false, "Invalid chat JSON"
     end
 
-    local targets, missing, snapshot, seen, reset_open_settings = {}, {}, {}, {}, {}
-    local old_index = G_reader_settings:readSetting("koassistant_chat_index")
-    local saved_index
-    if old_index then
-        saved_index = {}
-        for path, entry in pairs(old_index) do saved_index[path] = entry end
-    end
-    local suffix = ".koassistant-restore-" .. os.time() .. "-" .. math.random(100000, 999999)
-    local writing = false
-    local function stage(path)
-        if not seen[path] then
-            snapshot[#snapshot + 1] = stageChatRestoreFile(path, suffix)
-            seen[path] = true
-        end
-    end
-    local ok, restore_err = pcall(function()
-        for path, data in pairs(all_chats) do
-            assert(type(path) == "string" and type(data) == "table" and type(data.chats) == "table",
-                "Invalid chat data for " .. tostring(path))
-            if path == "__GENERAL_CHATS__" or path == "__MULTI_BOOK_CHATS__"
-                or lfs.attributes(path, "mode") == "file" then
-                targets[#targets + 1] = path
-            else
-                missing[#missing + 1] = path
-            end
-        end
-        table.sort(targets)
-        table.sort(missing)
-        for _, path in ipairs(targets) do
-            local paths, reset = chat_manager:chatRestorePaths(path)
-            for _, affected in ipairs(paths) do stage(affected) end
-            if reset then reset_open_settings[#reset_open_settings + 1] = reset end
-        end
-        if #reset_open_settings > 0 and G_reader_settings.file then
-            stage(G_reader_settings.file)
-            stage(G_reader_settings.file .. ".old")
-        end
-        writing = true
-        for _, path in ipairs(targets) do
-            assert(chat_manager:restoreChats(path, all_chats[path].chats, merge_mode))
-        end
-    end)
-
-    local recovery_errors = {}
-    local ffiutil = require("ffi/util")
-    for _, item in ipairs(snapshot) do
-        if ok or not writing then
-            if item.saved then FileStorage.remove(item.saved) end
-        elseif item.saved then
-            local restored, rename_err = os.rename(item.saved, item.path)
-            if restored then
-                ffiutil.fsyncDirectory(item.path)
-            else
-                recovery_errors[#recovery_errors + 1] = item.saved .. ": " .. tostring(rename_err)
-            end
-        else
-            local removed, remove_err = FileStorage.remove(item.path)
-            if removed then
-                local directory = ffiutil.dirname(item.path)
-                if lfs.attributes(directory, "mode") == "directory" then ffiutil.fsyncDirectory(directory) end
-            else
-                recovery_errors[#recovery_errors + 1] = item.path .. ": " .. tostring(remove_err)
-            end
-        end
-    end
-    if not ok and writing then
-        for _, reset in ipairs(reset_open_settings) do reset() end
-        G_reader_settings:saveSetting("koassistant_chat_index", saved_index)
-    end
-    return ok, restore_err, missing, #recovery_errors > 0 and table.concat(recovery_errors, "; ") or nil
+    return restoreChats(chat_manager, all_chats, merge_mode, G_reader_settings, RestoreFiles)
 end
 
-function BackupManager:_restoreLegacyChats(source, merge)
-    local target = self.CHAT_DIR
-    local previous = target .. ".restore-previous"
-    if lfs.attributes(previous, "mode") then
-        if lfs.attributes(target, "mode") then
-            self:_removeTempDir(previous)
-            if lfs.attributes(previous, "mode") then return nil, "Cannot remove previous chat directory" end
-        else
-            local recovered, err = os.rename(previous, target)
-            if not recovered then return nil, err end
-        end
-    end
-    if merge then return self:_copyDirectory(source, target) end
-
-    local staged = target .. ".restore-tmp"
-    self:_removeTempDir(staged)
-    if lfs.attributes(staged, "mode") then return nil, "Cannot clear staged chat directory" end
-    local copied, err = self:_copyDirectory(source, staged)
-    if not copied then
-        self:_removeTempDir(staged)
-        return nil, err
-    end
-
-    if lfs.attributes(target, "mode") then
-        local moved
-        moved, err = os.rename(target, previous)
-        if not moved then
-            self:_removeTempDir(staged)
-            return nil, err
-        end
-    end
-    local moved
-    moved, err = os.rename(staged, target)
-    if not moved then
-        if lfs.attributes(previous, "mode") then
-            local recovered, recovery_err = os.rename(previous, target)
-            if not recovered then err = recovery_err end
-        end
-        self:_removeTempDir(staged)
-        return nil, err
-    end
-    self:_removeTempDir(previous)
-    return true
-end
+BackupManager._restoreLegacyChats = RestoreFiles.legacy
 
 -- Restore from backup (with atomic rollback on failure)
 local function restoreBackup(self, backup_path, options, lock_held)

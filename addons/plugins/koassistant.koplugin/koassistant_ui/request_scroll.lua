@@ -5,18 +5,8 @@ local UIManager = require("ui/uimanager")
 
 local RequestScroll = {}
 
-function RequestScroll.enable(scroll, panel, quote)
-    local html = scroll.htmlbox_widget
-    local dimen = html.dimen
-    local height = dimen.h
-    local total_height = height * html.page_count
-    local last_offset = total_height - height
-    local offset = 0
+local function installPainting(html, dimen, height, getOffset, getPage)
     local pages = {}
-
-    local function getPage(y)
-        return 1 + math.floor(y / height)
-    end
 
     local function releasePage(number, bb)
         bb:free()
@@ -45,6 +35,7 @@ function RequestScroll.enable(scroll, panel, quote)
     -- slices, with at most two page buffers alive at any scroll position.
     function html:paintTo(bb, x, y)
         dimen.x, dimen.y = x, y
+        local offset = getOffset()
         local first, last = getPage(offset), getPage(offset + height - 1)
         for number, page_bb in pairs(pages) do
             if number < first or number > last then
@@ -68,6 +59,54 @@ function RequestScroll.enable(scroll, panel, quote)
             end
         end
     end
+end
+
+local function installSelection(html, dimen, height, getOffset, getPage)
+    local holdStart, holdPan, holdRelease = html.onHoldStartText, html.onHoldPanText, html.onHoldReleaseText
+    local function onSelectionPage(ges)
+        local pos = ges.pos:copy()
+        pos.y = pos.y + getOffset() - (html.page_number - 1) * height
+        return { pos = pos }
+    end
+
+    -- Selection remains page-local, as in HtmlBoxWidget. Start on whichever
+    -- page is under the finger and translate each subsequent hold coordinate.
+    function html:onHoldStartText(arg, ges)
+        if not self:getPosFromAbsPos(ges.pos) then return false end
+        self:setPageNumber(getPage(getOffset() + ges.pos.y - dimen.y))
+        return holdStart(self, arg, onSelectionPage(ges))
+    end
+
+    function html:onHoldPanText(arg, ges)
+        return holdPan(self, arg, onSelectionPage(ges))
+    end
+
+    function html:onHoldReleaseText(callback, ges)
+        return holdRelease(self, callback, onSelectionPage(ges))
+    end
+
+    function html:redrawHighlight()
+        UIManager:setDirty(self.dialog, "ui", dimen)
+    end
+end
+
+function RequestScroll.enable(scroll, panel, quote)
+    local html = scroll.htmlbox_widget
+    local dimen = html.dimen
+    local height = dimen.h
+    local total_height = height * html.page_count
+    local last_offset = total_height - height
+    local offset = 0
+
+    local function getOffset()
+        return offset
+    end
+
+    local function getPage(y)
+        return 1 + math.floor(y / height)
+    end
+
+    installPainting(html, dimen, height, getOffset, getPage)
 
     local function setOffset(value)
         value = math.max(0, math.min(last_offset, Math.round(value)))
@@ -98,34 +137,8 @@ function RequestScroll.enable(scroll, panel, quote)
         return setOffset(ratio * total_height - height / 2)
     end
 
-    local holdStart, holdPan, holdRelease = html.onHoldStartText, html.onHoldPanText, html.onHoldReleaseText
-    local function onSelectionPage(ges)
-        local pos = ges.pos:copy()
-        pos.y = pos.y + offset - (html.page_number - 1) * height
-        return { pos = pos }
-    end
-
-    -- Selection remains page-local, as in HtmlBoxWidget. Start on whichever
-    -- page is under the finger and translate each subsequent hold coordinate.
-    function html:onHoldStartText(arg, ges)
-        if not self:getPosFromAbsPos(ges.pos) then return false end
-        self:setPageNumber(getPage(offset + ges.pos.y - dimen.y))
-        return holdStart(self, arg, onSelectionPage(ges))
-    end
-
-    function html:onHoldPanText(arg, ges)
-        return holdPan(self, arg, onSelectionPage(ges))
-    end
-
-    function html:onHoldReleaseText(callback, ges)
-        return holdRelease(self, callback, onSelectionPage(ges))
-    end
-
-    function html:redrawHighlight()
-        UIManager:setDirty(self.dialog, "ui", dimen)
-    end
-
-    quote.enablePan(scroll, panel, function() return offset end, function(origin, dy)
+    installSelection(html, dimen, height, getOffset, getPage)
+    quote.enablePan(scroll, panel, getOffset, function(origin, dy)
         return setOffset(origin - dy)
     end)
 end

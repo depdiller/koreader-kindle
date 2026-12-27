@@ -1,5 +1,20 @@
 local Source = {}
 
+function Source.dictionaryWord(query, selected_text)
+    if selected_text then
+        local word = selected_text:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+        if word ~= "" then return word end
+    end
+    return query
+end
+
+function Source.dictionarySelection(owner, document, highlight, selection, current)
+    if owner and owner == current and document and owner.document == document
+            and highlight and selection and highlight == owner.highlight and highlight.selected_text == selection then
+        return selection
+    end
+end
+
 -- A nested lookup changes the article, but keeps the original book word.
 function Source.dictionaryDefinition(context, query, lookup_word, article)
     local entry = context and context.entry
@@ -10,6 +25,20 @@ end
 
 function Source.translationWord(word)
     if word ~= "" and not word:find("%s") and not word:match("^[%p%d]+$") then return word end
+end
+
+function Source.translationContext(text, cleaned, reader, from_highlight, index)
+    local highlight = from_highlight and reader and reader.highlight
+    return {
+        original = text,
+        word = Source.translationWord(cleaned),
+        reader = reader,
+        document = reader and reader.document,
+        from_book = from_highlight or index ~= nil,
+        selection = highlight and highlight.selected_text,
+        annotation_index = index,
+        annotation = index and reader and reader.annotation.annotations[index],
+    }
 end
 
 function Source.liveReader(context, current)

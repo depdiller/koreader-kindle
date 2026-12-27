@@ -1,20 +1,21 @@
 --- Stream handler module for handling streaming AI responses
 --- Based on assistant.koplugin's streaming implementation
 --- Uses polling approach to avoid coroutine yield issues on some platforms
+-- Keep KOReader dependency initialization in its original order across the UI adapters.
 local _ = require("koassistant_gettext")
-local InputText = require("ui/widget/inputtext")
+require("ui/widget/inputtext")
 local InputDialog = require("ui/widget/inputdialog")
 local UIManager = require("ui/uimanager")
 local Font = require("ui/font")
-local Size = require("ui/size")
+require("ui/size")
 local Device = require("device")
 local Screen = Device.screen
 local logger = require("logger")
 local json = require("json")
 local ffi = require("ffi")
 local ffiutil = require("ffi/util")
-local UIConstants = require("koassistant_ui.constants")
-local ActionGrid = require("koassistant_ui.action_grid")
+require("koassistant_ui.constants")
+require("koassistant_ui.action_grid")
 local Constants = require("koassistant_constants")
 
 local active_streams = 0
@@ -31,45 +32,10 @@ function StreamHandler:new(o)
     return o
 end
 
---- Custom InputText class for showing streaming responses
---- Keeps automatic updates in a bounded ui refresh and supports manual scrolling.
-local StreamText = InputText:extend{}
-
-function StreamText:addChars(chars)
-    self.readonly = false                           -- widget is inited with `readonly = true`
-    InputText.addChars(self, chars)                 -- can only add text by our method
-end
-
-function StreamText:initTextBox(text, char_added)
-    local measuring = self.for_measurement_only
-    self.for_measurement_only = true
-    InputText.initTextBox(self, text, char_added)
-    self.for_measurement_only = measuring
-    if not measuring then
-        -- The inner scroll widget must still request a repaint for manual input.
-        self.text_widget.for_measurement_only = false
-        UIManager:setDirty(self.parent, function() return "ui", self.dimen end)
-    end
-end
-
-function StreamText:scrollToBottom()
-    local scroll = self.text_widget
-    local measuring = scroll.for_measurement_only
-    -- The caller already queued a ui refresh for the new text or scroll button.
-    scroll.for_measurement_only = true
-    InputText.scrollToBottom(self)
-    scroll.for_measurement_only = measuring
-end
-
-local StreamDialog = InputDialog:extend{}
-
-function StreamDialog:_addScrollButtons(nav_bar)
-    InputDialog._addScrollButtons(self, nav_bar)
-    local height = ActionGrid.buttonHeight()
-    for _, button in ipairs(self.buttons[1]) do
-        button.height = height
-    end
-end
+local StreamWindow = require("koassistant_ui.stream_window")
+local StreamText, StreamDialog = StreamWindow.Text, StreamWindow.Dialog
+local Response = require("koassistant_stream_response")
+local collectChild = require("koassistant_child")
 
 -- Export StreamText class
 StreamHandler.StreamText = StreamText
@@ -96,12 +62,7 @@ function StreamHandler:createWaitingAnimation()
 end
 
 local function getProviderError(event)
-    if type(event) ~= "table" then return end
-    local err = event.error
-    if type(err) == "table" then
-        return tostring(err.message or err.type or err.code or json.encode(err))
-    end
-    if type(err) == "string" or type(err) == "number" then return tostring(err) end
+    return Response.providerError(event, json.encode)
 end
 
 --- Show streaming dialog and process the stream using polling
@@ -135,10 +96,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     local perplexity_citations = nil  -- Capture Perplexity citations from SSE events
     local was_truncated = false  -- Track if response was truncated (max tokens)
     local usage_data = nil  -- Track token usage from SSE events
-    -- State for <think> tag parsing (R1-style models: groq, together, fireworks, sambanova, ollama, perplexity)
-    local think_tag_active = false   -- Currently inside <think> block
-    local think_tag_checked = false  -- Already determined if response starts with <think>
-    local think_tag_partial = ""     -- Buffer for a tag split across provider messages
+    local response = Response.new()
 
     local chunksize = 1024 * 16
     local buffer = ffi.new('char[?]', chunksize, {0})
@@ -147,65 +105,6 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     -- Poll interval from settings (default 125ms), converted to seconds
     local poll_interval_ms = settings and settings.poll_interval_ms or 125
     local check_interval_sec = poll_interval_ms / 1000
-
-    --- Process streamed content through <think> tag state machine.
-    --- R1-style models (groq, together, fireworks, sambanova, ollama, perplexity)
-    --- wrap reasoning in <think>...</think> inline in content. This splits
-    --- that into separate reasoning and content streams.
-    --- @param content string: Raw streamed content chunk
-    --- @param reasoning string|nil: Reasoning already extracted by extractContentFromSSE
-    --- @return string|nil content, string|nil reasoning
-    local function processThinkTags(content, reasoning)
-        -- Skip if provider already returned native reasoning (DeepSeek, Anthropic, Gemini, Z.AI)
-        if reasoning then return content, reasoning end
-        if type(content) ~= "string" or content == "" then return content, nil end
-
-        if not think_tag_checked then
-            -- Accumulate start of response to detect <think> prefix
-            think_tag_partial = think_tag_partial .. content
-            local trimmed = think_tag_partial:gsub("^%s+", "")
-            if trimmed:match("^<[Tt]hink>") then
-                -- Response starts with <think> — enter thinking mode
-                think_tag_active = true
-                think_tag_checked = true
-                content = trimmed:gsub("^<[Tt]hink>", "")
-                think_tag_partial = ""
-            elseif ("<think>"):sub(1, #trimmed) ~= trimmed:gsub("^<T", "<t") then
-                -- The initial text cannot be a partial opening tag.
-                think_tag_checked = true
-                content = think_tag_partial
-                think_tag_partial = ""
-                return content, nil  -- Normal content
-            else
-                -- Still accumulating (e.g., just "<" or "<th")
-                return nil, nil
-            end
-        end
-
-        if think_tag_active then
-            content = think_tag_partial .. content
-            think_tag_partial = ""
-            local s, e = content:find("</[Tt]hink>")
-            if s then
-                think_tag_active = false
-                local think_part = content:sub(1, s - 1)
-                local content_part = content:sub(e + 1):gsub("^%s*\n?", "")
-                return content_part, think_part
-            end
-
-            local closing_tag = "</think>"
-            for length = math.min(#content, #closing_tag - 1), 1, -1 do
-                local suffix = content:sub(-length)
-                if suffix:gsub("^</T", "</t") == closing_tag:sub(1, length) then
-                    think_tag_partial = suffix
-                    return nil, content:sub(1, #content - length)
-                end
-            end
-            return nil, content
-        end
-
-        return content, nil
-    end
 
     local function cleanup()
         if animation_task then
@@ -223,14 +122,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         if pid then
             local child = pid
             pid = nil
-            local function collect()
-                -- The first termination attempt can race with the child's setpgid().
-                ffiutil.terminateSubProcess(child)
-                if not ffiutil.isSubProcessDone(child) then
-                    UIManager:scheduleIn(0.1, collect)
-                end
-            end
-            collect()
+            collectChild(ffiutil, UIManager, child, true)
         end
     end
 
@@ -253,20 +145,13 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
             updater.showPendingUpdate()
         end
 
-        if think_tag_partial ~= "" then
-            if think_tag_active then
-                table.insert(reasoning_buffer, think_tag_partial)
-            else
-                table.insert(result_buffer, think_tag_partial)
-                has_answer_content = has_answer_content or think_tag_partial:find("%S") ~= nil
-            end
-        end
-        local raw_result = table.concat(result_buffer)
+        local raw_result
+        raw_result, has_answer_content = response.flush(result_buffer, reasoning_buffer, has_answer_content)
         if self.user_interrupted then
             stream_error = _("Request cancelled by user.")
         end
         if stream_error then
-            local partial = (self.user_interrupted or has_answer_content) and raw_result ~= "" and raw_result or nil
+            local partial = Response.partial(raw_result, self.user_interrupted, has_answer_content)
             if on_complete then on_complete(false, nil, stream_error, nil, nil, partial, self.user_interrupted) end
             return
         end
@@ -472,17 +357,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     end
 
     local function getLayout()
-        local width = UIConstants.CHAT_WIDTH()
-        local target = ActionGrid.target()
-        local chrome_height = Screen:scaleBySize(120) + math.max(0, target - Screen:scaleBySize(38))
-        local text_height = (large_dialog and UIConstants.CHAT_HEIGHT() or UIConstants.COMPACT_DIALOG_HEIGHT())
-            - chrome_height
-        local button_room = width - 2 * Size.padding.default - 3 * Size.line.medium
-        local status_width = math.max(ActionGrid.labelWidth(autoscroll_on), ActionGrid.labelWidth(autoscroll_off))
-        local scroll_width = math.min(button_room - 3 * target,
-            math.max(math.floor(button_room / 3), status_width + 2 * Size.margin.default))
-        local stop_width = math.floor((button_room - scroll_width) / 3)
-        return width, text_height, stop_width, scroll_width
+        return StreamWindow.layout(large_dialog, autoscroll_on, autoscroll_off)
     end
 
     local width, text_height, stop_width, scroll_width = getLayout()
@@ -538,79 +413,8 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
         end,
     }
 
-    -- Install manual-scroll handlers even when auto-scroll starts disabled.
     local function hookManualScroll()
-        -- Hook scroll buttons on InputText (called by △/▽ button callbacks)
-        local original_scrollUp = streamDialog._input_widget.scrollUp
-        streamDialog._input_widget.scrollUp = function(self_widget, ...)
-            turnOffAutoScroll()
-            return original_scrollUp(self_widget, ...)
-        end
-
-        local original_scrollDown = streamDialog._input_widget.scrollDown
-        streamDialog._input_widget.scrollDown = function(self_widget, ...)
-            turnOffAutoScroll()
-            return original_scrollDown(self_widget, ...)
-        end
-
-        -- Hook the inner ScrollTextWidget for swipe, device key, and pan scrolling.
-        -- Swipes and device keys dispatch directly to the inner widget (bypassing
-        -- InputText), calling scrollText(). Pan/drag calls onPanReleaseText().
-        -- The inner widget is recreated on every setText(), so we hook initTextBox
-        -- to re-apply hooks to each new instance.
-        local function hookInnerWidget(input_widget)
-            local inner = input_widget.text_widget
-            if not inner then return end
-
-            -- Manual scrolling belongs to this stream, not to the reader's
-            -- periodic page-cleaning cycle. Leave the counter for the next page.
-            local update = inner.updateScrollBar
-            if update then
-                inner.updateScrollBar = function(widget, partial, ...)
-                    if partial and UIManager:isWidgetShown(streamDialog) then
-                        local low, high = widget.text_widget:getVisibleHeightRatios()
-                        if low ~= widget.prev_low or high ~= widget.prev_high then
-                            UIManager:avoidFlashOnNextRepaint()
-                        end
-                    end
-                    return update(widget, partial, ...)
-                end
-            end
-
-            local orig_scrollText = inner.scrollText
-            if orig_scrollText then
-                inner.scrollText = function(self_w, ...)
-                    turnOffAutoScroll()
-                    return orig_scrollText(self_w, ...)
-                end
-            end
-
-            local orig_onPanRelease = inner.onPanReleaseText
-            if orig_onPanRelease then
-                inner.onPanReleaseText = function(self_w, ...)
-                    turnOffAutoScroll()
-                    return orig_onPanRelease(self_w, ...)
-                end
-            end
-
-            -- Hook onScrollUp to catch page-up key when content fits on one page.
-            -- ScrollTextWidget.onScrollUp() only calls scrollText() when virtual_line_num > 1,
-            -- so on page 1 the scrollText hook above never fires.
-            local orig_onScrollUp = inner.onScrollUp
-            if orig_onScrollUp then
-                inner.onScrollUp = function(self_w, ...)
-                    turnOffAutoScroll()
-                    return orig_onScrollUp(self_w, ...)
-                end
-            end
-        end
-
-        local original_initTextBox = streamDialog._input_widget.initTextBox
-        streamDialog._input_widget.initTextBox = function(self_widget, ...)
-            original_initTextBox(self_widget, ...)
-            hookInnerWidget(self_widget)
-        end
-        hookInnerWidget(streamDialog._input_widget)
+        StreamWindow.hookManualScroll(streamDialog, turnOffAutoScroll)
     end
     hookManualScroll()
 
@@ -769,7 +573,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                             local content, reasoning = self:extractContentFromSSE(event)
 
                             -- Process <think> tags from R1-style models
-                            content, reasoning = processThinkTags(content, reasoning)
+                            content, reasoning = response.parse(content, reasoning)
 
                             -- Check for Gemini groundingMetadata (web search indicator)
                             -- Only set web_search_used if metadata contains actual search results
@@ -900,7 +704,7 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
                                 local content, reasoning = self:extractContentFromSSE(event)
 
                                 -- Process <think> tags from R1-style models
-                                content, reasoning = processThinkTags(content, reasoning)
+                                content, reasoning = response.parse(content, reasoning)
 
                                 -- Check for Gemini groundingMetadata (web search indicator)
                                 if event.candidates and event.candidates[1] and event.candidates[1].groundingMetadata then

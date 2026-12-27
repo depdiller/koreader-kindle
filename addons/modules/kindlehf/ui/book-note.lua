@@ -127,20 +127,12 @@ function BookNoteViewer:paintTo(bb, x, y)
     if not self._highlight_menu then TextViewer.paintTo(self, bb, x, y) end
 end
 
-function BookNoteViewer:init(reinit)
-    local padding = Size.padding.large
-    self.width = self.width or Screen:getWidth() - Screen:scaleBySize(30)
-    local width = self.width - 2 * padding
-    local inset = Size.padding.default
-    local inner_width = width - 2 * inset
-    local passage = self.book_passage
-    local preview = passage and passage ~= "" and Quote.preview(passage, inner_width, 2)
-    local quote = preview and VerticalGroup:new{ align = "left", preview }
-    local full_height = self.height or Screen:getHeight() - Screen:scaleBySize(30)
+local function prepareButtons(self, preview, quote, inner_width)
     local rows = self._note_buttons or self.buttons_table
     self._note_buttons = rows
     self.buttons_table = rows
     local source
+    local passage = self.book_passage
     if preview and preview.line_with_ellipsis then
         source = {
             text = _("Read full passage…"),
@@ -173,6 +165,19 @@ function BookNoteViewer:init(reinit)
             self.buttons_table[#rows + 1] = { source }
         end
     end
+end
+
+function BookNoteViewer:init(reinit)
+    local padding = Size.padding.large
+    self.width = self.width or Screen:getWidth() - Screen:scaleBySize(30)
+    local width = self.width - 2 * padding
+    local inset = Size.padding.default
+    local inner_width = width - 2 * inset
+    local passage = self.book_passage
+    local preview = passage and passage ~= "" and Quote.preview(passage, inner_width, 2)
+    local quote = preview and VerticalGroup:new{ align = "left", preview }
+    local full_height = self.height or Screen:getHeight() - Screen:scaleBySize(30)
+    prepareButtons(self, preview, quote, inner_width)
     local context = quote and FrameContainer:new{ bordersize = 0, padding = padding, Quote.panel(quote, inset) } or nil
     self.note_context = context
     self.height = full_height - (context and context:getSize().h or 0)

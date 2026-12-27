@@ -4,19 +4,8 @@ logger.info("Applying tidy dictionary patch")
 local DictQuickLookup = require("ui/widget/dictquicklookup")
 local ReaderDictionary = require("apps/reader/modules/readerdictionary")
 local ButtonTable = require("ui/widget/buttontable")
-local Blitbuffer = require("ffi/blitbuffer")
 local UIManager = require("ui/uimanager")
 local Device = require("device")
-local Screen = Device.screen
-local ButtonDialog = require("ui/widget/buttondialog")
-local Notification = require("ui/widget/notification")
-local BD = require("ui/bidi")
-local Size = require("ui/size")
-local Font = require("ui/font")
-local Geom = require("ui/geometry")
-local util = require("util")
-local TextWidget = require("ui/widget/textwidget")
-local IconWidget = require("ui/widget/iconwidget")
 local Layout = require("kindle_action_layout")
 local Windows = require("kindle_dialog_ownership")
 local DataStorage = require("datastorage")
@@ -25,198 +14,28 @@ local Source = dofile(lookup_dir .. "source.lua")
 local Selection = dofile(lookup_dir .. "selection.lua")
 local saveVocabularySelection = package.loaded.vocab_selection
 local _ = require("gettext")
-local T = require("ffi/util").template
+local Actions = dofile(lookup_dir .. "reader-actions.lua")
+local Toolbar = dofile(lookup_dir .. "dictionary-toolbar.lua")
+local Buttons = dofile(lookup_dir .. "dictionary-buttons.lua")
+local Heading = dofile(lookup_dir .. "dictionary-heading.lua")
+local Definition = dofile(lookup_dir .. "dictionary-selection.lua")
 
-local REMOVE_BUTTON_IDS = {
-    highlight = true,
-    wikipedia = true,
-    search = true,
-    close = true,
-}
-
-function DictQuickLookup:adjustLookupEditButtonSpec(spec)
-    if self.is_wiki or self.is_wiki_fullpage or not Device:isTouchDevice() then return end
-    local target = Layout.target()
-    local outer_inset = Size.padding.small
-    local extra_width = math.max(0, target - spec.width)
-    -- Account for the count's trailing whitespace when balancing the two visible gaps.
-    spec.padding_left = math.max(spec.padding, Layout.dictionaryEditInset(spec.width))
-    spec.padding_right = math.max(spec.padding, extra_width - spec.padding_left)
-    spec.padding_bottom = math.max(spec.padding, target - spec.height)
-    local close = self.dict_title.right_button
-    -- TitleBar allows Close to extend below its painted row. Gesture ranges include the far edge.
-    local clearance = close and close:getSize().h - self.dict_title:getHeight() + 1
-    -- Use the outer margin for the touch target while keeping the word aligned with the definition.
-    return clearance, outer_inset, math.max(1, Size.padding.large - math.floor(spec.padding_bottom / 2))
-end
-
-local function menuViewport(frame)
-    local inset = Layout.frameClearance() - Size.padding.small
-    return { x = frame.x + inset, y = 0, w = frame.w - 2 * inset, h = Screen:getHeight() }
-end
-
-local function showAssistantActions(dict, actions)
-    if dict._assistant_actions_menu then return end
-    local trigger = dict.button_table:getButtonById("koa_dictionary_more")
-    local frame = dict.dict_frame.dimen
-    local menu
-    local buttons = {}
-    for _, action in ipairs(actions) do
-        buttons[#buttons + 1] = {
-            id = action.id,
-            text = action.text,
-            callback = function()
-                menu:onClose()
-                action.callback()
-            end,
-        }
-    end
-    local max_width = math.min(Screen:scaleBySize(356), frame.w - 2 * Layout.frameClearance())
-    local rows, width = require("koassistant_ui.action_grid").layout(buttons, max_width)
-    menu = ButtonDialog:new{
-        width = width,
-        buttons = rows,
-        onCloseWidget = function(closing)
-            dict.menu_opened[closing] = nil
-            return ButtonDialog.onCloseWidget(closing)
-        end,
-    }
-    Layout.attach(menu, trigger.dimen, {
-        prefer_down = true,
-        parents = { dict.button_table.dimen },
-        viewport = menuViewport(frame),
-    }, dict)
-    dict.menu_opened[menu] = true
-    Windows.show(dict, menu, "_assistant_actions_menu")
-end
-
-local function compactDictButtons(dict, buttons, width)
-    local result, toolbar, actions = {}, {}, {}
-    local prev, next, vocab
-    for _, row in ipairs(buttons) do
-        local remaining = {}
-        for _, button in ipairs(row) do
-            if button.id == "prev_dict" then
-                prev = button
-            elseif button.id == "next_dict" then
-                next = button
-            elseif button.id == "vocabulary" then
-                vocab = button
-            elseif button.compact_label then
-                button.text = button.compact_label
-                button.font_bold = false
-                actions[#actions + 1] = button
-            elseif not REMOVE_BUTTON_IDS[button.id] then
-                remaining[#remaining + 1] = button
-            end
-        end
-        if #remaining > 0 then result[#result + 1] = remaining end
-    end
-
-    local target = Layout.target()
-    local height = target - 2 * Size.padding.buttontable
-    local navigable = #dict.results > 1 and prev and next
-    local label_padding = Size.padding.button + Size.margin.default
-    local function add(button)
-        if not button then return end
-        button.height = height
-        button.font_size = button.font_size or 18
-        button.font_bold = button.font_bold == true
-        toolbar[#toolbar + 1] = button
-    end
-
-    local function labelWidth(text, bold)
-        local label = TextWidget:new{ text = text, face = Font:getFace("cfont", 18), bold = bold }
-        local width = label:getSize().w
-        label:free()
-        return width
-    end
-
-    local assistant = Layout.actionOrMenu(actions, Layout.compactTrigger{
-        id = "koa_dictionary_more",
-        text = _("AI…"),
-        font_size = 18,
-        callback = function() showAssistantActions(dict, actions) end,
-    })
-    local direct_pair = not navigable and assistant and not assistant.compact_trigger
-    if assistant then
-        assistant.font_size = assistant.font_size or 18
-        if direct_pair then assistant.label_padding = Size.padding.large end
-        assistant.width = math.min(Layout.measure(assistant, target), width)
-    end
-    local navigation_width = navigable and 2 * (target + Size.line.medium) or 0
-    local assistant_width = assistant and assistant.width + Size.line.medium or 0
-    local vocab_width
-    if vocab then
-        vocab.font_bold = true
-        -- Reserve room for both labels so saving a word cannot move the adjacent actions.
-        local vocab_label_width = labelWidth(_("Add to Vocabulary"), true)
-        vocab_width = math.max(target, vocab_label_width + 2 * label_padding)
-        if navigation_width + vocab_width + assistant_width > width then
-            add(vocab)
-            result[#result + 1] = toolbar
-            toolbar = {}
-            vocab = nil
-        end
-    end
-
-    if assistant and navigation_width + assistant.width > width then
-        add(assistant)
-        result[#result + 1] = toolbar
-        toolbar = {}
-        assistant = nil
-    end
-    if direct_pair and vocab and assistant then
-        -- Center both labels in equal cells. Reserve extra width for a long localized label if needed.
-        local available = width - Size.line.medium
-        vocab.width = math.max(vocab_width, math.min(math.floor(available / 2), available - assistant.width))
-        assistant.width = available - vocab.width
-    end
-    if navigable then
-        local mirrored = BD.mirroredUILayout()
-        prev.text, next.text = nil, nil
-        prev.icon = mirrored and "chevron.right" or "chevron.left"
-        next.icon = mirrored and "chevron.left" or "chevron.right"
-        prev.width, next.width = target, target
-        if assistant then
-            -- Fill the visible cells with their buttons so the dividers and tap targets agree.
-            local available = width - navigation_width
-            if vocab then
-                available = available - Size.line.medium
-                local extra = math.floor((available - vocab_width - assistant.width) / 2)
-                vocab.width = vocab_width + extra
-                available = available - vocab.width
-            end
-            assistant.width = available
-        end
-        add(prev)
-    end
-    add(vocab)
-    add(assistant)
-    if navigable then add(next) end
-    if #toolbar > 0 then result[#result + 1] = toolbar end
-    return result
-end
+DictQuickLookup.adjustLookupEditButtonSpec = Heading.adjustEditButton
+DictQuickLookup.updateVocabularyStatus = Heading.update
 
 local orig_ButtonTable_init = ButtonTable.init
 function ButtonTable:init()
     local owner = self.show_parent
     if self.zero_sep and getmetatable(owner) == DictQuickLookup and not owner.is_wiki
             and not owner.is_wiki_fullpage and Device:isTouchDevice() then
-        self.buttons = compactDictButtons(owner, self.buttons, self.width)
+        self.buttons = Buttons.rows(Toolbar, owner, self.buttons, self.width)
     end
     orig_ButtonTable_init(self)
 end
 
 local function getBookSelection(popup)
-    local highlight = popup.highlight
-    local selection = popup._book_selection
-    local document = popup._book_document
-    if highlight and selection and document and popup.ui == require("apps/reader/readerui").instance
-            and popup.ui.document == document and highlight == popup.ui.highlight
-            and highlight.selected_text == selection then
-        return selection
-    end
+    local current = popup._book_selection and popup._book_document and Actions.reader()
+    return Source.dictionarySelection(popup.ui, popup._book_document, popup.highlight, popup._book_selection, current)
 end
 
 local function clearBookSelection(popup)
@@ -242,11 +61,8 @@ function ReaderDictionary:captureVocabularyLookup(word, highlight)
     if not (notes and selection and reader.document and highlight == reader.highlight and not self.is_wiki) then
         return
     end
-    local selected_word = selection.text and util.trim(selection.text:gsub("%s+", " "))
-    if selected_word and selected_word ~= "" then word = selected_word end
-    local ok, entry = pcall(notes.capture, word, nil, reader, selection)
-    if ok then return { entry = entry } end
-    logger.warn("Dictionary: failed to capture Vocabulary source", entry)
+    word = Source.dictionaryWord(word, selection.text)
+    return Actions.capture(notes, word, reader, selection)
 end
 
 local original_showDict = ReaderDictionary.showDict
@@ -281,8 +97,7 @@ function DictQuickLookup:onCloseWidget()
         close_callback = self.dict_close_callback
         self.dict_close_callback = nil
     end
-    if self._vocabulary_status then self._vocabulary_status:free() end
-    if self._vocabulary_chevron then self._vocabulary_chevron:free() end
+    Heading.free(self)
     local result = orig_onCloseWidget(self)
     local source = self._kindle_lookup_source
     if source and source.dict_window == self then source.dict_window = nil end
@@ -297,22 +112,6 @@ function DictQuickLookup:onCloseWidget()
         parent:refreshVocabularyAction()
     end
     return result
-end
-
-function DictQuickLookup:updateVocabularyStatus(count)
-    count = count or 0
-    self._vocabulary_saved = count > 0
-    local word, status = self.lookup_word_text, self._vocabulary_status
-    if not word or not status then return end
-    local changed = count ~= self._vocabulary_badge_count
-    self._vocabulary_badge_count = count
-    self._vocabulary_badge_visible = count > 0
-    status:setText(count > 1 and T(_("%1 in Vocabulary"), count) or _("In Vocabulary"))
-    local reserve = status:getSize().w + self._vocabulary_status_gap
-        + self._vocabulary_chevron.width + Size.padding.small
-    word:setMaxWidth(count > 0 and math.max(1, self._vocabulary_word_width - reserve) or self._vocabulary_word_width)
-    if count == 0 then self._vocabulary_status_hit = nil end
-    if changed and UIManager:isWidgetShown(self) then UIManager:setDirty(self, "ui", self.dict_frame[1][3].dimen) end
 end
 
 local orig_onTap = DictQuickLookup.onTap
@@ -338,6 +137,48 @@ function DictQuickLookup:update()
     if self.refreshVocabularyAction then self:refreshVocabularyAction() end
 end
 
+local function showDefinition(dict, highlight, lookup, text, position)
+    local popup
+    local reader = dict.ui
+    local document = reader and reader.document
+    local article = dict.results[dict.dict_index]
+    local word, entry, headword = Source.dictionaryDefinition(
+        dict.vocabulary_lookup_context, dict.word, dict.lookupword, article)
+    local save_note = highlight and highlight.saveBookNote
+    local commands = Definition.commands({
+        word = word, text = text, reader = reader, entry = entry, headword = headword,
+    }, {
+        current = function()
+            return dict._definition_popup == popup and Windows.isActive(popup)
+                and dict.results[dict.dict_index] == article
+                and (not reader or reader.document == document)
+        end,
+        popup = function() return popup end,
+        close = function(keep)
+            if keep then popup.keep_selection = true end
+            UIManager:close(popup)
+        end,
+        source = function()
+            local selection = getBookSelection(dict)
+            if selection and selection.pos0 and selection.pos1 then return selection end
+        end,
+        edit = save_note and function(selection, note)
+            Actions.editNote(highlight, nil, selection, note, save_note)
+        end,
+        lookup = lookup,
+        copy = Device:hasClipboard() and Actions.copy,
+        save = saveVocabularySelection,
+        refresh = function()
+            if dict.refreshVocabularyAction then dict:refreshVocabularyAction() end
+        end,
+    })
+    commands.lookup_label = _("Dictionary")
+    local icons, labels = Selection.buttons(commands, Layout, _)
+    popup = Buttons.definition(dict, definitionText(dict), position, icons, labels)
+    Windows.show(dict, popup, "_definition_popup")
+    if UIManager:isWidgetShown(popup) then Layout.refresh.shown(popup) end
+end
+
 local orig_init = DictQuickLookup.init
 function DictQuickLookup:init()
     orig_init(self)
@@ -349,150 +190,8 @@ function DictQuickLookup:init()
     local hold_release = self.ges_events and self.ges_events.HoldReleaseText
     if self.is_wiki or self.is_wiki_fullpage or not hold_release then return end
     self.note_editor_owner = true
-
-    local word = self.lookup_word_text
-    local status = TextWidget:new{
-        text = _("In Vocabulary"), face = Font:getFace("cfont", 15), fgcolor = Blitbuffer.COLOR_GRAY_6,
-    }
-    local icon_size = status.face.size
-    -- The stock left and right chevrons end at y=40 in a 48-unit viewBox.
-    local chevron_bottom = math.floor(icon_size * 40 / 48 + 0.5)
-    local chevron = IconWidget:new{
-        icon = BD.mirroredUILayout() and "chevron.left" or "chevron.right",
-        width = icon_size, height = icon_size, alpha = true,
-    }
-    self._vocabulary_status = status
-    self._vocabulary_chevron = chevron
-    local status_gap = Screen:scaleByDPI(11)
-    self._vocabulary_status_gap = status_gap
-    self._vocabulary_word_width = word.max_width
-    local paintWord = word.paintTo
-    word.paintTo = function(widget, bb, x, y)
-        paintWord(widget, bb, x, y)
-        if self._vocabulary_badge_visible then
-            local mirrored = BD.mirroredUILayout()
-            local status_size = status:getSize()
-            local chevron_span = icon_size + Size.padding.small
-            local badge_width = status_size.w + chevron_span
-            local badge_x = mirrored and x - badge_width - status_gap or x + widget:getSize().w + status_gap
-            local status_x = mirrored and badge_x + chevron_span or badge_x
-            local chevron_x = mirrored and badge_x or status_x + status_size.w + Size.padding.small
-            local baseline = y + widget:getBaseline()
-            status:paintTo(bb, status_x, baseline - status:getBaseline())
-            chevron:paintTo(bb, chevron_x, baseline - chevron_bottom)
-            local heading = self.dict_frame[1][3].dimen
-            local hit_width = math.max(badge_width, Layout.target())
-            self._vocabulary_status_hit = Geom:new{
-                x = mirrored and badge_x or badge_x + badge_width - hit_width,
-                y = heading.y, w = hit_width, h = heading.h,
-            }
-        end
-    end
-    self:updateVocabularyStatus(self._vocabulary_card_count)
-
-    local lookup_selection = hold_release.args
-    local dict_self = self
-    local book_highlight = self.highlight
-    local function getBookSource()
-        local selection = getBookSelection(dict_self)
-        if selection and selection.pos0 and selection.pos1 then return selection end
-    end
-    local orig_onGesture = self.onGesture
-    self.onGesture = function(inst, ev)
-        if ev.ges ~= "hold_release" then return orig_onGesture(inst, ev) end
-        inst._last_hold_pos = ev.pos
-        local ok, handled = pcall(orig_onGesture, inst, ev)
-        inst._last_hold_pos = nil
-        if not ok then error(handled, 0) end
-        return handled
-    end
-
-    hold_release.args = function(text, hold_duration)
-        local hold_pos = dict_self._last_hold_pos
-        dict_self._last_hold_pos = nil
-        if not hold_pos then return lookup_selection(text, hold_duration) end
-
-        if dict_self._definition_popup then
-            dict_self._definition_popup.keep_selection = true
-            UIManager:close(dict_self._definition_popup)
-        end
-        text = util.cleanupSelectedText(text)
-        if text == "" then return dict_self:clearDictionaryHighlight() end
-        local text_w = definitionText(dict_self)
-
-        local ui = dict_self.ui
-
-        local can_add_note = book_highlight and book_highlight.saveBookNote
-        local popup
-        local word, entry, definition_word = Source.dictionaryDefinition(
-            dict_self.vocabulary_lookup_context, dict_self.word, dict_self.lookupword,
-            dict_self.results[dict_self.dict_index])
-        local document = ui and ui.document
-        local article = dict_self.results[dict_self.dict_index]
-        local function current()
-            return dict_self._definition_popup == popup and Windows.isActive(popup)
-                and dict_self.results[dict_self.dict_index] == article
-                and (not ui or ui.document == document)
-        end
-        local icons, labels = Selection.buttons({
-            current = current,
-            word = word,
-            lookup_label = _("Dictionary"),
-            lookup_selection = function()
-                -- The nested Dictionary clears its parent's selection when it closes.
-                popup.keep_selection = true
-                UIManager:close(popup)
-                lookup_selection(text, 0)
-            end,
-            book_note = can_add_note and getBookSource() and function()
-                UIManager:close(popup)
-                local selection = getBookSource()
-                if not selection then return end
-                local index = can_add_note(book_highlight, selection, true)
-                if index then book_highlight:editNote(index, true, text) end
-            end,
-            copy_selection = Device:hasClipboard() and function()
-                UIManager:close(popup)
-                Device.input.setClipboardText(text)
-                UIManager:show(Notification:new{ text = _("Copied to clipboard.") })
-            end,
-            save_definition = saveVocabularySelection and function()
-                saveVocabularySelection(word, text, ui, getBookSource(), {
-                    entry = entry,
-                    definition_kind = "dictionary",
-                    definition_word = definition_word,
-                    owner = popup, current = current,
-                    on_saved = function()
-                        UIManager:close(popup)
-                        if dict_self.refreshVocabularyAction then dict_self:refreshVocabularyAction() end
-                    end,
-                })
-            end,
-        }, Layout, _)
-        local frame = dict_self.dict_frame.dimen
-        local max_width = math.min(Screen:scaleBySize(356), frame.w - 2 * Layout.frameClearance())
-        local rows, width = Layout.selectionRows(icons, labels, max_width, nil, true)
-
-        popup = ButtonDialog:new{
-            width = width,
-            buttons = rows,
-            onCloseWidget = function(closing)
-                if not closing.keep_selection and not Windows.isClosing(dict_self) then
-                    dict_self:clearDictionaryHighlight()
-                end
-                return ButtonDialog.onCloseWidget(closing)
-            end,
-        }
-        Layout.installWrappedLabels(popup)
-        Layout.attach(popup, { x = hold_pos.x, y = hold_pos.y, w = 1, h = 1 }, {
-            selection = Layout.textSelection(text_w),
-            keep_selection_visible = true,
-            protected = { dict_self.dict_title.dimen, dict_self.lookup_word_text.dimen, dict_self.button_table.dimen },
-            viewport = menuViewport(frame),
-        }, dict_self)
-        Windows.show(dict_self, popup, "_definition_popup")
-        if UIManager:isWidgetShown(popup) then Layout.refresh.shown(popup) end
-    end
+    Heading.install(self)
+    Buttons.bindDefinition(self, hold_release, showDefinition)
 end
 
 logger.info("Tidy dictionary patch applied successfully")

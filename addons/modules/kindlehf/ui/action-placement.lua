@@ -4,9 +4,11 @@ local Size = require("ui/size")
 local Geom = require("ui/geometry")
 local Bidi = require("ui/bidi")
 local UIManager = require("ui/uimanager")
-local Anchors = dofile(require("datastorage"):getDataDir() .. "/patches/kindlehf/ui/action-anchors.lua")
+local modules = require("datastorage"):getDataDir() .. "/patches/kindlehf/ui/"
+local Anchors = dofile(modules .. "action-anchors.lua")
+local Refresh = dofile(modules .. "action-refresh.lua")
 
-local Placement = {}
+local Placement = { refresh = Refresh.dialogHooks(UIManager) }
 
 -- Menus use screen-space anchors and hit regions. A changed viewport invalidates both.
 function Placement.dismissOnViewportChange(dialog)
@@ -30,27 +32,8 @@ function Placement.dismissOnViewportChange(dialog)
     watch("onScreenResize")
 end
 
-local function useOpaqueBackdrop(dialog)
-    -- A viewport with no clear placement can show the menu on its own surface.
-    local paint, show, close = dialog.paintTo, dialog.onShow, dialog.onCloseWidget
-    dialog.covers_fullscreen = true
-    function dialog:paintTo(bb, x, y)
-        bb:fill(Blitbuffer.COLOR_WHITE)
-        paint(self, bb, x, y)
-    end
-    function dialog:onShow()
-        if show then show(self) end
-        UIManager:setDirty(self, "ui")
-    end
-    function dialog:onCloseWidget()
-        if close then close(self) end
-        UIManager:setDirty(nil, "ui")
-    end
-    if UIManager:isWidgetShown(dialog) then UIManager:setDirty(dialog, "ui") end
-end
-
 function Placement.attachAt(dialog, position, use_backdrop)
-    if use_backdrop then useOpaqueBackdrop(dialog) end
+    if use_backdrop then Refresh.backdrop(UIManager, dialog, Blitbuffer.COLOR_WHITE) end
     -- Matching the popup width keeps this screen position in both layout directions.
     dialog.movable.anchor = function() return position, true end
     -- Keep it attached to the trigger while allowing its own buttons to receive taps.

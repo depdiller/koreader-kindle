@@ -1,62 +1,95 @@
-local UIManager = require("ui/uimanager")
 local Refresh = {}
 
--- PDF transforms, text anchors and scrolled lists can land between pixel rows. Blitbuffer floors the
--- refresh origin but rounds a border up. Keep the fractional hit boxes intact.
+-- Blitbuffer floors the origin but rounds a border up. Only fractional
+-- origins need a supplemental request beyond the native widget's refresh.
+function Refresh.pixelRows(y, height)
+    local top = math.floor(y)
+    if top ~= y then return top, math.ceil(y + height) - top end
+end
+
 local function fractionalRows(box)
-    if not box or box.y == math.floor(box.y) then return end
+    if not box then return end
+    local top, height = Refresh.pixelRows(box.y, box.h)
+    if not top then return end
     local region = box:copy()
-    region.y = math.floor(box.y)
-    region.h = math.ceil(box.y + box.h) - region.y
+    region.y, region.h = top, height
     return region
 end
 
-local function coverButtonRows(feedback)
+local function coverButtonRows(manager, feedback)
     return function(button, ...)
         local result = feedback(button, ...)
         local region = fractionalRows(button[1].dimen)
-        if region then UIManager:setDirty(nil, "fast", region) end
+        if region then manager:setDirty(nil, "fast", region) end
         return result
     end
 end
 
-function Refresh.buttons(dialog)
-    -- Text button feedback paints a rounded frame and flushes before the action.
-    for _, row in ipairs(dialog.buttontable.buttons_layout) do
-        for _, button in ipairs(row) do
-            if button.text and button._doFeedbackHighlight and button._undoFeedbackHighlight then
-                button._doFeedbackHighlight = coverButtonRows(button._doFeedbackHighlight)
-                button._undoFeedbackHighlight = coverButtonRows(button._undoFeedbackHighlight)
-            end
-        end
-    end
-end
-
--- A selection panel owns its [ui] request. Supply the covered region directly
--- so the panel can keep the no-merge mode and its original hit-test bounds.
-function Refresh.menu(dialog)
-    function dialog:getRefreshRegion()
-        local box = self:getContentSize()
-        return fractionalRows(box) or box
-    end
-    Refresh.buttons(dialog)
-end
-
-function Refresh.shown(dialog)
+local function watchFrame(manager, dialog)
     local function refreshFrame()
         local region = fractionalRows(dialog:getContentSize())
         if region then return "ui", region end
     end
-    -- The native dialog has already queued its own onShow callback. UIManager
-    -- merges this rectangle with that request and retains its refresh mode.
-    UIManager:setDirty(nil, refreshFrame)
+    -- The native onShow callback is already queued. UIManager merges
+    -- the extra rectangle with that request and retains its mode.
+    manager:setDirty(nil, refreshFrame)
     local close = dialog.onCloseWidget
     function dialog:onCloseWidget(...)
         local result = close(self, ...)
-        UIManager:setDirty(nil, refreshFrame)
+        manager:setDirty(nil, refreshFrame)
         return result
     end
-    Refresh.buttons(dialog)
+end
+
+function Refresh.dialogHooks(manager)
+    local hooks = {}
+
+    function hooks.buttons(dialog)
+        for _, row in ipairs(dialog.buttontable.buttons_layout) do
+            for _, button in ipairs(row) do
+                if button.text and button._doFeedbackHighlight and button._undoFeedbackHighlight then
+                    button._doFeedbackHighlight = coverButtonRows(manager, button._doFeedbackHighlight)
+                    button._undoFeedbackHighlight = coverButtonRows(manager, button._undoFeedbackHighlight)
+                end
+            end
+        end
+    end
+
+    -- Selection panels own a no-merge [ui] request. Cover the button
+    -- borders without moving the fractional hit boxes.
+    function hooks.menu(dialog)
+        function dialog:getRefreshRegion()
+            local box = self:getContentSize()
+            return fractionalRows(box) or box
+        end
+        hooks.buttons(dialog)
+    end
+
+    function hooks.shown(dialog)
+        watchFrame(manager, dialog)
+        hooks.buttons(dialog)
+    end
+
+    return hooks
+end
+
+function Refresh.backdrop(manager, dialog, color)
+    -- A viewport with no clear placement can show the menu on its own surface.
+    local paint, show, close = dialog.paintTo, dialog.onShow, dialog.onCloseWidget
+    dialog.covers_fullscreen = true
+    function dialog:paintTo(bb, x, y)
+        bb:fill(color)
+        paint(self, bb, x, y)
+    end
+    function dialog:onShow()
+        if show then show(self) end
+        manager:setDirty(self, "ui")
+    end
+    function dialog:onCloseWidget()
+        if close then close(self) end
+        manager:setDirty(nil, "ui")
+    end
+    if manager:isWidgetShown(dialog) then manager:setDirty(dialog, "ui") end
 end
 
 return Refresh

@@ -41,18 +41,7 @@ local function inputZone(width, height, child, tap, hold)
     return zone
 end
 
-function Row.new(spec)
-    local pad = Size.padding.default
-    local text_width = spec.width - spec.check_width
-    local word_width = text_width - 2 * pad
-    local word_widget = TextWidget:new{
-        text = spec.word:gsub("[\r\n]+", " "),
-        face = word_face,
-        bold = true,
-        padding = 0,
-        max_width = word_width,
-    }
-
+local function buildDetails(spec, word_width, pad)
     local due_widget
     local book_max_w = word_width
     if spec.due then
@@ -75,6 +64,19 @@ function Row.new(spec)
         })
         table.insert(details, due_widget)
     end
+    return details
+end
+
+local function buildText(spec, word_width, pad)
+    local word_widget = TextWidget:new{
+        text = spec.word:gsub("[\r\n]+", " "),
+        face = word_face,
+        bold = true,
+        padding = 0,
+        max_width = word_width,
+    }
+
+    local details = buildDetails(spec, word_width, pad)
     local text_group = VerticalGroup:new{
         align = "left", word_widget, VerticalSpan:new{ width = Screen:scaleBySize(2) }, details,
     }
@@ -84,6 +86,14 @@ function Row.new(spec)
             face = info_face, padding = 0, max_width = word_width,
         })
     end
+    return text_group
+end
+
+function Row.new(spec)
+    local pad = Size.padding.default
+    local text_width = spec.width - spec.check_width
+    local word_width = text_width - 2 * pad
+    local text_group = buildText(spec, word_width, pad)
     local text_y = math.floor((spec.height - text_group:getSize().h) / 2)
     local check = CenterContainer:new{
         dimen = Geom:new{ w = spec.check_width, h = spec.height },

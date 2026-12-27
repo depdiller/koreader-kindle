@@ -1,5 +1,18 @@
 local SQLite = {}
 
+-- Preserve both the outcome and the reason returned by a card operation.
+-- A failed close after COMMIT must not turn a successful save into a retry.
+function SQLite.withConnection(open, path, mode, action, onCloseError)
+    local opened, conn = pcall(open, path, mode)
+    if not opened then return nil, conn end
+    local ok, result, detail = pcall(action, conn)
+    if not ok and mode == "rw" then pcall(conn.exec, conn, "ROLLBACK") end
+    local closed, err = pcall(conn.close, conn)
+    if not closed and onCloseError then onCloseError(err) end
+    if not ok then return nil, result end
+    return result, detail
+end
+
 function SQLite.withStatement(conn, sql, action, ...)
     local stmt = conn:prepare(sql)
     local ok, result = pcall(action, stmt, ...)

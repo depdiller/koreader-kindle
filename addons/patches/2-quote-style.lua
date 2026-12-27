@@ -28,12 +28,16 @@ function Quote.mark(text)
     return "【" .. text .. "】"
 end
 
+local function lineHeight(face)
+    return math.floor(face.size * 1.3 + 0.5)
+end
+
 function Quote.preview(text, width, max_lines)
     local face = Quote.face()
     return TextBoxWidget:new{
         text = text, width = width, face = face,
         fgcolor = Quote.ink, bgcolor = Quote.background,
-        height = max_lines and max_lines * math.floor(face.size * 1.3 + 0.5),
+        height = max_lines and max_lines * lineHeight(face),
         height_adjust = max_lines ~= nil, height_overflow_show_ellipsis = max_lines ~= nil,
         auto_para_direction = true,
     }
@@ -45,77 +49,33 @@ function Quote.panel(widget, padding)
     }
 end
 
--- Observe the gesture before child dispatch: a pan that starts on text can
--- cross the scrollbar or leave the panel without changing what owns it.
+local Pan
+
+-- Observe the start before child dispatch, even if the drag later leaves the panel.
 function Quote.enablePan(scroll, panel, getOffset, scrollFrom)
     if not Device:isTouchDevice() then return end
-    local handleEvent = scroll.handleEvent
+    if not Pan then
+        Pan = dofile(require("datastorage"):getDataDir() .. "/patches/kindlehf/ui/quote-pan.lua")
+    end
     local screen = Device.screen
-    local interval = time.ms(screen.low_pan_rate and 200 or 120)
-    local start, offset, last_update
-
+    local pan = Pan.new(time.ms(screen.low_pan_rate and 200 or 120), getOffset, scrollFrom)
     local function onText(pos)
         local bar = scroll.v_scroll_bar
         return pos:intersectWith(panel.dimen)
             and not (bar.enable and bar.touch_dimen and pos:intersectWith(bar.touch_dimen))
     end
-
-    local function isDiagonal(ges)
-        local direction = ges.direction
-        return direction == "northeast" or direction == "northwest"
-            or direction == "southeast" or direction == "southwest"
+    local function screenshotDistance()
+        return math.sqrt(screen:getWidth()^2 + screen:getHeight()^2) - screen:scaleBySize(200)
     end
 
-    local function isVertical(ges)
-        return ges.direction == "north" or ges.direction == "south"
-    end
-
+    local handleEvent = scroll.handleEvent
     function scroll:handleEvent(event)
         if UIManager._input_gestures_disabled then
-            start, offset, last_update = nil, nil, nil
-            return handleEvent(self, event)
-        end
-        local ges = event.handler == "onGesture" and event.args[1]
-        if ges then
-            if ges.ges == "pan" and ges.start_pos and onText(ges.start_pos) then
-                local dy = ges.pos.y - ges.start_pos.y
-                if not start and isVertical(ges) then
-                    start, offset = ges.start_pos, getOffset()
-                end
-                if start and (not last_update or ges.time - last_update >= interval) then
-                    if scrollFrom(offset, dy) then
-                        last_update = ges.time
-                    end
-                end
-                return true
-            elseif ges.ges == "swipe" or ges.ges == "pan_release" or ges.ges == "multiswipe" then
-                local first, origin = start, offset
-                start, offset, last_update = nil, nil, nil
-                local starts_in_quote = ges.ges == "swipe" and onText(ges.pos)
-                local diagonal = starts_in_quote and isDiagonal(ges)
-                if diagonal and ges.distance then
-                    -- Leave the native corner-to-corner screenshot gesture available.
-                    local screen_diagonal = math.sqrt(screen:getWidth()^2 + screen:getHeight()^2)
-                    if ges.distance >= screen_diagonal - screen:scaleBySize(200) then
-                        -- A curved swipe may have looked vertical at first. The
-                        -- screenshot handler captures the framebuffer immediately.
-                        if first and scrollFrom(origin, 0) then UIManager:forceRePaint() end
-                        return handleEvent(self, event)
-                    end
-                end
-                if first then
-                    local last = ges.end_pos or ges.pos
-                    scrollFrom(origin, last.y - first.y)
-                    return true
-                end
-                if starts_in_quote and ges.end_pos and isVertical(ges) then
-                    scrollFrom(getOffset(), ges.end_pos.y - ges.pos.y)
-                    return true
-                end
-                if diagonal then return true end -- Avoid the parent's full-screen refresh.
-            elseif ges.ges == "touch" then
-                start, offset, last_update = nil, nil, nil
-            end
+            pan:reset()
+        elseif event.handler == "onGesture" and event.args[1] then
+            local consumed, repaint = pan:handle(event.args[1], onText, screenshotDistance)
+            if repaint then UIManager:forceRePaint() end
+            if consumed then return true end
         end
         return handleEvent(self, event)
     end
@@ -162,7 +122,7 @@ end
 
 function Quote.body(text, width, height, owner)
     local padding = Size.padding.default
-    local line_height = math.floor(Quote.face().size * 1.3 + 0.5)
+    local line_height = lineHeight(Quote.face())
     local max_lines = math.max(1, math.floor((height - 2 * padding) / line_height))
     local preview = Quote.preview(text, width - 2 * padding, max_lines)
     if not preview.line_with_ellipsis and preview:getSize().h + 2 * padding <= height then

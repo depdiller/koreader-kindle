@@ -63,6 +63,10 @@ if not _G.ActiveChatViewer then
     _G.ActiveChatViewer = nil
 end
 
+local Request = require("koassistant_request")
+local newAnswer = require("koassistant_answer")
+local Composer = require("koassistant_ui.reply_composer")
+local answerWindows = require("koassistant_ui.answer_windows")
 local beginAnswer = require("koassistant_request_owner")()
 local function firstAnswer(ui)
     local function reader()
@@ -3980,35 +3984,14 @@ local function showChatGPTDialog(ui_instance, highlighted_text, config, prompt_t
         or (focused and _("Ask AI…") or _("KOAssistant Actions"))
     local buttons = buildInputDialogButtons()
     if focused then
-        local send
-        for _, row in ipairs(buttons) do
-            for _, button in ipairs(row) do
-                if button.id == "send" then send = button end
-            end
-        end
-        local height = require("koassistant_ui.action_grid").buttonHeight()
-        assert(send, "KOAssistant Send button unavailable")
-        send.id = "send"
-        send.height = height
-        send.font_bold = true
-        send.is_enter_default = true
-        buttons = {{
-            {
-                text = _("Attached passage…"),
-                id = "attached_passage",
-                height = height,
-                font_bold = false,
-                callback = function()
-                    ChatGPTViewer.showRequestOptions(highlighted_text, configuration.features._compose_nearby_text,
-                        configuration.features._compose_include_nearby, {
-                            composer = input_dialog,
-                            book = book_metadata,
-                            apply = function(include) configuration.features._compose_include_nearby = include end,
-                        })
-                end,
-            },
-            send,
-        }}
+        buttons = Composer.focusedButtons(buttons, function()
+            ChatGPTViewer.showRequestOptions(highlighted_text, configuration.features._compose_nearby_text,
+                configuration.features._compose_include_nearby, {
+                    composer = input_dialog,
+                    book = book_metadata,
+                    apply = function(include) configuration.features._compose_include_nearby = include end,
+                })
+        end)
     end
     input_dialog = InputDialog:new{
         title = dialog_title,
@@ -4692,68 +4675,20 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
     vocabulary_entry = vocabulary_entry or (previous_viewer and previous_viewer._vocabulary_entry)
     local vocabulary_parent = source_widget or (previous_viewer and previous_viewer._vocabulary_parent)
     local features = configuration and configuration.features or {}
-    if not vocabulary_entry and (action.compact_view or action.dictionary_view or action.minimal_buttons
-            or features.compact_view or features.dictionary_view or features.minimal_buttons
-            or action.translate_view or features.translate_view) then
+    if not vocabulary_entry and Request.needsVocabulary(action, features) then
         vocabulary_entry = captureVocabularySource(highlighted_text, ui, features, cfg_metadata or book_metadata)
     end
     local current = not previous_viewer and firstAnswer(ui)
-    local function finishRequest()
-        if prior_history then prior_history._regenerating = nil end
-        local active = _G.ActiveChatViewer
-        local stale = previous_viewer and active ~= previous_viewer
-            and (not active or not prior_history or active._message_history ~= prior_history)
-        if current and not current() then stale = true end
-        if not previous_viewer and source_widget and not UIManager:isWidgetShown(source_widget) then
-            stale = true
-        end
-        return active, stale
-    end
-    local function replaceAnswer(active)
-        if not previous_viewer then return end
-        UIManager:close(active)
-        if _G.ActiveChatViewer == active then _G.ActiveChatViewer = nil end
-    end
-    local function showFailure(active, err, partial, stopped)
-        local error_msg = err or _("Unknown error")
-        if previous_viewer then
-            active:showRequestFailure{
-                err = error_msg, partial = partial, stopped = stopped,
-                retry = function(current)
-                    executeDirectAction(ui, action, highlighted_text, configuration, plugin, current, vocabulary_entry, vocabulary_parent)
-                end,
-            }
-        elseif partial then
-            ChatGPTViewer.showPartialResponse(partial, {
-                err = error_msg, stopped = stopped,
-                retry = function()
-                    executeDirectAction(ui, action, highlighted_text, configuration, plugin, nil, vocabulary_entry, vocabulary_parent)
-                end,
-            })
-        else
-            UIManager:show(InfoMessage:new{ text = _("Error: ") .. error_msg, timeout = 3 })
-        end
-    end
+    local answer = newAnswer(previous_viewer, prior_history, current, source_widget, answerWindows, function(viewer)
+        executeDirectAction(ui, action, highlighted_text, configuration, plugin, viewer, vocabulary_entry, vocabulary_parent)
+    end)
     local function onComplete(history, temp_config_or_error, partial, stopped)
-        local active, stale = finishRequest()
+        local active, stale = answer.finish()
         if stale then return end
         if history then
-            replaceAnswer(active)
+            answer.replace(active)
             local temp_config = temp_config_or_error
-            -- Keep runtime objects at the top level and serializable options under features.
-            if temp_config and temp_config.features and (temp_config.features.compact_view or temp_config.features.dictionary_view
-                    or temp_config.features.minimal_buttons or temp_config.features.translate_view or action.id == "explain") then
-                -- Store complex objects at config top level (not in features, to avoid deepCopy)
-                temp_config._rerun_action = action
-                temp_config._rerun_ui = ui
-                temp_config._rerun_plugin = plugin
-                temp_config._rerun_config = configuration or CONFIGURATION
-                -- Preserve original context across re-runs (don't overwrite if already set)
-                if not temp_config.features._original_context then
-                    temp_config.features._original_context = temp_config.features.dictionary_context or ""
-                    temp_config.features._original_context_mode = temp_config.features.dictionary_context_mode or "sentence"
-                end
-            end
+            Request.remember(temp_config, action, ui, plugin, configuration or CONFIGURATION)
             -- For Section X-Ray: open browser directly from section cache
             if configuration and configuration.features and configuration.features._section_xray and ui and ui.document and ui.document.file then
                 local ActionCache = require("koassistant_action_cache")
@@ -4923,7 +4858,7 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
             showResponseDialog(action.text, history, highlighted_text, addMessage, temp_config, document_path,
                 plugin, book_metadata, nil, ui, vocabulary_entry, vocabulary_parent)
         else
-            showFailure(active, temp_config_or_error, partial, stopped)
+            answer.failure(active, temp_config_or_error, partial, stopped)
         end
     end
 
@@ -4984,23 +4919,23 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
 
         local cached_wiki = ActionCache.getWikiEntry(document_path, wiki_category, normalized)
         if cached_wiki and cached_wiki.result then
-            local active, stale = finishRequest()
+            local active, stale = answer.finish()
             if not stale then
-                replaceAnswer(active)
+                answer.replace(active)
                 showWikiArtifact(cached_wiki.result, cached_wiki)
             end
             return
         end
 
         -- No cached wiki: run headless, store as artifact, show in simple_view.
-        if prior_history then prior_history._regenerating = true end
+        answer.start()
         executeActionForResult(action, highlighted_text, ui, configuration, plugin, book_metadata,
             function(result, metadata, partial, stopped)
-                local active, stale = finishRequest()
+                local active, stale = answer.finish()
                 if stale then return end
-                if not result then return showFailure(active, metadata, partial, stopped) end
+                if not result then return answer.failure(active, metadata, partial, stopped) end
                 ActionCache.setWikiEntry(document_path, wiki_category, normalized, result, metadata)
-                replaceAnswer(active)
+                answer.replace(active)
                 showWikiArtifact(result, metadata)
             end, true)
         return
@@ -5009,7 +4944,7 @@ local function executeDirectAction(ui, action, highlighted_text, configuration, 
     -- Call handlePredefinedPrompt with the action object directly
     -- (avoids re-lookup which fails for special actions not in ActionService cache)
     logger.info("KOAssistant: executeDirectAction calling handlePredefinedPrompt with highlighted_text:", highlighted_text and #highlighted_text or "nil/empty")
-    if prior_history then prior_history._regenerating = true end
+    answer.start()
     handlePredefinedPrompt(action, highlighted_text, ui, configuration, nil, plugin, nil, onComplete, book_metadata)
 end
 

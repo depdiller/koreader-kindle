@@ -1,3 +1,4 @@
+local collectChild = require("koassistant_child")
 local ffi = require("ffi")
 local bit = require("bit")
 local ffiutil = require("ffi/util")
@@ -23,14 +24,7 @@ function AsyncPipe.start(work, on_result, timeout)
         if watchdog then UIManager:unschedule(watchdog) end
         ffi.C.close(fd)
 
-        local function reap()
-            -- Kill can race with the child's setpgid(), so retry until it exits.
-            if terminate then ffiutil.terminateSubProcess(pid) end
-            if not ffiutil.isSubProcessDone(pid) then
-                UIManager:scheduleIn(0.1, reap)
-            end
-        end
-        reap()
+        collectChild(ffiutil, UIManager, pid, terminate)
     end
 
     local nonblocking = ffi.os == "OSX" and 4 or ffi.C.O_NONBLOCK

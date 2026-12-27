@@ -36,6 +36,16 @@ function Words.load(list, summary, getWords)
     return "ready", counts.due
 end
 
+function Words.due(item, now)
+    return item.due_time and item.due_time <= now
+end
+
+function Words.selectionCount(selected)
+    local count = 0
+    for _ in pairs(selected) do count = count + 1 end
+    return count
+end
+
 function Words.toggle(selected, id)
     if selected[id] then selected[id] = nil else selected[id] = true end
 end

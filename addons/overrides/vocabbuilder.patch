@@ -13,13 +13,17 @@
  local util = require("util")
  local _ = require("gettext")
  local C_ = _.pgettext
-@@ -57,10 +57,49 @@
+@@ -57,10 +57,53 @@
  local subtitle_italic_face = Font:getFace("NotoSans-Italic.ttf", 12)
  local subtitle_color = Blitbuffer.COLOR_DARK_GRAY
  local dim_color = Blitbuffer.COLOR_GRAY_3
 -local settings = G_reader_settings:readSetting("vocabulary_builder", {enabled = false, with_context = true})
 +local settings = G_reader_settings:readSetting("vocabulary_builder", {with_context = true})
- 
++
++local storage = require("datastorage"):getDataDir() .. "/patches/kindlehf/vocabulary/storage/"
++local Policy = dofile(storage .. "sync-policy.lua")
++local showBookMenu = dofile(storage .. "book-menu.lua")
+
  local function saveSettings()
      G_reader_settings:saveSetting("vocabulary_builder", settings)
 +end
@@ -62,12 +66,12 @@
 +        end
 +    end, "vocabulary_builder-v2.sqlite3")
  end
- 
+
  --[[--
-@@ -105,54 +144,6 @@
+@@ -105,54 +148,6 @@
      local size = Screen:getSize()
      local width = math.floor(size.w * 0.9)
- 
+
 -    -- Switch text translations could be long
 -    local temp_text_widget = TextWidget:new{
 -        text = _("Auto add new words"),
@@ -119,10 +123,10 @@
      local filter_button = {
          text = _("Filter books"),
          callback = function()
-@@ -209,81 +200,10 @@
+@@ -209,81 +204,10 @@
          end,
      }
- 
+
 -    local show_sync_settings = function()
 -        if not settings.server then
 -            local sync_settings = SyncService:new{}
@@ -202,7 +206,7 @@
          end
      }
      local search_button = {
-@@ -297,6 +217,7 @@
+@@ -297,6 +221,7 @@
      local buttons = ButtonTable:new{
          width = width,
          buttons = {
@@ -210,7 +214,7 @@
              {reverse_button},
              {sync_button},
              {search_button},
-@@ -317,65 +238,29 @@
+@@ -317,135 +242,10 @@
              background = Blitbuffer.COLOR_WHITE,
              bordersize = Size.border.window,
              radius = Size.radius.window,
@@ -255,87 +259,69 @@
          }
      }
      self:refocusWidget()
- end
- 
+-end
+-
 -function MenuDialog:setupBookMenu(sort_item, onSuccess)
 -    local size = Screen:getSize()
 -    local width = math.floor(size.w * 0.9)
-+local function showBookMenu(sort_widget, sort_item, onSuccess)
-+    local dialog
- 
-     local change_title_button = {
-+        id = "change_title",
-         text = _("Change book title"),
-         callback = function()
+-
+-    local change_title_button = {
+-        text = _("Change book title"),
+-        callback = function()
 -            self:onClose()
 -            -- first show_parent is sortWidget, second is vocabBuilderWidget
 -            self.show_parent.show_parent:showChangeBookTitleDialog(sort_item, onSuccess)
-+            UIManager:close(dialog)
-+            sort_widget.show_parent:showChangeBookTitleDialog(sort_item, onSuccess, sort_widget)
-         end
-     }
-     local select_single_button = {
-+        id = "select_only",
-         text = _("Select only this book"),
-         callback = function()
+-        end
+-    }
+-    local select_single_button = {
+-        text = _("Select only this book"),
+-        callback = function()
 -            self:onClose()
 -            for _, item in pairs(self.show_parent.item_table) do
-+            UIManager:close(dialog)
-+            for _, item in pairs(sort_widget.item_table) do
-                 if item == sort_item then
-                     if not item.checked_func() then
-                         item.callback() -- toggle checkmark
-@@ -384,68 +269,86 @@
-                     item.callback()
-                 end
-             end
+-                if item == sort_item then
+-                    if not item.checked_func() then
+-                        item.callback() -- toggle checkmark
+-                    end
+-                elseif item.checked_func() then
+-                    item.callback()
+-                end
+-            end
 -            self.show_parent:onGoToPage(self.show_parent.show_page)
-+            sort_widget:onGoToPage(sort_widget.show_page)
-         end
-     }
-     local select_all_button = {
-         text = _("Select all books"),
-         callback = function()
+-        end
+-    }
+-    local select_all_button = {
+-        text = _("Select all books"),
+-        callback = function()
 -            self:onClose()
 -            for _, item in pairs(self.show_parent.item_table) do
-+            UIManager:close(dialog)
-+            for _, item in pairs(sort_widget.item_table) do
-                 if not item.checked_func() then
-                     item.callback()
-                 end
-             end
+-                if not item.checked_func() then
+-                    item.callback()
+-                end
+-            end
 -            self.show_parent:onGoToPage(self.show_parent.show_page)
-+            sort_widget:onGoToPage(sort_widget.show_page)
-         end
-     }
-     local select_page_all_button = {
-+        id = "select_page",
-         text = _("Select all books on this page"),
-         callback = function()
+-        end
+-    }
+-    local select_page_all_button = {
+-        text = _("Select all books on this page"),
+-        callback = function()
 -            self:onClose()
 -            for _, content in pairs(self.show_parent.main_content) do
-+            UIManager:close(dialog)
-+            for _, content in pairs(sort_widget.main_content) do
-                 if content.item and not content.item.checked_func() then
-                     content.item.callback()
-                 end
-             end
+-                if content.item and not content.item.checked_func() then
+-                    content.item.callback()
+-                end
+-            end
 -            self.show_parent:onGoToPage(self.show_parent.show_page)
-+            sort_widget:onGoToPage(sort_widget.show_page)
-         end
-     }
-     local deselect_page_all_button = {
-+        id = "deselect_page",
-         text = _("Deselect all books on this page"),
-         callback = function()
+-        end
+-    }
+-    local deselect_page_all_button = {
+-        text = _("Deselect all books on this page"),
+-        callback = function()
 -            self:onClose()
 -            for _, content in pairs(self.show_parent.main_content) do
-+            UIManager:close(dialog)
-+            for _, content in pairs(sort_widget.main_content) do
-                 if content.item and content.item.checked_func() then
-                     content.item.callback()
-                 end
-             end
+-                if content.item and content.item.checked_func() then
+-                    content.item.callback()
+-                end
+-            end
 -            self.show_parent:onGoToPage(self.show_parent.show_page)
 -        end
 -    }
@@ -362,52 +348,10 @@
 -            buttons
 -        }
 -    }
-+            sort_widget:onGoToPage(sort_widget.show_page)
-+        end
-+    }
-+    local row
-+    for _, widget in ipairs(sort_widget.main_content) do
-+        if widget.item == sort_item then
-+            row = widget[1].dimen
-+            break
-+        end
-+    end
-+    local layout = package.loaded.kindle_action_layout
-+    local target = layout and layout.target() or Screen:scaleBySize(48)
-+    local button_face = Font:getFace("cfont", 18)
-+    local inner_width = target
-+    local buttons = {
-+        {change_title_button},
-+        {select_single_button},
-+        {select_all_button},
-+        {select_page_all_button},
-+        {deselect_page_all_button},
-+    }
-+    for _, line in ipairs(buttons) do
-+        local button = line[1]
-+        local text = TextWidget:new{ text = button.text, face = button_face }
-+        inner_width = math.max(inner_width, text:getSize().w + 2 * Size.padding.large)
-+        text:free()
-+        button.align = "left"
-+        button.font_size = 18
-+        button.font_bold = false
-+        button.height = target - 2 * Size.padding.buttontable
-+    end
-+    dialog = ButtonDialog:new{
-+        width = math.min(math.floor(Screen:getWidth() * 0.94),
-+            inner_width + 2 * (Size.border.window + Size.padding.button)),
-+        buttons = buttons,
-+    }
-+    if layout and row then
-+        local title = sort_widget.title_bar.dimen
-+        layout.attach(dialog, row, { prefer_down = true, parents = { title, row } })
-+    end
-+    local windows = package.loaded.vocab_windows
-+    if windows then windows.show(sort_widget, dialog) else UIManager:show(dialog) end
  end
- 
+
  function MenuDialog:onShow()
-@@ -474,29 +377,6 @@
+@@ -474,29 +274,6 @@
          self.tap_close_callback()
      end
      return true
@@ -435,9 +379,9 @@
 -        UIManager:setDirty(nil, "ui")
 -    end)
  end
- 
+
  --[[--
-@@ -575,8 +455,7 @@
+@@ -575,8 +352,7 @@
      local update_button = {
          text = _("Overwrite"),
          callback = function()
@@ -446,16 +390,16 @@
 +            if self.update_callback() then UIManager:close(self) end
          end
      }
- 
-@@ -632,6 +511,7 @@
+
+@@ -632,6 +408,7 @@
      self:mergeLayoutInVertical(focus_button)
- 
+
      local has_context = self.prev_context or self.next_context
 +    local has_note = self.note and self.note ~= ""
      self[1] = CenterContainer:new{
          dimen = Screen:getSize(),
          MovableContainer:new{
-@@ -667,7 +547,14 @@
+@@ -667,7 +444,14 @@
                                  alignment = self.title_align or "left",
                              }
                              or VerticalSpan:new{ width = Size.padding.default },
@@ -471,7 +415,7 @@
                              TextBoxWidget:new{
                                  text = self.dates,
                                  width = width,
-@@ -1062,6 +949,8 @@
+@@ -1062,6 +846,8 @@
      local date_str = T(_("Added on %1"), os.date("%Y-%m-%d", self.item.create_time))
      -- @translators Used in vocabbuilder: %1 time
      local time_str = T(_("Review scheduled at %1"), os.date("%Y-%m-%d %H:%M", self.item.due_time))
@@ -480,7 +424,7 @@
      local dialogue = WordInfoDialog:new{
          title = self.item.word,
          highlighted_word = self.item.highlight,
-@@ -1069,6 +958,7 @@
+@@ -1069,6 +855,7 @@
          dates = date_str .. " | " .. time_str,
          prev_context = self.item.prev_context,
          next_context = self.item.next_context,
@@ -488,7 +432,7 @@
          remove_callback = function()
              self:remover()
          end,
-@@ -1243,7 +1133,7 @@
+@@ -1243,7 +1030,7 @@
          callback = function()
              if book ~= self.item.book_title then
                  self.item.book_title = book
@@ -497,9 +441,9 @@
                  self:initItemWidget()
                  if title_changed_cb then title_changed_cb(book) end
              end
-@@ -1254,7 +1144,8 @@
+@@ -1254,7 +1041,8 @@
  end
- 
+
  function VocabItemWidget:onDictButtonsReady(dict_popup, buttons)
 -    if not self.item or self.item.word ~= dict_popup.word then
 +    if not self.item or self.item.id ~= self.show_parent.current_lookup_card_id
@@ -507,7 +451,7 @@
          return false
      end
      if self.item.due_time > os.time() then
-@@ -1269,7 +1160,7 @@
+@@ -1269,7 +1057,7 @@
                      id = "got_it",
                      text = _("Got it"),
                      callback = function()
@@ -516,7 +460,7 @@
                          dict_popup:onClose()
                      end
                  }
-@@ -1283,7 +1174,7 @@
+@@ -1283,7 +1071,7 @@
                      id = "forgot",
                      text = _("Forgot"),
                      callback = function()
@@ -525,7 +469,7 @@
                          dict_popup:onClose()
                      end
                  }
-@@ -1502,26 +1393,10 @@
+@@ -1502,26 +1290,10 @@
          margin = 0,
          show_parent = self,
          callback = function()
@@ -555,10 +499,10 @@
              end
          end
      }
-@@ -1749,18 +1624,18 @@
+@@ -1749,18 +1521,18 @@
      end)
  end
- 
+
 -function VocabularyBuilderWidget:gotItFromDict(word)
 +function VocabularyBuilderWidget:gotItFromDict(id)
      for vocabItem in self:vocabItemIter() do
@@ -569,7 +513,7 @@
          end
      end
  end
- 
+
 -function VocabularyBuilderWidget:forgotFromDict(word)
 +function VocabularyBuilderWidget:forgotFromDict(id)
      for vocabItem in self:vocabItemIter() do
@@ -578,177 +522,105 @@
              vocabItem:onForgot(true)
              return
          end
-@@ -1777,6 +1652,82 @@
-     end
+@@ -1778,6 +1550,17 @@
      self.reload_time = os.time()
      self:_populateItems()
-+end
-+
-+function VocabularyBuilderWidget:getSaveContextButton(close_menu)
-+    return {
-+        text = _("Save context"),
-+        checked_func = function() return settings.with_context ~= false end,
-+        callback = function()
-+            settings.with_context = settings.with_context == false
-+            saveSettings()
-+            close_menu()
-+        end,
-+    }
-+end
-+
-+local function chooseSyncServer(owner, on_confirm)
-+    local selector = SyncService:new{}
-+    selector.onClose = function(this) UIManager:close(this) end
-+    selector.onConfirm = on_confirm
-+    local windows = package.loaded.vocab_windows
-+    if windows then windows.show(owner, selector) else UIManager:show(selector) end
-+end
-+
-+function VocabularyBuilderWidget:showSyncSettings(close_menu)
-+    if close_menu then close_menu() end
-+    local server = settings.server
-+    if not server then
-+        chooseSyncServer(self, function(chosen)
-+            settings.server = chosen
-+            saveSettings()
-+            syncVocabulary(chosen, self)
-+        end)
-+        return
-+    end
-+
-+    local dialog
-+    local server_type = server.type == "dropbox" and " (Dropbox)" or " (WebDAV)"
-+    dialog = ButtonDialog:new{
-+        title = T(_("Cloud storage:\n%1\n\nFolder path:\n%2\n\nSet up the same cloud folder on each device to sync across your devices."),
-+                  server.name .. " " .. server_type, SyncService.getReadablePath(server)),
-+        info_face = Font:getFace("smallinfofont"),
-+        buttons = { {
-+            {
-+                text = _("Delete"),
-+                callback = function()
-+                    settings.server = nil
-+                    saveSettings()
-+                    SyncService.removeLastSyncDB(DB.path)
-+                    UIManager:close(dialog)
-+                end,
-+            },
-+            {
-+                text = _("Edit"),
-+                callback = function()
-+                    UIManager:close(dialog)
-+                    chooseSyncServer(self, function(chosen)
-+                        if server.type ~= chosen.type or server.url ~= chosen.url
-+                            or server.address ~= chosen.address or server.username ~= chosen.username
-+                            or (server.type == "dropbox" and server.name ~= chosen.name) then
-+                            SyncService.removeLastSyncDB(DB.path)
-+                        end
-+                        settings.server = chosen
-+                        saveSettings()
-+                    end)
-+                end,
-+            },
-+            {
-+                text = _("Synchronize now"),
-+                callback = function()
-+                    UIManager:close(dialog)
-+                    syncVocabulary(server, self)
-+                end,
-+            },
-+        } },
-+    }
-+    local windows = package.loaded.vocab_windows
-+    if windows then windows.show(self, dialog) else UIManager:show(dialog) end
  end
- 
++
++VocabularyBuilderWidget.getSaveContextButton, VocabularyBuilderWidget.showSyncSettings =
++    dofile(storage .. "sync-settings.lua"){
++        ButtonDialog = ButtonDialog,
++        service = SyncService,
++        policy = Policy,
++        db = DB,
++        settings = settings,
++        save = saveSettings,
++        sync = syncVocabulary,
++    }
+
  function VocabularyBuilderWidget:onShowMenu()
-@@ -1808,30 +1759,32 @@
- 
- 
- function VocabularyBuilderWidget:onShowFilter()
-+    local ok, book_data = pcall(DB.selectBooks, DB)
-+    if not ok then
-+        vocabularyError(_("Unable to read Vocabulary."), book_data)
-+        return
-+    end
-     local sort_items = {}
+     local menu = MenuDialog:new{
+@@ -1807,108 +1590,10 @@
+ end
+
+
+-function VocabularyBuilderWidget:onShowFilter()
+-    local sort_items = {}
 -    local book_data = DB:selectBooks()
 -    local toggled = {}
-+    local filters = {}
-     local sort_widget
+-    local sort_widget
 -    for _, info in pairs(book_data) do
-+    for _, info in ipairs(book_data) do
-+        local original_filter = info.filter
-         table.insert(sort_items, {
-+            id = info.id,
-             text = info.name or "",
-             callback = function()
-                 info.filter = not info.filter
+-        table.insert(sort_items, {
+-            text = info.name or "",
+-            callback = function()
+-                info.filter = not info.filter
 -                if toggled[info.id] then
 -                    toggled[info.id] = nil
-+                if info.filter == original_filter then
-+                    filters[info.id] = nil
-                 else
+-                else
 -                    toggled[info.id] = true
-+                    filters[info.id] = info.filter
-                 end
-             end,
-             checked_func = function()
-                 return info.filter
-             end,
-             hold_callback = function(sort_item, onSuccess)
+-                end
+-            end,
+-            checked_func = function()
+-                return info.filter
+-            end,
+-            hold_callback = function(sort_item, onSuccess)
 -                local menu = MenuDialog:new{
 -                    show_parent = sort_widget
 -                }
 -                menu:setupBookMenu(sort_item, onSuccess)
 -                UIManager:show(menu)
-+                showBookMenu(sort_widget, sort_item, onSuccess)
-             end,
-         })
-     end
-@@ -1840,13 +1793,16 @@
-         title = _("Filter words from books"),
-         item_table = sort_items,
-         sort_disabled = true,
+-            end,
+-        })
+-    end
+-
+-    sort_widget = SortWidget:new{
+-        title = _("Filter words from books"),
+-        item_table = sort_items,
+-        sort_disabled = true,
 -        callback = function()
 -            if #toggled then
 -                DB:toggleBookFilter(toggled)
-+        onReturn = function(widget)
-+            if next(filters) then
-+                local saved, err = pcall(DB.updateBookFilters, DB, filters)
-+                if not saved then
-+                    vocabularyError(_("Unable to update the book filter."), err)
-+                    return true
-+                end
-                 self:reloadItems()
-             end
+-                self:reloadItems()
+-            end
 -
 -            UIManager:setDirty(nil, "ui")
-+            return widget:onClose()
-         end,
-         show_parent = self
-     }
-@@ -1861,10 +1817,11 @@
-         end
-     end
- 
+-        end,
+-        show_parent = self
+-    }
+-
+-    if Device:hasKeys() then
+-        sort_widget.key_events.ShowMenu = { { "Menu" }}
+-        sort_widget.onShowMenu = function(this)
+-            local item = this:getFocusItem()
+-            if item and item.onHold then
+-                item:onHold()
+-            end
+-        end
+-    end
+-
 -    UIManager:show(sort_widget)
 -end
 -
 -function VocabularyBuilderWidget:showChangeBookTitleDialog(sort_item, onSuccess)
-+    local windows = package.loaded.vocab_windows
-+    if windows then windows.show(self, sort_widget) else UIManager:show(sort_widget) end
-+end
-+
-+function VocabularyBuilderWidget:showChangeBookTitleDialog(sort_item, onSuccess, owner)
-     local dialog
-     dialog = InputDialog:new {
-         title = _("Change book title to:"),
-@@ -1882,31 +1839,26 @@
-                     text = _("Change title"),
-                     is_enter_default = true,
-                     callback = function()
+-    local dialog
+-    dialog = InputDialog:new {
+-        title = _("Change book title to:"),
+-        input = sort_item.text,
+-        buttons = {
+-            {
+-                {
+-                    text = _("Cancel"),
+-                    id = "close",
+-                    callback = function()
+-                        UIManager:close(dialog)
+-                    end,
+-                },
+-                {
+-                    text = _("Change title"),
+-                    is_enter_default = true,
+-                    callback = function()
 -                        if dialog:getInputText() == "" then return end
-                         local new_book_title = dialog:getInputText()
+-                        local new_book_title = dialog:getInputText()
 -                        local ok = pcall(DB.changeBookTitle, DB, sort_item.text, new_book_title)
 -                        if ok then
 -                            for i=1, #self.item_table do
@@ -765,30 +637,23 @@
 -                                text = _("Book title already in use."),
 -                                timeout = 3
 -                            })
-+                        if new_book_title == "" then return end
-+                        local ok, err = pcall(DB.changeBookTitle, DB, sort_item.id, new_book_title)
-+                        if not ok then
-+                            local message = tostring(err):find("UNIQUE constraint failed: title.name", 1, true)
-+                                and _("Book title already in use.") or _("Unable to change the book title.")
-+                            vocabularyError(message, err)
-+                            return
-                         end
-+                        sort_item.text = new_book_title
-+                        UIManager:close(dialog)
-+                        if onSuccess then onSuccess() end
-+                        self:reloadItems()
-                     end,
-                 },
-             }
-         },
-     }
+-                        end
+-                    end,
+-                },
+-            }
+-        },
+-    }
 -    UIManager:show(dialog)
-+    local windows = package.loaded.vocab_windows
-+    if windows then windows.show(owner, dialog) else UIManager:show(dialog) end
-     dialog:onShowKeyboard()
- end
- 
-@@ -2011,8 +1963,10 @@
+-    dialog:onShowKeyboard()
+-end
++VocabularyBuilderWidget.onShowFilter, VocabularyBuilderWidget.showChangeBookTitleDialog =
++    dofile(storage .. "book-filter.lua")(DB, vocabularyError, function(...)
++        return showBookMenu(ButtonDialog, ...)
++    end)
+
+ function VocabularyBuilderWidget:reloadItems()
+     DB:batchUpdateItems(self.item_table)
+@@ -2011,8 +1696,10 @@
      for _ = 1, DB:selectCount(self) do
          table.insert(vocab_items, {
              callback = function(item)
@@ -801,10 +666,11 @@
              end
          })
      end
-@@ -2046,44 +2000,58 @@
+@@ -2045,47 +1732,7 @@
+     }
  end
- 
- function VocabBuilder:onDictButtonsReady(dict_popup, buttons)
+
+-function VocabBuilder:onDictButtonsReady(dict_popup, buttons)
 -    if settings.enabled then
 -        -- words are added automatically, no need to add the button
 -        return
@@ -813,35 +679,11 @@
 -        return
 -    end
 -    local is_adding = true
-+    if dict_popup.is_wiki or dict_popup.is_wiki_fullpage then return end
-+    local notes = package.loaded.vocab_notes
-+    if not notes then return end
-+    local context = dict_popup.vocabulary_lookup_context
-+    local source = context and context.entry
-+    local word = source and source.word or dict_popup.word
-+    if not word or word == "" then return end
-+
-+    function dict_popup:refreshVocabularyAction()
-+        local cards, err = notes.getCards(word)
-+        if not cards then
-+            logger.warn("Vocabulary Dictionary: unable to read card status", err)
-+            return
-+        end
-+        self._vocabulary_card_count = #cards
-+        if self.updateVocabularyStatus then self:updateVocabularyStatus(#cards) end
-+    end
-+
-+    function dict_popup:openVocabularyCards()
-+        notes.openCard(word, self.ui, self)
-+    end
-+
-+    dict_popup:refreshVocabularyAction()
-     table.insert(buttons, 1, {{
-         id = "vocabulary",
+-    table.insert(buttons, 1, {{
+-        id = "vocabulary",
 -        text = _("Add to vocabulary builder"),
-+        text = _("Add to Vocabulary"),
-         font_bold = false,
-         callback = function()
+-        font_bold = false,
+-        callback = function()
 -            local button = dict_popup.button_table.button_by_id["vocabulary"]
 -            if not button then return end
 -            if is_adding then
@@ -865,37 +707,17 @@
 -                        end)
 -                    end
 -                })
-+            -- Use the active article, without the lookup hint appended by Dictionary.
-+            local result = dict_popup.results[dict_popup.dict_index]
-+            local definition = result and not result.no_result and result.dict ~= "" and result.definition
-+            if definition and result.is_html then definition = util.htmlToPlainText(definition) end
-+            definition = definition and util.trim(definition)
-+            if not definition or definition == "" then
-+                UIManager:show(Notification:new{ text = _("No dictionary definition to save."), timeout = 2 })
-+                return
-             end
+-            end
 -        end
-+            local save = package.loaded.vocab_selection
-+            if save then
-+                save(word, definition, dict_popup.ui, nil, {
-+                    entry = source, owner = dict_popup, success_message = false,
-+                    save_error = _("Unable to add to Vocabulary."),
-+                    definition_kind = "dictionary", definition_word = result.word,
-+                    on_saved = function() dict_popup:refreshVocabularyAction() end,
-+                })
-+            end
-+        end,
-+        hold_callback = function()
-+            if dict_popup._vocabulary_card_count and dict_popup._vocabulary_card_count > 0 then
-+                dict_popup:openVocabularyCards()
-+            end
-+        end,
-     }})
+-    }})
+-end
++VocabBuilder.onDictButtonsReady = dofile(storage .. "dictionary-action.lua")
+
+ function VocabBuilder:onDispatcherRegisterActions()
+     Dispatcher:registerAction("show_vocab_builder",
+@@ -2093,57 +1740,26 @@
  end
- 
-@@ -2093,57 +2061,26 @@
- end
- 
+
  function VocabBuilder:onShowVocabBuilder()
 +    if self.widget and UIManager:isWidgetShown(self.widget) then return true end
      self.widget = VocabularyBuilderWidget:new{
@@ -903,10 +725,8 @@
 +        title = _("Vocabulary"),
          vocabbuilder = self,
 -        ui = self.ui
-+        ui = self.ui,
-     }
+-    }
 -    UIManager:show(self.widget)
-+    self:showVocabularyWidget(self.widget)
 -end
 -
 --- Event sent by readerdictionary "WordLookedUp"
@@ -951,9 +771,12 @@
 -        update()
 -    end
 -
++        ui = self.ui,
++    }
++    self:showVocabularyWidget(self.widget)
      return true
  end
- 
+
 +-- Give the adapter this plugin's DB before the first paint.
 +function VocabBuilder:showVocabularyWidget(widget)
 +    if self.prepareVocabularyWidget then self:prepareVocabularyWidget(widget, DB) end
@@ -969,15 +792,15 @@
  return VocabBuilder
 --- a/koreader/plugins/vocabbuilder.koplugin/db.lua
 +++ b/koreader/plugins/vocabbuilder.koplugin/db.lua
-@@ -1,36 +1,118 @@
+@@ -1,40 +1,20 @@
  local DataStorage = require("datastorage")
  local Device = require("device")
  local SQ3 = require("lua-ljsqlite3/init")
 -local LuaData = require("luadata")
  local logger = require("logger")
- 
+
  local db_location = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
- 
+
 -local DB_SCHEMA_VERSION = 20240905
 -local VOCABULARY_DB_SCHEMA = [[
 -    -- To store looked up words
@@ -993,123 +816,34 @@
 -        "streak_count"  INTEGER NOT NULL DEFAULT 0,
 -        "highlight"     TEXT,
 -        PRIMARY KEY("word")
-+local DB_SCHEMA_VERSION = 20261214
-+local VOCABULARY_TABLE = [[
-+    CREATE TABLE IF NOT EXISTS %s (
-+        id              TEXT PRIMARY KEY NOT NULL DEFAULT (lower(hex(randomblob(16)))),
-+        word            TEXT NOT NULL,
-+        title_id        INTEGER,
-+        create_time     INTEGER NOT NULL,
-+        review_time     INTEGER,
-+        due_time        INTEGER NOT NULL,
-+        review_count    INTEGER NOT NULL DEFAULT 0,
-+        prev_context    TEXT,
-+        next_context    TEXT,
-+        streak_count    INTEGER NOT NULL DEFAULT 0,
-+        highlight       TEXT,
-+        note            TEXT,
-+        source          TEXT,
-+        definition_kind TEXT,
-+        definition_word TEXT
-     );
+-    );
 -    CREATE TABLE IF NOT EXISTS "title" (
 -        "id"            INTEGER NOT NULL UNIQUE,
 -        "name"          TEXT UNIQUE,
 -        "filter"        INTEGER NOT NULL DEFAULT 1,
 -        PRIMARY KEY("id")
-+]]
-+local TITLE_TABLE = [[
-+    CREATE TABLE IF NOT EXISTS title (
-+        id     INTEGER PRIMARY KEY,
-+        name   TEXT UNIQUE,
-+        filter INTEGER NOT NULL DEFAULT 1
-     );
-+]]
-+local VOCABULARY_INDEXES = [[
-+    CREATE INDEX IF NOT EXISTS vocabulary_word_index ON vocabulary(word);
-     CREATE INDEX IF NOT EXISTS due_time_index ON vocabulary(due_time);
-+    CREATE INDEX IF NOT EXISTS title_id_index ON vocabulary(title_id);
-     CREATE INDEX IF NOT EXISTS title_name_index ON title(name);
- ]]
-+local vocabulary_fields = {
-+    "id", "word", "title_id", "create_time", "review_time", "due_time", "review_count",
-+    "prev_context", "next_context", "streak_count", "highlight",
-+    "note", "source", "definition_kind", "definition_word",
-+}
-+local vocabulary_field_list = table.concat(vocabulary_fields, ", ")
+-    );
+-    CREATE INDEX IF NOT EXISTS due_time_index ON vocabulary(due_time);
+-    CREATE INDEX IF NOT EXISTS title_name_index ON title(name);
+-]]
+-
+-local VocabularyBuilder = {
+-    path = db_location
+-}
++local storage = DataStorage:getDataDir() .. "/patches/kindlehf/vocabulary/storage/"
++local Schema = dofile(storage .. "schema.lua")
++local Rules = dofile(storage .. "reconciliation.lua")
++local merge = dofile(storage .. "merge.lua")
++local stage = dofile(storage .. "staging.lua")
 +
-+local function tableColumns(conn, schema, name)
-+    local columns = conn:exec("PRAGMA " .. schema .. ".table_info(" .. name .. ")")
-+    local present = {}
-+    for _, column in ipairs(columns and columns.name or {}) do
-+        present[column] = true
-+    end
-+    return present
-+end
-+
-+local function vocabularyColumns(conn, schema)
-+    return tableColumns(conn, schema, "vocabulary")
-+end
-+
-+local function vocabularyProjection(columns, title_id)
-+    -- Older versions reused word as their key and create_time as the incarnation.
-+    -- Hex encoding preserves exact spellings, including punctuation and mixed case.
-+    local legacy_fields = {
-+        id = "'legacy:' || create_time || ':' || hex(CAST(word AS BLOB))",
-+        title_id = title_id,
-+        review_count = "0",
-+        streak_count = columns.review_count and "COALESCE(review_count, 0)" or "0",
-+    }
-+    local fields = {}
-+    for i, field in ipairs(vocabulary_fields) do
-+        if field == "title_id" and title_id then
-+            fields[i] = title_id
-+        elseif columns[field] then
-+            fields[i] = field
-+            if field == "streak_count" or field == "review_count" then
-+                fields[i] = "COALESCE(" .. field .. ", 0)"
-+            end
-+        else
-+            fields[i] = legacy_fields[field] or "NULL"
-+        end
-+    end
-+    return table.concat(fields, ", ")
-+end
-+
-+local function requireSupportedSchema(conn, schema)
-+    local version = tonumber(conn:rowexec("PRAGMA " .. schema .. ".user_version"))
-+    assert(version and version <= DB_SCHEMA_VERSION, "Vocabulary requires a newer version of KOReader")
-+end
-+
-+local function migrateVocabulary(conn)
-+    requireSupportedSchema(conn, "main")
-+    conn:exec(TITLE_TABLE)
-+    local title_columns = tableColumns(conn, "main", "title")
-+    if not title_columns.filter then
-+        conn:exec("ALTER TABLE title ADD filter INTEGER NOT NULL DEFAULT 1")
-+    end
-+
-+    local columns = vocabularyColumns(conn, "main")
-+    if not columns.word then
-+        conn:exec(VOCABULARY_TABLE:format("vocabulary"))
-+    elseif not columns.id then
-+        local title_id
-+        if columns.book_title then
-+            conn:exec("INSERT OR IGNORE INTO title (name) SELECT DISTINCT book_title FROM vocabulary WHERE book_title IS NOT NULL")
-+            title_id = "(SELECT id FROM title WHERE name = vocabulary.book_title)"
-+            if columns.title_id then title_id = "COALESCE(title_id, " .. title_id .. ")" end
-+        end
-+        conn:exec(VOCABULARY_TABLE:format("vocabulary_by_id"))
-+        conn:exec("INSERT INTO vocabulary_by_id (" .. vocabulary_field_list .. ") SELECT "
-+            .. vocabularyProjection(columns, title_id) .. " FROM vocabulary")
-+        conn:exec("DROP TABLE vocabulary; ALTER TABLE vocabulary_by_id RENAME TO vocabulary")
-+    end
-+    conn:exec(VOCABULARY_INDEXES .. "PRAGMA user_version=" .. DB_SCHEMA_VERSION)
-+end
- 
- local VocabularyBuilder = {
-     path = db_location
-@@ -47,7 +129,7 @@
++local VocabularyBuilder = dofile(storage .. "plugin-db.lua")(SQ3, db_location, function()
++    return package.loaded.vocab_notes
++end)
++VocabularyBuilder.path = db_location
+
+ function VocabularyBuilder:init()
+     VocabularyBuilder:createDB()
+@@ -47,7 +27,7 @@
          sql = "SELECT count(0) FROM vocabulary WHERE word LIKE '" .. vocab_widget.search_text_sql .. "'"
      else
          local where_clause = vocab_widget:check_reverse() and " WHERE due_time <= " .. vocab_widget.reload_time or ""
@@ -1118,9 +852,9 @@
      end
      local count = tonumber(db_conn:rowexec(sql))
      db_conn:close()
-@@ -55,114 +137,31 @@
+@@ -55,114 +35,31 @@
  end
- 
+
  function VocabularyBuilder:createDB()
 -    local db_conn = SQ3.open(db_location)
 -    -- Make it WAL, if possible
@@ -1215,17 +949,17 @@
 -    end
 +    local conn = SQ3.open(db_location)
 +    local ok, err = pcall(function()
-+        requireSupportedSchema(conn, "main")
++        Schema.check(conn, "main")
 +        conn:exec(Device:canUseWAL() and "PRAGMA journal_mode=WAL" or "PRAGMA journal_mode=TRUNCATE")
 +        conn:exec("BEGIN IMMEDIATE")
-+        migrateVocabulary(conn)
++        Schema.migrate(conn)
 +        conn:exec("COMMIT")
 +    end)
 +    if not ok then pcall(conn.exec, conn, "ROLLBACK") end
 +    conn:close()
 +    if not ok then error(err) end
  end
- 
+
  function VocabularyBuilder:_select_items(items, start_idx, reload_time, search_text)
      local conn = SQ3.open(db_location)
 -    local sql
@@ -1235,8 +969,7 @@
 +        sql = sql .. string.format(" WHERE word LIKE '%s' ORDER BY word, vocabulary.id", search_text)
      elseif not reload_time then
 -        sql = string.format("SELECT * FROM vocabulary INNER JOIN title ON title_id = title.id AND filter = true ORDER BY due_time limit %d OFFSET %d;", 32, start_idx-1)
-+        sql = sql .. " AND filter = true ORDER BY due_time, vocabulary.id"
-     else
+-    else
 -        sql = string.format([[SELECT * FROM vocabulary INNER JOIN title
 -                              ON title_id = title.id AND filter = true
 -                              WHERE due_time <= ]] .. reload_time ..
@@ -1244,14 +977,16 @@
 -    end
 -
 -    local results = conn:exec(sql)
++        sql = sql .. " AND filter = true ORDER BY due_time, vocabulary.id"
++    else
 +        sql = sql .. " AND filter = true WHERE due_time <= " .. reload_time .. " ORDER BY due_time DESC, vocabulary.id"
 +    end
 +
 +    local results = conn:exec(sql .. " LIMIT 32 OFFSET " .. (start_idx - 1))
      conn:close()
      if not results then return end
- 
-@@ -171,6 +170,7 @@
+
+@@ -171,6 +68,7 @@
      for i = 1, #results.word do
          local item = items[start_idx+i-1]
          if item and not item.word then
@@ -1259,23 +994,11 @@
              item.word = results.word[i]
              item.review_count = math.max(0, tonumber(results.review_count[i]))
              item.streak_count = math.max(0, tonumber(results.streak_count[i]))
-@@ -253,62 +253,79 @@
+@@ -253,96 +151,6 @@
      item.due_time = due_time
  end
- 
-+local function writeVocabulary(write)
-+    local conn = SQ3.open(db_location, "rw")
-+    local ok, err = pcall(function()
-+        conn:exec("BEGIN IMMEDIATE")
-+        write(conn)
-+        conn:exec("COMMIT")
-+    end)
-+    if not ok then pcall(conn.exec, conn, "ROLLBACK") end
-+    conn:close()
-+    if not ok then error(err) end
-+end
-+
- function VocabularyBuilder:batchUpdateItems(items)
+
+-function VocabularyBuilder:batchUpdateItems(items)
 -    local sql = [[UPDATE vocabulary
 -                SET review_count = ?,
 -                    streak_count = ?,
@@ -1286,37 +1009,20 @@
 -    local conn = SQ3.open(db_location)
 -    local stmt = conn:prepare(sql)
 -
-+    local reviewed = {}
-     for _, item in ipairs(items) do
-         if item.review_time then
+-    for _, item in ipairs(items) do
+-        if item.review_time then
 -            stmt:bind(item.review_count, item.streak_count, item.review_time, item.due_time, item.word)
 -            stmt:step()
-+            assert(item.id, "Missing Vocabulary card ID")
-+            reviewed[#reviewed + 1] = item
-+        end
-+    end
-+    writeVocabulary(function(conn)
-+        local stmt = conn:prepare([[
-+            UPDATE vocabulary SET review_count = ?, streak_count = ?, review_time = ?, due_time = ?
-+            WHERE id = ?
-+        ]])
-+        for _, item in ipairs(reviewed) do
-+            stmt:bind(item.review_count, item.streak_count, item.review_time, item.due_time, item.id):step()
-             stmt:clearbind():reset()
+-            stmt:clearbind():reset()
 -            item.review_time = nil
 -        end
 -    end
 -
 -    conn:exec("DELETE FROM title WHERE NOT EXISTS( SELECT title_id FROM vocabulary WHERE id = title_id );")
 -    conn:close()
-+        end
-+        stmt:close()
-+        conn:exec("DELETE FROM title WHERE NOT EXISTS (SELECT 1 FROM vocabulary WHERE title_id = title.id)")
-+    end)
-+    for _, item in ipairs(reviewed) do item.review_time = nil end
- end
- 
- function VocabularyBuilder:insertOrUpdate(entry)
+-end
+-
+-function VocabularyBuilder:insertOrUpdate(entry)
 -    local conn = SQ3.open(db_location)
 -    local stmt = conn:prepare("INSERT OR IGNORE INTO title (name) VALUES (?);")
 -    stmt:bind(entry.book_title)
@@ -1338,56 +1044,30 @@
 -    stmt:step()
 -    stmt:clearbind():reset()
 -    conn:close()
-+    writeVocabulary(function(conn)
-+        local stmt = conn:prepare("INSERT OR IGNORE INTO title (name) VALUES (?);")
-+        stmt:bind(entry.book_title)
-+        stmt:step()
-+        stmt:close()
-+
-+        stmt = conn:prepare([[
-+            INSERT INTO vocabulary (id, word, title_id, create_time, due_time, review_time, prev_context, next_context, highlight)
-+            VALUES (COALESCE(?, lower(hex(randomblob(16)))), ?, (SELECT id FROM title WHERE name = ?), ?, ?, ?, ?, ?, ?)
-+            ON CONFLICT(id) DO UPDATE SET title_id = excluded.title_id,
-+                review_count = MAX(review_count - 1, 0),
-+                streak_count = 0,
-+                due_time = excluded.due_time,
-+                prev_context = COALESCE(excluded.prev_context, prev_context),
-+                next_context = COALESCE(excluded.next_context, next_context),
-+                highlight = COALESCE(excluded.highlight, highlight);
-+        ]])
-+        stmt:bind(entry.id, entry.word, entry.book_title, entry.time, entry.time + 300, entry.time,
-+            entry.prev_context, entry.next_context, entry.highlight)
-+        stmt:step()
-+        stmt:close()
-+        if tonumber(conn:rowexec("SELECT changes()")) ~= 1 then
-+            error("Vocabulary entry was not written")
-+        end
-+    end)
- end
- 
- function VocabularyBuilder:hasWord(word)
+-end
+-
+-function VocabularyBuilder:hasWord(word)
 -    local conn = SQ3.open(db_location)
-+    local conn = SQ3.open(db_location, "ro")
-     local sql = [[SELECT title.name as book_title, create_time, due_time, prev_context, next_context, highlight
+-    local sql = [[SELECT title.name as book_title, create_time, due_time, prev_context, next_context, highlight
 -          FROM vocabulary INNER JOIN title ON title_id = title.id WHERE word = ?]]
 -    local stmt = conn:prepare(sql)
 -    stmt:bind(word)
 -    local result = stmt:step()
 -    stmt:close()
-+          FROM vocabulary INNER JOIN title ON title_id = title.id WHERE word = ? ORDER BY create_time DESC, vocabulary.id LIMIT 1]]
-+    local ok, result = pcall(function()
-+        local stmt = conn:prepare(sql)
-+        return stmt:bind(word):step()
-+    end)
-+    conn:close()
-+    if not ok then error(result) end
-     if result then
-         return {
-             book_title = result[1],
-@@ -323,24 +340,24 @@
-     end
- end
- 
+-    if result then
+-        return {
+-            book_title = result[1],
+-            create_time = tonumber(result[2]),
+-            due_time = tonumber(result[3]),
+-            prev_context = result[4],
+-            next_context = result[5],
+-            highlight = result[6],
+-        }
+-    else
+-        return nil
+-    end
+-end
+-
 -function VocabularyBuilder:toggleBookFilter(ids)
 -    local id_string = ""
 -    for key, _ in pairs(ids) do
@@ -1406,73 +1086,51 @@
 -    stmt:step()
 -    stmt:clearbind():reset()
 -    conn:close()
-+function VocabularyBuilder:updateBookFilters(filters)
-+    writeVocabulary(function(conn)
-+        local stmt = conn:prepare("UPDATE title SET filter = ? WHERE id = ?")
-+        for id, filter in pairs(filters) do
-+            stmt:bind(filter and 1 or 0, id):step()
-+            stmt:clearbind():reset()
-+        end
-+        stmt:close()
-+    end)
-+end
-+
-+function VocabularyBuilder:updateBookIdOfCard(card_id, title_id)
-+    assert(card_id and type(title_id) == "number", "Missing Vocabulary card or title ID")
-+    writeVocabulary(function(conn)
-+        local stmt = conn:prepare("UPDATE vocabulary SET title_id = ? WHERE id = ?")
-+        stmt:bind(title_id, card_id):step()
-+        stmt:close()
-+    end)
- end
- 
+-end
+-
  function VocabularyBuilder:insertNewBook(title)
-@@ -355,20 +372,30 @@
+     local conn = SQ3.open(db_location)
+     local stmt = conn:prepare("INSERT INTO title (name) VALUES (?);")
+@@ -355,49 +163,11 @@
      return tonumber(result[1])
  end
- 
+
 -function VocabularyBuilder:changeBookTitle(old_title, title)
 -    local conn = SQ3.open(db_location)
 -    local stmt = conn:prepare("UPDATE title SET name = ? WHERE name = ?;")
 -    stmt:bind(title, old_title):step()
 -    stmt:clearbind():reset()
 -    conn:close()
-+function VocabularyBuilder:changeBookTitle(id, title)
-+    writeVocabulary(function(conn)
-+        local stmt = conn:prepare("UPDATE title SET name = ? WHERE id = ?")
-+        stmt:bind(title, id):step()
-+        stmt:close()
-+        if tonumber(conn:rowexec("SELECT changes()")) ~= 1 then
-+            error("Vocabulary book was not renamed")
-+        end
-+    end)
- end
- 
- function VocabularyBuilder:selectBooks()
+-end
+-
+-function VocabularyBuilder:selectBooks()
 -    local conn = SQ3.open(db_location)
 -    local sql = string.format("SELECT * FROM title")
 -
 -    local results = conn:exec(sql)
 -    conn:close()
-+    local conn = SQ3.open(db_location, "ro")
-+    local ok, results = pcall(function()
-+        local notes = package.loaded.vocab_notes
-+        local sql = "SELECT id, name, filter FROM title"
-+        if notes then
-+            sql = sql .. " WHERE EXISTS (SELECT 1 FROM vocabulary WHERE title_id = title.id AND "
-+                .. notes.completeCardCondition(conn) .. ")"
-+        end
-+        return conn:exec(sql)
-+    end)
-+    conn:close()
-+    if not ok then error(results) end
- 
-     local items = {}
-     if not results then return items end
-@@ -391,13 +418,12 @@
- end
- 
- function VocabularyBuilder:remove(item)
+-
+-    local items = {}
+-    if not results then return items end
+-
+-    for i = 1, #results.id do
+-        table.insert(items, {
+-            id = tonumber(results.id[i]),
+-            name = results.name[i],
+-            filter = tonumber(results.filter[i]) ~= 0
+-        })
+-    end
+-    return items
+-end
+-
+ function VocabularyBuilder:hasFilteredBook()
+     local conn = SQ3.open(db_location)
+     local has_filter = tonumber(conn:rowexec("SELECT count(0) FROM title WHERE filter = false limit 1;"))
+     conn:close()
+     return has_filter ~= 0
+-end
+-
+-function VocabularyBuilder:remove(item)
 -    local conn = SQ3.open(db_location)
 -    local stmt = conn:prepare("DELETE FROM vocabulary WHERE word = ? ;")
 -    stmt:bind(item.word)
@@ -1480,19 +1138,14 @@
 -    stmt:clearbind():reset()
 -
 -    conn:close()
-+    assert(item.id, "Missing Vocabulary card ID")
-+    writeVocabulary(function(conn)
-+        local stmt = conn:prepare("DELETE FROM vocabulary WHERE id = ?")
-+        stmt:bind(item.id):step()
-+        stmt:close()
-+    end)
  end
- 
+
  function VocabularyBuilder:resetProgress()
-@@ -414,105 +440,395 @@
+@@ -413,106 +183,25 @@
+     conn:close()
  end
- 
- 
+
+-
 --- Synchronization
 -function VocabularyBuilder.onSync(local_path, cached_path, income_path)
 -    -- we try to open income db
@@ -1581,36 +1234,7 @@
 -        review_time = MAX(review_time, excluded.review_time),
 -        create_time = excluded.create_time, -- we always use the remote value to eliminate duplicate review_count sum
 -        title_id = excluded.title_id -- use remote in case re-assignable book id be supported
-+local function attachVocabulary(conn, path, schema)
-+    local stmt = conn:prepare("ATTACH DATABASE ? AS " .. schema)
-+    stmt:bind(path)
-+    stmt:step()
-+    stmt:close()
-+    requireSupportedSchema(conn, schema)
-+    return tonumber(conn:rowexec("PRAGMA " .. schema .. ".schema_version")) ~= 0
-+end
-+
-+local function stageVocabulary(conn, name, schema, columns, title_id)
-+    local table_name = "temp." .. name
-+    conn:exec(VOCABULARY_TABLE:format(table_name))
-+    conn:exec("INSERT INTO " .. table_name .. " (" .. vocabulary_field_list .. ") SELECT "
-+        .. vocabularyProjection(columns, title_id) .. " FROM " .. schema .. ".vocabulary")
-+end
-+
-+local function definitionTuple(side, has_metadata)
-+    return has_metadata and ("(" .. side .. ".note, " .. side .. ".definition_kind, "
-+        .. side .. ".definition_word)") or side .. ".note"
-+end
-+
-+local function definitionConflicts(conn, incoming_columns, cached_columns)
-+    if not incoming_columns.note then return end
-+    local has_metadata = incoming_columns.definition_kind and incoming_columns.definition_word
-+    local existing_note = definitionTuple("existing", has_metadata)
-+    local incoming_note = definitionTuple("incoming", has_metadata)
-+    local query = [[
-+        SELECT existing.word FROM main.vocabulary AS existing
-+        JOIN incoming_vocabulary AS incoming ON existing.id = incoming.id
-     ]]
+-    ]]
 -    conn:exec(sql)
 -    pcall(conn.exec, conn, "COMMIT;")
 -    conn:exec("DETACH income_db;"..(attached_cache and "DETACH cached_db;" or ""))
@@ -1621,371 +1245,43 @@
 -    end
 -    conn:close()
 -    return true
-+    if cached_columns.note then
-+        query = query .. " LEFT JOIN cached_vocabulary AS base ON base.id = existing.id"
-+    end
-+    query = query .. " WHERE existing.note IS NOT NULL AND incoming.note IS NOT NULL AND ("
-+
-+    local definitions_diverge = existing_note .. " IS NOT " .. incoming_note
-+    if cached_columns.note then
-+        local base_note = definitionTuple("base", has_metadata)
-+        definitions_diverge = definitions_diverge .. " AND " .. base_note .. " IS NOT " .. existing_note
-+            .. " AND " .. base_note .. " IS NOT " .. incoming_note
-+    end
-+    query = query .. "(" .. definitions_diverge .. ")"
-+
-+    if incoming_columns.source then
-+        local sources_diverge = "existing.source IS NOT NULL AND incoming.source IS NOT NULL AND existing.source IS NOT incoming.source"
-+        -- A legacy cache that did not have a source cannot resolve different explicit sources.
-+        if cached_columns.source then
-+            local base_note = definitionTuple("base", has_metadata)
-+            sources_diverge = sources_diverge .. " AND NOT (" .. base_note .. " IS " .. existing_note
-+                .. " AND base.source IS existing.source) AND NOT (" .. base_note .. " IS " .. incoming_note
-+                .. " AND base.source IS incoming.source)"
-+        end
-+        query = query .. " OR (" .. sources_diverge .. ")"
-+    end
-+    return conn:rowexec(query .. ") ORDER BY existing.word, existing.id LIMIT 1")
-+end
-+
-+local schedule_columns = { "create_time", "review_time", "due_time", "review_count", "streak_count" }
-+local function scheduleTuple(side)
-+    local prefix = side .. "."
-+    return "(" .. prefix .. table.concat(schedule_columns, ", " .. prefix) .. ")"
-+end
-+
-+-- Deletion propagates only while the other copy still agrees with the
-+-- confirmed ancestor. Numeric book IDs are local to each database.
-+local function deletionConflict(conn)
-+    local function content(side)
-+        local fields = {}
-+        for _, name in ipairs(vocabulary_fields) do
-+            if name ~= "title_id" and name ~= "id" then fields[#fields + 1] = side .. "." .. name end
-+        end
-+        return "(" .. table.concat(fields, ", ") .. ")"
-+    end
-+    local function changed(survivor, missing)
-+        return conn:rowexec("SELECT card.word FROM cached_vocabulary AS base "
-+            .. "JOIN " .. survivor .. " AS card ON card.id = base.id "
-+            .. "LEFT JOIN " .. missing .. " AS gone ON gone.id = base.id "
-+            .. "WHERE gone.id IS NULL AND " .. content("card") .. " IS NOT " .. content("base")
-+            .. " ORDER BY card.word, card.id LIMIT 1")
-+    end
-+    return changed("main.vocabulary", "incoming_vocabulary")
-+        or changed("incoming_vocabulary", "main.vocabulary")
-+end
-+
-+local function reconcileSchedules(conn, cached)
-+    local base_join, local_is_base, remote_is_base = "", "false", "false"
-+    local local_schedule = scheduleTuple("existing")
-+    local remote_schedule = scheduleTuple("incoming")
-+    if cached then
-+        base_join = " LEFT JOIN cached_vocabulary AS base ON base.id = incoming.id"
-+        local base_schedule = scheduleTuple("base")
-+        local_is_base = local_schedule .. " IS " .. base_schedule
-+        remote_is_base = remote_schedule .. " IS " .. base_schedule
-+    end
-+
-+    local conflict = conn:rowexec([[
-+        SELECT incoming.word FROM incoming_vocabulary AS incoming
-+        JOIN main.vocabulary AS existing ON existing.id = incoming.id
-+    ]] .. base_join .. " WHERE " .. local_schedule .. " IS NOT " .. remote_schedule
-+        .. " AND NOT (" .. local_is_base .. " OR " .. remote_is_base .. ")"
-+        .. " ORDER BY incoming.word, incoming.id LIMIT 1")
-+    if conflict then return nil, conflict end
-+
-+    local fields = {}
-+    local keep_local = "existing.id IS NOT NULL AND " .. remote_is_base
-+    for _, column in ipairs(schedule_columns) do
-+        fields[#fields + 1] = "CASE WHEN " .. keep_local
-+            .. " THEN existing." .. column .. " ELSE incoming." .. column .. " END"
-+    end
-+    return table.concat(fields, ", "), base_join
-+end
-+
-+local function mergeCards(conn, incoming_columns, cached_columns, schedule, base_join, cached)
-+    local has_metadata = incoming_columns.definition_kind and incoming_columns.definition_word
-+    local local_note = definitionTuple("vocabulary", has_metadata)
-+    local incoming_note = definitionTuple("excluded", has_metadata)
-+    local base_note = definitionTuple("base", has_metadata)
-+    local unchanged = cached_columns.note and (" OR EXISTS (SELECT 1 FROM cached_vocabulary AS base WHERE "
-+        .. "base.id = vocabulary.id AND " .. base_note .. " IS " .. local_note .. ")") or ""
-+    local use_note = "vocabulary.note IS NULL" .. unchanged
-+    local use_source = "false"
-+    if incoming_columns.source then
-+        local source_unchanged = cached_columns.source and (" OR EXISTS (SELECT 1 FROM cached_vocabulary AS base WHERE "
-+            .. "base.id = vocabulary.id AND " .. base_note .. " IS " .. local_note .. " AND base.source IS vocabulary.source)") or unchanged
-+        use_source = "excluded.source IS NOT NULL AND (excluded.note IS NOT NULL OR vocabulary.note IS NULL) AND ("
-+            .. "vocabulary.note IS NULL OR (" .. incoming_note .. " IS " .. local_note .. " AND vocabulary.source IS NULL)"
-+            .. source_unchanged .. ")"
-+        use_note = "(excluded.source IS NULL AND (" .. use_note .. ")) OR (" .. use_source .. ")"
-+    end
-+    use_note = "excluded.note IS NOT NULL AND (" .. use_note .. ")"
-+    local use_metadata = use_note
-+    if not has_metadata then
-+        -- A legacy copy supplies no new metadata. Discard old description of a different definition.
-+        use_metadata = use_metadata .. " AND excluded.note IS NOT vocabulary.note"
-+    end
-+
-+    local schedule_fields = table.concat(schedule_columns, ", ")
-+    local updates = {
-+        "(" .. schedule_fields .. ") = " .. scheduleTuple("excluded"),
-+        "note = CASE WHEN " .. use_note .. " THEN excluded.note ELSE vocabulary.note END",
-+        "source = CASE WHEN " .. use_source .. " THEN excluded.source ELSE vocabulary.source END",
-+    }
-+    for _, field in ipairs({ "definition_kind", "definition_word" }) do
-+        updates[#updates + 1] = field .. " = CASE WHEN " .. use_metadata
-+            .. " THEN excluded." .. field .. " ELSE vocabulary." .. field .. " END"
-+    end
-+    for _, field in ipairs({ "prev_context", "next_context", "highlight", "title_id" }) do
-+        updates[#updates + 1] = field .. " = CASE WHEN " .. use_source .. " THEN excluded." .. field
-+            .. " WHEN vocabulary.source IS NOT NULL THEN vocabulary." .. field
-+            .. " ELSE COALESCE(excluded." .. field .. ", vocabulary." .. field .. ") END"
-+    end
-+    local where_clause = cached and "existing.id IS NOT NULL OR base.id IS NULL" or "true"
-+    conn:exec([[
-+        INSERT INTO vocabulary (id, word, ]] .. schedule_fields .. [[, prev_context, next_context, title_id, highlight,
-+            note, source, definition_kind, definition_word)
-+        SELECT incoming.id, incoming.word, ]] .. schedule .. [[, incoming.prev_context, incoming.next_context,
-+            incoming.title_id, incoming.highlight, incoming.note, incoming.source, incoming.definition_kind, incoming.definition_word
-+        FROM incoming_vocabulary AS incoming
-+        LEFT JOIN main.vocabulary AS existing ON existing.id = incoming.id
-+    ]] .. base_join .. " WHERE " .. where_clause .. " ON CONFLICT(id) DO UPDATE SET " .. table.concat(updates, ", "))
-+end
-+
 +function VocabularyBuilder.onSync(local_path, cached_path, income_path, received)
-+    local lfs = require("libs/libkoreader-lfs")
-+    local conn, conflict, conflict_kind
-+    local started = false
-+    local ok, err = pcall(function()
-+        conn = SQ3.open(local_path, "rw")
-+        local downloaded = lfs.attributes(income_path)
-+        if received ~= nil then
-+            assert((not not downloaded) == received, "Vocabulary download does not match server response")
-+        end
-+        local cached = cached_path and lfs.attributes(cached_path) and attachVocabulary(conn, cached_path, "cached_db")
-+        local cached_columns = cached and vocabularyColumns(conn, "cached_db") or {}
-+        cached = cached_columns.word
-+        local incoming_columns
-+        if downloaded then
-+            assert(attachVocabulary(conn, income_path, "income_db"), "Downloaded vocabulary has no schema")
-+            incoming_columns = vocabularyColumns(conn, "income_db")
-+            assert(incoming_columns.word and incoming_columns.create_time and incoming_columns.due_time,
-+                "Downloaded vocabulary has an invalid schema")
-+            if cached_columns.id and not incoming_columns.id then
-+                conflict_kind = "legacy"
-+                error("Downloaded Vocabulary was rewritten in an older format")
-+            end
-+        end
-+
-+        conn:exec("BEGIN IMMEDIATE")
-+        started = true
-+        migrateVocabulary(conn)
-+        if downloaded then
-+            local incoming_title
-+            if incoming_columns.title_id then
-+                assert(tableColumns(conn, "income_db", "title").name, "Downloaded vocabulary has no title table")
-+                conn:exec("INSERT OR IGNORE INTO main.title (name) SELECT name FROM income_db.title WHERE name IS NOT NULL")
-+                -- Map incoming book groups by name without writing the downloaded file.
-+                incoming_title = "(SELECT main.title.id FROM main.title JOIN income_db.title AS remote_title"
-+                    .. " ON main.title.name = remote_title.name WHERE remote_title.id = income_db.vocabulary.title_id)"
-+            elseif incoming_columns.book_title then
-+                conn:exec("INSERT OR IGNORE INTO main.title (name) SELECT DISTINCT book_title FROM income_db.vocabulary WHERE book_title IS NOT NULL")
-+                incoming_title = "(SELECT id FROM main.title WHERE name = income_db.vocabulary.book_title)"
-+            end
-+            stageVocabulary(conn, "incoming_vocabulary", "income_db", incoming_columns, incoming_title)
-+            if cached then
-+                stageVocabulary(conn, "cached_vocabulary", "cached_db", cached_columns)
-+                conflict = deletionConflict(conn)
-+                if conflict then
-+                    conflict_kind = "delete-edit"
-+                    return
-+                end
-+                conn:exec([[
-+                    DELETE FROM main.vocabulary WHERE id IN (SELECT id FROM cached_vocabulary)
-+                        AND id NOT IN (SELECT id FROM incoming_vocabulary)
-+                ]])
-+            end
-+
-+            local schedule, base_join = reconcileSchedules(conn, cached)
-+            if not schedule then
-+                conflict, conflict_kind = base_join, "schedule"
-+                return
-+            end
-+            conflict = definitionConflicts(conn, incoming_columns, cached_columns)
-+            if conflict then return end
-+            mergeCards(conn, incoming_columns, cached_columns, schedule, base_join, cached)
-+        end
-+        conn:exec("COMMIT")
-+        started = false
-+        if downloaded then
-+            conn:exec("DROP TABLE temp.incoming_vocabulary; DETACH income_db")
-+            if cached then conn:exec("DROP TABLE temp.cached_vocabulary; DETACH cached_db") end
-+            conn:exec("PRAGMA temp_store = 2")
-+            local vacuum_ok, vacuum_err = pcall(conn.exec, conn, "VACUUM")
-+            if not vacuum_ok then logger.warn("Failed compacting vocab database:", vacuum_err) end
-+        end
-+    end)
-+    if conn then
-+        if started then pcall(conn.exec, conn, "ROLLBACK") end
-+        conn:close()
-+    end
-+    if not ok then logger.warn("Vocabulary sync failed:", err) end
-+    if conflict or conflict_kind then return false, conflict, conflict_kind end
-+    return ok
++    return merge({
++        sqlite = SQ3,
++        schema = Schema,
++        rules = Rules,
++        logger = logger,
++        attributes = require("libs/libkoreader-lfs").attributes,
++    }, local_path, cached_path, income_path, received)
 +end
 +
-+local function copyVocabulary(conn, path)
-+    local stmt = conn:prepare("VACUUM INTO ?")
-+    stmt:bind(path)
-+    stmt:step()
-+    stmt:close()
-+end
-+
-+local function applyMergedVocabulary(conn)
-+    migrateVocabulary(conn)
-+    local updates = {}
-+    for _, column in ipairs(vocabulary_fields) do
-+        if column ~= "id" then updates[#updates + 1] = column .. " = excluded." .. column end
-+    end
-+    conn:exec([[
-+        INSERT INTO main.title (id, name, filter)
-+            SELECT id, name, filter FROM staged.title WHERE id NOT IN (SELECT id FROM main.title);
-+        DELETE FROM main.vocabulary WHERE id NOT IN (SELECT id FROM staged.vocabulary);
-+        INSERT INTO main.vocabulary (]] .. vocabulary_field_list .. ") SELECT " .. vocabulary_field_list .. [[
-+            FROM staged.vocabulary WHERE true ON CONFLICT(id) DO UPDATE SET
-+    ]] .. table.concat(updates, ", "))
-+end
-+
-+local function cacheTarget(path)
-+    local conn
-+    local ok, target = pcall(function()
-+        conn = SQ3.open(path, "ro")
-+        return conn:rowexec("SELECT target FROM kindlehf_sync_target LIMIT 1")
-+    end)
-+    if conn then conn:close() end
-+    return ok and target or nil
-+end
-+
-+local function identifyCache(path, target)
-+    assert(target:match("^[0-9a-f]+$"), "Invalid vocabulary sync target")
-+    local conn = SQ3.open(path, "rw")
-+    local ok, err = pcall(conn.exec, conn, [[
-+        CREATE TABLE IF NOT EXISTS kindlehf_sync_target (target TEXT PRIMARY KEY NOT NULL);
-+        DELETE FROM kindlehf_sync_target;
-+        INSERT INTO kindlehf_sync_target VALUES (']] .. target .. "');")
-+    conn:close()
-+    if not ok then error(err) end
-+end
-+
-+function VocabularyBuilder.withSyncFiles(local_path, sync_files, merge, target, legacy_target)
-+    assert(target, "Expected vocabulary sync target")
-+    local ffiutil = require("ffi/util")
-+    local lfs = require("libs/libkoreader-lfs")
-+    local directory = local_path .. ".sync-stage"
-+    local snapshot_path = directory .. "/original"
-+    local income_path = directory .. "/download"
-+    local upload_path = directory .. "/" .. ffiutil.basename(local_path)
-+    local cache_path = local_path .. ".sync"
-+
-+    local function removeStage()
-+        -- A merge can write both the snapshot and the downloaded database.
-+        local journal_prefix = ffiutil.basename(upload_path) .. "-mj"
-+        for name in lfs.dir(directory) do
-+            if name:sub(1, #journal_prefix) == journal_prefix then
-+                local path = directory .. "/" .. name
-+                if lfs.symlinkattributes(path, "mode") == "file" then os.remove(path) end
-+            end
-+        end
-+        for _, path in ipairs({ snapshot_path, upload_path, income_path }) do
-+            for _, suffix in ipairs({ "", "-journal", "-wal", "-shm" }) do
-+                os.remove(path .. suffix)
-+            end
-+        end
-+        return lfs.rmdir(directory)
-+    end
-+
-+    local lock, live, snapshot
-+    local started, owns_stage = false, false
-+    local ok, result = pcall(function()
-+        -- Keep the lock inode stable across syncs. SQLite releases the lock on process exit.
-+        lock = SQ3.open(local_path .. ".sync-lock")
-+        lock:exec("BEGIN IMMEDIATE")
-+        local mode = lfs.symlinkattributes(directory, "mode")
-+        if mode then
-+            assert(mode == "directory" and removeStage(), "Could not clean stale vocabulary sync directory")
-+        end
-+        assert(lfs.mkdir(directory))
-+        owns_stage = true
-+
-+        live = SQ3.open(local_path, "rw")
-+        requireSupportedSchema(live, "main")
-+        local version = live:rowexec("PRAGMA main.data_version")
-+        copyVocabulary(live, snapshot_path) -- Includes committed changes still in the WAL.
-+        snapshot = SQ3.open(snapshot_path, "ro")
-+
-+        local function mergeAttempt(path, cache, income, received)
-+            os.remove(path)
-+            copyVocabulary(snapshot, path)
-+            return merge(path, cache, income, received)
-+        end
-+
-+        local function publishAttempt(upload, path, etag)
-+            assert(attachVocabulary(live, path, "staged"))
-+            live:exec("BEGIN IMMEDIATE")
-+            started = true
-+            assert(live:rowexec("PRAGMA main.data_version") == version, "Vocabulary changed while syncing")
-+            applyMergedVocabulary(live)
-+
-+            -- Exclude local writers for this upload only. Both files keep their previous
-+            -- state if the server rejects the request or the transport raises.
-+            local status = upload(path, etag)
-+            local success = type(status) == "number" and status >= 200 and status < 300
-+            live:exec(success and "COMMIT" or "ROLLBACK")
-+            started = false
-+            live:exec("DETACH staged")
-+            if success then
-+                -- Bind the confirmed SQLite snapshot after upload. The marker stays
-+                -- local, and the snapshot and its identity are published together.
-+                identifyCache(path, target)
-+                assert(os.rename(path, cache_path))
-+            end
-+            return status
-+        end
-+
-+        -- Older installations and other cloud targets may leave an unbound .sync.
-+        -- Keep its bytes until a sync is confirmed, but do not use it as an ancestor.
-+        local identity = cacheTarget(cache_path)
-+        local confirmed_base = identity == target and cache_path or nil
-+        local legacy_base = legacy_target and identity == legacy_target and cache_path or nil
-+        return sync_files(upload_path, confirmed_base, income_path, mergeAttempt, publishAttempt, legacy_base)
-+    end)
-+
-+    local function cleanup(fn, ...)
-+        local done, problem = pcall(fn, ...)
-+        if not done then
-+            if ok then ok, result = false, problem
-+            else logger.warn("Vocabulary cleanup failed:", problem) end
-+        end
-+    end
-+    if snapshot then cleanup(snapshot.close, snapshot) end
-+    if live then
-+        if started then cleanup(live.exec, live, "ROLLBACK") end
-+        cleanup(live.close, live)
-+    end
-+    if owns_stage then
-+        local cleaned, removed = pcall(removeStage)
-+        if not cleaned or not removed then logger.warn("Could not remove vocabulary sync directory") end
-+    end
-+    if lock then cleanup(lock.close, lock) end
-+    if not ok then error(result) end
-+    return result
++function VocabularyBuilder.withSyncFiles(local_path, sync_files, reconcile, target, legacy_target)
++    return stage({
++        sqlite = SQ3,
++        schema = Schema,
++        logger = logger,
++        basename = require("ffi/util").basename,
++        lfs = require("libs/libkoreader-lfs"),
++        fs = os,
++    }, local_path, sync_files, reconcile, target, legacy_target)
  end
- 
+
  VocabularyBuilder:init()
 --- a/koreader/frontend/apps/cloudstorage/syncservice.lua
 +++ b/koreader/frontend/apps/cloudstorage/syncservice.lua
-@@ -72,7 +72,7 @@
+@@ -11,6 +11,11 @@
+ local util = require("util")
+
+ local _ = require("gettext")
++
++local storage = DataStorage:getDataDir() .. "/patches/kindlehf/vocabulary/storage/"
++local Policy = dofile(storage .. "sync-policy.lua")
++local transport = dofile(storage .. "transport.lua")
++local exchange = dofile(storage .. "exchange.lua")
+
+ local server_types = {
+     dropbox = _("Dropbox"),
+@@ -72,7 +77,7 @@
          text = _("Add service"),
          bold = true,
          callback = function()
@@ -1994,7 +1290,7 @@
              local onClose = cloud_storage.onClose
              cloud_storage.onClose = function(this)
                  onClose(this)
-@@ -121,21 +121,28 @@
+@@ -121,21 +126,28 @@
  -- After merging, the income file is no longer needed and is deleted. The local file is uploaded and then a copy of it is saved
  -- and renamed to replace the old cached file (thus the naming). The cached file stays (in the same folder) till being replaced
  -- in the next round.
@@ -2028,7 +1324,7 @@
 
      local fail_msg = _("Something went wrong when syncing, please check your network connection and try again later.")
      local show_msg = function(msg)
-@@ -149,53 +156,170 @@
+@@ -149,53 +161,49 @@
          show_msg(_("Wrong server type."))
          return
      end
@@ -2040,138 +1336,7 @@
 -        token = api:getAccessToken(server.password, server.address)
 -    end
 -    while code_response == 412 do
-+    local function sync_files(upload_path, cached_file_path, income_file_path, merge, publish, legacy_base)
-+        local is_dropbox = server.type == "dropbox"
-+        local api = is_dropbox and require("apps/cloudstorage/dropboxapi") or require("apps/cloudstorage/webdavapi")
-+        local token = server.password
-+        if is_dropbox and server.address and server.address ~= "" then
-+            token = api:getAccessToken(server.password, server.address)
-+        end
-+        local function pathFor(name)
-+            if is_dropbox then
-+                local url_base = server.url:sub(-1) == "/" and server.url or server.url.."/"
-+                return url_base .. name
-+            end
-+            return api:getJoinedPath(api:getJoinedPath(server.address, server.url), name)
-+        end
-+        local remote_path = pathFor(remote_name)
-+
-+        local function upload(path, validator, create_only)
-+            if is_dropbox then
-+                if publish then
-+                    local code, conflict = api:uploadFile(remote_path, token, path, nil, nil, {
-+                        revision = validator,
-+                        create_only = create_only,
-+                    })
-+                    return conflict and 412 or code
-+                end
-+                local url_base = server.url == "/" and "" or server.url
-+                return api:uploadFile(url_base, token, path, validator, true)
-+            end
-+            return api:uploadFile(remote_path, server.username, server.password, path, validator, create_only)
-+        end
-+
-+        local function download(path)
-+            os.remove(income_file_path)
-+            local code, validator, missing
-+            if is_dropbox then
-+                code, validator, missing = api:downloadFile(path, token, income_file_path, nil, publish ~= nil)
-+                if not publish then missing = code == 404 or code == 409 end
-+            else
-+                code, validator = api:downloadFile(path, server.username, server.password, income_file_path)
-+                missing = code == 404
-+            end
-+            return code, validator, missing
-+        end
-+
-+        local function validValidator(validator)
-+            return type(validator) == "string" and (is_dropbox or validator:match('^"[^"%z\1-\32\127]*"$') ~= nil)
-+        end
-+
-+        local function matchesUpload(path)
-+            local ok, code, validator = pcall(download, remote_path)
-+            if not ok or code ~= 200 or not validValidator(validator) then return false end
-+            local staged = io.open(path, "rb")
-+            if not staged then return false end
-+            local received = io.open(income_file_path, "rb")
-+            if not received then
-+                staged:close()
-+                return false
-+            end
-+            local equal = false
-+            while true do
-+                local left, left_err = staged:read(64 * 1024)
-+                local right, right_err = received:read(64 * 1024)
-+                if left_err or right_err or left ~= right then break end
-+                if not left then
-+                    equal = true
-+                    break
-+                end
-+            end
-+            staged:close()
-+            received:close()
-+            return equal
-+        end
-+
-+        local code_response = 412 -- Write precondition failed.
-+        local attempts = 0
-+        while code_response == 412 and (not publish or attempts < 3) do
-+            attempts = attempts + 1
-+            local validator, missing
-+            code_response, validator, missing = download(remote_path)
-+            if code_response ~= 200 and not missing then
-+                show_msg()
-+                return
-+            end
-+            local received = code_response == 200
-+            local base = cached_file_path
-+            if publish then
-+                if missing then
-+                    -- Import only when first creating the versioned remote file.
-+                    if legacy_name and not cached_file_path then
-+                        local legacy_status, _, legacy_missing = download(pathFor(legacy_name))
-+                        if legacy_status == 200 then
-+                            received = true
-+                            base = legacy_base
-+                        elseif legacy_missing then
-+                            os.remove(income_file_path)
-+                        else
-+                            show_msg()
-+                            return
-+                        end
-+                    else
-+                        os.remove(income_file_path)
-+                    end
-+                    -- The validator belongs to the new path, which was absent.
-+                    validator = nil
-+                elseif not validValidator(validator) then
-+                    require("logger").warn("sync service: remote file has no usable write validator")
-+                    show_msg()
-+                    return
-+                end
-+            end
-+            local ok, cb_return, result = pcall(merge, upload_path, base, income_file_path, publish and received)
-+            if not ok or not cb_return then
-+                if not (ok and publish and result == "conflict-reported") then show_msg() end
-+                if not ok then require("logger").err("sync service callback failed:", cb_return) end
-+                return
-+            end
-+            if publish then
-+                code_response = publish(function(path, revision)
-+                    local sent, status = pcall(upload, path, revision, missing)
-+                    if sent and (status == 200 or status == 201 or status == 204
-+                        or (type(status) == "number" and status >= 300 and status < 500)) then
-+                        return status
-+                    end
-+                    -- A lost or asynchronous response can follow a committed upload.
-+                    -- Confirm the exact bytes before committing the local merge.
-+                    if matchesUpload(path) then return 200 end
-+                end, upload_path, validator)
-+            else
-+                code_response = upload(upload_path, validator)
-+            end
-+        end
-         os.remove(income_file_path)
+-        os.remove(income_file_path)
 -        if server.type == "dropbox" then
 -            local url_base = server.url:sub(-1) == "/" and server.url or server.url.."/"
 -            code_response, etag = api:downloadFile(url_base..file_name, token, income_file_path)
@@ -2182,7 +1347,20 @@
 -        end
 -        if code_response ~= 200 and code_response ~= 404
 -           and not (server.type == "dropbox" and code_response == 409) then
-+        if type(code_response) == "number" and code_response >= 200 and code_response < 300 then
++    local function sync_files(upload_path, cached_file_path, income_file_path, merge, publish, legacy_base)
++        local is_dropbox = server.type == "dropbox"
++        local api = is_dropbox and require("apps/cloudstorage/dropboxapi") or require("apps/cloudstorage/webdavapi")
++        local remote = transport(api, server, remote_name, income_file_path, publish)
++        local synced, reported, problem = exchange(remote, {
++            upload = upload_path,
++            cache = cached_file_path,
++            income = income_file_path,
++            merge = merge,
++            publish = publish,
++            legacy_name = legacy_name,
++            legacy_base = legacy_base,
++        }, Policy, require("logger"))
++        if synced then
 +            if not publish then
 +                os.remove(cached_file_path)
 +                ffiutil.copyFile(upload_path, cached_file_path)
@@ -2193,16 +1371,14 @@
 +            })
 +            return true
 +        end
-+        show_msg()
++        if not reported then show_msg() end
++        if problem ~= nil then require("logger").err("sync service callback failed:", problem) end
 +    end
 +
 +    if with_sync_files then
 +        local ok, err = pcall(function()
 +            local function identifyTarget(name)
-+                local fields = { server.type, server.address or "", server.url or "", server.username or "", name }
-+                -- Dropbox credentials select the account and app namespace. Fingerprint
-+                -- that configuration without storing the credentials in the cache.
-+                if server.type == "dropbox" then fields[#fields + 1] = server.password or "" end
++                local fields = Policy.targetFields(server, name)
 +                return require("ffi/sha2").sha256(require("json").encode(fields))
 +            end
 +            local legacy_target = legacy_name and identifyTarget(legacy_name)
@@ -2264,43 +1440,19 @@
      socketutil:reset_timeout()
 --- a/koreader/frontend/apps/cloudstorage/dropboxapi.lua
 +++ b/koreader/frontend/apps/cloudstorage/dropboxapi.lua
-@@ -106,37 +106,107 @@
+@@ -106,37 +106,58 @@
      logger.warn("DropBoxApi: error:", result_response)
  end
 
 -function DropBoxApi:downloadFile(path, token, local_path, progress_callback)
 -    local data1 = "{\"path\": \"" .. path .. "\"}"
-+local ERROR_BODY_LIMIT = 65536
-+
-+local function decodeObject(body)
-+    if type(body) ~= "string" then return end
-+    local ok, result = pcall(JSON.decode, body)
-+    if ok and type(result) == "table" then return result end
-+end
-+
-+local function tag(value)
-+    return type(value) == "table" and value[".tag"] or value
-+end
-+
-+local function pathError(body)
-+    local result = decodeObject(body)
-+    local err = result and result.error
-+    if type(err) == "table" and tag(err) == "path" then return err.path end
-+end
-+
-+local function encodeArguments(url, arguments)
-+    local data = JSON.encode(arguments)
-+    -- Dropbox-API-Arg only accepts ASCII. The arg query parameter accepts UTF-8.
-+    if data:find("[\127-\255]") then
-+        return url .. "?arg=" .. require("socket.url").escape(data)
-+    end
-+    return url, data
-+end
++local storage = require("datastorage"):getDataDir() .. "/patches/kindlehf/vocabulary/storage/"
++local Conditional = dofile(storage .. "dropbox.lua")(JSON)
 +
 +function DropBoxApi:downloadFile(path, token, local_path, progress_callback, validate_revision)
 +    local url, data = API_DOWNLOAD_FILE
 +    if validate_revision then
-+        url, data = encodeArguments(url, { path = path })
++        url, data = Conditional.encode(url, { path = path })
 +    else
 +        data = "{\"path\": \"" .. path .. "\"}"
 +    end
@@ -2328,22 +1480,7 @@
          logger.warn("DropBoxApi: cannot download file:", status or code)
      end
 +    if validate_revision then
-+        if code == 200 then
-+            local metadata = decodeObject((headers or {})["dropbox-api-result"])
-+            local rev = metadata and metadata.rev
-+            if type(rev) == "string" and #rev >= 9 and rev:match("^[0-9a-f]+$") then
-+                return code, rev
-+            end
-+        elseif code == 409 then
-+            local response = io.open(local_path, "rb")
-+            if response then
-+                local body = response:read(ERROR_BODY_LIMIT + 1)
-+                response:close()
-+                local missing = body and #body <= ERROR_BODY_LIMIT and tag(pathError(body)) == "not_found"
-+                return code, nil, missing
-+            end
-+        end
-+        return code
++        return Conditional.downloaded(code, headers, local_path)
 +    end
      return code, (headers or {}).etag
  end
@@ -2357,17 +1494,7 @@
 +    local url, data, sink = API_UPLOAD_FILE
 +    local response = {}
 +    if condition then
-+        -- Scoped sync uses the absolute path and revision of the downloaded bytes.
-+        local mode = condition.create_only and "add" or { [".tag"] = "update", update = assert(condition.revision) }
-+        url, data = encodeArguments(url, { path = path, mode = mode, autorename = false, strict_conflict = true })
-+        local size = 0
-+        sink = function(chunk)
-+            if chunk then
-+                size = size + #chunk
-+                if size <= ERROR_BODY_LIMIT then response[#response + 1] = chunk end
-+            end
-+            return 1
-+        end
++        url, data, sink = Conditional.upload(url, path, condition, response)
 +    else
 +        data = "{\"path\": \"" .. path .. "/" .. ffiUtil.basename(file_path) ..
 +            "\",\"mode\":" .. (overwrite and "\"overwrite\"" or "\"add\"") ..
@@ -2383,7 +1510,7 @@
          method  = "POST",
          headers = {
              ["Authorization"]   = "Bearer ".. token,
-@@ -145,11 +215,16 @@
+@@ -145,11 +166,15 @@
              ["Content-Length"]  = lfs.attributes(file_path, "size"),
              ["If-Match"]        = etag,
          },
@@ -2396,8 +1523,7 @@
          logger.warn("DropBoxApi: cannot upload file:", status or code)
 +    end
 +    if condition and code == 409 then
-+        local err = pathError(table.concat(response))
-+        return code, type(err) == "table" and tag(err) == "conflict" and tag(err.conflict) == "file"
++        return code, Conditional.conflict(response)
      end
      return code
  end

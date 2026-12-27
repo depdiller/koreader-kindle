@@ -1,4 +1,3 @@
-local UIManager = require("ui/uimanager")
 local Device = require("device")
 local Screen = Device.screen
 local Font = require("ui/font")
@@ -14,30 +13,13 @@ local BottomContainer = require("ui/widget/container/bottomcontainer")
 local TitleBar = require("ui/widget/titlebar")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
-local ScrollTextWidget = require("ui/widget/scrolltextwidget")
-local _ = require("gettext")
 local Layout = require("kindle_action_layout")
-local empty_sub_face = Font:getFace("xx_smallinfofont")
 local FLOAT_MARGIN = Screen:scaleBySize(16)
 local touchTarget = Layout.target
 
--- Build native chrome before binding feature methods. The first render needs
--- the measured title/footer and the complete set of handlers.
-return function(vbw, Strip, bind)
-    -- Floating window dimensions
-    local border_w = Size.border.window
-    local frame_w = Screen:getWidth() - FLOAT_MARGIN * 2
-    local frame_h = Screen:getHeight() - FLOAT_MARGIN * 2
-    -- Content area inside inner_frame (border_w on each side)
-    local inner_w = frame_w - border_w * 2
-    local inner_h = frame_h - border_w * 2
-    vbw._float_w = inner_w
-    vbw._float_h = inner_h
-    vbw.dimen = Geom:new{ w = Screen:getWidth(), h = Screen:getHeight() }
+local installPanel = dofile(require("datastorage"):getDataDir() .. "/patches/kindlehf/vocabulary/panel.lua")
 
-    local padding = Size.padding.large
-    vbw.item_width = inner_w - 2 * padding
-
+local function buildTitle(vbw, inner_w)
     -- Rebuild title bar with new width
     vbw.title_bar = TitleBar:new{
         width = inner_w,
@@ -74,15 +56,10 @@ return function(vbw, Strip, bind)
         VerticalSpan:new{ width = Size.padding.default },
     }
     vbw._title_height = title_panel:getSize().h
-    if vbw.key_events.Close then
-        -- Keep the original key event table intact until initialization succeeds.
-        local events = {}
-        for key, value in pairs(vbw.key_events) do events[key] = value end
-        events.Back = events.Close
-        events.Close = nil
-        vbw.key_events = events
-    end
+    return title_panel
+end
 
+local function buildFooter(vbw, inner_w, inner_h)
     -- Rebuild footer (temporarily set dimen to float size for width calculations)
     vbw.page_info = HorizontalGroup:new{}
     vbw.footer_left = nil
@@ -108,60 +85,10 @@ return function(vbw, Strip, bind)
     }
     vbw._overlay_footer = footer
     vbw._overlay_footer_paintTo = footer.paintTo
+    return float_dimen, footer
+end
 
-    vbw.main_content = VerticalGroup:new{}
-
-    function vbw:_showOverlayFooter(visible)
-        if not self._overlay_footer then return end
-        if visible then
-            self._overlay_footer.paintTo = self._overlay_footer_paintTo
-        else
-            self._overlay_footer.paintTo = function() end
-        end
-    end
-
-    function vbw:_appendButtons(specs, height, rule_below)
-        local group, buttons = Strip.row(self.item_width, height, specs)
-        local rule = Strip.rule(self.item_width)
-        local panel = VerticalGroup:new{ align = "center" }
-        if not rule_below then table.insert(panel, rule) end
-        table.insert(panel, group)
-        if rule_below then table.insert(panel, rule) end
-        table.insert(self.layout, buttons)
-        table.insert(self.main_content, CenterContainer:new{
-            dimen = Geom:new{ w = self._float_w, h = panel:getSize().h }, panel,
-        })
-    end
-
-    function vbw:_showState(title, text, buttons)
-        self.review_quote_widget = nil
-        self.review_answer_widget = nil
-        self.main_content:clear()
-        if self._main_group then self._main_group:resetLayout() end
-        self.layout = {}
-        self:_showOverlayFooter(false)
-        self.title_bar:setTitle(title, true)
-        local usable_h = self._float_h - self._title_height - touchTarget() - Strip.rule_height
-            - 2 * Size.padding.default
-        local body = text and text ~= "" and ScrollTextWidget:new{
-            text = text, face = empty_sub_face, auto_para_direction = true, dialog = self,
-            width = self.item_width, height = usable_h,
-        } or VerticalSpan:new{ width = usable_h }
-        table.insert(self.main_content, CenterContainer:new{
-            dimen = Geom:new{ w = self._float_w, h = usable_h },
-            body,
-        })
-        table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
-        if #buttons == 1 then buttons[1][3] = true end
-        self:_appendButtons(buttons, touchTarget())
-        table.insert(self.main_content, VerticalSpan:new{ width = Size.padding.default })
-        UIManager:setDirty(self, function() return "ui", self.dimen end)
-    end
-
-    bind(vbw)
-    -- Build floating window frame
-    vbw:_populateItems()
-
+local function mountFrame(vbw, title_panel, float_dimen, footer, frame_w, frame_h)
     local main_group = VerticalGroup:new{
         title_panel,
         vbw.main_content,
@@ -177,7 +104,7 @@ return function(vbw, Strip, bind)
         width = frame_w,
         height = frame_h,
         padding = 0,
-        bordersize = border_w,
+        bordersize = Size.border.window,
         radius = 0,
         background = Blitbuffer.COLOR_WHITE,
         content_with_footer,
@@ -192,4 +119,39 @@ return function(vbw, Strip, bind)
     }
 
     vbw.covers_fullscreen = false -- The margins show the underlying window.
+end
+
+-- Build native chrome before binding feature methods. The first render needs
+-- the measured title/footer and the complete set of handlers.
+return function(vbw, Strip, bind)
+    -- Floating window dimensions
+    local border_w = Size.border.window
+    local frame_w = Screen:getWidth() - FLOAT_MARGIN * 2
+    local frame_h = Screen:getHeight() - FLOAT_MARGIN * 2
+    -- Content area inside inner_frame (border_w on each side)
+    local inner_w = frame_w - border_w * 2
+    local inner_h = frame_h - border_w * 2
+    vbw._float_w = inner_w
+    vbw._float_h = inner_h
+    vbw.dimen = Geom:new{ w = Screen:getWidth(), h = Screen:getHeight() }
+
+    local padding = Size.padding.large
+    vbw.item_width = inner_w - 2 * padding
+
+    local title_panel = buildTitle(vbw, inner_w)
+    if vbw.key_events.Close then
+        -- Keep the original key event table intact until initialization succeeds.
+        local events = {}
+        for key, value in pairs(vbw.key_events) do events[key] = value end
+        events.Back = events.Close
+        events.Close = nil
+        vbw.key_events = events
+    end
+
+    local float_dimen, footer = buildFooter(vbw, inner_w, inner_h)
+    vbw.main_content = VerticalGroup:new{}
+    installPanel(vbw, Strip)
+    bind(vbw)
+    vbw:_populateItems()
+    mountFrame(vbw, title_panel, float_dimen, footer, frame_w, frame_h)
 end
