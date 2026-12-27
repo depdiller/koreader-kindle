@@ -5,6 +5,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from .package import ROOT, RELEASES, compatible, digest
 from .harness import Device
+from .usb import Volume, identify, unpack
 
 
 def index_row(n, checksum=None):
@@ -85,6 +86,16 @@ def history_cycle(root, stock, new, history, kit, sync, suites):
     profiles = {s.number: compatible(s, new) for s in history}
     d = Device(root, kit, stock, usb=True)
     bridge(d)
+    files = unpack(kit, digest(kit))
+    media = Volume(d.storage)
+    assert identify(media, files) == "39 (stock)"
+    for earlier in history:
+        # The old, unpatched DB is supported as a source only on stock 39.
+        try:
+            identify(earlier.archive, files)
+        except ValueError:
+            continue
+        raise AssertionError(f"Incorrect stock profile: {earlier.number}")
     options = sorted(profiles, reverse=True)
     select(d, "39", options)
     d.verify(stock, new)
@@ -96,6 +107,7 @@ def history_cycle(root, stock, new, history, kit, sync, suites):
         print(f"Checking picker {39-i} -> {n} + Sync", flush=True)
         select(d, str(39-i), options[i:], n)
         d.verify(profiles[n], new)
+        assert identify(media, files) == n + " + Sync"
         d.click("status", f"Verified KOReader 2025.10-{n} + Sync")
         suites(d, stock, n)
     select(d, options[-1], [])

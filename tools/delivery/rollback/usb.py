@@ -15,7 +15,10 @@ FILES = ("bin/schema.lua", "bin/rollback.sh", "bin/catalog.lua", "bin/picker.lua
          "bin/v3-39.zip", "bin/v3-40.zip", "menu.json", "config.xml")
 # Only read program files. The on-device command verifies every managed file
 # before switching, including the rest of the selected profile.
-PROBES = (DB, "koreader/ffi/util.lua", "extensions/koreader/bin/koreader-ext.sh")
+# The DB, FFI and updater bytes are identical across stock 36-39.
+# The card patch distinguishes those builds and their + Sync counterparts.
+PROBES = (DB, "koreader/ffi/util.lua", "extensions/koreader/bin/koreader-ext.sh",
+          "koreader/patches/27-vocab-anki.lua")
 
 
 def unpack(blob, expected, *, legacy=False):
@@ -43,7 +46,7 @@ def identify(storage, files):
     for name in files:
         if name.endswith(".zip") and name not in FILES:
             number = name.removeprefix("bin/v3-").removesuffix(".zip")
-            profiles.append(("compatible + Sync", number, "target.state"))
+            profiles.append((number + " + Sync", number, "target.state"))
     for label, route, state in profiles:
         with ZipFile(BytesIO(files[f"bin/v3-{route}.zip"])) as archive:
             lines = archive.read(state).decode().splitlines()[1:]

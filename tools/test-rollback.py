@@ -19,6 +19,7 @@ from delivery.rollback.package import DB, KUAL, Release, assemble, compatible, d
 def example(number, script):
     files = {DB: number.encode(), FIRST: number.encode(), SECOND: b"v" + number.encode(),
              LAUNCHER: LAUNCH_STUB + b'exit 0\n    ./reader.lua "$@" >>crash.log 2>&1\n',
+             "koreader/patches/27-vocab-anki.lua": number.encode(),
              SCRIPT: script, "koreader/data/ca-bundle.crt": b"test", "koreader/ffi/util.lua": number.encode(),
              MENU: b"{}", (ADDED if number == "40" else RETIRED): b"unique"}
     manifest = lines(files).encode()
