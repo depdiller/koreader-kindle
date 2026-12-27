@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import sqlite3
 import subprocess
+import sys
 import tempfile
 from zipfile import ZipFile
 
@@ -143,6 +144,14 @@ def build_row(directory, root, archives, write=False):
 
 
 def main():
+    if sys.argv[1:2] == ["--check-archive"]:
+        check = argparse.ArgumentParser(description="Verify the candidate before launching UI tests.")
+        check.add_argument("--check-archive", required=True, type=Path)
+        _, traces = replay(check.parse_args().check_archive, candidate=True)
+        if "legacy" not in traces or "duplicates" not in traces:
+            check.error("Incomplete packaged Vocabulary read replay")
+        print("Packaged Vocabulary migration and read-only traces verified")
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--evidence-root", type=Path, required=True)

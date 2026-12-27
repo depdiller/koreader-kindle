@@ -62,6 +62,9 @@ mkdir "$temp/assistant-action-ids"
 luajit tools/test-koassistant-action-ids.lua "$temp/install/koreader/frontend" \
     "$temp/install/koreader/plugins/koassistant.koplugin" "$temp/assistant-action-ids"
 luajit tools/test-vocab-queries.lua "$temp/install/koreader" "$temp/vocab-queries.sqlite3"
+# Replay the isolated archive imports before starting any expensive UI jobs.
+# The final evidence step also compares the traces with the released ZIP.
+python3 -B tools/check_vocab_reads.py --check-archive "$temp/first/kindle.zip"
 # CI reuses the already verified release for the mixed-client sync cases.
 if [[ -n ${KINDLEHF_VOCAB_V2_PEER_ZIP:-} ]]; then
     unzip -q "$KINDLEHF_VOCAB_V2_PEER_ZIP" 'koreader/*' -d "$temp/peer"

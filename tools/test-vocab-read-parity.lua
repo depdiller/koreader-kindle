@@ -27,6 +27,9 @@ if by_id then
     }
     package.loaded.device = { canUseWAL = function() return false end }
     package.loaded.logger = { dbg = function() end }
+    -- Opening the packaged DB loads sync code even for a migration.
+    -- Use the same shipped JSON decoder for migration and read-only queries.
+    package.loaded.json = require("dkjson")
     if mode == "migrate" then
         local db = dofile(install .. "/plugins/vocabbuilder.koplugin/db.lua")
         assert(db.path == database)
@@ -36,9 +39,6 @@ if by_id then
     for _, name in ipairs({ "ui/event", "libs/libkoreader-lfs", "util" }) do
         package.loaded[name] = {}
     end
-    -- The evidence host has no LPeg. Use the archive's pure Lua decoder
-    -- for these JSON arrays, keeping the real source and SQL predicates.
-    package.loaded.json = require("dkjson")
     dofile(install .. "/patches/26-vocab-notes.lua")
     completeCards = assert(package.loaded.vocab_notes.completeCardCondition)
 end
