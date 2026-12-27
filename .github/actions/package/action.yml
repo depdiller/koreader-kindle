@@ -38,8 +38,22 @@ runs:
         /usr/bin/python3 tools/test-native-pdf-evidence.py
         /usr/bin/python3 tools/test-display.py
         /usr/bin/python3 tools/test-compare-install.py
+    - name: Build and reproduce the main reference for parity
+      shell: bash
+      run: |
+        main="$RUNNER_TEMP/main-reference"
+        TZ=UTC python3 tools/build.py --ref "$MAIN_PARITY_REF" --distribution --package kindle.zip --output "$main"
+        TZ=Pacific/Honolulu python3 tools/build.py --ref "$MAIN_PARITY_REF" --distribution --package kindle.zip \
+          --output "$RUNNER_TEMP/repeated-main"
+        cmp "$main/kindle.zip" "$RUNNER_TEMP/repeated-main/kindle.zip"
+        mv "$RUNNER_TEMP/repeated-main/kindle.zip" "$main/repeat-kindle.zip"
+        python3 tools/build.py --ref "$MAIN_PARITY_REF" --addons-only --with-koassistant \
+          --output "$RUNNER_TEMP/main-addons-only"
+        python3 tools/regression_evidence.py inventory "$RUNNER_TEMP/main-addons-only" > "$main/addons-only.json"
     - name: Verify the full installation archive
       shell: bash
+      env:
+        KINDLEHF_VOCAB_V2_PEER_ZIP: ${{ runner.temp }}/main-reference/kindle.zip
       run: bash tools/check.sh --output "$RUNNER_TEMP/checked-package"
     - name: Verify native PDF rollback and retry from the checked ARM archive
       shell: bash
@@ -56,18 +70,6 @@ runs:
           kindlehf-verify python3 /tools/test-kindle-launch.py \
           /package/kindle.zip --sha256-file /package/SHA256SUMS \
           > "$RUNNER_TEMP/checked-package/launcher.json"
-    - name: Build and reproduce the main reference for parity
-      shell: bash
-      run: |
-        main="$RUNNER_TEMP/main-reference"
-        TZ=UTC python3 tools/build.py --ref "$MAIN_PARITY_REF" --distribution --package kindle.zip --output "$main"
-        TZ=Pacific/Honolulu python3 tools/build.py --ref "$MAIN_PARITY_REF" --distribution --package kindle.zip \
-          --output "$RUNNER_TEMP/repeated-main"
-        cmp "$main/kindle.zip" "$RUNNER_TEMP/repeated-main/kindle.zip"
-        mv "$RUNNER_TEMP/repeated-main/kindle.zip" "$main/repeat-kindle.zip"
-        python3 tools/build.py --ref "$MAIN_PARITY_REF" --addons-only --with-koassistant \
-          --output "$RUNNER_TEMP/main-addons-only"
-        python3 tools/regression_evidence.py inventory "$RUNNER_TEMP/main-addons-only" > "$main/addons-only.json"
     - name: Save the exact main reference
       id: main-artifact
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

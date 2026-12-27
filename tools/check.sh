@@ -62,6 +62,11 @@ mkdir "$temp/assistant-action-ids"
 luajit tools/test-koassistant-action-ids.lua "$temp/install/koreader/frontend" \
     "$temp/install/koreader/plugins/koassistant.koplugin" "$temp/assistant-action-ids"
 luajit tools/test-vocab-queries.lua "$temp/install/koreader" "$temp/vocab-queries.sqlite3"
+# CI reuses the already verified release for the mixed-client sync cases.
+if [[ -n ${KINDLEHF_VOCAB_V2_PEER_ZIP:-} ]]; then
+    unzip -q "$KINDLEHF_VOCAB_V2_PEER_ZIP" 'koreader/*' -d "$temp/peer"
+    export KINDLEHF_VOCAB_V2_PEER="$temp/peer/koreader"
+fi
 mkdir "$temp/vocab-sync"
 luajit tools/test-vocab-sync.lua "$temp/install/koreader" "$temp/vocab-sync"
 if [[ -n "$output" ]]; then
