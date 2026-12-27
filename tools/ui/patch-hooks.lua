@@ -8,6 +8,9 @@ local time = require("ui/time")
 local audit = assert(_G.KINDLE_PATCH_AUDIT)
 local output = assert(os.getenv("KINDLE_TEST_OUTPUT"))
 local metrics = assert(io.open(output .. "/memory.tsv", "w"))
+-- Opening the library can fork a helper. It must not flush a copy of
+-- Book A's header and sample when it exits.
+assert(metrics:setvbuf("no"))
 metrics:write("stage\trss_kib\tlua_kib\n")
 local show, prepare
 local expected = {
@@ -73,7 +76,7 @@ local function verify_owner(owner)
     local proc = assert(io.open("/proc/self/status"))
     local rss = assert(proc:read("*a"):match("VmRSS:%s+(%d+)"))
     proc:close()
-    metrics:write(audit.stage, "\t", rss, "\t", collectgarbage("count"), "\n")
+    assert(metrics:write(audit.stage, "\t", rss, "\t", collectgarbage("count"), "\n"))
     audit.record("ready", "window", "correct-owner")
 end
 
@@ -88,6 +91,13 @@ expect("book A", function() return ReaderUI.instance end, function(book)
     assert(file:write("A different book for the plugin hook test.\n"))
     assert(file:close())
 
+    -- The first measurement must be visible outside the writer before
+    -- the owner transition. Keep the final exact-order check independent.
+    local published = assert(io.open(output .. "/memory.tsv", "r"))
+    local header, sample = published:read("*l", "*l")
+    assert(published:close())
+    assert(header == "stage\trss_kib\tlua_kib" and sample and sample:match("^book%-a\t"),
+        "Book A memory sample was not published before opening the library")
     audit.stage = "library"
     book:onHome()
     expect("the library", function() return FileManager.instance end, function(library)

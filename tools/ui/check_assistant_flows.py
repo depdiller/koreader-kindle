@@ -117,10 +117,10 @@ def ebook_fixtures(directory: Path) -> tuple[Path, Path]:
     return single, epub
 
 
-def metadata(directory: Path, profile: str, scenario: str) -> Metadata:
+def metadata(directory: Path, profile: str, scenario: str, *, cycles: int) -> Metadata:
     data: Metadata = json.loads((directory / "profile.json").read_bytes())
     if (data["profile"] != profile or (data["width"], data["height"], data["dpi"]) != PROFILES[profile]
-            or data["cycles"] != 3 or data["assistant_chat"] != (None if scenario == "stream" else scenario)
+            or data["cycles"] != cycles or data["assistant_chat"] != (None if scenario == "stream" else scenario)
             or data["assistant_stream"] != (scenario == "stream") or data["legacy_russian_ui"] != (scenario == "ru")
             or data["appimage_sha256"] != APPIMAGE_SHA256[data["core"]][data["arch"]]
             or not re.fullmatch(r"[a-f0-9]{40}", data["source"])
@@ -289,7 +289,7 @@ def measure(directory: Path, case: str, profile: str) -> dict[str, object]:
     observations: dict[str, dict[str, object]] = {}
     for side in SIDES:
         folder = directory / side
-        data = metadata(folder if case == DOCUMENT else folder / "en", profile, "en")
+        data = metadata(folder if case == DOCUMENT else folder / "en", profile, "en", cycles=3)
         revision = {"source": data["source"], "distribution_sha256": data["distribution_sha256"]}
         if case == DOCUMENT:
             log = (folder / "run.log").read_text(encoding="utf-8").splitlines()
@@ -298,7 +298,7 @@ def measure(directory: Path, case: str, profile: str) -> dict[str, object]:
             reports = {DOCUMENT: inspect_document(folder, profile)}
         else:
             for scenario in SCENARIOS[1:]:
-                other = metadata(folder / scenario, profile, scenario)
+                other = metadata(folder / scenario, profile, scenario, cycles=3)
                 if any(other[key] != data[key] for key in (*revision, "appimage_sha256")):
                     raise ValueError(f"{folder}: locales or transports used different packages")
             reports = {lang: inspect_chat(folder / lang, profile, lang) for lang in SCENARIOS[:2]}
@@ -339,7 +339,7 @@ def build_row(directory: Path, case: str, profile: str, root: Path) -> dict[str,
 
     def run(side: str) -> dict[str, object]:
         log, files = evidence_files(directory, case, side)
-        data = metadata(log.parent, profile, "en")
+        data = metadata(log.parent, profile, "en", cycles=3)
         return {"status": "pass", "command_or_steps": f"tools/ui/check_assistant_flows.py --run --case {case}",
                 "log": describe(log, root), "observables": [describe(path, root) for path in files],
                 "distribution_sha256": data["distribution_sha256"], "appimage_sha256": data["appimage_sha256"],
@@ -371,7 +371,7 @@ def run_exact(directory: Path, case: str, profile: str, appimage: Path, timeout:
                             "--distribution-zip", str(archive), "--appimage", str(appimage),
                             "--profile", profile, "--timeout", str(timeout), "--output", str(output), *flags],
                            env=env, stdout=sys.stderr, check=True)
-            data = metadata(output, profile, scenario)
+            data = metadata(output, profile, scenario, cycles=3)
             if data["source"] != commit or data["distribution_sha256"] != digest:
                 raise ValueError(f"{output}: runner used a different revision or ZIP")
 

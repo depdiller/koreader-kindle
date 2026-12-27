@@ -1,9 +1,11 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from evidence_artifacts import PROFILES, REPLAY, STATE, UI, resolve
 from join_ui_evidence import GROUPS, join
+from ui import check_assistant_flows as flows
 from ui.check_row_layout import QUICK, REVIEW, require_shared_input
 
 
@@ -115,6 +117,24 @@ class ReplayLayout(unittest.TestCase):
 
 
 class SharedInput(unittest.TestCase):
+    def test_book_picker_and_chat_are_not_interchangeable(self):
+        core, images = next(iter(flows.APPIMAGE_SHA256.items()))
+        arch, digest = next(iter(images.items()))
+        w, h, dpi = flows.PROFILES["compact"]
+        stamp = dict(profile="compact", width=w, height=h, dpi=dpi,
+                     core=core, arch=arch, appimage_sha256=digest, source="a" * 40,
+                     distribution_sha256="b" * 64, assistant_chat="en",
+                     assistant_stream=False, legacy_russian_ui=False)
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            (folder / "run.log").write_text("Applying patch: x.lua\nApplying patch: y.lua\n"
+                                           "Applying patch: 299-ui-test.lua\nKINDLE_UI_TEST_OK\n")
+            for actual, other in ((1, 3), (3, 1)):
+                (folder / "profile.json").write_text(json.dumps(dict(stamp, cycles=actual)))
+                flows.metadata(folder, "compact", "en", cycles=actual)
+                with self.assertRaisesRegex(ValueError, "exact-run metadata"):
+                    flows.metadata(folder, "compact", "en", cycles=other)
+
     def test_exact_chat_and_definition_required(self):
         for case, flags, wrong in (
             (QUICK, dict(assistant_chat="en", assistant_stream=False),

@@ -185,7 +185,7 @@ def inspect_inputs(
 def observe(directory: Path, profile: str, source: str, archive: Path, root: Path) -> Observation:
     from PIL import Image, ImageChops
 
-    run = metadata(directory, profile, "en")
+    run = metadata(directory, profile, "en", cycles=1)
     if (run["source"], run["distribution_sha256"]) != (source, ui_test.checked_distribution(archive)):
         raise ValueError(f"{directory}: wrong source revision or distribution")
     if (directory / "fixture.sha256").read_text(encoding="ascii").strip() != fixture_digest():
