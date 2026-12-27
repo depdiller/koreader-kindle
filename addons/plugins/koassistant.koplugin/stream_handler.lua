@@ -166,8 +166,9 @@ function StreamHandler:showStreamDialog(backgroundQueryFunc, provider_name, mode
     -- Keep update popups deferred while any stream is active.
     Activity.start()
 
-    -- Start the subprocess
-    if not pipe.start(backgroundQueryFunc) then
+    -- Both a failed fork and a Lua error must release this stream's UI and activity.
+    local started, pid = pcall(pipe.start, backgroundQueryFunc)
+    if not started or not pid then
         logger.warn("Failed to start background query process.")
         finishStream(_("Failed to start subprocess for request"))
         return
