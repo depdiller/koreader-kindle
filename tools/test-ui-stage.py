@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+from delivery.desktop.environment import stage_assistant_ui
 from dependencies import sha256
 import run_acceptance
 import ui_test
@@ -71,6 +72,25 @@ patches.mkdir(parents=True)
         digest = ui_test.checked_distribution(args.distribution_zip) if args.distribution_zip else None
         ui_test.prepare_workspace(workspace, args, ref, version, self.pin, digest, None)
         return workspace
+
+    def test_standalone_menu_preserves_nested_imports_from_only_the_requested_source(self):
+        plugin = self.root / "addons/plugins/koassistant.koplugin"
+        ui = plugin / "koassistant_ui"
+        (ui / "export").mkdir(parents=True)
+        (plugin / "main.lua").write_text("error('not a standalone UI module')")
+        (ui / "action_menu.lua").write_text('return require("koassistant_ui.export.chooser")')
+        nested = ui / "export/chooser.lua"
+        nested.write_text("return 'pinned'")
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "addons"], cwd=self.root, check=True)
+        source = subprocess.check_output(["git", "write-tree"], cwd=self.root, text=True).strip()
+        nested.write_text("return 'local'")
+        for local, value in ((False, "pinned"), (True, "local")):
+            root = stage_assistant_ui(self.root / value, source, local)
+            self.assertFalse((root / "main.lua").exists())
+            self.assertEqual((root / "koassistant_ui/export/chooser.lua").read_text(), f"return '{value}'")
+            self.assertEqual((root / "koassistant_ui/action_menu.lua").read_bytes(),
+                             (ui / "action_menu.lua").read_bytes())
 
     def test_isolated_launch_for_each_group(self):
         for profile in run_acceptance.PROFILES:

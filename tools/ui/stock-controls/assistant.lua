@@ -102,8 +102,15 @@ end
 local function standalone(output, modules)
     assert(not package.loaded.kindle_action_layout and not package.loaded.kindle_dialog_ownership,
         "The standalone fixture loaded KindleHF shared modules")
-    local grid = dofile(modules .. "/action_grid.lua")
-    local menus = dofile(modules .. "/action_menu.lua")
+    -- Use the same module names as the plugin, including nested UI dependencies.
+    local path = package.path
+    package.path = modules .. "/?.lua;" .. path
+    local ok, grid, menus = xpcall(function()
+        assert(not package.loaded["koassistant_ui.action_grid"] and not package.loaded["koassistant_ui.action_menu"])
+        return require("koassistant_ui.action_grid"), require("koassistant_ui.action_menu")
+    end, debug.traceback)
+    package.path = path
+    if not ok then error(grid) end
     local log = assert(io.open(output .. "/standalone-assistant.tsv", "w"))
     log:write("panel\tpair-fits\twraps-at\trows\tfirst-tap\tlast-tap\n")
     checkAssistantPanel(output, grid, menus, "Quick Settings", 18, log)

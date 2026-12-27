@@ -1,7 +1,9 @@
 """Bind each requested probe to its explicit files and KOReader process environment."""
 
+from io import BytesIO
 from pathlib import Path
 import shutil
+from zipfile import ZipFile
 
 import build
 
@@ -11,18 +13,25 @@ from .vocabulary import install_vocabulary
 from .workspace import git
 
 
+def stage_assistant_ui(workspace, source, worktree):
+    """Test the plugin's own UI imports without installing its patches or entry point."""
+    project = Path("addons/plugins/koassistant.koplugin")
+    target = workspace / "standalone-assistant"
+    if worktree:
+        shutil.copytree(build.ROOT / project / "koassistant_ui", target / "koassistant_ui")
+    else:
+        archive = git("archive", "--format=zip", f"{source}:{project.as_posix()}", "koassistant_ui")
+        with ZipFile(BytesIO(archive)) as files:
+            files.extractall(target)
+    return target
+
+
 def menu_probes(env, args, assets, workspace, source):
     if args.menu_design:
         env["KINDLE_MENU_DESIGN"] = args.menu_design
         env["KINDLE_MENU_DESIGN_SCENARIO"] = str(assets / "menu-design.lua")
         if args.menu_design == "stock" and env.get("KINDLE_DESIGN_BASELINE") != "1":
-            modules = workspace / "standalone-assistant"
-            modules.mkdir()
-            for name in ("action_grid.lua", "action_menu.lua"):
-                relative = Path("addons/plugins/koassistant.koplugin/koassistant_ui") / name
-                content = ((build.ROOT / relative).read_bytes() if args.worktree
-                           else git("show", f"{source}:{relative.as_posix()}"))
-                (modules / name).write_bytes(content)
+            modules = stage_assistant_ui(workspace, source, args.worktree)
             env["KINDLE_STANDALONE_ASSISTANT_MODULES"] = str(modules)
     if args.assistant_stream:
         env["KINDLE_ASSISTANT_STREAM_SCENARIO"] = str(assets / "assistant-stream.lua")
