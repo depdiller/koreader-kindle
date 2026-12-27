@@ -163,8 +163,12 @@ local function library(reader, probe, advance, repair)
                 assert(not UI:isWidgetShown(dialog) and not fm._library_restart)
                 menu:closeMenu()
                 fm:onClose()
-                require("sui_patches").teardownAll(plugin)
-                require("sui_patches").teardownAll(readerPlugin)
+                if os.getenv("KINDLE_ACCEPT_SIDE") == "base" then
+                    -- The released plugin leaves both layers installed on close.
+                    require("sui_patches").teardownAll(plugin)
+                    require("sui_patches").teardownAll(readerPlugin)
+                end
+                -- The candidate must enter the standard library after normal close alone.
                 assert(G_reader_settings:readSetting("plugins_disabled").simpleui)
                 -- Keep the already initialized CoverBrowser class and its method originals.
                 local simple
