@@ -11,7 +11,9 @@ import subprocess
 import tempfile
 import zipfile
 
+from delivery.proof.fixtures import fixture_sha256
 from ui.check_pencil_repair import describe
+from delivery.archive.vocabulary import extract_storage
 
 
 CONTRACT = "vocab.sync-reset"
@@ -55,6 +57,7 @@ def replay(archive, harness, failing):
                     "koreader/common/json.lua",
                     "koreader/plugins/vocabbuilder.koplugin/db.lua"):
                 distribution.extract(name, root)
+        extract_storage(distribution, root / "koreader")
         scratch = root / "state"
         scratch.mkdir()
         result = subprocess.run(
@@ -109,9 +112,7 @@ def build_row(directory, root, archives, harness):
     measured = measure(directory, archives, harness, write_logs=True)
     comparison = directory / "sync-reset.json"
     comparison.write_text(json.dumps(measured, indent=2) + "\n", encoding="utf-8")
-    sha = hashlib.sha256()
-    for path in FIXTURES:
-        sha.update(hashlib.sha256((harness / path).read_bytes()).digest())
+    fixture = fixture_sha256(FIXTURES, harness)
 
     def evidence(side):
         failed = side == "base"
@@ -129,7 +130,7 @@ def build_row(directory, root, archives, harness):
         return result
 
     return {"contract": CONTRACT, "case": CASE, "profile": "host", "mode": "repair",
-            "input": {"fixture_sha256": sha.hexdigest()}, "base": evidence("base"),
+            "input": {"fixture_sha256": fixture}, "base": evidence("base"),
             "candidate": evidence("candidate"), "comparison": describe(comparison, root),
             "oracle_version": ORACLE, "normalization": [], "allowed_deltas": ALLOWED_DELTAS}
 

@@ -10,6 +10,7 @@ import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from delivery.proof.fixtures import fixture_sha256
 from ui_test import APPIMAGE_SHA256, PROFILES, checked_distribution
 from ui.check_pencil_repair import describe
 
@@ -120,10 +121,7 @@ def build_row(directory, profile, baseline, candidate, root):
     measured = measure(directory, profile, baseline, candidate)
     comparison = directory / "first-book-evidence.json"
     comparison.write_text(json.dumps(measured, indent=2) + "\n", encoding="utf-8")
-    sha = hashlib.sha256()
-    harness = Path(__file__).resolve().parents[2]
-    for path in FIXTURES:
-        sha.update(hashlib.sha256((harness / path).read_bytes()).digest())
+    fixture = fixture_sha256(FIXTURES)
 
     def run(side, revision):
         log, files = evidence_files(directory, side)
@@ -138,7 +136,7 @@ def build_row(directory, profile, baseline, candidate, root):
 
     return {
         "contract": "release.package", "case": "first-book-open", "profile": profile, "mode": "parity",
-        "input": {"fixture_sha256": sha.hexdigest()}, "base": run("base", baseline),
+        "input": {"fixture_sha256": fixture}, "base": run("base", baseline),
         "candidate": run("candidate", candidate), "comparison": describe(comparison, root),
         "oracle_version": ORACLE, "normalization": [], "allowed_deltas": [],
     }

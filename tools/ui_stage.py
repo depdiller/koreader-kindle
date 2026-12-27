@@ -21,6 +21,9 @@ def stage(root, workspace, source, distribution_digest, image, image_digest, pre
 
     recipe = [sha256(Path(__file__).with_name(name))
               for name in ("build.py", "dependencies.py", "ui_stage.py", "ui_test.py")]
+    for package in ("archive", "desktop"):
+        for module in sorted((Path(__file__).parent / "delivery" / package).glob("*.py")):
+            recipe.extend((module.name, sha256(module)))
     # Do not reuse an entry copied from a previous job or another cache root.
     scope = [str(root), str(info.st_ino), os.getenv("GITHUB_RUN_ID", ""), os.getenv("GITHUB_RUN_ATTEMPT", "")]
     inputs = [*scope, source, distribution_digest, image_digest, *recipe]

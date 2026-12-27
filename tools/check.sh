@@ -14,7 +14,8 @@ elif [[ $# -ne 0 ]]; then
 fi
 
 cd "$(dirname "$0")/.."
-for contract in tools/test-*-contract.lua; do
+python3 -B tools/check_module_boundaries.py
+for contract in tools/test-*-contract.lua tools/test-kh1-*.lua; do
     luajit "$contract"
 done
 luajit tools/test-action-rows.lua

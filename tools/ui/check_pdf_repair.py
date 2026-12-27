@@ -6,13 +6,13 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sys
 
 from pypdf import PdfReader
 
-if __package__:
-    from .check_pencil_repair import describe, tsv
-else:
-    from check_pencil_repair import describe, tsv
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from delivery.proof.fixtures import fixture_sha256
+from ui.check_pencil_repair import describe, tsv
 
 
 ORACLE = "pdf-note-rollback-v1"
@@ -149,13 +149,10 @@ def build_row(directory, action, comparison, root):
             result["assertion"] = ASSERTIONS[action]
         return result
 
-    harness = Path(__file__).resolve().parents[2]
-    fixture = hashlib.sha256()
-    for filename in FIXTURES:
-        fixture.update(hashlib.sha256((harness / filename).read_bytes()).digest())
+    fixture = fixture_sha256(FIXTURES)
     return {
         "contract": "notes.pdf-partial-write", "case": f"fail-then-{action}", "profile": data["profile"], "mode": "repair",
-        "input": {"fixture_sha256": fixture.hexdigest()},
+        "input": {"fixture_sha256": fixture},
         "base": evidence("base"), "candidate": evidence("candidate"), "comparison": describe(comparison, root),
         "oracle_version": ORACLE, "normalization": [], "allowed_deltas": ALLOWED_DELTAS,
     }

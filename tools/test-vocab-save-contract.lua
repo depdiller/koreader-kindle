@@ -43,7 +43,16 @@ package.loaded.vocab_compare = function(_, _, _, actions)
     comparison = actions
     return true
 end
-dofile((arg[1] or "addons") .. "/patches/20-vocab-selection.lua")
+local root = arg[1] or "addons"
+package.loaded.datastorage = { getDataDir = function() return root end }
+local patch = assert(loadfile(root .. "/patches/20-vocab-selection.lua"))
+-- In a source checkout module files have not yet been installed under patches/.
+setfenv(patch, setmetatable({
+    dofile = function(path)
+        if not arg[1] then path = path:gsub("^addons/patches/kindlehf/", "addons/modules/kindlehf/") end
+        return dofile(path)
+    end,
+}, { __index = _G }))()
 
 local function openComparison()
     comparison = nil

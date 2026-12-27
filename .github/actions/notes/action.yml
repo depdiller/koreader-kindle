@@ -1,0 +1,178 @@
+name: Compare previews, notes and PDF writes
+description: Compare previews, notes and PDF writes for KindleHF
+inputs:
+  profile:
+    description: KOReader screen profile
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Compare Book note, Vocabulary and stock page previews
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        baseline="$MAIN_PARITY_REF"
+        root=builds/page-preview-evidence
+        pair="$root/$PROFILE"
+        mkdir -p "$pair"/{base,candidate}
+        cp -R builds/ui-ci/notes "$pair/candidate/notes"
+        cp -R builds/ui-ci/vocabulary-definition "$pair/candidate/vocabulary"
+        python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+          --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
+          --profile "$PROFILE" --notes --output "$pair/base/notes"
+        cp -R builds/ui-ci/vocabulary-definition-baseline "$pair/base/vocabulary"
+        if [[ "$PROFILE" == compact ]]; then
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
+            --profile "$PROFILE" --lifecycle 110 --lifecycle-budget --timeout 360 --output "$pair/base/lifecycle"
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --profile "$PROFILE" --lifecycle 110 --lifecycle-budget --timeout 360 --output "$pair/candidate/lifecycle"
+        else
+          cp -R "builds/window-budget-evidence/$PROFILE/base-1" "$pair/base/lifecycle"
+          cp -R "builds/window-budget-evidence/$PROFILE/candidate-1" "$pair/candidate/lifecycle"
+        fi
+        /usr/bin/python3 tools/ui/check_page_preview.py "$pair" \
+          --profile "$PROFILE" --evidence-root "$root" > "$pair/row.json"
+    - name: Verify the note editor and stacked lookup results from both ZIPs
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        baseline="$MAIN_PARITY_REF"
+        base_zip="$RUNNER_TEMP/main-reference/kindle.zip"
+        candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+        image="$RUNNER_TEMP/KOReader.AppImage"
+        lookup="builds/lookup-results-evidence"
+        notes="builds/note-editor-evidence"
+        mkdir -p "$lookup/$PROFILE" "$notes/$PROFILE"
+        /usr/bin/python3 tools/ui/check_lookup_results.py "$lookup/$PROFILE" --profile "$PROFILE" \
+          --evidence-root "$lookup" --run --base-ref "$baseline" --base-zip "$base_zip" \
+          --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" --appimage "$image" \
+          > "$lookup/$PROFILE/row.json"
+        /usr/bin/python3 tools/ui/check_note_editor.py run --ref "$baseline" --distribution-zip "$base_zip" \
+          --profile "$PROFILE" --appimage "$image" --output "$notes/$PROFILE/base"
+        /usr/bin/python3 tools/ui/check_note_editor.py run --ref "$GITHUB_SHA" --distribution-zip "$candidate_zip" \
+          --profile "$PROFILE" --appimage "$image" --output "$notes/$PROFILE/candidate"
+        /usr/bin/python3 tools/ui/check_note_editor.py compare "$notes/$PROFILE" --profile "$PROFILE" \
+          --evidence-root "$notes" --base-ref "$baseline" --base-zip "$base_zip" \
+          --candidate-ref "$GITHUB_SHA" --candidate-zip "$candidate_zip" > "$notes/$PROFILE/row.json"
+    - name: Save note editor measurements
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: note-editor-evidence-${{ inputs.profile }}-${{ github.run_attempt }}
+        path: builds/note-editor-evidence/
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Save stacked lookup measurements
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: lookup-results-evidence-${{ inputs.profile }}-${{ github.run_attempt }}
+        path: builds/lookup-results-evidence/
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Save page preview measurements
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: page-preview-evidence-${{ inputs.profile }}-${{ github.run_attempt }}
+        path: builds/page-preview-evidence/
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Verify Simple UI and protected PDF entry
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+          --profile "$PROFILE" --library --output builds/ui-ci/library
+        python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+          --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+          --profile "$PROFILE" --library --library-layout legacy-manual --output builds/ui-ci/library-legacy
+    - name: Verify translation, original passage and selection actions
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+          --profile "$PROFILE" --translation --output builds/ui-ci/translation
+    - name: Verify EPUB, PDF and X-Ray selection
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        for scenario in epub-selection pdf-selection xray
+        do
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --profile "$PROFILE" "--$scenario" --output "builds/ui-ci/$scenario"
+        done
+    - name: Prove PDF note rollback and retry with both checked ZIPs
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        sudo apt-get install -y --no-install-recommends python3-pypdf
+        baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+        root=builds/pdf-repair-evidence
+        for action in cancel retry
+        do
+          for phase in before after
+          do
+            case="$phase-$action"
+            if python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+              --profile "$PROFILE" --pdf-selection --pdf-write-failure "$case" --output "$root/$PROFILE/base-$case"
+            then
+              echo "Baseline should fail the PDF note rollback assertion for $case." >&2
+              exit 1
+            fi
+            python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+              --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+              --profile "$PROFILE" --pdf-selection --pdf-write-failure "$case" --output "$root/$PROFILE/candidate-$case"
+          done
+          /usr/bin/python3 tools/ui/check_pdf_repair.py "$root/$PROFILE" "$action" \
+            --evidence-root "$root" --comparison "$root/$PROFILE/pdf-$action.json" > "$root/$PROFILE/row-$action.json"
+        done
+    - name: Save PDF rollback evidence in this profile
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: pdf-repair-${{ inputs.profile }}-${{ github.run_attempt }}
+        path: builds/pdf-repair-evidence/
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Compare PDF note persistence across both checked ZIPs
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        baseline="$MAIN_PARITY_REF"
+        root=builds/pdf-persistence-evidence
+        pair="$root/$PROFILE"
+        python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+          --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
+          --profile "$PROFILE" --pdf-selection --output "$pair/base"
+        cp -r builds/ui-ci/pdf-selection "$pair/candidate"
+        /usr/bin/python3 tools/ui/check_pdf_persistence.py "$pair" \
+          --profile "$PROFILE" --evidence-root "$root" > "$pair/row.json"
+    - name: Save PDF note persistence evidence in this profile
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: pdf-persistence-evidence-${{ inputs.profile }}-${{ github.run_attempt }}
+        path: builds/pdf-persistence-evidence/
+        if-no-files-found: warn
+        retention-days: 7

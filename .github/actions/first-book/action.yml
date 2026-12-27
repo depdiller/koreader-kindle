@@ -1,0 +1,60 @@
+name: Exercise first launch, upgrade and rollback
+description: Exercise first launch, upgrade and rollback for KindleHF
+inputs:
+  profile:
+    description: KOReader screen profile
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check fresh reading, update and rollback on both archived revisions
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        baseline="$MAIN_PARITY_REF"
+        root=builds/first-book-evidence
+        for format in epub pdf
+        do
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
+            --profile "$PROFILE" --first-book-open "$format" --output "$root/$PROFILE/base-first-book-$format"
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --profile "$PROFILE" --first-book-open "$format" --output "$root/$PROFILE/first-book-$format"
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --upgrade-from "$baseline" --upgrade-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
+            --profile "$PROFILE" --first-book-open "$format" --output "$root/$PROFILE/upgrade-$format"
+        done
+        python3 tools/ui/check_first_book.py "$root/$PROFILE" --profile "$PROFILE" --evidence-root "$root" \
+          --base "$baseline" --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
+          --candidate "$GITHUB_SHA" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+          > "$root/$PROFILE/row.json"
+        # Keep the older upgrade and rollback control outside the main parity rows.
+        baseline=$(python3 -c 'import json; print(json.load(open("tools/regression/catalog.json"))["reviewedBase"])')
+        root=builds/first-book-evidence/history
+        for format in epub pdf
+        do
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --profile "$PROFILE" --first-book-open "$format" --output "$root/$PROFILE/base-first-book-$format"
+          cp -r "builds/first-book-evidence/$PROFILE/first-book-$format" "$root/$PROFILE/first-book-$format"
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --upgrade-from "$baseline" --upgrade-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+            --profile "$PROFILE" --first-book-open "$format" --output "$root/$PROFILE/upgrade-$format"
+        done
+        python3 tools/ui/check_first_book.py "$root/$PROFILE" --profile "$PROFILE" \
+          --base "$baseline" --base-zip "$RUNNER_TEMP/checked-baseline/kindle.zip" \
+          --candidate "$GITHUB_SHA" --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+          > "$root/$PROFILE/comparison.json"
+    - name: Save reading evidence in this profile
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: first-book-evidence-${{ inputs.profile }}-${{ github.run_attempt }}
+        path: builds/first-book-evidence/
+        if-no-files-found: warn
+        retention-days: 7

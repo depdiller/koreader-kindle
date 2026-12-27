@@ -49,12 +49,13 @@ local dependencies = {
     ["ffi/util"] = { template = function(s, label) return (s:gsub("%%1", label)) end },
     ["ui/elements/filemanager_menu_order"] = { filemanager_settings = {} },
 }
-local env = setmetatable({
+local env
+env = setmetatable({
     G_reader_settings = settings,
     require = function(name) return assert(dependencies[name], name) end,
     dofile = function(path)
-        assert(path == "koreader/patches/kindlehf/platform/library.lua")
-        return dofile(module)
+        local name = assert(path:match("^koreader/patches/kindlehf/platform/([%w%-]+%.lua)$"), path)
+        return setfenv(assert(loadfile("addons/modules/kindlehf/platform/" .. name)), env)()
     end,
 }, { __index = _G })
 local function start(simple)

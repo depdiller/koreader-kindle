@@ -28,7 +28,18 @@
         "tools/compare_install.py",
         "tools/check.sh",
         "addons/kual/koreader-ext.sh",
-        "runtime/dependencies.json"
+        "runtime/dependencies.json",
+        "addons/kual/installed.sh",
+        "addons/kual/payload.sh",
+        "addons/kual/status.sh",
+        "addons/kual/transaction.sh",
+        "tools/check_module_boundaries.py",
+        "tools/delivery/archive",
+        "tools/delivery/device",
+        "tools/delivery/proof",
+        "tools/delivery/tests",
+        "tools/regression/koassistant-limits.json",
+        "tools/test-fixture-sources.py"
       ],
       "cases": [
         {
@@ -120,7 +131,9 @@
       "sources": [
         "addons/patches",
         "tools/build.py",
-        "tools/ui_test.py"
+        "tools/ui_test.py",
+        "tools/test-core-contract.lua",
+        "tools/test-module-bootstrap.lua"
       ],
       "cases": [
         {
@@ -147,7 +160,13 @@
       "sources": [
         "addons/modules/kindlehf/vocabulary/window.lua",
         "addons/modules/kindlehf/vocabulary/menu.lua",
-        "addons/patches/27-vocab-anki.lua"
+        "addons/patches/27-vocab-anki.lua",
+        "addons/modules/kindlehf/vocabulary/panel.lua",
+        "addons/modules/kindlehf/vocabulary/session.lua",
+        "addons/modules/kindlehf/vocabulary/window-events.lua",
+        "addons/modules/kindlehf/vocabulary/words-commands.lua",
+        "addons/modules/kindlehf/vocabulary/words-list.lua",
+        "addons/modules/kindlehf/vocabulary/words-pager.lua"
       ],
       "cases": [
         {
@@ -178,7 +197,12 @@
         "addons/modules/kindlehf/vocabulary/words-panel.lua",
         "addons/patches/27-vocab-anki.lua",
         "addons/modules/kindlehf/vocabulary/words-row.lua",
-        "addons/modules/kindlehf/vocabulary/words.lua"
+        "addons/modules/kindlehf/vocabulary/words.lua",
+        "addons/modules/kindlehf/vocabulary/words-commands.lua",
+        "addons/modules/kindlehf/vocabulary/words-list.lua",
+        "addons/modules/kindlehf/vocabulary/words-pager.lua",
+        "addons/modules/kindlehf/vocabulary/storage/book-filter.lua",
+        "addons/modules/kindlehf/vocabulary/storage/book-menu.lua"
       ],
       "cases": [
         {
@@ -212,7 +236,18 @@
         "addons/modules/kindlehf/selection/lifecycle.lua",
         "addons/modules/kindlehf/selection/refresh.lua",
         "addons/patches/2-action-layout.lua",
-        "tools/ui/highlight.lua"
+        "tools/ui/highlight.lua",
+        "addons/modules/kindlehf/selection/annotations.lua",
+        "addons/modules/kindlehf/selection/book.lua",
+        "addons/modules/kindlehf/selection/commands.lua",
+        "addons/modules/kindlehf/selection/dialogs.lua",
+        "addons/modules/kindlehf/selection/geometry.lua",
+        "addons/modules/kindlehf/selection/placement.lua",
+        "addons/modules/kindlehf/selection/session.lua",
+        "addons/modules/kindlehf/selection/submenu.lua",
+        "addons/modules/kindlehf/selection/toolbar.lua",
+        "tools/test-kh1-reading.lua",
+        "tools/ui/highlight"
       ],
       "cases": [
         {
@@ -257,7 +292,29 @@
         "addons/patches/21-tidy-dict.lua",
         "addons/patches/22-translator-highlight.lua",
         "addons/patches/23-koa-popup.lua",
-        "addons/patches/2-quote-style.lua"
+        "addons/patches/2-quote-style.lua",
+        "addons/modules/kindlehf/assistant/definition.lua",
+        "addons/modules/kindlehf/assistant/selection-actions.lua",
+        "addons/modules/kindlehf/lookup/reader-actions.lua",
+        "addons/modules/kindlehf/lookup/selection.lua",
+        "addons/modules/kindlehf/lookup/source.lua",
+        "addons/modules/kindlehf/lookup/dictionary-buttons.lua",
+        "addons/modules/kindlehf/lookup/dictionary-heading.lua",
+        "addons/modules/kindlehf/lookup/dictionary-selection.lua",
+        "addons/modules/kindlehf/lookup/dictionary-toolbar.lua",
+        "addons/modules/kindlehf/lookup/translation-commands.lua",
+        "addons/modules/kindlehf/lookup/translation-dock.lua",
+        "addons/modules/kindlehf/lookup/translation-format.lua",
+        "addons/modules/kindlehf/lookup/translation-original.lua",
+        "addons/modules/kindlehf/lookup/translation-request.lua",
+        "addons/modules/kindlehf/lookup/translation-view.lua",
+        "addons/modules/kindlehf/ui/quote-pan.lua",
+        "addons/modules/kindlehf/vocabulary/card.lua",
+        "addons/modules/kindlehf/vocabulary/comparison-scroll.lua",
+        "addons/modules/kindlehf/vocabulary/comparison.lua",
+        "addons/modules/kindlehf/vocabulary/definition.lua",
+        "addons/modules/kindlehf/vocabulary/save-definition.lua",
+        "tools/test-kh1-lookup.lua"
       ],
       "cases": [
         {
@@ -285,7 +342,15 @@
       ],
       "sources": [
         "addons/patches/21-tidy-dict.lua",
-        "tools/ui/vocabulary.lua"
+        "tools/ui/vocabulary.lua",
+        "addons/modules/kindlehf/lookup/reader-actions.lua",
+        "addons/modules/kindlehf/lookup/selection.lua",
+        "addons/modules/kindlehf/lookup/source.lua",
+        "addons/modules/kindlehf/lookup/dictionary-buttons.lua",
+        "addons/modules/kindlehf/lookup/dictionary-heading.lua",
+        "addons/modules/kindlehf/lookup/dictionary-selection.lua",
+        "addons/modules/kindlehf/lookup/dictionary-toolbar.lua",
+        "tools/ui/vocabulary"
       ],
       "cases": [
         {
@@ -325,7 +390,20 @@
         "tools/test-action-layout-compat.lua",
         "tools/ui/dictionary-navigation.lua",
         "tools/ui/check_row_layout.py",
-        "tools/ui/row_allocations.py"
+        "tools/ui/row_allocations.py",
+        "addons/modules/kindlehf/lookup/dictionary-buttons.lua",
+        "addons/modules/kindlehf/lookup/dictionary-heading.lua",
+        "addons/modules/kindlehf/lookup/dictionary-selection.lua",
+        "addons/modules/kindlehf/lookup/dictionary-toolbar.lua",
+        "addons/modules/kindlehf/ui/action-anchors.lua",
+        "addons/modules/kindlehf/ui/action-labels.lua",
+        "addons/modules/kindlehf/ui/action-placement.lua",
+        "addons/modules/kindlehf/ui/action-refresh.lua",
+        "addons/modules/kindlehf/ui/action-rows.lua",
+        "addons/modules/kindlehf/vocabulary/words-commands.lua",
+        "addons/modules/kindlehf/vocabulary/words-list.lua",
+        "addons/modules/kindlehf/vocabulary/words-pager.lua",
+        "tools/test-kh1-ui.lua"
       ],
       "cases": [
         {
@@ -395,7 +473,15 @@
         "tools/ui/vocabulary.lua",
         "tools/ui/assistant-chat.lua",
         "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/buttontable.lua",
-        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/container/centercontainer.lua"
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/widget/container/centercontainer.lua",
+        "addons/modules/kindlehf/ui/action-anchors.lua",
+        "addons/modules/kindlehf/ui/action-labels.lua",
+        "addons/modules/kindlehf/ui/action-placement.lua",
+        "addons/modules/kindlehf/ui/action-refresh.lua",
+        "addons/modules/kindlehf/ui/action-rows.lua",
+        "addons/modules/kindlehf/ui/action-strip.lua",
+        "tools/ui/vocabulary",
+        "tools/ui/assistant-chat"
       ],
       "cases": [
         {
@@ -537,7 +623,11 @@
         "addons/patches",
         "addons/plugins/koassistant.koplugin",
         "tools/check_ui_surface_scope.py",
-        "tools/regression/ui-assurance.json"
+        "tools/regression/ui-assurance.json",
+        "tools/delivery/desktop",
+        "tools/delivery/observations",
+        "tools/ui/acceptance",
+        "tools/ui/observations"
       ],
       "cases": [
         {
@@ -579,7 +669,32 @@
         "tools/test-vocab-read-parity.lua",
         "tools/check_vocab_reads.py",
         "tools/ui/vocab-review-passage.lua",
-        "tools/ui/check_vocab_review_passage.py"
+        "tools/ui/check_vocab_review_passage.py",
+        "addons/modules/kindlehf/vocabulary/card.lua",
+        "addons/modules/kindlehf/vocabulary/comparison-scroll.lua",
+        "addons/modules/kindlehf/vocabulary/comparison.lua",
+        "addons/modules/kindlehf/vocabulary/definition.lua",
+        "addons/modules/kindlehf/vocabulary/save-definition.lua",
+        "addons/modules/kindlehf/vocabulary/card-frame.lua",
+        "addons/modules/kindlehf/vocabulary/card-header.lua",
+        "addons/modules/kindlehf/vocabulary/card-quote.lua",
+        "addons/modules/kindlehf/vocabulary/card-session.lua",
+        "addons/modules/kindlehf/vocabulary/panel.lua",
+        "addons/modules/kindlehf/vocabulary/session.lua",
+        "addons/modules/kindlehf/vocabulary/window-events.lua",
+        "addons/modules/kindlehf/vocabulary/viewer-layout.lua",
+        "addons/modules/kindlehf/vocabulary/sqlite.lua",
+        "addons/modules/kindlehf/vocabulary/storage/book-filter.lua",
+        "addons/modules/kindlehf/vocabulary/storage/book-menu.lua",
+        "addons/modules/kindlehf/vocabulary/storage/card-reads.lua",
+        "addons/modules/kindlehf/vocabulary/storage/definition.lua",
+        "addons/modules/kindlehf/vocabulary/storage/dictionary-action.lua",
+        "addons/modules/kindlehf/vocabulary/storage/plugin-db.lua",
+        "addons/modules/kindlehf/vocabulary/storage/save-definition.lua",
+        "addons/modules/kindlehf/vocabulary/storage/schema.lua",
+        "addons/modules/kindlehf/vocabulary/storage/source.lua",
+        "tools/test-kh1-vocab.lua",
+        "tools/ui/vocab-review-passage"
       ],
       "cases": [
         {
@@ -622,7 +737,17 @@
         "addons/patches/2-vocab-passage.lua",
         "tools/ui/vocabulary.lua",
         "tools/ui/vocab-review-passage.lua",
-        "tools/ui/check_vocab_review_passage.py"
+        "tools/ui/check_vocab_review_passage.py",
+        "addons/modules/kindlehf/ui/page-preview.lua",
+        "addons/modules/kindlehf/ui/source-thumbnails.lua",
+        "addons/modules/kindlehf/vocabulary/card-frame.lua",
+        "addons/modules/kindlehf/vocabulary/card-header.lua",
+        "addons/modules/kindlehf/vocabulary/card-quote.lua",
+        "addons/modules/kindlehf/vocabulary/card-session.lua",
+        "addons/modules/kindlehf/vocabulary/passage-view.lua",
+        "addons/modules/kindlehf/vocabulary/passage.lua",
+        "tools/ui/vocabulary",
+        "tools/ui/vocab-review-passage"
       ],
       "cases": [
         {
@@ -651,7 +776,24 @@
       ],
       "sources": [
         "addons/overrides/vocabbuilder.patch",
-        "tools/test-vocab-sync.lua"
+        "tools/test-vocab-sync.lua",
+        "addons/modules/kindlehf/vocabulary/storage/card-reads.lua",
+        "addons/modules/kindlehf/vocabulary/storage/definition.lua",
+        "addons/modules/kindlehf/vocabulary/storage/dictionary-action.lua",
+        "addons/modules/kindlehf/vocabulary/storage/plugin-db.lua",
+        "addons/modules/kindlehf/vocabulary/storage/save-definition.lua",
+        "addons/modules/kindlehf/vocabulary/storage/schema.lua",
+        "addons/modules/kindlehf/vocabulary/storage/source.lua",
+        "addons/modules/kindlehf/vocabulary/storage/dropbox.lua",
+        "addons/modules/kindlehf/vocabulary/storage/exchange.lua",
+        "addons/modules/kindlehf/vocabulary/storage/merge.lua",
+        "addons/modules/kindlehf/vocabulary/storage/reconciliation.lua",
+        "addons/modules/kindlehf/vocabulary/storage/staging.lua",
+        "addons/modules/kindlehf/vocabulary/storage/sync-policy.lua",
+        "addons/modules/kindlehf/vocabulary/storage/transport.lua",
+        "addons/modules/kindlehf/vocabulary/storage/sync-settings.lua",
+        "tools/test-kh1-storage.lua",
+        "tools/test-vocab-sync"
       ],
       "cases": [
         {
@@ -692,7 +834,15 @@
         "addons/modules/kindlehf/vocabulary/writes.lua",
         "addons/patches/27-vocab-anki.lua",
         "addons/overrides/vocabbuilder.patch",
-        "tools/test-vocab-sync.lua"
+        "tools/test-vocab-sync.lua",
+        "addons/modules/kindlehf/vocabulary/storage/dropbox.lua",
+        "addons/modules/kindlehf/vocabulary/storage/exchange.lua",
+        "addons/modules/kindlehf/vocabulary/storage/merge.lua",
+        "addons/modules/kindlehf/vocabulary/storage/reconciliation.lua",
+        "addons/modules/kindlehf/vocabulary/storage/staging.lua",
+        "addons/modules/kindlehf/vocabulary/storage/sync-policy.lua",
+        "addons/modules/kindlehf/vocabulary/storage/transport.lua",
+        "tools/test-vocab-sync"
       ],
       "cases": [
         {
@@ -723,7 +873,15 @@
         "addons/patches/24-highlight-nav.lua",
         "addons/patches/25-editnote-margins.lua",
         "tools/ui/notes.lua",
-        "tools/ui/epub-selection.lua"
+        "tools/ui/epub-selection.lua",
+        "addons/modules/kindlehf/notes/annotations.lua",
+        "addons/modules/kindlehf/notes/details.lua",
+        "addons/modules/kindlehf/notes/navigation.lua",
+        "addons/modules/kindlehf/notes/viewer.lua",
+        "addons/modules/kindlehf/notes/editor.lua",
+        "addons/modules/kindlehf/notes/input-dialog.lua",
+        "tools/test-kh1-notes.lua",
+        "tools/ui/notes"
       ],
       "cases": [
         {
@@ -755,7 +913,17 @@
         "addons/modules/kindlehf/ui/book-note.lua",
         "addons/patches/24-highlight-nav.lua",
         "addons/patches/25-editnote-margins.lua",
-        "tools/ui/pdf-selection.lua"
+        "tools/ui/pdf-selection.lua",
+        "addons/modules/kindlehf/notes/annotations.lua",
+        "addons/modules/kindlehf/notes/details.lua",
+        "addons/modules/kindlehf/notes/navigation.lua",
+        "addons/modules/kindlehf/notes/viewer.lua",
+        "addons/modules/kindlehf/notes/editor.lua",
+        "addons/modules/kindlehf/notes/input-dialog.lua",
+        "addons/modules/kindlehf/pdf/highlight.lua",
+        "addons/modules/kindlehf/pdf/note-contents.lua",
+        "addons/modules/kindlehf/pdf/selection.lua",
+        "tools/ui/pdf-selection"
       ],
       "cases": [
         {
@@ -790,7 +958,10 @@
         "runtime/kindlehf-v2025.10/koreader/ffi/mupdf.lua",
         "addons/modules/kindlehf/pdf/note-contents.lua",
         "addons/overrides/pdf-note-transaction.patch",
-        "addons/native/pdf-note"
+        "addons/native/pdf-note",
+        "addons/modules/kindlehf/pdf/highlight.lua",
+        "addons/modules/kindlehf/pdf/selection.lua",
+        "tools/test-kh1-notes.lua"
       ],
       "cases": [
         {
@@ -839,7 +1010,17 @@
         "tools/ui/xray.lua",
         "tools/ui/vocabulary.lua",
         "tools/ui/window-stack.lua",
-        "tools/ui/check_window_stack.py"
+        "tools/ui/check_window_stack.py",
+        "addons/modules/kindlehf/ui/quote-pan.lua",
+        "addons/modules/kindlehf/vocabulary/card-frame.lua",
+        "addons/modules/kindlehf/vocabulary/card-header.lua",
+        "addons/modules/kindlehf/vocabulary/card-quote.lua",
+        "addons/modules/kindlehf/vocabulary/card-session.lua",
+        "tools/test-kh1-ui.lua",
+        "tools/ui/lifecycle",
+        "tools/ui/xray",
+        "tools/ui/vocabulary",
+        "tools/ui/window-stack"
       ],
       "cases": [
         {
@@ -869,7 +1050,9 @@
       "sources": [
         "addons/patches/2-dialog-ownership.lua",
         "addons/patches/25-editnote-margins.lua",
-        "runtime/kindlehf-v2025.10/koreader/frontend/ui/uimanager.lua"
+        "runtime/kindlehf-v2025.10/koreader/frontend/ui/uimanager.lua",
+        "addons/modules/kindlehf/notes/editor.lua",
+        "addons/modules/kindlehf/notes/input-dialog.lua"
       ],
       "cases": [
         {
@@ -916,7 +1099,40 @@
         "tools/ui/assistant-stream.lua",
         "tools/test-koassistant-storage.lua",
         "tools/ui/check_assistant_flows.py",
-        "tools/ui/assistant-document-lifetime.lua"
+        "tools/ui/assistant-document-lifetime.lua",
+        "addons/modules/kindlehf/assistant/definition.lua",
+        "addons/modules/kindlehf/assistant/selection-actions.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_book_sources.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_history_batches.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_history_rules.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_answer.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_request.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_async_pipe.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_child.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_stream_response.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/answer_windows.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/request_content.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/request_failure.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/request_options.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/request_view.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/artifact_picker.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/passage_preview.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/reading_actions.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_commands.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_header.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_language.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_menu.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_settings.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_toolbar.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_translation.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_vocabulary.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/composer_overlay.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/reply_composer.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/stream_window.lua",
+        "tools/test-kh1-assistant.lua",
+        "tools/ui/assistant-chat",
+        "tools/ui/assistant-stream",
+        "tools/test-koassistant-storage"
       ],
       "cases": [
         {
@@ -970,7 +1186,13 @@
         "tools/ui/platform-reader.lua",
         "tools/ui/platform-framebuffer.lua",
         "tools/test-scroll-reset.lua",
-        "tools/test-locked-pdf-release.lua"
+        "tools/test-locked-pdf-release.lua",
+        "addons/modules/kindlehf/platform/locale.lua",
+        "addons/modules/kindlehf/platform/library-menu.lua",
+        "addons/modules/kindlehf/platform/library-service.lua",
+        "addons/modules/kindlehf/platform/library.lua",
+        "addons/modules/kindlehf/platform/simpleui-hooks.lua",
+        "tools/test-scroll-reset"
       ],
       "cases": [
         {
@@ -1046,7 +1268,9 @@
       "sources": [
         "docs/testing.md",
         "tools/ui/lifecycle.lua",
-        "tools/ui/xray.lua"
+        "tools/ui/xray.lua",
+        "tools/ui/lifecycle",
+        "tools/ui/xray"
       ],
       "cases": [
         {
@@ -1214,7 +1438,16 @@
         "addons/modules/kindlehf/vocabulary/card-dialog.lua",
         "addons/modules/kindlehf/vocabulary/viewer.lua",
         "addons/modules/kindlehf/vocabulary/review-panel.lua",
-        "addons/patches/27-vocab-anki.lua"
+        "addons/patches/27-vocab-anki.lua",
+        "addons/modules/kindlehf/notes/annotations.lua",
+        "addons/modules/kindlehf/notes/details.lua",
+        "addons/modules/kindlehf/notes/navigation.lua",
+        "addons/modules/kindlehf/notes/viewer.lua",
+        "addons/modules/kindlehf/ui/page-preview.lua",
+        "addons/modules/kindlehf/ui/source-thumbnails.lua",
+        "addons/modules/kindlehf/vocabulary/viewer-layout.lua",
+        "addons/modules/kindlehf/vocabulary/passage-view.lua",
+        "addons/modules/kindlehf/vocabulary/passage.lua"
       ],
       "cases": [
         {
@@ -1244,7 +1477,15 @@
       "sources": [
         "addons/overrides/vocabbuilder.patch",
         "runtime/kindlehf-v2025.10/koreader/plugins/statistics.koplugin/main.lua",
-        "tools/test-vocab-sync.lua"
+        "tools/test-vocab-sync.lua",
+        "addons/modules/kindlehf/vocabulary/storage/dropbox.lua",
+        "addons/modules/kindlehf/vocabulary/storage/exchange.lua",
+        "addons/modules/kindlehf/vocabulary/storage/merge.lua",
+        "addons/modules/kindlehf/vocabulary/storage/reconciliation.lua",
+        "addons/modules/kindlehf/vocabulary/storage/staging.lua",
+        "addons/modules/kindlehf/vocabulary/storage/sync-policy.lua",
+        "addons/modules/kindlehf/vocabulary/storage/transport.lua",
+        "tools/test-vocab-sync"
       ],
       "cases": [
         {
@@ -1277,7 +1518,25 @@
         "tools/ui/xray.lua",
         "tools/ui/highlight.lua",
         "tools/ui/check_reader_variants.py",
-        "tools/ui/reader-variants.lua"
+        "tools/ui/reader-variants.lua",
+        "addons/modules/kindlehf/selection/actions.lua",
+        "addons/modules/kindlehf/selection/annotations.lua",
+        "addons/modules/kindlehf/selection/book.lua",
+        "addons/modules/kindlehf/selection/commands.lua",
+        "addons/modules/kindlehf/selection/dialogs.lua",
+        "addons/modules/kindlehf/selection/geometry.lua",
+        "addons/modules/kindlehf/selection/lifecycle.lua",
+        "addons/modules/kindlehf/selection/placement.lua",
+        "addons/modules/kindlehf/selection/refresh.lua",
+        "addons/modules/kindlehf/selection/session.lua",
+        "addons/modules/kindlehf/selection/submenu.lua",
+        "addons/modules/kindlehf/selection/toolbar.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/xray_connections.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/xray_viewport.lua",
+        "tools/ui/pdf-selection",
+        "tools/ui/xray",
+        "tools/ui/highlight",
+        "tools/ui/reader-variants"
       ],
       "cases": [
         {
@@ -1338,7 +1597,16 @@
         "addons/plugins/koassistant.koplugin/koassistant_ui/action_grid.lua",
         "tools/ui/assistant-standalone.lua",
         "tools/ui/assistant-standalone-history.lua",
-        "tools/ui/check_assistant_integration.py"
+        "tools/ui/check_assistant_integration.py",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/answer_windows.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/request_content.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/request_failure.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/request_options.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/request_view.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/quick_settings.lua",
+        "tools/ui/assistant-chat",
+        "tools/ui/assistant-history-bulk",
+        "tools/ui/assistant-standalone-history"
       ],
       "cases": [
         {
@@ -1385,7 +1653,25 @@
         "addons/plugins/koassistant.koplugin/koassistant_dialogs.lua",
         "addons/plugins/koassistant.koplugin/koassistant_ui/action_menu.lua",
         "tools/ui/assistant-standalone-history.lua",
-        "tools/ui/check_assistant_integration.py"
+        "tools/ui/check_assistant_integration.py",
+        "addons/plugins/koassistant.koplugin/koassistant_book_sources.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_history_batches.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_history_rules.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/export_chooser.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/history_delete.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/passage_preview.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/reading_actions.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_commands.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_header.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_language.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_menu.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_settings.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_toolbar.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_translation.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/viewer_vocabulary.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/composer_overlay.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_ui/reply_composer.lua",
+        "tools/ui/assistant-standalone-history"
       ],
       "cases": [
         {
@@ -1435,7 +1721,14 @@
         "tools/ui/library.lua",
         "tools/ui/locale-library.lua",
         "tools/ui/check_locale_library.py",
-        "tools/ui/check_locked_pdf_pixels.py"
+        "tools/ui/check_locked_pdf_pixels.py",
+        "addons/modules/kindlehf/platform/locale.lua",
+        "addons/modules/kindlehf/platform/library-menu.lua",
+        "addons/modules/kindlehf/platform/library-service.lua",
+        "addons/modules/kindlehf/platform/library.lua",
+        "addons/modules/kindlehf/platform/simpleui-hooks.lua",
+        "tools/test-kh1-platform.lua",
+        "tools/ui/library"
       ],
       "cases": [
         {
@@ -1478,7 +1771,8 @@
       "sources": [
         "addons/plugins/koassistant.koplugin/main.lua",
         "tools/ui/assistant-startup.lua",
-        "tools/ui/check_assistant_startup.py"
+        "tools/ui/check_assistant_startup.py",
+        "tools/ui/assistant-startup"
       ],
       "cases": [
         {
@@ -1537,7 +1831,9 @@
       "sources": [
         "tools/ui/check_assistant_configuration.py",
         "tools/ui/assistant-configuration.lua",
-        "addons/plugins/koassistant.koplugin"
+        "addons/plugins/koassistant.koplugin",
+        "addons/plugins/koassistant.koplugin/koassistant_restore_chats.lua",
+        "addons/plugins/koassistant.koplugin/koassistant_restore_files.lua"
       ],
       "cases": [
         {
@@ -1676,7 +1972,9 @@
       "sources": [
         "tools/ui/check_vocab_sync_settings.py",
         "tools/ui/vocab-sync-settings.lua",
-        "addons/overrides/vocabbuilder.patch"
+        "addons/overrides/vocabbuilder.patch",
+        "addons/modules/kindlehf/vocabulary/storage/sync-settings.lua",
+        "tools/ui/vocab-sync-settings"
       ],
       "cases": [
         {
@@ -1732,7 +2030,9 @@
       "sources": [
         "addons/plugins/koassistant.koplugin/koassistant_ui/prompts_manager.lua",
         "tools/ui/assistant-action-edit.lua",
-        "tools/ui/check_assistant_action_edit.py"
+        "tools/ui/check_assistant_action_edit.py",
+        "addons/plugins/koassistant.koplugin/koassistant_action_slots.lua",
+        "tools/ui/assistant-action-edit"
       ],
       "cases": [
         {

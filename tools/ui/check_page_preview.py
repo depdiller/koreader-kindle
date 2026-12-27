@@ -12,6 +12,7 @@ import sys
 from PIL import Image, ImageChops
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from delivery.proof.fixtures import fixture_sha256
 from ui_test import APPIMAGE_SHA256, PROFILES
 from ui.check_pencil_repair import describe
 from ui.check_window_budget import read_run as read_lifecycle
@@ -111,9 +112,7 @@ def build_row(directory, profile, root, harness):
     measured = measure(directory, profile)
     comparison = directory / "page-preview.json"
     comparison.write_text(json.dumps(measured, indent=2) + "\n", encoding="utf-8")
-    fixture = hashlib.sha256()
-    for path in FIXTURES:
-        fixture.update(hashlib.sha256((harness / path).read_bytes()).digest())
+    fixture = fixture_sha256(FIXTURES, harness)
 
     def evidence(side):
         log, files = evidence_files(directory, side)
@@ -128,7 +127,7 @@ def build_row(directory, profile, root, harness):
         }
 
     return {"contract": CONTRACT, "case": CASE, "profile": profile, "mode": "parity",
-            "input": {"fixture_sha256": fixture.hexdigest()}, "base": evidence("base"),
+            "input": {"fixture_sha256": fixture}, "base": evidence("base"),
             "candidate": evidence("candidate"), "comparison": describe(comparison, root),
             "oracle_version": ORACLE, "normalization": [], "allowed_deltas": []}
 

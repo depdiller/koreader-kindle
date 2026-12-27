@@ -1,12 +1,8 @@
 local dbg = require("dbg")
 local Device = require("device")
-local Event = require("ui/event")
-local Geom = require("ui/geometry")
 local ReaderUI = require("apps/reader/readerui")
 local ReaderHighlight = require("apps/reader/modules/readerhighlight")
-local ReaderDictionary = require("apps/reader/modules/readerdictionary")
 local UIManager = require("ui/uimanager")
-local time = require("ui/time")
 
 local screen = Device.screen
 local case = assert(os.getenv("KINDLE_VARIANT_CASE"))
@@ -74,70 +70,16 @@ local function selectionAt(reader, name, trace)
         table.concat(pages, ","), coordinates(popup:getContentSize()), actions(popup))
 end
 
-local function gesture(name, point)
-    UIManager:sendEvent(Event:new("Gesture", { ges = name, pos = point, time = time.now() }))
-    UIManager:forceRePaint()
-end
-
 local function anchorBoxes(boxes)
     local output = {}
     for _, box in ipairs(assert(boxes)) do output[#output + 1] = coordinates(box) end
     return table.concat(output, "|")
 end
 
-local function findWord(reader, word)
-    for y = 16, screen:getHeight() - 32, 6 do
-        for x = 16, screen:getWidth() - 16, 8 do
-            local point = Geom:new{ x = x, y = y }
-            local hit = reader.document:getWordFromPosition(point, true)
-            if hit and hit.word == word then return point end
-        end
-    end
-    error("Could not locate EPUB word " .. word)
-end
-
-local function extendEPUB(trace, output, later, finish)
-    local reader = assert(ReaderUI.instance)
-    local highlight = reader.highlight
-    local reader_pos = assert(reader.rolling.xpointer)
-    local saved = assert(reader.annotation.annotations[1])
-    local mode, width, height = screen:getRotationMode(), screen:getWidth(), screen:getHeight()
-    local first, last = findWord(reader, "Harbour"), findWord(reader, "مرفأ")
-    assert(first.y ~= last.y, "Arabic and English fixture words are on one line")
-    gesture("hold", first)
-    gesture("hold_pan", last)
-    local selected = assert(highlight.selected_text)
-    local boxes = assert(reader.document:getScreenBoxesFromPositions(selected.pos0, selected.pos1, true))
-    write(trace, "epub-multiline", #boxes, first.y, last.y)
-    gesture("hold_release", last)
-    screen:shot(output .. "/epub-rtl-multiline.png")
-    local popup = assert(highlight.highlight_dialog)
-    UIManager:broadcastEvent(Event:new("SetRotationMode", (mode + 1) % 4))
-    later(function()
-        UIManager:forceRePaint()
-        write(trace, "epub-rotated", screen:getWidth(), screen:getHeight(), UIManager:isWidgetShown(popup) == true)
-        if UIManager:isWidgetShown(popup) then UIManager:close(popup) end
-        UIManager:forceRePaint()
-        screen:shot(output .. "/epub-rtl-rotated.png")
-        UIManager:broadcastEvent(Event:new("SetRotationMode", mode))
-        later(function()
-            UIManager:forceRePaint()
-            assert(screen:getWidth() == width and screen:getHeight() == height)
-            write(trace, "epub-position", reader_pos, reader.rolling.xpointer)
-            local persisted = assert(reader.annotation.annotations[1])
-            write(trace, "epub-annotation", #reader.annotation.annotations, persisted == saved,
-                persisted.text, persisted.note, persisted.pos0, persisted.pos1)
-            highlight:showHighlightNoteOrDialog(1)
-            UIManager:forceRePaint()
-            local note = UIManager:getTopmostVisibleWidget()
-            assert(note ~= reader and note.button_table:getButtonById("view_note_page"))
-            screen:shot(output .. "/epub-annotation-return.png")
-            framedShot(output, "epub-note-panel", note.frame.dimen, trace)
-            note:onClose()
-            finish(true)
-        end)
-    end)
-end
+local directory = assert(os.getenv("KINDLE_UI_DIR")) .. "/reader-variants/"
+local extendEPUB = dofile(directory .. "epub-rotation.lua")
+local checkPDF = dofile(directory .. "pdf-dictionary.lua")
+local checkXRay = dofile(directory .. "xray-lifetime.lua")
 
 return function(reader, point, output, finish)
     local trace = assert(io.open(output .. "/reader-variants.tsv", "w"))
@@ -253,36 +195,16 @@ return function(reader, point, output, finish)
         dofile(assert(os.getenv("KINDLE_VARIANT_SOURCE")))(reader, point, output, function(ok, err)
             if not ok then return done(false, err) end
             if case == "epub-selection" then
-                return protected(function() extendEPUB(trace, output, later, done) end)
+                return protected(function() extendEPUB(trace, output, later, done, write, framedShot) end)
             end
             if case == "xray-details" then
                 UIManager:scheduleIn(0.7, protected, function()
-                    collectgarbage("collect")
-                    collectgarbage("collect")
-                    local remaining = 0
-                    for _ in pairs(details) do remaining = remaining + 1 end
-                    write(trace, "xray-closed", shown_count, remaining, start_pos, reader.rolling.xpointer,
-                        UIManager:getTopmostVisibleWidget() == reader)
-                    done(true)
+                    checkXRay(trace, reader, details, shown_count, start_pos, done, write)
                 end)
                 return
             end
             protected(function()
-                local active = assert(ReaderUI.instance)
-                local lookup = assert(pdf_lookup)
-                assert(active.document.file == os.getenv("KINDLE_SELECTION_PDF"))
-                active.paging:onGotoPage(lookup.page)
-                UIManager:forceRePaint()
-                ReaderDictionary.onLookupWord(active.dictionary, lookup.word, false, lookup.anchors, active.highlight)
-                local popup = assert(active.dictionary.dict_window)
-                assert(UIManager:isWidgetShown(popup) and popup.highlight == active.highlight, "Missing PDF Dictionary window")
-                UIManager:forceRePaint()
-                local panel = coordinates(popup.dict_frame.dimen)
-                popup:onClose(true)
-                UIManager:forceRePaint()
-                write(trace, "pdf-dictionary-open", popup.word, anchorBoxes(popup.word_boxes), panel, lookup.page,
-                    active.paging.current_page, not UIManager:isWidgetShown(popup) and UIManager:getTopmostVisibleWidget() == active)
-                done(true)
+                checkPDF(trace, pdf_lookup, done, write, coordinates, anchorBoxes)
             end)
         end)
     end)

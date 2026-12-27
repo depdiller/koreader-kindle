@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from delivery.proof.fixtures import fixture_sha256
 import ui_test
 from ui.check_pencil_repair import describe
 
@@ -47,10 +48,7 @@ def require(condition, description):
 
 
 def fixture_digest():
-    digest = hashlib.sha256()
-    for path in FIXTURES:
-        digest.update(hashlib.sha256((ui_test.build.ROOT / path).read_bytes()).digest())
-    return digest.hexdigest()
+    return fixture_sha256(FIXTURES, ui_test.build.ROOT)
 
 
 def exercise(output, profile, source, archive, image):

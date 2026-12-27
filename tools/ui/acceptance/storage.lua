@@ -1,76 +1,31 @@
 local DataStorage = require("datastorage")
 local Event = require("ui/event")
-local Geom = require("ui/geometry")
 local JSON = require("json")
 local LuaSettings = require("luasettings")
 local SQ3 = require("lua-ljsqlite3/init")
 local UIManager = require("ui/uimanager")
 local http = require("socket.http")
 local network = require("ui/network/manager")
-local time = require("ui/time")
 
 local db_path = DataStorage:getSettingsDir() .. "/vocabulary_builder.sqlite3"
 local endpoint = "http://sync-fixture.invalid"
-local function top()
-    return UIManager:getTopmostVisibleWidget()
+
+local directory = assert(os.getenv("KINDLE_ACCEPT_DIR")) .. "/storage/"
+local function loadPart(name, ...)
+    return assert(loadfile(directory .. name .. ".lua"))(...)
 end
 
-local function gesture(kind, box)
-    local pos = Geom:new{x = box.x + math.floor(box.w / 2), y = box.y + math.floor(box.h / 2)}
-    UIManager:sendEvent(Event:new("Gesture", {ges = kind, pos = pos, time = time.now()}))
-    UIManager:forceRePaint()
-end
+local dialogs = loadPart("dialogs")
+local database = loadPart("database", db_path)
 
-local function menuAction(menu, text, kind)
-    UIManager:forceRePaint()
-    for _, item in ipairs(assert(menu.item_group)) do
-        if item.entry.text:match("^%s*" .. text .. "$") then
-            gesture(kind or "tap", item[1].dimen)
-            return
-        end
-    end
-    error("Missing cloud menu action: " .. text)
-end
-
-local function button(dialog, text)
-    for _, row in ipairs(dialog.buttontable.buttons_layout) do
-        for _, item in ipairs(row) do
-            if item.text == text then
-                return item
-            end
-        end
-    end
-    error("Missing cloud dialog action: " .. text)
-end
-
-local function syncState()
-    return G_reader_settings:readSetting("vocabulary_builder").server
-end
-
-local function notice(text, toast)
-    for widget in UIManager:topdown_widgets_iter() do
-        if widget.text == text and (not not widget.toast) == toast then
-            return widget
-        end
-    end
-    error("Expected sync notice: " .. text)
-end
-
-
-local function progress()
-    local conn = SQ3.open(db_path)
-    local counts = conn:rowexec("SELECT review_count || '/' || streak_count FROM vocabulary WHERE word='harbour'")
-    conn:close()
-    return counts
-end
-
-local function cacheHeader()
-    local file = io.open(db_path .. ".sync", "rb")
-    if not file then return nil end
-    local bytes = file:read(15)
-    file:close()
-    return bytes
-end
+local menuAction = dialogs.menuAction
+local top = dialogs.top
+local gesture = dialogs.gesture
+local button = dialogs.button
+local notice = dialogs.notice
+local cacheHeader = database.cacheHeader
+local progress = database.progress
+local syncState = dialogs.syncState
 
 local function consume(spec)
     local chunks = {}

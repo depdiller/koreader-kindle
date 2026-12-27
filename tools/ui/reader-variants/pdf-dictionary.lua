@@ -1,0 +1,21 @@
+local ReaderUI = require("apps/reader/readerui")
+local ReaderDictionary = require("apps/reader/modules/readerdictionary")
+local UIManager = require("ui/uimanager")
+
+return function(trace, pdf_lookup, done, write, coordinates, anchorBoxes)
+    local active = assert(ReaderUI.instance)
+    local lookup = assert(pdf_lookup)
+    assert(active.document.file == os.getenv("KINDLE_SELECTION_PDF"))
+    active.paging:onGotoPage(lookup.page)
+    UIManager:forceRePaint()
+    ReaderDictionary.onLookupWord(active.dictionary, lookup.word, false, lookup.anchors, active.highlight)
+    local popup = assert(active.dictionary.dict_window)
+    assert(UIManager:isWidgetShown(popup) and popup.highlight == active.highlight, "Missing PDF Dictionary window")
+    UIManager:forceRePaint()
+    local panel = coordinates(popup.dict_frame.dimen)
+    popup:onClose(true)
+    UIManager:forceRePaint()
+    write(trace, "pdf-dictionary-open", popup.word, anchorBoxes(popup.word_boxes), panel, lookup.page,
+        active.paging.current_page, not UIManager:isWidgetShown(popup) and UIManager:getTopmostVisibleWidget() == active)
+    done(true)
+end

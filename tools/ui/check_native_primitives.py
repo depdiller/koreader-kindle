@@ -12,6 +12,7 @@ import sys
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from delivery.proof.fixtures import fixture_sha256
 import ui_test
 from ui.check_locale_library import require, SIDES
 from ui.check_pencil_repair import describe
@@ -30,10 +31,7 @@ def cases(profile):
 
 
 def fixture_digest():
-    value = hashlib.sha256()
-    for path in FIXTURES:
-        value.update(hashlib.sha256((ROOT / path).read_bytes()).digest())
-    return value.hexdigest()
+    return fixture_sha256(FIXTURES, ROOT)
 
 
 def exercise(directory, profile, source, archive, appimage):

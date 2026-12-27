@@ -8,6 +8,13 @@ assert(#batch == 1 and batch[1].page == 7 and batch[1].pboxes == single.pboxes)
 
 -- Load the production hook with just the Reader and document ports it uses.
 local highlight = { document = { is_pdf = true }, ui = {}, highlight_write_into_pdf = true }
+local nativeWrites = {}
+function highlight:writePdfAnnotation(action, item)
+    assert(action == "save")
+    nativeWrites[#nativeWrites + 1] = item
+    item.pboxes = { { normalized = true } }
+    return "native"
+end
 local function noop() end
 local messages, changes = 0, 0
 local viewer
@@ -26,15 +33,17 @@ local imports = {
     ["ui/event"] = { new = function(_, name) return name end },
     gettext = function(text) return text end,
 }
+local hook = assert(loadfile("addons/patches/24-highlight-nav.lua"))
+local loaded = {}
 local function loadModule(path)
     if path == "addons/patches/kindlehf/ui/book-note.lua" then return bookNote end
-    assert(path == "addons/patches/kindlehf/pdf/note-placements.lua")
-    return placements
+    local module = assert(path:match("^addons/patches/kindlehf/(.*%.lua)$"))
+    local chunk = assert(loadfile("addons/modules/kindlehf/" .. module))
+    return setfenv(chunk, getfenv(hook))()
 end
-local hook = assert(loadfile("addons/patches/24-highlight-nav.lua"))
 setfenv(hook, setmetatable({
-    require = function(name) return imports[name] or {} end,
-    dofile = loadModule, package = { loaded = {} },
+    require = function(name) return imports[name] or loaded[name] or {} end,
+    dofile = loadModule, package = { loaded = loaded },
 }, { __index = _G }))()
 
 local item = {
@@ -66,6 +75,29 @@ assert(attempts == 1 and messages == 1 and changes == 0 and item.note == "old")
 assert(highlight:removeBookNoteText(item))
 assert(attempts == 2 and messages == 1 and changes == 1 and item.note == nil)
 
+-- Blank pages retain their slot without asking MuPDF to create an empty annotation.
+function highlight.document:getTextBoxes(page)
+    assert(page == 2 or page == 3)
+    if page == 2 then return { { { x0 = 0, y0 = 1, x1 = 2, y1 = 3 } } } end
+end
+function highlight.document:getTextFromPositions(start, finish)
+    assert(start.page == 2 and finish.x == 2)
+    return { text = "first", pboxes = item.ext[2].pboxes }
+end
+local function selected(page)
+    return highlight:getExtendedHighlightPage(item.pos0, item.pos1, page)
+end
+assert(next(selected(1)) == nil and next(selected(5)) == nil)
+assert(selected(2).text == "first " and selected(3).text == "" and #selected(3).pboxes == 0)
+function highlight:getSavedExtendedHighlightPage(annotation, page)
+    assert(annotation == item)
+    return { page = page, pboxes = annotation.ext[page].pboxes }
+end
+highlight:writePdfAnnotation("save", item)
+assert(#nativeWrites == 2 and nativeWrites[1].page == 2 and nativeWrites[2].page == 4)
+assert(item.ext[2].pboxes[1].normalized and item.ext[4].pboxes[1].normalized and #item.ext[3].pboxes == 0)
+assert(highlight:writePdfAnnotation("save", single) == "native" and nativeWrites[3] == single)
+
 -- A marker has no physical markup even at the same positions.
 item.drawer = "none"
 highlight:writePdfAnnotation("content", item, "marker")
@@ -91,4 +123,4 @@ for _, removed in ipairs({ false, true }) do
     assert(annotations[1] == neighbor and #annotations == 1)
     assert((removed and not deleted) or (not removed and deleted == marker))
 end
-print("PDF note placement, failure, retry and marker identity passed")
+print("PDF note placement, blank pages, failure, retry and marker identity passed")

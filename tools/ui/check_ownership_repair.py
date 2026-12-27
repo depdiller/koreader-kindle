@@ -2,7 +2,6 @@
 """Measure exception and note ownership outcomes on both verified archives."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -11,6 +10,7 @@ import tempfile
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from delivery.proof.fixtures import fixture_sha256
 from ui_test import APPIMAGE_SHA256, PROFILES
 from ui.check_pencil_repair import describe
 
@@ -122,9 +122,7 @@ def build_row(directory, case, profile, root, harness, archives):
     measured = measure(directory, case, profile, archives)
     comparison = directory / f"{case}.json"
     comparison.write_text(json.dumps(measured, indent=2) + "\n", encoding="utf-8")
-    fixture = hashlib.sha256()
-    for path in spec["fixture"]:
-        fixture.update(hashlib.sha256((harness / path).read_bytes()).digest())
+    fixture = fixture_sha256(spec["fixture"], harness)
 
     def evidence(side):
         log, files = file_paths(directory, case, side)
@@ -151,7 +149,7 @@ def build_row(directory, case, profile, root, harness, archives):
         return result
 
     return {"contract": CONTRACT, "case": case, "profile": profile, "mode": "repair",
-            "input": {"fixture_sha256": fixture.hexdigest()}, "base": evidence("base"),
+            "input": {"fixture_sha256": fixture}, "base": evidence("base"),
             "candidate": evidence("candidate"), "comparison": describe(comparison, root),
             "oracle_version": ORACLE, "normalization": [], "allowed_deltas": spec["delta"]}
 

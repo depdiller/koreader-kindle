@@ -1,3 +1,4 @@
+local scenarioDir = assert(os.getenv("KINDLE_UI_DIR")) .. "/acceptance/platform/"
 local UI = require("ui/uimanager")
 local Event = require("ui/event")
 local Geom = require("ui/geometry")
@@ -6,94 +7,7 @@ local FM = require("apps/filemanager/filemanager")
 local loader = require("pluginloader")
 local dbg = require("dbg")
 
-local function reading(reader, probe)
-    assert(UI:getTopmostVisibleWidget() == reader)
-    probe("reader.first-book-and-native-shell/open-resume-and-first-render", "reader-page", reader.document:getPageCount())
-    reader.menu:onShowMenu(1)
-    local menu = reader.menu.menu_container[1]
-    for i, tab in ipairs(menu.tab_item_table) do
-        if not tab.callback then
-            menu:switchMenuTab(i)
-            assert(menu.cur_tab == i and #menu.item_table > 0)
-            for page = 1, menu.page_num do
-                if page > 1 then menu:onNextPage() end
-                assert(menu.page == page and menu.item_table == tab)
-                probe("reader.first-book-and-native-shell/reading-bars-and-bookmarks-reference",
-                    "reader-top-" .. i .. "-page-" .. page, #menu.item_table)
-            end
-        end
-    end
-    reader.menu:onCloseReaderMenu()
-    reader.config:onShowConfigMenu()
-    local config = assert(reader.config.config_dialog)
-    for i, panel in ipairs(config.config_options) do
-        config:onShowConfigPanel(i)
-        assert(config.panel_index == i and #panel.options > 0)
-        probe("reader.first-book-and-native-shell/reading-bars-and-bookmarks-reference", "reader-bottom-" .. i, #panel.options)
-    end
-    reader.config:onCloseConfigMenu()
-    reader:handleEvent(Event:new("ShowSkimtoDialog"))
-    local skim = UI:getTopmostVisibleWidget()
-    assert(skim and skim ~= reader)
-    probe("reader.first-book-and-native-shell/reading-bars-and-bookmarks-reference", "reader-skim", UI:isWidgetShown(skim))
-    UI:close(skim)
-    reader.bookmark:onToggleBookmark()
-    reader.bookmark:onShowBookmark()
-    local bookmarks = assert(reader.bookmark.bookmark_menu)
-    assert(UI:getTopmostVisibleWidget() == bookmarks and #bookmarks[1].item_table > 0)
-    probe("reader.first-book-and-native-shell/reading-bars-and-bookmarks-reference", "reader-bookmarks", #bookmarks[1].item_table)
-    UI:close(bookmarks)
-    reader.bookmark:onToggleBookmark()
-    reader.toc:onShowToc()
-    local toc = assert(reader.toc.toc_menu)
-    assert(UI:isWidgetShown(toc.show_parent))
-    probe("reader.first-book-and-native-shell/open-resume-and-first-render", "reader-toc", #toc.item_table)
-    toc.close_callback()
-    local handmade = reader.handmade
-    assert(not handmade:isHandmadeTocEnabled())
-    handmade:onToggleHandmadeToc()
-    handmade:addOrEditPageTocItem(1, nil, {text="Anchorage", pos0=reader.document:getPageXPointer(1)}, true)
-    reader.toc:onShowToc()
-    toc = assert(reader.toc.toc_menu)
-    assert(#toc.item_table == 1 and toc.item_table[1].title == "Anchorage")
-    probe("reader.first-book-and-native-shell/open-resume-and-first-render", "reader-chapter", toc.item_table[1].title)
-    toc.close_callback()
-    reader:handleEvent(Event:new("ShowBookMap"))
-    local map = UI:getTopmostVisibleWidget()
-    assert(map ~= reader and map.ui == reader)
-    probe("reader.first-book-and-native-shell/open-resume-and-first-render", "reader-book-map", UI:isWidgetShown(map))
-    -- The book map restores the reader and its footer in its own close handler.
-    map:onClose()
-    handmade:onToggleHandmadeToc()
-    UI:forceRePaint()
-    assert(UI:getTopmostVisibleWidget() == reader and not UI:isWidgetShown(map))
-end
-
-local function keyboards(probe)
-    local translate = require("gettext")
-    local InputDialog = require("ui/widget/inputdialog")
-    assert(G_reader_settings:isTrue("kindle_english_ui_migrated") and translate("Close") == "Close")
-    for _, lang in ipairs({"C", "ru"}) do
-        translate.changeLang(lang)
-        local title = translate("Search")
-        assert((title == "Search") == (lang == "C"), title)
-        local dialog = InputDialog:new{ title = title, input = "Reader • Книга",
-            buttons = {{{ text = translate("Close") }}} }
-        UI:show(dialog)
-        dialog:onShowKeyboard()
-        for _, layout in ipairs({"ru", "en"}) do
-            local kb = dialog._input_widget.keyboard
-            kb:setKeyboardLayout(layout)
-            assert(kb:isVisible() and kb:getKeyboardLayout() == layout)
-            probe("reader.first-book-and-native-shell/legacy-russian-ui-and-keyboard",
-                "keyboard-" .. lang:lower() .. "-" .. layout, title .. "/" .. kb:getKeyboardLayout())
-        end
-        UI:close(dialog)
-        UI:forceRePaint()
-    end
-    translate.changeLang("C")
-end
-
+local reading, keyboards = dofile(scenarioDir .. "reader.lua")
 local function tap(x, y)
     UI:sendEvent(Event:new("Gesture", { ges = "tap", time = time.now(), pos = Geom:new{x=x, y=y} }))
 end
@@ -213,67 +127,7 @@ end
 
 -- The bundled SimpleUI catches exceptions inside init. Interrupt immediately
 -- after installing the FileManager hook, then repeat through the real loader.
-local function retryLayout(module, fm, repair)
-    local patches = require("sui_patches")
-    local initial, nextPatch = FM.setupLayout, patches.patchStartWithMenu
-    local gestures, install = FM.initGesListener, patches.installAll
-    local interrupted = false
-    patches.patchStartWithMenu = function()
-        interrupted = true
-        error("platform fixture interrupted SimpleUI after patchFileManagerClass")
-    end
-    local called, ok, partial = pcall(loader.createPluginInstance, loader, module, {ui=fm})
-    patches.patchStartWithMenu = nextPatch
-    assert(called and ok and interrupted and partial._orig_fm_setup == initial)
-    assert(patches.installAll == install)
-    local failed, listener = FM.setupLayout, FM.initGesListener
-    local success, retry = loader:createPluginInstance(module, {ui=fm})
-    assert(success and retry._orig_fm_setup == initial and FM.setupLayout ~= failed
-        and FM.setupLayout ~= initial, "Retry stacked a partial layout wrapper")
-    assert(FM.initGesListener ~= gestures and FM.initGesListener ~= listener)
-    local result = ("layout-retained=%s gesture-retained=%s retry-stacked=%s"):format(
-        tostring(failed ~= initial), tostring(listener ~= gestures), tostring(retry._orig_initGesListener ~= gestures))
-    if os.getenv("KINDLE_ACCEPT_SIDE") == "base" then
-        assert(listener ~= gestures and retry._orig_initGesListener == listener and failed ~= initial, result)
-    else
-        assert(failed == initial and listener == gestures and retry._orig_initGesListener == gestures, result)
-    end
-    repair("simpleui-retry", result)
-    patches.teardownAll(retry)
-    assert(FM.setupLayout == initial and FM.initGesListener == listener)
-end
-
--- Interrupt after the list and both global UIManager hooks have been replaced.
-local function retryWidgets(module, fm, repair)
-    local patches, books = require("sui_patches"), require("ui/widget/booklist")
-    local show, close, new = UI.show, UI.close, books.new
-    local install, nextPatch = patches.installAll, patches.patchMenuInitForPagination
-    local interrupted = false
-    patches.patchMenuInitForPagination = function()
-        interrupted = UI.show ~= show and UI.close ~= close and books.new ~= new
-        error("platform fixture interrupted SimpleUI after patchUIManagerClose")
-    end
-    local called, ok, partial = pcall(loader.createPluginInstance, loader, module, {ui=fm})
-    patches.patchMenuInitForPagination = nextPatch
-    assert(called and ok and interrupted and patches.installAll == install)
-    local failedShow, failedClose, failedNew = UI.show, UI.close, books.new
-    local success, retry = loader:createPluginInstance(module, {ui=fm})
-    assert(success and retry._orig_uimanager_show == failedShow
-        and retry._orig_uimanager_close == failedClose and retry._orig_booklist_new == failedNew)
-    assert(UI.show ~= failedShow and UI.close ~= failedClose and books.new ~= failedNew)
-    local stacked = retry._orig_uimanager_show ~= show and retry._orig_uimanager_close ~= close
-        and retry._orig_booklist_new ~= new
-    local result = ("show-retained=%s close-retained=%s booklist-retained=%s retry-stacked=%s"):format(
-        tostring(failedShow ~= show), tostring(failedClose ~= close), tostring(failedNew ~= new), tostring(stacked))
-    local base = os.getenv("KINDLE_ACCEPT_SIDE") == "base"
-    assert((failedShow ~= show) == base and (failedClose ~= close) == base and (failedNew ~= new) == base, result)
-    patches.teardownAll(retry)
-    assert(UI.show == failedShow and UI.close == failedClose and books.new == failedNew)
-    repair("simpleui-late", result)
-    if base then patches.teardownAll(partial) end
-    assert(UI.show == show and UI.close == close and books.new == new)
-end
-
+local retryLayout, retryWidgets = dofile(scenarioDir .. "reload.lua")
 local function library(reader, probe, advance, repair)
     local opened = reader.document.file
     local readerPlugin = assert(reader.simpleui)

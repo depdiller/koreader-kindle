@@ -47,6 +47,17 @@ local function savedChat(path, id)
     }
 end
 
+local assets = os.getenv("KINDLE_UI_DIR") or debug.getinfo(1, "S").source:match("^@(.+)/") or "."
+local dir = assets .. "/assistant-history-bulk/"
+local cases = {
+    dofile(dir .. "book-delete.lua"),
+    dofile(dir .. "book-retry.lua"),
+    dofile(dir .. "global-retry.lua"),
+    dofile(dir .. "general-retry.lua"),
+    dofile(dir .. "settings-retry.lua"),
+    dofile(dir .. "legacy-retry.lua"),
+}
+
 return function(reader, output, finish)
     local History = require("koassistant_chat_history_manager")
     local Browser = require("koassistant_chat_history_dialog")
@@ -117,178 +128,6 @@ return function(reader, output, finish)
         return notice
     end
 
-    local cases = {
-        function()
-            assert(history:saveChatToDocSettings(reader, savedChat(open_book, "Cancel and delete A")))
-            assert(history:saveChatToDocSettings(reader, savedChat(open_book, "Cancel and delete B")))
-            local menu = showHistory(open_book)
-            openMenuAction(menu, "Delete all chats for this book")
-            confirm(require("gettext")("Cancel"))
-            assert(Browser.current_menu == menu and UIManager:isWidgetShown(menu)
-                and saved("Cancel and delete A") and saved("Cancel and delete B"),
-                "Cancelling Delete all changed the book history")
-
-            local closing = openMenuAction(menu, "Delete all chats for this book")
-            Browser:closeAllDialogs()
-            assert(not UIManager:isWidgetShown(closing) and saved("Cancel and delete A"),
-                "Closing History left the bulk confirmation open or applied it")
-            menu = showHistory(open_book)
-            openMenuAction(menu, "Delete all chats for this book")
-            confirm(translate("Delete"))
-            assert(not saved("Cancel and delete A") and not saved("Cancel and delete B"),
-                "Book Delete all left the records on disk")
-            assert(not history:getChatIndex()[open_book], "Book Delete all left the book in the search index")
-            reader:saveSettings()
-            assert(not saved("Cancel and delete A") and not saved("Cancel and delete B"),
-                "Reader settings flush restored the deleted book history")
-        end,
-        function()
-            assert(history:saveChatToDocSettings(reader, savedChat(open_book, "Cannot remove yet")))
-            local menu = showHistory(open_book)
-            withWriteFailure(open_book, function()
-                openMenuAction(menu, "Delete all chats for this book")
-                confirm(translate("Delete"))
-            end)
-            assert(Browser.current_menu == menu and UIManager:isWidgetShown(menu)
-                and history:getChatIndex()[open_book] and saved("Cannot remove yet"),
-                "Book Delete all left the book list or lost its index after a failed write")
-            closeHistory()
-            local documents = showHistory()
-            local first = assert(documents.item_table[1])
-            documents:onMenuHold(first)
-            UIManager:forceRePaint()
-            tapText(UIManager:getTopmostVisibleWidget().buttontable, translate("Delete All Chats"))
-            confirm(translate("Delete"))
-            reader:saveSettings()
-            assert(not history:getChatIndex()[open_book] and not saved("Cannot remove yet"),
-                "Delete all from the held book row did not commit on retry")
-        end,
-        function()
-            assert(history:saveChatToDocSettings(reader, savedChat(open_book, "Retry only")))
-            assert(history:saveChatToDocSettings(nil, savedChat(second_book, "Remove other book")))
-            assert(history:saveGeneralChat(savedChat("__GENERAL_CHATS__", "Remove general chat")))
-            assert(history:saveMultiBookChat(savedChat("__MULTI_BOOK_CHATS__", "Remove book comparison")))
-            local all = showHistory()
-            withWriteFailure(open_book, function()
-                openMenuAction(all, "Delete all chats")
-                confirm(translate("Delete"))
-            end)
-            assert(saved("Retry only") and history:getChatIndex()[open_book],
-                "Global Delete all dropped the failed book from the History index")
-            assert(not saved("Remove other book", second_book) and not history:getChatIndex()[second_book]
-                and #history:getGeneralChats() == 0 and #history:getMultiBookChats() == 0,
-                "Global Delete all did not finish the writable locations")
-            local notice = partialNotice()
-            Device.screen:shot(output .. "/chat-history-bulk-partial.png")
-            UIManager:close(notice)
-            reader:saveSettings()
-            local remaining = assert(Browser.current_menu, "History closed instead of showing the failed book")
-            assert(#remaining.item_table == 1)
-            openMenuAction(remaining, "Delete all chats")
-            confirm(translate("Delete"))
-            reader:saveSettings()
-            assert(not saved("Retry only") and not next(history:getChatIndex()) and not Browser.current_menu,
-                "Retry did not clear the remaining chats and their index")
-        end,
-        function()
-            assert(history:saveGeneralChat(savedChat("__GENERAL_CHATS__", "General chat to retry")))
-            assert(history:saveChatToDocSettings(reader, savedChat(open_book, "Another book chat to remove")))
-            local all = showHistory()
-            local open = io.open
-            io.open = function(path, mode)
-                if path == history.GENERAL_CHAT_FILE .. ".koassistant-tmp" and mode == "wb" then
-                    return nil, "Simulated write failure"
-                end
-                return open(path, mode)
-            end
-            local ok, err = xpcall(function()
-                openMenuAction(all, "Delete all chats")
-                confirm(translate("Delete"))
-            end, debug.traceback)
-            io.open = open
-            assert(ok, err)
-            assert(history:getGeneralChatById("General chat to retry") and not saved("Another book chat to remove"),
-                "A failed General write prevented deleting another book or erased the General chat")
-            UIManager:close(partialNotice())
-            openMenuAction(assert(Browser.current_menu), "Delete all chats")
-            confirm(translate("Delete"))
-            assert(not history:getGeneralChatById("General chat to retry") and not Browser.current_menu,
-                "Retry did not clear the remaining General chat")
-        end,
-        function()
-            assert(history:saveChatToDocSettings(reader, savedChat(open_book, "Retry from Settings")))
-            assert(history:saveGeneralChat(savedChat("__GENERAL_CHATS__", "Delete from Settings")))
-            local schema = require("koassistant_settings_schema")
-            local settings_manager = require("koassistant_ui.settings_manager")
-            local function itemById(items, id)
-                for _, item in ipairs(items) do
-                    if item.id == id then return item end
-                end
-                error("Missing Settings item: " .. id)
-            end
-            local backup = itemById(schema.items, "backup_and_reset")
-            local reset = itemById(backup.items, "reset_settings")
-            local item = itemById(reset.items, "clear_chat_history")
-            local action = settings_manager:createMenuItem(reader.koassistant, item, schema)
-            local general_path, multi_path = History.GENERAL_CHAT_FILE, History.MULTI_BOOK_CHAT_FILE
-            History.GENERAL_CHAT_FILE, History.MULTI_BOOK_CHAT_FILE = history.GENERAL_CHAT_FILE, history.MULTI_BOOK_CHAT_FILE
-            local ok, err = xpcall(function()
-                withWriteFailure(open_book, function()
-                    action.callback()
-                    UIManager:forceRePaint()
-                    confirm(require("gettext")("OK"))
-                end)
-                UIManager:close(partialNotice())
-                assert(saved("Retry from Settings") and history:getChatIndex()[open_book]
-                    and not history:getGeneralChatById("Delete from Settings"),
-                    "Settings Clear all did not preserve the failed book and clear the writable chats")
-                reader:saveSettings()
-                action.callback()
-                UIManager:forceRePaint()
-                confirm(require("gettext")("OK"))
-                local notice = UIManager:getTopmostVisibleWidget()
-                assert(notice.text == translate("One chat deleted."), "Settings retry did not confirm success")
-                reader:saveSettings()
-                assert(not saved("Retry from Settings") and not history:getChatIndex()[open_book],
-                    "Reader settings flush restored chats deleted on the Settings retry")
-            end, debug.traceback)
-            History.GENERAL_CHAT_FILE, History.MULTI_BOOK_CHAT_FILE = general_path, multi_path
-            assert(ok, err)
-        end,
-        function()
-            G_reader_settings:saveSetting("chat_storage_version", 1)
-            history:ensureChatDirectory()
-            local messages = {
-                getMessages = function() return savedChat(open_book, "Legacy chat").messages end,
-                getModel = function() return "fixture" end,
-            }
-            assert(history:saveChat(open_book, "Legacy first", messages, { id = "legacy-first" }))
-            assert(history:saveChat(open_book, "Legacy first", messages, { id = "legacy-first" }))
-            assert(history:saveChat(open_book, "Legacy second", messages, { id = "legacy-second" }))
-            local backup = history:getDocumentChatDir(open_book) .. "/legacy-first.lua.old"
-            assert(lfs.attributes(backup, "mode") == "file")
-            local all = showHistory()
-            local remove = os.remove
-            os.remove = function(path)
-                if path == backup then return nil, "Simulated backup removal failure" end
-                return remove(path)
-            end
-            local ok, err = xpcall(function()
-                openMenuAction(all, "Delete all chats")
-                confirm(translate("Delete"))
-            end, debug.traceback)
-            os.remove = remove
-            assert(ok, err)
-            assert(saved("legacy-first") and not saved("legacy-second") and Browser.current_menu,
-                "Legacy Delete all lost its failed chat or skipped writable chat files")
-            UIManager:close(UIManager:getTopmostVisibleWidget())
-            openMenuAction(assert(Browser.current_menu), "Delete all chats")
-            confirm(translate("Delete"))
-            assert(not saved("legacy-first") and not lfs.attributes(backup, "mode"),
-                "Legacy retry did not remove the remaining chat and its backup")
-        end,
-    }
-
     local ok, err = xpcall(function()
         assert(lfs.mkdir(root))
         local book = assert(io.open(second_book, "w"))
@@ -302,8 +141,31 @@ return function(reader, output, finish)
         history.CHAT_DIR = root .. "/legacy"
         history.GENERAL_CHAT_FILE = root .. "/general.lua"
         history.MULTI_BOOK_CHAT_FILE = root .. "/multi.lua"
+        local session = {
+            Device = Device,
+            UIManager = UIManager,
+            lfs = lfs,
+            tapText = tapText,
+            confirm = confirm,
+            savedChat = savedChat,
+            reader = reader,
+            output = output,
+            History = History,
+            Browser = Browser,
+            translate = translate,
+            open_book = open_book,
+            second_book = second_book,
+            history = history,
+            closeHistory = closeHistory,
+            showHistory = showHistory,
+            openMenuAction = openMenuAction,
+            saved = saved,
+            withWriteFailure = withWriteFailure,
+            partialNotice = partialNotice,
+        }
+
         for _, run in ipairs(cases) do
-            local passed, failure = xpcall(run, debug.traceback)
+            local passed, failure = xpcall(function() run(session) end, debug.traceback)
             if not passed then errors[#errors + 1] = failure end
             closeHistory()
             settings:saveSetting("koassistant_chats", {})

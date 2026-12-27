@@ -14,6 +14,7 @@ import sys
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from delivery.proof.fixtures import fixture_sources
 
 ORACLE = "dictionary-pencil-edges-v2"
 BASE_ASSERTION = "PENCIL_HITBOX_BELOW_PROFILE_TARGET"
@@ -113,24 +114,27 @@ def vocabulary_command(scenario, side):
     return f"{env}tools/ui_test.py --distribution-zip … --vocabulary {scenario}"
 
 
-def vocabulary_fixtures(measured, scenario, read_harness):
+def vocabulary_fixtures(measured, scenario, read_harness, root=Path(__file__).resolve().parents[2]):
     """Bind the two staged probe sets to their actual revisions, including the legacy Lua files."""
     from ui_test import HISTORICAL, VOCABULARY_PROBES, git, historical_vocabulary_probe
 
-    current = {path: {"revision": "harness_commit", "sha256": hashlib.sha256(read_harness(path)).hexdigest()}
-               for path in FIXTURES}
     fixtures = {}
     for side in ("base", "candidate"):
-        files = current.copy()
+        pinned = {}
         if measured[side]["source"] == HISTORICAL:
-            pinned = {"tools/ui/highlight.lua": HISTORICAL}
+            pinned["tools/ui/highlight.lua"] = HISTORICAL
             if scenario in ("bootstrap", "words-boundary"):
                 pinned["tools/ui/vocabulary.lua"] = VOCABULARY_PROBES
                 pinned["tools/ui/action-geometry.lua"] = VOCABULARY_PROBES
-            for path, ref in pinned.items():
-                content = (historical_vocabulary_probe(scenario) if path == "tools/ui/vocabulary.lua"
-                           else git("show", f"{ref}:{path}"))
-                files[path] = {"revision": ref, "sha256": hashlib.sha256(content).hexdigest()}
+        # The pinned probes are monolithic. Their current sibling directories
+        # are not staged in the historical workspace.
+        live = [path for path in FIXTURES if path not in pinned]
+        files = {path: {"revision": "harness_commit", "sha256": hashlib.sha256(read_harness(path)).hexdigest()}
+                 for path in fixture_sources(live, root, read_harness)}
+        for path, ref in pinned.items():
+            content = (historical_vocabulary_probe(scenario) if path == "tools/ui/vocabulary.lua"
+                       else git("show", f"{ref}:{path}"))
+            files[path] = {"revision": ref, "sha256": hashlib.sha256(content).hexdigest()}
         fixtures[side] = files
     measured["fixtures"] = fixtures
     return hashlib.sha256(json.dumps(fixtures, sort_keys=True).encode()).hexdigest()
@@ -155,7 +159,7 @@ def build_row(before, after, comparison, root, harness):
         return result
 
     data = compare(before, after)
-    fixture = vocabulary_fixtures(data, "pencil", lambda path: (harness / path).read_bytes())
+    fixture = vocabulary_fixtures(data, "pencil", lambda path: (harness / path).read_bytes(), harness)
     comparison.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return {
         "contract": "lookup.pencil-target", "case": "usable-edges", "profile": data["profile"], "mode": "repair",

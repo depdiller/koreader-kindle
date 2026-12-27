@@ -2,110 +2,36 @@
 """Replay platform.reader with the ZIP's Kindle adapter, and Linux SDL for live screens."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import re
-import struct
 import subprocess
 import sys
-import tempfile
 from unittest.mock import patch
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from delivery.proof.fixtures import fixture_sha256
 import ui_test
 from ui import check_locale_library as locale
 from ui.check_locale_library import require, SIDES
 from ui.check_pencil_repair import describe
+from ui.observations.kindle_input import (
+    CASES as CASES, LOCKED, MTK_PROFILES, ROOT, WAVE, cases, checked_variants, copy_variants, host,
+    verify_host,
+)
+from ui.observations.reader_display import FLASHING_STREAM_BASE, library, stream, verify_swipes
+
 
 CONTRACT = "platform.reader"
-INPUT, LOCKED, WAVE = CASES = ("input-and-wake", "locked-and-library", "waveform-contract")
 ORACLE = "platform-reader-mtk-sdl-v2"
-FLASHING_STREAM_BASE = "8d22a5eab309f27c028b3b543b36137b335de08f"
 FIXTURES = (*locale.FIXTURES, "tools/test-scroll-reset.lua", "tools/test-locked-pdf-release.lua",
             "tools/ui/assistant-stream.lua", "tools/ui/platform-reader.lua", "tools/ui/platform-framebuffer.lua",
             "tools/ui/check_platform_reader.py")
-ROOT = ui_test.build.ROOT
-HOST = ("ui/event", "ui/geometry", "ui/hook_container", "ui/uimanager", "ui/screensaver",
-        "device/input", "device/kindle/device", "apps/reader/modules/readerrolling",
-        "apps/reader/modules/readerpaging", "apps/reader/readerui", "document/document",
-        "document/pdfdocument", "ui/widget/inputdialog")
-PATCHES = ("28-reset-scroll-on-input-reset", "29-refresh-after-kindle-screensaver", "291-locked-pdf-lifecycle")
-STREAM_REGIONS = {
-    "compact": ((13, 159, 574, 481), (27, 221, 546, 339)),
-    "paperwhite12": ((28, 336, 1216, 1024), (58, 470, 1156, 732)),
-    "paperwhite12-landscape": ((38, 251, 1619, 770), (68, 385, 1559, 478)),
-}
-MTK_PROFILES = ("paperwhite12", "paperwhite12-landscape")
-
-
-def cases(profile):
-    if profile == "host":
-        return INPUT, WAVE
-    return (LOCKED,) if profile == "compact" else (LOCKED, WAVE)
 
 
 def fixture_digest():
-    value = hashlib.sha256()
-    for path in FIXTURES:
-        value.update(hashlib.sha256((ROOT / path).read_bytes()).digest())
-    return value.hexdigest()
-
-
-def host(archive, locked, stream=None, landscape=False):
-    """Run the same pinned fixture code on the methods in each ZIP. Only fixed paths are extracted."""
-    with tempfile.TemporaryDirectory() as work, ZipFile(archive) as distribution:
-        core = Path(work) / "runtime/kindlehf-v2025.10/koreader"
-        def extract(name, path):
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(distribution.read("koreader/" + name + ".lua"))
-        for name in HOST:
-            extract("frontend/" + name, core / ("frontend/" + name + ".lua"))
-        for name in PATCHES:
-            extract("patches/" + name, Path(work) / "addons/patches" / (name + ".lua"))
-        for name in ("blitbuffer", "framebuffer_mxcfb", "mxcfb_kindle_h"):
-            extract("ffi/" + name, core / ("ffi/" + name + ".lua"))
-        def run(script, folder, *arguments):
-            return subprocess.check_output(["luajit", str(ROOT / "tools" / script), *map(str, arguments)],
-                                           cwd=folder, timeout=30, text=True)
-        if stream is not None:
-            return {"stream-ioctl.tsv": run("ui/platform-framebuffer.lua", core, stream.resolve(), int(landscape))}
-        if locked:
-            return {"failed-open.log": run("test-locked-pdf-release.lua", work, "--trace")}
-        trace = run("test-scroll-reset.lua", work, "--trace")
-        log = Path(work) / "input.log"
-        log.write_text(trace)
-        return {"input.log": trace, "ioctl.tsv": run("ui/platform-framebuffer.lua", core, log)}
-
-
-def checked_variants(directory, profile, root, archives):
-    """Rebuild the producer's evidence, including its original frame and settings hashes."""
-    row = locale.build_row(directory, profile, root, archives, locale.LIBRARY)
-    require(row == json.loads((directory / f"row-{locale.LIBRARY}.json").read_bytes()),
-            "Stale locale library evidence")
-    root = root.resolve(strict=True)
-    directory = directory.resolve(strict=True)
-    variants = {}
-    for side in SIDES:
-        files = {root / item["path"]: item["sha256"] for item in row[side]["observables"]}
-        variants[side] = {mode: {path: digest for path, digest in files.items()
-                                 if path.parent == directory / side / mode} for mode in locale.VARIANTS}
-    return variants
-
-
-def copy_variants(directory, files):
-    # SimpleUI itself is always live here: only this run installs the custom cover.
-    live = json.loads((directory / "library/profile.json").read_bytes())
-    for mode, layout in locale.VARIANTS.items():
-        target = directory / mode
-        target.mkdir()
-        for path, digest in files[mode].items():
-            data = path.read_bytes()
-            require(hashlib.sha256(data).hexdigest() == digest, f"Changed library artifact: {path}")
-            (target / path.name).write_bytes(data)
-        require(json.loads((target / "profile.json").read_bytes()) == dict(live, library_layout=layout),
-                f"{mode}: library input differs from live platform run")
+    return fixture_sha256(FIXTURES, ROOT)
 
 
 def exercise(directory, profile, source, archive, appimage, variants=None):
@@ -160,160 +86,6 @@ def exercise(directory, profile, source, archive, appimage, variants=None):
     require(fixture_digest() == fixture, "Fixtures changed during the platform run")
     (directory / "runner.json").write_text(json.dumps({"source": source, "profile": profile,
             "distribution_sha256": ui_test.checked_distribution(archive), "fixture_sha256": fixture}) + "\n")
-
-
-def mtk_commands(requests):
-    """Expected waveform, marker order and waits, independent of the extracted adapter."""
-    modes = {"Fast": (1, 0, 2), "Partial": (4, 1, 0), "Full": (2, 1, 0), "UI": (257, 0, 0), "FlashUI": (257, 1, 0)}
-    expected = []
-    pending = False
-    for marker, (mode, rect) in enumerate(requests, 1):
-        wave, update, flags = modes[mode]
-        if pending and mode in ("Full", "FlashUI", "UI"):
-            expected.append(f"submit\t{marker-1}")
-        if pending and mode in ("Full", "Partial", "FlashUI"):
-            expected.append(f"complete\t{marker-1}")
-        expected.append("\t".join(map(str, ("send", marker, wave, update, *rect, flags))))
-        pending = not update
-        if update:
-            expected.append(f"complete\t{marker}")
-    return expected
-
-
-def verify_host(directory, archive, case):
-    actual = host(archive, case == LOCKED)
-    for name, result in actual.items():
-        require((directory / name).read_text() == result, f"Replay mismatch for {directory / name}")
-    if case == LOCKED:
-        failures = actual["failed-open.log"].splitlines()
-        require(failures == ["failed-open\tsole\t0\t1", "failed-open\tshared\t1\t0",
-                             "Locked PDF release and cover extraction verified"], "Wrong PDF release counts")
-        return {"failed_open": failures}
-    lines = actual["input.log"].splitlines()
-    positions = [f"position\t{avoid}\t{kind}\t180\t{pointer}\tfalse"
-                 for avoid in ("false", "true") for kind, pointer in (("rolling", "position-180"), ("paging", "nil"))]
-    require([line for line in lines if line.startswith("position\t")] == positions, "Reading position or inertia changed")
-    result = {"events": lines}
-    if case == WAVE:
-        # Derive the expected MTK ioctl sequence independently from each measured frontend request.
-        full = (0, 0, 1272, 1696)
-        requests = [(line.split("\t")[-1], full) for line in lines
-                    if line.startswith("refresh\t") and not line.endswith("\tnil")]
-        require(len(requests) == 116, "Missing refresh requests")
-        for clipped, rotated in (((0, 24, 104, 80), (300, 41, 98, 121)), ((1168, 0, 80, 104), (1110, 300, 121, 98))):
-            requests.extend([("UI", clipped), ("Partial", rotated), ("Full", full)])
-        expected = mtk_commands(requests)
-        require(actual["ioctl.tsv"].splitlines() == expected, "MTK waveform, marker order, region or rotation changed")
-        result["ioctl"] = expected
-    return result
-
-
-def settings(path, mode):
-    """Read the fixed subset of KOReader's serialized settings, never execute uploaded Lua."""
-    raw = path.read_text()
-    def scalar(key, value):
-        found = re.findall(r'^    \["' + key + r'"\] = (.*),$', raw, re.M)
-        require(found == ([] if value is None else [value]), f"{path}: unexpected {key} {found}")
-    language = mode == "ru-array"
-    scalar("kindle_english_ui_migrated", "true")
-    scalar("language", '"de"' if language else '"C"')
-    scalar("keyboard_layout", '"ru"' if language else '"en"')
-    scalar("kindle_content_locale", '"ru"' if language else None)
-    if language:
-        require('    ["keyboard_layouts"] = {\n        [1] = "en",\n        [2] = "ru",\n    },' in raw,
-                f"{path}: keyboard list changed")
-    scalar("kindle_library_legacy_projecttitle_migrated", "true" if mode == "library-legacy" else None)
-    scalar("kindle_library_stock_coverbrowser_disabled", None)
-    plugins = re.findall(r'^    \["plugins_disabled"\] = \{\n(.*?)^    \},$', raw, re.M | re.S)
-    require(len(plugins) == 1, f"{path}: missing plugin flags")
-    disabled = mode in ("library-legacy", "library/legacy-standard") or path.stem == "choose-standard"
-    expected = '        ["qrclipboard"] = true,\n' + ('        ["simpleui"] = true,\n' if disabled else "")
-    if mode == "library/legacy-standard":
-        expected = '        ["projecttitle"] = true,\n' + expected
-    require(plugins[0] == expected, f"{path}: wrong persisted plugins {plugins}")
-    return {"language": "de" if language else "C", "keyboard": "ru" if language else "en",
-            "legacy_migrated": mode == "library-legacy", "simpleui_disabled": disabled}
-
-
-def screenshot(path, width, height):
-    data = path.read_bytes()
-    require(len(data) > 1024 and data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
-            and struct.unpack(">II", data[16:24]) == (width, height)
-            and data.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"), f"{path}: wrong frame")
-    return hashlib.sha256(data).hexdigest()
-
-
-def completed(folder):
-    log = (folder / "run.log").read_text(errors="replace")
-    require(log.splitlines().count("KINDLE_UI_TEST_OK") == 1 and "Patching failed:" not in log
-            and "stack traceback:" not in log, f"{folder}: failed patch or incomplete test")
-
-
-def library(folder, mode, width, height):
-    if mode == "ru-array":
-        completed(folder)
-        rows = (folder / "state.tsv").read_text().splitlines()
-        expected = [line.replace("\tC\t", "\tde\t").replace("\tClose\t", "\tSchließen\t")
-                    for line in locale.expected_locale(mode, False)]
-        require(rows == expected, f"{folder}: language preference did not survive restart")
-        result = {"trace": rows, "frames": {"highlight": screenshot(folder / "highlight.png", width, height)}}
-    else:
-        result = locale.inspect(folder, mode.removesuffix("/initial"), mode.endswith("/initial"), width, height)
-    if mode == "library":
-        cover = screenshot(folder / "custom-cover.png", width, height)
-        require(cover == result["frames"]["highlight"]
-                and (folder / "run.log").read_text().splitlines().count("KINDLE_CUSTOM_COVER_OK") == 1,
-                f"{folder}: locked document lost its custom cover or exposed the original")
-        result["frames"]["custom-cover"] = cover
-    names = locale.SWITCH_STAGES if mode == "library/restart" else ("saved",)
-    result["settings"] = {name: settings(folder / (name + ".lua"), mode.removesuffix("/initial")) for name in names}
-    return result
-
-
-def stream(folder, width, height):
-    completed(folder)
-    names = ("before-stream", "after-stream", "returned")
-    position = (folder / "reader.tsv").read_text().splitlines()
-    require(position == [f"{name}\t1\t/FictionBook/body/pre[1]/text().0\t{width}\t{height}" for name in names],
-            "Reading position or orientation changed")
-    frames = {name: screenshot(folder / (name + ".png"), width, height)
-              for name in (*names, "first-gesture", "stream-manual-latest", "stream-manual-scrolled",
-                           "stream-threshold", "stream-avoid")}
-    frames["stream-actions-rotated"] = screenshot(folder / "stream-actions-rotated.png", height, width)
-    require(len({frames[name] for name in names}) == 1 and frames["first-gesture"] != frames["returned"]
-            and frames["stream-manual-latest"] != frames["stream-manual-scrolled"], "Stream left stale pixels or blocked input")
-    return {"frames": frames, "positions": position, "settings": {"saved": settings(folder / "saved.lua", "stream")}}
-
-
-def verify_swipes(folder, profile, archive, legacy):
-    # With the default limit of 6, 4 is the last count before promotion. 8d22a5e
-    # consumes the reader's counter and flashes on swipe 3. New streams leave it alone.
-    cycles = [(0, 1), (1, 2), (4, 5), (5, 0)] if legacy else [(0, 0), (0, 0), (4, 4), (4, 4)]
-    cycles.extend([(4, 4), (4, 4)])
-    counts = ["swipe\tavoid_flashing_ui\tlimit\tbefore\tafter"]
-    counts.extend(f"{i}\t{str(i > 4).lower()}\t6\t{before}\t{after}" for i, (before, after) in enumerate(cycles, 1))
-    require((folder / "stream-manual-cycle.tsv").read_text().splitlines() == counts,
-            f"{folder}: wrong avoidance setting, starting count or counter after manual scroll")
-    trace = folder / "stream-manual-refresh.tsv"
-    regions = STREAM_REGIONS[profile] * 3
-    modes = ("Partial", "Partial", "FlashUI" if legacy else "Partial", "Partial", "UI", "UI")
-    updates = ["swipe\tmode\tx\ty\tw\th"]
-    for index, (mode, (x, y, w, h)) in enumerate(zip(modes, regions, strict=True), 1):
-        updates.append(f"{index}\t{mode.lower()}\t{x}\t{y}\t{w}\t{h}")
-    require(trace.read_text().splitlines() == updates, f"{trace}: wrong swipe order, mode or region")
-    observed = {"cycle": counts, "refresh": updates}
-    # Compact is an SDL viewport. Only Paperwhite profiles model a Kindle MTK panel.
-    if profile in MTK_PROFILES:
-        landscape = profile.endswith("-landscape")
-        if landscape:
-            height = ui_test.PROFILES[profile][1]
-            regions = tuple((height - y - h, x, h, w) for x, y, w, h in regions)
-        commands = mtk_commands(zip(modes, regions, strict=True))
-        replay = host(archive, False, trace, landscape)["stream-ioctl.tsv"]
-        require((folder / "stream-ioctl.tsv").read_text() == replay and replay.splitlines() == commands,
-                "Stream update disagrees with the extracted MTK adapter")
-        observed["ioctl"] = commands
-    return observed
 
 
 def measure(directory, profile, archives, case):

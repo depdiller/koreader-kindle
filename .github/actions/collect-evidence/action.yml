@@ -1,0 +1,110 @@
+name: Collect the successful matrix artifacts
+description: Collect the successful matrix artifacts for KindleHF
+runs:
+  using: composite
+  steps:
+    - name: Resolve evidence from the last successful run of each matrix job
+      id: producers
+      env:
+        GH_TOKEN: ${{ github.token }}
+      shell: bash
+      run: >-
+        python3 -I tools/evidence_artifacts.py
+        pencil-repair pdf-repair pdf-persistence-evidence
+        vocabulary-repair selection-parity first-book-evidence
+        rendered-geometry-evidence window-budget-evidence window-ownership-evidence
+        page-preview-evidence note-editor-evidence lookup-results-evidence
+        patch-hooks-evidence ui-state-evidence ui-replay-evidence
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ steps.producers.outputs.pencil-repair }}
+        github-token: ${{ github.token }}
+        merge-multiple: true
+        path: evidence
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ steps.producers.outputs.pdf-repair }}
+        github-token: ${{ github.token }}
+        merge-multiple: true
+        path: evidence-pdf
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ steps.producers.outputs.pdf-persistence-evidence }}
+        github-token: ${{ github.token }}
+        merge-multiple: true
+        path: evidence-pdf-persistence
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ steps.producers.outputs.vocabulary-repair }}
+        github-token: ${{ github.token }}
+        merge-multiple: true
+        path: evidence-vocabulary
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ steps.producers.outputs.selection-parity }}
+        github-token: ${{ github.token }}
+        merge-multiple: true
+        path: evidence-selection
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ steps.producers.outputs.first-book-evidence }}
+        github-token: ${{ github.token }}
+        merge-multiple: true
+        path: evidence-first-book
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ steps.producers.outputs.rendered-geometry-evidence }}
+        github-token: ${{ github.token }}
+        merge-multiple: true
+        path: evidence-rendered-geometry
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ steps.producers.outputs.window-budget-evidence }}
+        github-token: ${{ github.token }}
+        merge-multiple: true
+        path: evidence-window-budget
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ steps.producers.outputs.window-ownership-evidence }}
+        github-token: ${{ github.token }}
+        merge-multiple: true
+        path: evidence-window-ownership
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ steps.producers.outputs.page-preview-evidence }}
+        github-token: ${{ github.token }}
+        merge-multiple: true
+        path: evidence-page-preview
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ steps.producers.outputs.note-editor-evidence }}
+        github-token: ${{ github.token }}
+        merge-multiple: true
+        path: evidence-note-editor
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ steps.producers.outputs.lookup-results-evidence }}
+        github-token: ${{ github.token }}
+        merge-multiple: true
+        path: evidence-lookup-results
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ steps.producers.outputs.patch-hooks-evidence }}
+        github-token: ${{ github.token }}
+        merge-multiple: true
+        path: evidence-patch-hooks
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ steps.producers.outputs.ui-state-evidence }}
+        github-token: ${{ github.token }}
+        merge-multiple: true
+        path: evidence-ui-state
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ steps.producers.outputs.ui-replay-evidence }}
+        github-token: ${{ github.token }}
+        merge-multiple: false
+        path: replay-parts
+    - name: Join disjoint UI evidence from the selected producer attempts
+      shell: bash
+      run: python3 tools/join_ui_evidence.py replay-parts evidence-ui-state

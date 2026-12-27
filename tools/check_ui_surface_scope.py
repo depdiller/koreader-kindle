@@ -2,29 +2,29 @@
 """Check installed UI state coverage against independently replayable scenarios."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import subprocess
 from zipfile import BadZipFile, ZipFile
 
+from delivery.proof.fixtures import fixture_sha256
 import check_acceptance
 from dependencies import ROOT
 from regression_evidence import (
-    CATALOG, REGISTRY, catalog_keys, changed_paths, checked_main, distribution_for, impact, read_json,
+    CATALOG, REGISTRY, changed_paths, checked_main, distribution_for, impact, read_json,
 )
 from ui.check_pencil_repair import describe
 from ui_test import checked_distribution
-from validate_ui_registry import CHECKS
+from delivery.observations.assurance import CONTRACT, blockers, states_of, validate_assurance
 
 
 ASSURANCE = REGISTRY.with_name("ui-assurance.json")
-CONTRACT = "ui.surface-coverage"
 CASE = "all-surfaces"
 ORACLE = "ui-surface-scope-v5"
 SIDES = ("base", "candidate")
 PROFILES = ("compact", "paperwhite12", "paperwhite12-landscape")
 FIXTURES = ("tools/regression/ui-surfaces.json", "tools/regression/ui-assurance.json",
+            "tools/delivery/observations/assurance.py", "tools/delivery/observations/refresh.py",
             "tools/display_trace.py", "tools/check_display.py", "tools/ui/display-trace.lua",
             "tools/check_ui_surface_scope.py", "tools/run_acceptance.py", "tools/check_acceptance.py",
             "tools/check_kual_commands.py", "tools/check_main_parity.py", "tools/regression/acceptance.json",
@@ -33,42 +33,6 @@ FIXTURES = ("tools/regression/ui-surfaces.json", "tools/regression/ui-assurance.
             "tools/ui/check_first_book.py", "tools/ui/first-book.lua", "tools/ui/check_reader_variants.py",
             "tools/ui/reader-variants.lua", "tools/ui/xray.lua",
             *(f"tools/ui/acceptance/{group}.lua" for group in check_acceptance.run_acceptance.GROUPS))
-
-
-def states_of(registry):
-    return {f"{surface['id']}/{state['id']}": state for surface in registry["surfaces"] for state in surface["states"]}
-
-
-def validate_assurance(catalog, registry, assurance):
-    if set(assurance) != {"version", "requiredStates", "bindings"} or assurance["version"] != 1:
-        raise ValueError("Unsupported UI assurance registry")
-    registered = states_of(registry)
-    protected = assurance["requiredStates"]
-    if not isinstance(protected, dict):
-        raise ValueError("UI state assurance needs an independent required-check inventory")
-    missing = protected.keys() - registered.keys()
-    unexpected = registered.keys() - protected.keys()
-    if missing or unexpected:
-        raise ValueError(f"UI state inventory changed. Missing {sorted(missing)}. Unreviewed {sorted(unexpected)}.")
-    for key, checks in protected.items():
-        required = {"semantic"}.union(*(proof["checks"] for proof in registered[key]["evidence"]))
-        if set(checks) != required or len(checks) != len(required) or required - CHECKS:
-            raise ValueError(f"UI state required checks changed for {key}")
-    profiles = {}
-    for contract, case, profile in catalog_keys(catalog, []):
-        profiles.setdefault(f"{contract}/{case}", set()).add(profile)
-    for state, bindings in assurance["bindings"].items():
-        if state not in registered or not bindings:
-            raise ValueError(f"Unknown or empty UI evidence bindings for {state}")
-        cases = set()
-        for binding in bindings:
-            case, checks = binding["case"], binding["checks"]
-            if (set(binding) != {"case", "checks"} or case not in profiles or case in cases
-                    or case.startswith(CONTRACT + "/") or not checks or set(checks) - CHECKS
-                    or len(checks) != len(set(checks))):
-                raise ValueError(f"Invalid UI evidence binding {state}: {binding}")
-            cases.add(case)
-    return registered, profiles
 
 
 def measure(catalog, registry, assurance, refs, zip_digests, rows, profiles=PROFILES, *, full=False, acceptance=None):
@@ -109,13 +73,6 @@ def measure(catalog, registry, assurance, refs, zip_digests, rows, profiles=PROF
             "method": affected["method"], "surfaces": affected["surfaces"], "profiles": findings}
 
 
-def blockers(report):
-    return {
-        profile: [state for state, finding in states.items() if finding["missing_checks"] or finding["gaps"]]
-        for profile, states in report["profiles"].items()
-    }
-
-
 def reference_digests(catalog, archives, refs, main_zip):
     if refs["base"] != catalog["reviewedBase"]:
         raise ValueError("Wrong historical baseline for UI coverage")
@@ -153,7 +110,7 @@ def build_row(directory, root, archives, refs, rows, profile, *, main_zip, write
         comparison.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     if data != read_json(comparison):
         raise ValueError(f"{profile}: stale UI state coverage report")
-    fixture = hashlib.sha256(b"".join(hashlib.sha256((ROOT / path).read_bytes()).digest() for path in FIXTURES))
+    fixture = fixture_sha256(FIXTURES, ROOT)
     runs = {}
     for side in SIDES:
         with ZipFile(pair[side]) as package:
@@ -166,7 +123,7 @@ def build_row(directory, root, archives, refs, rows, profile, *, main_zip, write
             "appimage_sha256": renderer, "distribution_sha256": digests["main" if side == "base" else side],
         }
     return {"contract": CONTRACT, "case": CASE, "profile": profile, "mode": "parity",
-            "input": {"fixture_sha256": fixture.hexdigest()}, **runs, "comparison": describe(comparison, root),
+            "input": {"fixture_sha256": fixture}, **runs, "comparison": describe(comparison, root),
             "oracle_version": ORACLE, "normalization": [], "allowed_deltas": []}
 
 

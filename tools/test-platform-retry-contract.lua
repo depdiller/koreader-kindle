@@ -22,7 +22,8 @@ local function fixture(fm, throw_from_loader)
         ["ui/elements/filemanager_menu_order"] = { filemanager_settings = {} },
         datastorage = { getDataDir = function() return "." end },
     }
-    local env = setmetatable({
+    local env
+    env = setmetatable({
         require = function(name)
             if name == "ui/widget/pathchooser" and not deps[name] then
                 deps[name] = setmetatable({}, { __index = { new = noop } })
@@ -31,7 +32,10 @@ local function fixture(fm, throw_from_loader)
         end,
         package = { loaded = deps },
         G_reader_settings = { readSetting = noop, has = noop },
-        dofile = function() return dofile("addons/modules/kindlehf/platform/library.lua") end,
+        dofile = function(path)
+            local name = assert(path:match("^%./patches/kindlehf/platform/([%w%-]+%.lua)$"), path)
+            return run("addons/modules/kindlehf/platform/" .. name, env)
+        end,
     }, { __index = _G })
     local loader = run("runtime/kindlehf-v2025.10/koreader/frontend/pluginloader.lua", env)
     local patches = run("runtime/plugins/simpleui.koplugin/sui_patches.lua", env)

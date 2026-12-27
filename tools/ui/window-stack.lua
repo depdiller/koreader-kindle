@@ -1,10 +1,8 @@
+local scenarioDir = assert(os.getenv("KINDLE_UI_DIR")) .. "/window-stack/"
 local Device = require("device")
-local DictQuickLookup = require("ui/widget/dictquicklookup")
 local Event = require("ui/event")
 local Geom = require("ui/geometry")
 local ReaderUI = require("apps/reader/readerui")
-local Translator = require("ui/translator")
-local Trapper = require("ui/trapper")
 local UIManager = require("ui/uimanager")
 local time = require("ui/time")
 
@@ -79,225 +77,17 @@ local function gesture(widget, name, char)
     } }))
 end
 
-local function translation()
-    replaceDuring(Trapper, "dismissableRunInSubprocess", function()
-        return true, { { { "Le phare indique l'entrée du port.", answer } }, nil, "fr" }
-    end, function() Translator:_showTranslation(answer, true, "fr", "en") end)
-    local result = top()
-    assert(result.context.original == answer)
-    result:showOriginal()
-    local original = assert(result.child)
-    UIManager:forceRePaint()
-    original:onShowMenu()
-    local menu = assert(original.text_menu)
-    -- Add a second real child to the same owner to exercise sibling ordering.
-    click(original, "find")
-    local find
-    for widget in UIManager:topdown_widgets_iter() do
-        if widget.getInputText then find = widget; break end
-    end
-    assert(find, "Original text did not open Find")
-    assert(menu ~= find and menu._kindle_dialog_owner == original and find._kindle_dialog_owner == original)
-    return result, { [result] = "translation", [original] = "original", [find] = "find", [menu] = "menu" }
-end
-
-local function dictionary(reader, point)
-    reader.highlight:onHold(nil, { pos = point })
-    local selection = assert(reader.highlight.selected_text)
-    assert(selection.text == "Reader", selection.text)
-    local dictionary = reader.dictionary
-    replaceDuring(dictionary, "stardictLookup", function(self, word, _, _, boxes, link, close, context)
-        self:showDict(word, { { dict = "Fixture", word = word, definition = answer } }, boxes, link, close, context)
-    end, function() dictionary:onLookupWord("Reader", true, nil, reader.highlight) end)
-    local result = assert(dictionary.dict_window)
-    assert(result._book_selection == selection)
-    if not result._vocabulary_saved then click(result, "vocabulary") end
-    assert(result._vocabulary_saved, "Dictionary did not save the selected word")
-    local source, card
-    if result.openVocabularyCards then
-        -- Add stays a write action. The badge opens the saved cards for this word.
-        UIManager:forceRePaint()
-        tap{ dimen = assert(result._vocabulary_status_hit) }
-        local count = assert(result._vocabulary_card_count)
-        for index = 1, count do
-            card = top()
-            assert(card.title == "Reader" and card._kindle_dialog_owner == result and result._vocab_card == card)
-            assert(card.navigation.count == count and card.navigation.index == index)
-            if card.item.note == answer and card.item.definition_kind == "dictionary" then break end
-            assert(index < count, "Saved dictionary definition missing from Reader cards")
-            tap(assert(card.next_card))
-            assert(not UIManager:isWidgetShown(card), "Previous card remained on the stack")
-        end
-        local action = assert(card.source_action, "Saved card has no passage")
-        assert(action.action_label == "View in book")
-        action.callback()
-    else
-        -- The historical single-card UI opens an intermediate source dialog.
-        assert(result.button_table:getButtonById("vocabulary").text == "View card")
-        click(result, "vocabulary")
-        card = top()
-        assert(card.title == "Reader" and card._kindle_dialog_owner == result)
-        clickLabel(card, "Source details")
-        source = top()
-        assert(source.title == "Source details")
-        clickLabel(source, "View in book")
-        assert(not UIManager:isWidgetShown(source))
-    end
-    local passage = assert(card._book_passage)
-    assert(top() == passage and passage._kindle_dialog_owner == card and pendingPageRequest(passage))
-    local function inspect()
-        return #DictQuickLookup.window_list, dictionary.dict_window == nil, card._book_passage == nil,
-            not pendingPageRequest(passage) and not passage.page_timeout, passage.image == nil
-    end
-    return result, { [result] = "dictionary", [card] = "card", [passage] = "passage" }, inspect
-end
-
-local function assistant(reader)
-    local Viewer = require("koassistant_chatgptviewer")
-    local result = Viewer:new{
-        title = "Explain", text = answer, render_markdown = false,
-        original_highlighted_text = "the lighthouse",
-        _ui = reader, _plugin = reader.koassistant, configuration = { features = {} },
-    }
-    UIManager:show(result)
-    UIManager:forceRePaint()
-    local inner = result.scroll_text_w.text_widget
-    gesture(inner, "hold", 6)
-    gesture(inner, "hold_release", 6)
-    UIManager:forceRePaint()
-    local popup = assert(result._text_selection_popup)
-    assert(inner.highlight_rects and top() == popup and popup:getButtonById("save_definition"))
-    local function inspect()
-        return result._text_selection_popup == nil, _G.ActiveChatViewer == nil
-    end
-    return result, { [result] = "assistant", [popup] = "selection" }, inspect
-end
-
-local function collect()
-    -- A compiled LuaJIT trace can root a widget even after every Lua owner
-    -- detached it. Keep real owners (including queued tasks) intact.
-    require("jit").flush()
-    collectgarbage("collect")
-    collectgarbage("collect")
-end
-
-local function retainedResults(windows, names)
-    collect()
-    local retained = {}
-    for i in pairs(windows) do retained[#retained + 1] = names[i] end
-    table.sort(retained)
-    return #retained, table.concat(retained, ",")
-end
-
-local function referencePath(root, target)
-    if not target then return end
-    local next_node = 1
-    local nodes, seen = {}, { [UIManager] = true, [_G] = true, [package.loaded] = true }
-    local function add(value, path)
-        if (type(value) == "table" or type(value) == "function") and not seen[value] then
-            seen[value] = true
-            nodes[#nodes + 1] = { value, path }
-        end
-    end
-    add(root, "root")
-    while next_node <= #nodes do
-        local value, path = unpack(nodes[next_node])
-        if value == target then return path end
-        if type(value) == "table" then
-            local mode = (getmetatable(value) or {}).__mode
-            if not (mode and mode:find("v", 1, true)) then
-                for key, entry in pairs(value) do
-                    add(entry, path .. "." .. tostring(key))
-                end
-            end
-        else
-            local i = 1
-            while true do
-                local key, entry = debug.getupvalue(value, i)
-                if not key then break end
-                add(entry, path .. "." .. key)
-                i = i + 1
-            end
-        end
-        next_node = next_node + 1
-    end
-end
-
-local function readerTasks(reader, excluded)
-    if not reader then return "" end
-    local found = {}
-    for _, task in ipairs(UIManager._task_queue) do
-        if task.action ~= excluded then
-            local path = referencePath(task.action, reader)
-            if path then
-                local source = debug.getinfo(task.action, "S")
-                found[#found + 1] = source.source:match("([^/]+)$") .. ":" .. source.linedefined .. ":" .. path
-            end
-        end
-    end
-    table.sort(found)
-    return table.concat(found, ",")
-end
-
-local function taskQueued(action)
-    if action then
-        for _, task in ipairs(UIManager._task_queue) do
-            if task.action == action then return true end
-        end
-    end
-    return false
-end
-
-local function openXRay(reader)
-    local browser = require("koassistant_xray_browser")
-    browser:show({ type = "fiction", characters = { { name = "Reader", description = answer } } },
-        { title = "Stack fixture", enable_emoji = false, plugin = reader.koassistant }, reader)
-    local menu = assert(browser.menu)
-    UIManager:forceRePaint()
-    tap(menu.item_group[1])
-    tap(menu.item_group[1])
-    local viewer = assert(browser._detail_viewer)
-    assert(top() == viewer)
-    return browser, menu, viewer
-end
-
-local function closeXRay(reader, browser, menu, detail, record)
-    local action
-    local schedule = UIManager.scheduleIn
-    replaceDuring(UIManager, "scheduleIn", function(manager, seconds, callback, ...)
-        if seconds == 0.2 then
-            assert(not action, "Expected one delayed X-Ray action")
-            action = callback
-        end
-        return schedule(manager, seconds, callback, ...)
-    end, function() browser:showMentions("all") end)
-    local queued = taskQueued(action)
-    assert(queued, "X-Ray never submitted its production delayed action")
-    local references = setmetatable({ reader = reader, menu = menu, detail = detail, action = action }, { __mode = "v" })
-    local widgets = { [reader] = "reader", [menu] = "xray", [detail] = "detail" }
-    local opened = trackedStack(widgets)
-    local closed = watchClose(widgets, function() reader:onHome() end)
-    local file_manager = require("apps/filemanager/filemanager").instance
-    assert(file_manager and reader.document == nil)
-    record("xray-close", opened, closed, trackedStack(widgets), queued, taskQueued(action),
-        browser.ui == nil and browser.metadata == nil and browser.menu == nil and browser._detail_viewer == nil,
-        ReaderUI.instance == nil)
-    record("xray-task-reader-path", referencePath(action, reader) or "", readerTasks(reader, action))
-    return references
-end
-
-local function observeStartupCallback(plugin, record)
-    local addButtons = plugin.addFileDialogButtons
-    function plugin:addFileDialogButtons()
-        local detached = self.ui.document == nil and ReaderUI.instance ~= self.ui
-        local already_registered = self.file_dialog_buttons_added == true
-        self.addFileDialogButtons = nil
-        local result = addButtons(self)
-        record("startup-callback", detached, already_registered, result == true)
-        return result
-    end
-end
-
+local translation, dictionary, assistant = assert(loadfile(scenarioDir .. "routes.lua")){
+    answer = answer, click = click, clickLabel = clickLabel, gesture = gesture,
+    pendingPageRequest = pendingPageRequest, replaceDuring = replaceDuring, tap = tap,
+    top = top,
+}
+local collect, retainedResults, referencePath, readerTasks, taskQueued = dofile(scenarioDir .. "retention.lua")
+local openXRay, closeXRay, observeStartupCallback = assert(loadfile(scenarioDir .. "xray.lua")){
+    answer = answer, readerTasks = readerTasks, referencePath = referencePath,
+    replaceDuring = replaceDuring, tap = tap, taskQueued = taskQueued, top = top,
+    trackedStack = trackedStack, watchClose = watchClose,
+}
 return function(reader, point, output, finish)
     local report = assert(io.open(output .. "/window-stack.tsv", "w"))
     local function record(...)

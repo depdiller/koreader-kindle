@@ -2,7 +2,6 @@
 """Check launcher traces and replayed override composition against both release ZIPs."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import runpy
@@ -13,6 +12,7 @@ from zipfile import ZipFile
 
 import dependencies
 from check_build_composition import manifest
+from delivery.proof.fixtures import BUILD_MODULES, LAUNCH_MODULES, UPDATE_MODULES, fixture_sha256
 from regression_evidence import commit_id, file_inventory, read_json
 from ui.check_pencil_repair import describe
 from ui_test import checked_distribution
@@ -21,9 +21,13 @@ ROOT = dependencies.ROOT
 CONTRACT = "release.input-overrides"
 COMPOSITION = "apply-order-and-composition"
 LAUNCHER = "launcher-and-ota"
-CASES = {
+COMMANDS = {
     COMPOSITION: ("tools/build.py", "tools/check_build_composition.py"),
     LAUNCHER: ("tools/test-kindle-launch.py", "tools/test-kual-update.py"),
+}
+CASES = {
+    COMPOSITION: (*COMMANDS[COMPOSITION], *BUILD_MODULES),
+    LAUNCHER: (*COMMANDS[LAUNCHER], *LAUNCH_MODULES, *UPDATE_MODULES),
 }
 ORACLE = "release-inputs-v1"
 SIDES = ("base", "candidate")
@@ -123,21 +127,19 @@ def build_row(directory, root, case, archives, revisions):
     result = measure(directory, case, archives, revisions)
     comparison = directory / f"{case}.json"
     comparison.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    sha = hashlib.sha256()
-    for path in CASES[case]:
-        sha.update(hashlib.sha256((ROOT / path).read_bytes()).digest())
+    fixture = fixture_sha256(CASES[case], ROOT)
 
     def evidence(side):
         log, files = evidence_paths(directory, case, side)
         return {
-            "status": "pass", "command_or_steps": " and ".join(CASES[case]),
+            "status": "pass", "command_or_steps": " and ".join(COMMANDS[case]),
             "log": describe(log, root), "observables": [describe(file, root) for file in (*files, archives[side])],
             **{name: result["archives"][side][name] for name in ("distribution_sha256", "koreader_version")},
             "environment": "Linux Docker without network" if case == LAUNCHER else "Git archive and clean staging",
         }
 
     return {"contract": CONTRACT, "case": case, "profile": "host", "mode": "parity",
-            "input": {"fixture_sha256": sha.hexdigest()}, "base": evidence("base"),
+            "input": {"fixture_sha256": fixture}, "base": evidence("base"),
             "candidate": evidence("candidate"), "comparison": describe(comparison, root), "oracle_version": ORACLE,
             "normalization": [PID_NORMALIZATION] if case == LAUNCHER else [], "allowed_deltas": []}
 

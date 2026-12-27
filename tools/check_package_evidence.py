@@ -2,7 +2,6 @@
 """Measure reproducible builds, updater recovery and manual copies from the checked ZIPs."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import platform
@@ -18,22 +17,35 @@ from regression_evidence import read_file_inventory, read_json
 from ui.check_pencil_repair import describe
 from ui_test import checked_distribution
 
+from delivery.proof.fixtures import BUILD_MODULES, UPDATE_MODULES, fixture_sha256
+from delivery.observations.bootstrap import (
+    BOOTSTRAP, BOOTSTRAP_FIXTURE, BOOTSTRAP_OUTPUT, ORACLE, bootstrap_files, build_bootstrap_row,
+    measure_bootstrap, replay_bootstrap,
+)
 
-ORACLE = "archive-package-v1"
+
+__all__ = [
+    "ORACLE", "SIDES", "CASES", "BOOTSTRAP", "BOOTSTRAP_FIXTURE", "BOOTSTRAP_OUTPUT", "ROOT", "proof_root",
+    "files", "replay_manual", "measure", "build_row", "bootstrap_files", "replay_bootstrap",
+    "measure_bootstrap", "build_bootstrap_row", "main",
+]
+
+
 SIDES = ("base", "candidate")
-CASES = {
+COMMANDS = {
     "distribution": ("tools/check.sh", "tools/build.py", "tools/test-pdf-note-native.py",
+                     "tools/check_module_boundaries.py", "tools/regression/koassistant-limits.json",
+                     "tools/regression/ui-surfaces.json",
                      "tools/native_pdf_evidence.py", "tools/test-pdf-note-native.lua",
                      "tools/ui/fixtures/pdf-note-transaction.pdf"),
     "upgrade-rollback": ("tools/test-kual-update.py",),
     "manual-overlay": ("tools/test-manual-install.py", "tools/compare_install.py"),
 }
-BOOTSTRAP = "failed-bootstrap"
-BOOTSTRAP_FIXTURE = ("tools/test-module-bootstrap.lua",)
-BOOTSTRAP_OUTPUT = (
-    b"Packaged Vocabulary rejects a missing or failing module before activating hooks\n"
-    b"Packaged Vocabulary installs its own hook once per class without replacing UIManager.show\n"
-)
+CASES = {
+    **COMMANDS,
+    "distribution": (*COMMANDS["distribution"], *BUILD_MODULES),
+    "upgrade-rollback": (*COMMANDS["upgrade-rollback"], *UPDATE_MODULES),
+}
 ROOT = dependencies.ROOT
 
 
@@ -129,13 +141,11 @@ def build_row(root, case):
     result = measure(root, case)
     comparison = proof / f"{case}.json"
     comparison.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    sha = hashlib.sha256()
-    for path in CASES[case]:
-        sha.update(hashlib.sha256((ROOT / path).read_bytes()).digest())
+    fixture = fixture_sha256(CASES[case], ROOT)
 
     def run(side):
         log, observed = files(root, case, side)
-        steps = CASES[case]
+        steps = COMMANDS[case]
         if case == "distribution":
             steps = steps[:3] if side == "candidate" else steps[:2]
         return {
@@ -147,73 +157,7 @@ def build_row(root, case):
 
     return {
         "contract": "release.package", "case": case, "profile": "host", "mode": "parity",
-        "input": {"fixture_sha256": sha.hexdigest()}, "base": run("base"), "candidate": run("candidate"),
-        "comparison": describe(comparison, root), "oracle_version": ORACLE,
-        "normalization": [], "allowed_deltas": [],
-    }
-
-
-
-def bootstrap_files(root):
-    stage = root / "checked-package"
-    return stage / "package-evidence/failed-bootstrap.log", stage / "kindle.zip"
-
-
-def replay_bootstrap(path):
-    required = ("koreader/frontend/userpatch.lua", "koreader/frontend/sort.lua",
-                "koreader/patches/2-quote-style.lua", "koreader/patches/27-vocab-anki.lua",
-                "koreader/patches/kindlehf/ui/action-strip.lua")
-    with tempfile.TemporaryDirectory(prefix="kindlehf-verified-bootstrap-") as directory, ZipFile(path) as archive:
-        root = Path(directory)
-        install = root / "install"
-        scratch = root / "fixture"
-        for folder in ("vocabulary", "ui"):
-            (scratch / "patches/kindlehf" / folder).mkdir(parents=True)
-        dependencies_to_load = [name for name in archive.namelist()
-                                if name.startswith("koreader/patches/kindlehf/vocabulary/")]
-        for name in (*required, *dependencies_to_load):
-            if name not in required and (not name.endswith(".lua")
-                                         or Path(name).parent.as_posix() != "koreader/patches/kindlehf/vocabulary"):
-                raise ValueError(f"Unexpected Vocabulary module path: {name}")
-            target = install / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(archive.read(name))
-        output = subprocess.check_output(
-            ["luajit", str(ROOT / BOOTSTRAP_FIXTURE[0]), str(install / "koreader"), str(scratch)], cwd=ROOT)
-        return output
-
-
-def measure_bootstrap(root, replay=False):
-    log, path = bootstrap_files(root)
-    digest = checked_distribution(path)
-    if log.read_bytes() != BOOTSTRAP_OUTPUT:
-        raise ValueError("Vocabulary bootstrap suite did not complete as expected")
-    if replay and replay_bootstrap(path) != BOOTSTRAP_OUTPUT:
-        raise ValueError("Independently replayed bootstrap reported a different result")
-    return {"oracle": ORACLE, "case": BOOTSTRAP, "distribution_sha256": digest,
-            "verified": ["failure-isolation", "neighbor-loaded", "hook-after-module-recovery", "plugin-window-hook"]}
-
-
-def build_bootstrap_row(root):
-    log, archive = bootstrap_files(root)
-    checked_distribution(archive)
-    log.write_bytes(replay_bootstrap(archive))
-    result = measure_bootstrap(root)
-    comparison = log.with_suffix(".json")
-    comparison.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    sha = hashlib.sha256()
-    for path in BOOTSTRAP_FIXTURE:
-        sha.update(hashlib.sha256((ROOT / path).read_bytes()).digest())
-    return {
-        "contract": "runtime.module-install", "case": BOOTSTRAP, "profile": "host", "mode": "candidate-only",
-        "base_absence_reason": "The original patch loads no separately packaged Vocabulary modules",
-        "input": {"fixture_sha256": sha.hexdigest()}, "base": None,
-        "candidate": {
-            "status": "pass", "command_or_steps": BOOTSTRAP_FIXTURE[0],
-            "log": describe(log, root), "observables": [describe(archive, root)],
-            "distribution_sha256": result["distribution_sha256"], "koreader_version": "v2025.10",
-            "environment": f"{platform.system()} {platform.machine()}, LuaJIT",
-        },
+        "input": {"fixture_sha256": fixture}, "base": run("base"), "candidate": run("candidate"),
         "comparison": describe(comparison, root), "oracle_version": ORACLE,
         "normalization": [], "allowed_deltas": [],
     }

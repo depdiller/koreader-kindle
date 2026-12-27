@@ -2,12 +2,12 @@
 """Measure the exact installed UI owners and verify UI impact selection."""
 
 import argparse
-import hashlib
 import json
 import subprocess
 from pathlib import Path
 from zipfile import ZipFile
 
+from delivery.proof.fixtures import fixture_sha256
 from dependencies import ROOT
 from regression_evidence import CATALOG, REGISTRY, changed_paths, commit_id, git, impact, read_json
 from ui.check_pencil_repair import describe
@@ -124,10 +124,9 @@ def build_row(directory, root, archives, refs, write=False):
         comparison.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     if data != read_json(comparison):
         raise ValueError("Stale UI inventory comparison")
-    fixture = hashlib.sha256(b"".join(hashlib.sha256((ROOT / path).read_bytes()).digest()
-                                      for path in FIXTURES))
+    fixture = fixture_sha256(FIXTURES, ROOT)
     return {"contract": CONTRACT, "case": CASE, "profile": "host", "mode": "parity",
-            "input": {"fixture_sha256": fixture.hexdigest()}, "base": runs["base"], "candidate": runs["candidate"],
+            "input": {"fixture_sha256": fixture}, "base": runs["base"], "candidate": runs["candidate"],
             "comparison": describe(comparison, root), "oracle_version": ORACLE, "normalization": [], "allowed_deltas": []}
 
 

@@ -2,8 +2,6 @@
 """Measure SQLite convergence across archived clients, transport errors, and publish failures."""
 
 import argparse
-from contextlib import closing
-import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -11,18 +9,25 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
+from delivery.proof.fixtures import fixture_sha256
 import dependencies
 from ui.check_pencil_repair import describe
 from ui_test import checked_distribution
 
+from delivery.archive.vocabulary import extract_storage
+from delivery.observations.sync import FAULTS, FIXTURES, MIXED, MIXED_WORDS, WORDS, observe_database, run
+
+
+__all__ = [
+    "ROOT", "CONTRACT", "ORACLE", "FAULTS", "MIXED", "FIXTURES", "SIDES", "PROVIDERS", "FAILURES", "ORIGINS",
+    "ARCHIVE_FILES", "WORDS", "MIXED_WORDS", "observe_database", "extract", "run", "transport_replay",
+    "mixed_replay", "measure", "build_row", "main",
+]
+
+
 ROOT = dependencies.ROOT
 CONTRACT = "vocab.sync-compatibility"
 ORACLE = "vocabulary-sync-compatibility-v2"
-FAULTS, MIXED = "transport-faults", "mixed-versions"
-FIXTURES = {
-    FAULTS: ("tools/test-vocab-sync.lua", "tools/test-vocab-transports.lua"),
-    MIXED: ("tools/test-vocab-sync.lua", "tools/test-vocab-mixed.lua", "tools/test-vocab-transports.lua"),
-}
 SIDES = ("base", "candidate")
 PROVIDERS = ("webdav", "dropbox")
 FAILURES = ("commit", "rename")
@@ -37,32 +42,6 @@ ARCHIVE_FILES = (
     "koreader/common/json.lua",
     "koreader/ffi/sha2.lua",
 )
-WORDS = {
-    "device": ["durable WAL definition", "local source", 5, 50],
-    "shared": ["newer server copy", "new server source", 5, 50],
-}
-MIXED_WORDS = {
-    "origin": ["the old definition", "old source", 5, 50],
-    "remote_word": ["saved remotely", "remote source", 22, 52],
-    "local_word": ["saved locally", "local source", 21, 51],
-}
-
-
-def observe_database(path, expected, local_marker=False):
-    with closing(sqlite3.connect(path.resolve(strict=True).as_uri() + "?mode=ro", uri=True)) as db:
-        if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-            raise ValueError(f"{path.name}: invalid SQLite database")
-        marker = db.execute(
-            "SELECT name FROM sqlite_master WHERE name='kindlehf_sync_target'"
-        ).fetchall()
-        if bool(marker) != local_marker:
-            raise ValueError(f"{path.name}: wrong ownership of the cached target")
-        rows = {word: list(fields) for word, *fields in db.execute(
-            "SELECT word, note, source, create_time, due_time FROM vocabulary ORDER BY word"
-        )}
-    if rows != expected:
-        raise ValueError(f"{path.name}: wrong persisted definitions, sources or schedule: {rows}")
-    return rows
 
 
 def extract(archives, directory):
@@ -75,30 +54,10 @@ def extract(archives, directory):
             for name in (*sources, *ARCHIVE_FILES):
                 distribution.extract(name, temporary)
             installs[side] = temporary / "koreader"
+            extract_storage(distribution, installs[side])
             metadata[side] = {"distribution_sha256": checked_distribution(archive),
                               "koreader_version": distribution.read("koreader/git-rev").decode().strip()}
     return installs, metadata
-
-
-def run(install, scratch, expected, *args):
-    scratch.mkdir()
-    result = subprocess.run(
-        ["luajit", str(ROOT / FIXTURES[FAULTS][0]), str(install), str(scratch), *args],
-        check=False, capture_output=True, text=True, timeout=30,
-    )
-    if result.returncode or result.stderr or result.stdout != expected:
-        raise ValueError(f"Unexpected {scratch.name} replay: {result.stderr or result.stdout}")
-    for name in ("old-remote", "old-local"):
-        path = (scratch / f"{name}.db").resolve(strict=True)
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-            if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-                raise ValueError(f"{path.name}: old schema no longer opens")
-            if name == "old-remote":
-                columns = {record[1] for record in db.execute("PRAGMA table_info(vocabulary)")}
-                if {"note", "highlight"} & columns:
-                    raise ValueError("The archived client did not encounter the old remote schema")
-            elif db.execute("SELECT word, note FROM vocabulary").fetchall() != [("legacy", "downloaded definition")]:
-                raise ValueError("The legacy vocabulary lost its downloaded definition")
 
 
 def transport_replay(install, scratch, *, modern=True, switch=False):
@@ -183,9 +142,7 @@ def build_row(directory, root, case, archives):
     measured = measure(directory, case, archives, write_logs=True)
     comparison = directory / f"{case}.json"
     comparison.write_text(json.dumps(measured, indent=2) + "\n", encoding="utf-8")
-    sha = hashlib.sha256()
-    for path in FIXTURES[case]:
-        sha.update(hashlib.sha256((ROOT / path).read_bytes()).digest())
+    fixture = fixture_sha256(FIXTURES[case], ROOT)
 
     def evidence(side):
         observed = [archives[side]]
@@ -200,7 +157,7 @@ def build_row(directory, root, case, archives):
         }
 
     return {"contract": CONTRACT, "case": case, "profile": "host", "mode": "parity",
-            "input": {"fixture_sha256": sha.hexdigest()}, "base": evidence("base"),
+            "input": {"fixture_sha256": fixture}, "base": evidence("base"),
             "candidate": evidence("candidate"), "comparison": describe(comparison, root),
             "oracle_version": ORACLE, "normalization": [], "allowed_deltas": []}
 

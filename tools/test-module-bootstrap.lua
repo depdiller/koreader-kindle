@@ -99,6 +99,14 @@ local function stage(name, contents, folder)
     output:close()
 end
 
+local function verifyDependency(name, folder)
+    applyAndVerify(name)
+    local message = "injected load failure " .. name
+    stage(name, 'error("' .. message .. '")', folder)
+    applyAndVerify(message)
+    stage(name, nil, folder)
+end
+
 applyAndVerify("sqlite.lua")
 stage("sqlite.lua")
 applyAndVerify("queries.lua")
@@ -117,6 +125,12 @@ applyAndVerify("viewer.lua")
 stage("viewer.lua", 'error("injected nested viewer load error")\n')
 applyAndVerify("injected nested viewer load error")
 stage("viewer.lua")
+for _, name in ipairs({
+    "viewer-layout.lua", "definition.lua", "comparison-scroll.lua",
+    "comparison.lua", "card-quote.lua", "card-header.lua",
+}) do
+    verifyDependency(name)
+end
 applyAndVerify("words-row.lua")
 stage("words-row.lua", 'error("injected nested Words row load error")\n')
 applyAndVerify("injected nested Words row load error")
@@ -126,15 +140,12 @@ for _, name in ipairs({ "presentation.lua", "words.lua" }) do
     applyAndVerify(name)
     stage(name)
 end
-local function verifyDependency(name, folder)
-    applyAndVerify(name)
-    local message = "injected load failure " .. name
-    stage(name, 'error("' .. message .. '")', folder)
-    applyAndVerify(message)
-    stage(name, nil, folder)
-end
 verifyDependency("action-strip.lua", "ui")
-for _, name in ipairs({ "card-dialog.lua", "review-panel.lua", "words-panel.lua", "window.lua", "menu.lua" }) do
+for _, name in ipairs({
+    "card-dialog.lua", "card-frame.lua", "card-session.lua", "review-panel.lua",
+    "words-panel.lua", "window.lua", "panel.lua", "menu.lua", "session.lua",
+    "words-commands.lua", "words-list.lua", "words-pager.lua", "window-events.lua",
+}) do
     verifyDependency(name)
 end
 native_dofile(install .. "/patches/2-quote-style.lua")

@@ -3,7 +3,6 @@
 
 import argparse
 import csv
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -11,6 +10,7 @@ import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from delivery.proof.fixtures import fixture_sha256
 from ui_test import APPIMAGE_SHA256, PROFILES
 from ui import compare_renders
 from ui.check_pencil_repair import describe
@@ -114,9 +114,7 @@ def build_row(directory, case, root, harness):
     measured = measure(directory, case)
     comparison = directory / f"{case}.json"
     comparison.write_text(json.dumps(measured, indent=2) + "\n", encoding="utf-8")
-    sha = hashlib.sha256()
-    for path in FIXTURES:
-        sha.update(hashlib.sha256((harness / path).read_bytes()).digest())
+    fixture = fixture_sha256(FIXTURES, harness)
 
     def run(side):
         log, files = evidence_files(directory, case, side)
@@ -131,7 +129,7 @@ def build_row(directory, case, root, harness):
 
     return {
         "contract": "selection.menus", "case": case, "profile": measured["profile"], "mode": "parity",
-        "input": {"fixture_sha256": sha.hexdigest()}, "base": run("base"), "candidate": run("candidate"),
+        "input": {"fixture_sha256": fixture}, "base": run("base"), "candidate": run("candidate"),
         "comparison": describe(comparison, root), "oracle_version": ORACLE,
         "normalization": ["refresh.tsv:elapsed_ms"], "allowed_deltas": [],
     }

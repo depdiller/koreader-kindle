@@ -4,7 +4,8 @@ if not arg[1] then
         set -eu
         stage=$(mktemp -d)
         trap 'rm -rf "$stage"' EXIT
-        mkdir "$stage/scratch"
+        mkdir -p "$stage/scratch" "$stage/koreader/patches/kindlehf/vocabulary"
+        cp -R addons/modules/kindlehf/vocabulary/storage "$stage/koreader/patches/kindlehf/vocabulary/"
         diff=addons/overrides/vocabbuilder.patch
         sed -n 's|^--- a/\(koreader/.*\.lua\)$|\1|p' "$diff" | while read -r file; do
             mkdir -p "$stage/$(dirname "$file")"
@@ -112,13 +113,9 @@ local root = arg[1]
 local runtime = "runtime/kindlehf-v2025.10/koreader/"
 package.path = runtime .. "?.lua;" .. runtime .. "common/?.lua;" .. package.path
 local harness = assert(loadfile("tools/test-vocab-sync.lua"))
-setfenv(harness, setmetatable({
-    arg = {[0] = "tools/test-vocab-sync.lua", root .. "/koreader", root .. "/scratch", "--transport-faults"},
-    loadfile = function(path)
-        assert(path == "tools/test-vocab-transports.lua", path)
-        return faults
-    end,
-}, {__index = _G}))
-harness()
+harness({
+    args = {[0] = "tools/test-vocab-sync.lua", root .. "/koreader", root .. "/scratch", "--transport-faults"},
+    transport = faults,
+})
 assert(completed, "Sync harness did not run storage fault cases")
 print("Storage: Dropbox stat and combined rollback/close failures passed")

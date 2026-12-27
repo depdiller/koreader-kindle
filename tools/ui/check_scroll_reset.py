@@ -10,6 +10,7 @@ import sys
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from delivery.proof.fixtures import fixture_sha256
 import ui_test
 from ui.check_locale_library import require, SIDES
 from ui.check_pencil_repair import describe
@@ -23,8 +24,7 @@ FIXTURES = ("tools/ui_test.py", "tools/ui/koassistant-four-actions.lua",
 
 
 def fixture_digest():
-    return hashlib.sha256(b"".join(hashlib.sha256((ui_test.build.ROOT / name).read_bytes()).digest()
-                                   for name in FIXTURES)).hexdigest()
+    return fixture_sha256(FIXTURES)
 
 
 def exercise(directory, profile, source, archive, appimage):
@@ -59,7 +59,7 @@ def observe(folder, width, height):
     rows = (folder / "scroll.tsv").read_text().splitlines()
     require(len(rows) == 2 * len(STEPS), "Incomplete scroll trace")
     events = iter(rows)
-    previous = None
+    previous = last_pos = last_pointer = None
     frames = {}
     for stage, delta, mode in STEPS:
         if mode:

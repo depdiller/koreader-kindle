@@ -3,7 +3,6 @@
 
 import argparse
 from contextlib import closing
-import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -11,8 +10,10 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
+from delivery.proof.fixtures import fixture_sha256
 import dependencies
 from ui.check_pencil_repair import describe
+from delivery.archive.vocabulary import extract_storage
 from ui_test import checked_distribution
 
 ROOT = dependencies.ROOT
@@ -60,6 +61,7 @@ def replay(archive):
                  if name.startswith(("koreader/common/lua-ljsqlite3/", "koreader/common/json/"))]
         for name in (*known, *ARCHIVE_FILES):
             distribution.extract(name, root)
+        extract_storage(distribution, root / "koreader")
         scratch = root / "state"
         scratch.mkdir()
         result = subprocess.run(
@@ -95,9 +97,7 @@ def build_row(directory, root, archives):
     measured = measure(directory, archives, write_logs=True)
     comparison = directory / "statistics-sync.json"
     comparison.write_text(json.dumps(measured, indent=2) + "\n", encoding="utf-8")
-    sha = hashlib.sha256()
-    for path in FIXTURES:
-        sha.update(hashlib.sha256((ROOT / path).read_bytes()).digest())
+    fixture = fixture_sha256(FIXTURES, ROOT)
 
     def evidence(side):
         return {
@@ -109,7 +109,7 @@ def build_row(directory, root, archives):
         }
 
     return {"contract": CONTRACT, "case": CASE, "profile": "host", "mode": "parity",
-            "input": {"fixture_sha256": sha.hexdigest()}, "base": evidence("base"),
+            "input": {"fixture_sha256": fixture}, "base": evidence("base"),
             "candidate": evidence("candidate"), "comparison": describe(comparison, root),
             "oracle_version": ORACLE, "normalization": [], "allowed_deltas": []}
 

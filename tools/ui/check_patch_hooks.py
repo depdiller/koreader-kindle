@@ -13,6 +13,7 @@ from zipfile import ZipFile
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from delivery.proof.fixtures import fixture_sha256
 from ui.check_pencil_repair import describe
 from ui_test import APPIMAGE_SHA256, PROFILES, checked_distribution
 
@@ -128,9 +129,7 @@ def build_row(directory, profile, root, archives):
     measured = measure(directory, profile, archives)
     comparison = directory / "patch-hooks.json"
     comparison.write_text(json.dumps(measured, indent=2) + "\n", encoding="utf-8")
-    sha = hashlib.sha256()
-    for path in FIXTURES:
-        sha.update(hashlib.sha256((Path(__file__).resolve().parents[2] / path).read_bytes()).digest())
+    fixture = fixture_sha256(FIXTURES)
 
     def evidence(side):
         log, files = evidence_files(directory, side, archives[side])
@@ -144,7 +143,7 @@ def build_row(directory, profile, root, archives):
         }
 
     return {"contract": CONTRACT, "case": CASE, "profile": profile, "mode": "parity",
-            "input": {"fixture_sha256": sha.hexdigest()}, "base": evidence("base"),
+            "input": {"fixture_sha256": fixture}, "base": evidence("base"),
             "candidate": evidence("candidate"), "comparison": describe(comparison, root),
             "oracle_version": ORACLE, "normalization": [], "allowed_deltas": []}
 

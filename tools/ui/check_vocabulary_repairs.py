@@ -114,7 +114,7 @@ def compare(before, after, scenario):
 def build_row(before, after, scenario, comparison, root, harness):
     case = CASES[scenario]
     measured = compare(before, after, scenario)
-    fixture = vocabulary_fixtures(measured, scenario, lambda path: (harness / path).read_bytes())
+    fixture = vocabulary_fixtures(measured, scenario, lambda path: (harness / path).read_bytes(), harness)
     comparison.write_text(json.dumps(measured, indent=2) + "\n", encoding="utf-8")
 
     def run(directory, failing):

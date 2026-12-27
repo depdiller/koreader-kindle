@@ -1,0 +1,104 @@
+name: Compare the released UI and exercise selection hooks
+description: Compare the released UI and exercise selection hooks for KindleHF
+inputs:
+  profile:
+    description: KOReader screen profile
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Replay UI acceptance on released and candidate distributions
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        python3 -B tools/run_acceptance.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+          --profile "$PROFILE" --base-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
+          --candidate-zip "$RUNNER_TEMP/checked-package/kindle.zip" --candidate "$GITHUB_SHA" \
+          --output "builds/ui-replay-evidence/acceptance/$PROFILE"
+    - name: Verify the highlight scenario and screenshot repeatability
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        for attempt in 1 2
+        do
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --profile "$PROFILE" --output "builds/ui-ci/attempt-$attempt"
+        done
+        python3 tools/ui/compare_renders.py builds/ui-ci/attempt-{1,2} \
+          > builds/ui-ci/highlight-repeatability.json
+        baseline="$MAIN_PARITY_REF"
+        python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+          --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
+          --profile "$PROFILE" --output builds/ui-ci/highlight-baseline
+        python3 tools/ui/compare_renders.py builds/ui-ci/highlight-baseline builds/ui-ci/attempt-1 \
+          > builds/ui-ci/highlight-comparison.json
+    - name: Measure default selection commands and quiet refreshes against both ZIPs
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        baseline="$MAIN_PARITY_REF"
+        root=builds/selection-parity
+        pair="$root/$PROFILE"
+        for scenario in defaults quiet
+        do
+          if [[ "$scenario" == defaults ]]; then
+            args=(--menu defaults)
+          else
+            args=(--avoid-flashing-ui)
+          fi
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$RUNNER_TEMP/main-reference/kindle.zip" \
+            --profile "$PROFILE" "${args[@]}" --output "$pair/$scenario/base"
+          python3 tools/ui_test.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
+            --profile "$PROFILE" "${args[@]}" --output "$pair/$scenario/candidate"
+        done
+        for case in actions-and-order refresh-and-clear
+        do
+          python3 tools/ui/check_selection_parity.py "$pair" "$case" --evidence-root "$root" > "$pair/$case-row.json"
+        done
+    - name: Save selection menu and refresh evidence for this profile
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: selection-parity-${{ inputs.profile }}-${{ github.run_attempt }}
+        path: builds/selection-parity/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Record actual patch order and plugin ownership across reopened books
+      if: ${{ !cancelled() }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+      shell: bash
+      run: |
+        baseline="$MAIN_PARITY_REF"
+        root=builds/patch-hooks-evidence
+        base_zip="$RUNNER_TEMP/main-reference/kindle.zip"
+        candidate_zip="$RUNNER_TEMP/checked-package/kindle.zip"
+        for mode in clean legacy
+        do
+          audit_flags=()
+          if [[ "$mode" == legacy ]]; then
+            audit_flags=(--legacy-russian-ui)
+          fi
+          python3 tools/test-patch-hooks.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --ref "$baseline" --distribution-zip "$base_zip" \
+            --profile "$PROFILE" "${audit_flags[@]}" --output "$root/$PROFILE/base/$mode"
+          python3 tools/test-patch-hooks.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+            --distribution-zip "$candidate_zip" \
+            --profile "$PROFILE" "${audit_flags[@]}" --output "$root/$PROFILE/candidate/$mode"
+        done
+    - name: Save patch execution and window ownership measurements
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: patch-hooks-evidence-${{ inputs.profile }}-${{ github.run_attempt }}
+        path: builds/patch-hooks-evidence/
+        if-no-files-found: warn
+        retention-days: 7
