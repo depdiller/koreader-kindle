@@ -11,26 +11,29 @@ from delivery.device.update_data import (ADDED, FIRST, LAUNCHER, LAUNCH_STUB, ME
                                          SECOND, lines, expect, write)
 from delivery.rollback.database_cases import DatabaseCases
 from delivery.rollback.harness import Device
-from delivery.rollback.package import KUAL, Release, assemble, digest, pack
+from delivery.rollback.usb_cases import UsbCases
+from delivery.rollback.package import DB, KUAL, Release, assemble, compatible, digest, pack
 
 
 def example(number, script):
-    files = {FIRST: number.encode(), SECOND: b"v" + number.encode(), LAUNCHER: LAUNCH_STUB,
-             SCRIPT: script, "koreader/data/ca-bundle.crt": b"test", MENU: b"{}", (ADDED if number == "40" else RETIRED): b"unique"}
+    files = {DB: number.encode(), FIRST: number.encode(), SECOND: b"v" + number.encode(), LAUNCHER: LAUNCH_STUB,
+             SCRIPT: script, "koreader/data/ca-bundle.crt": b"test", "koreader/ffi/util.lua": number.encode(),
+             MENU: b"{}", (ADDED if number == "40" else RETIRED): b"unique"}
     manifest = lines(files).encode()
     header = f"{digest(manifest)}  koreader-kindlehf-v2025.10-{number}.zip\n".encode()
     return Release(number, header + manifest, manifest, {p: digest(data) for p, data in files.items()},
                    ZipFile(BytesIO(pack(files))))
 
 
-class Rollback(DatabaseCases, unittest.TestCase):
+class Rollback(DatabaseCases, UsbCases, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as tmp:
             worker = Path(tmp) / "worker"
             install_updater(KUAL / "koreader-ext.sh", worker)
-            cls.old, cls.new = (example(v, worker.read_bytes()) for v in ("39", "40"))
-        cls.kit = assemble(cls.old, cls.new)
+            cls.stock39, cls.new = (example(v, worker.read_bytes()) for v in ("39", "40"))
+        cls.old = compatible(cls.stock39, cls.new)
+        cls.kit = assemble(cls.stock39, cls.new)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="kindlehf-rollback-")
@@ -47,7 +50,7 @@ class Rollback(DatabaseCases, unittest.TestCase):
     def test_explicit_choice_lifetime(self):
         d = self.device
         d.click("confirm 39", "Prepare 39 again", True)
-        d.click("choose 39", "Disable Vocabulary")
+        d.click("choose 39", "Vocabulary sync stays available")
         d.click("confirm 40", "Prepare 40 again", True)
         d.click("choose 39", "Confirm 39")
         d.click("cancel", "cancelled")
@@ -92,7 +95,7 @@ class Rollback(DatabaseCases, unittest.TestCase):
         d.verify(self.new, self.old)
         d.driver = d.stock
         d.tool("curl", 'while [ "$#" -gt 2 ]; do shift; done; head -1 "$TEST_ROOT/offered" > "$1"')
-        write(d.base / "offered", self.old.state)
+        write(d.base / "offered", self.stock39.state)
         expect(d.run(), 0, "Keeping installed KOReader 2025.10-40")
         d.verify(self.new, self.old)
 
@@ -107,6 +110,32 @@ class Rollback(DatabaseCases, unittest.TestCase):
         d.click("confirm 40", "Installed 40")
         d.verify(self.new, self.old)
         self.assertFalse(d.usb.exists())
+
+    def test_private_profile_rejects_older_offers_and_accepts_official_release(self):
+        d = self.device
+        d.click("choose 39", "Confirm 39")
+        d.click("confirm 39", "Installed 39 + Sync")
+        d.driver = d.stock
+        d.install_tools()
+        write(d.assets / "SHA256SUMS", self.stock39.state.splitlines(keepends=True)[0])
+        expect(d.run(), 0, "Keeping installed KOReader 2025.10.0-40")
+        d.verify(self.old, self.new)
+        payload = {name: self.new.archive.read(name) for name in self.new.hashes}
+        d.serve(files=payload, package="koreader-kindlehf-v2025.10-40.zip")
+        expect(d.run(), 0, "2025.10-40 installed.")
+        self.assertEqual(d.state.read_bytes().split(b"\n", 1)[1], self.new.manifest)
+        self.assertEqual((d.storage / FIRST).read_bytes(), self.new.archive.read(FIRST))
+
+    def test_stock_39_is_a_source_only(self):
+        d = Device(self.root / "legacy", self.kit, self.stock39, usb=True)
+        d.click("status", "39 (stock)")
+        d.click("choose 40", "Confirm 40")
+        d.click("confirm 40", "Installed 40")
+        d.verify(self.new, self.stock39)
+        d.click("choose 39", "Confirm 39")
+        d.click("confirm 39", "Installed 39 + Sync")
+        d.verify(self.old, self.new)
+        self.assertEqual((d.storage / DB).read_bytes(), self.new.archive.read(DB))
 
     def test_backup_io_failure(self):
         d = self.device

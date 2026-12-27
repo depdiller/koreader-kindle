@@ -1,6 +1,15 @@
 # The stock updater can select the manual manifest and keep the Wi-Fi path
 # in installed_record. Compare the chosen header and manifest together.
 select_record() {
+    # The private profile and official 40 compare equal numerically. A manual
+    # install can supersede either. Require the complete manual manifest.
+    case "$previous_package:$manual_package" in
+        *v2025.10.0-40.zip:*v2025.10-40.zip|*v2025.10-40.zip:*v2025.10.0-40.zip)
+            if matches_manual_rollback; then
+                mv -f "$stage/manual" "$stage/previous" || return 1
+                previous_release=$manual_release
+            fi ;;
+    esac
     { printf '%s\n' "$previous_release" && cat "$stage/previous"; } > "$stage/selected"
 }
 
@@ -14,7 +23,7 @@ check_space() {
 open_transition() {
     check_space
     [ "$(digest "$bin/schema.lua")" = "$probe_hash" ] &&
-        cp "$bin/to-$target.zip" "$stage/change.zip" &&
+        cp "$bin/to-$route.zip" "$stage/change.zip" &&
         [ "$(digest "$stage/change.zip")" = "$expected_hash" ] ||
         stop 'Damaged rollback kit. Copy it again over USB.'
     unzip -oq "$stage/change.zip" -d "$stage" ||
@@ -73,8 +82,8 @@ switch_release() {
         stop 'Switch failed. Restoring previous release.'
     settle || stop 'Could not close recovery journal.'
     if [ "$target" = 39 ]; then
-        say 'Installed 39. Keep Vocabulary sync OFF. Start KOReader.'
+        say 'Installed 39 + Sync. Start KOReader.'
     else
-        say 'Installed 40. Start KOReader. Check sync before use.'
+        say 'Installed 40. Start KOReader.'
     fi
 }

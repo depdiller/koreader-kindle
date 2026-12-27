@@ -22,7 +22,7 @@ make test                 All local core contracts
 make test MODULE=...      Module contracts plus common tests
 make ui SCENARIO=... PROFILE=...   Worktree UI, one cycle, temporary output
 make check                Full tools/check.sh on clean HEAD
-make rollback             KUAL failure tests and offline 40 -> 39 -> 40, optional OUTPUT=new.zip
+make rollback             USB, KUAL and Vocabulary sync on 40 -> 39 + Sync -> 40, optional OUTPUT=new.zip
 
 MODULE     {', '.join(suites.MODULES)}
 SCENARIO   {', '.join(desktop.SCENARIOS)}

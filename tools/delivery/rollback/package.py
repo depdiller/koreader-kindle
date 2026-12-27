@@ -70,6 +70,43 @@ class Release:
         return cls(number, header + manifest, manifest, hashes, archive)
 
 
+DB = "koreader/plugins/vocabbuilder.koplugin/db.lua"
+SYNC_FILES = {
+    DB, "koreader/plugins/vocabbuilder.koplugin/main.lua",
+    "koreader/frontend/apps/cloudstorage/syncservice.lua",
+    "koreader/frontend/apps/cloudstorage/dropboxapi.lua",
+    "koreader/patches/26-vocab-notes.lua",
+    "koreader/patches/kindlehf/vocabulary/card.lua",
+    "koreader/patches/kindlehf/vocabulary/sqlite.lua",
+}
+
+
+def compatible(stock, newer):
+    """Keep the complete 40 writer and its dependencies on the 39 UI."""
+    if (stock.number, newer.number) != ("39", "40") or stock.hashes[DB] == newer.hashes[DB]:
+        raise ValueError("Unreviewed release pair")
+    files, executable = {}, []
+    for path in sorted(stock.hashes.keys() | newer.hashes.keys()):
+        keep = path in SYNC_FILES or path.startswith("koreader/patches/kindlehf/vocabulary/storage/")
+        source = newer if keep else stock
+        if path not in source.hashes:
+            if keep:
+                raise ValueError(f"Missing sync module: {path}")
+            continue
+        files[path] = source.archive.read(path)
+        if (source.archive.getinfo(path).external_attr >> 16) & 0o111:
+            executable.append(path)
+    hashes = {path: digest(data) for path, data in files.items()}
+    manifest = "".join(f"{h}  {p}\n" for p, h in hashes.items()).encode("ascii")
+    # KUAL orders 2025.10.0-40 equal to 2025.10-40. Its distinct name and
+    # actual ZIP hash allow the official 40 to replace this private profile,
+    # while an older, unsafe writer offered by GitHub is still rejected.
+    files[MANIFEST] = manifest
+    blob = pack(files, executable)
+    header = f"{digest(blob)}  koreader-kindlehf-v2025.10.0-40.zip\n".encode()
+    return Release("39", header + manifest, manifest, hashes, ZipFile(BytesIO(blob)))
+
+
 def transition(current, target):
     """Emit reversible file operations, including removals and expected old hashes."""
     files = {"before": current.manifest, "after": target.manifest,
@@ -96,8 +133,8 @@ def transition(current, target):
 
 def menu():
     actions = [("Check installation / recover", "status"),
-               ("1. Prepare rollback to 39", "choose 39"),
-               ("2. Confirm 39 (offline only)", "confirm 39"),
+               ("1. Prepare 39 + Sync", "choose 39"),
+               ("2. Confirm 39 + Sync", "confirm 39"),
                ("1. Prepare return to 40", "choose 40"),
                ("2. Confirm return to 40", "confirm 40"),
                ("Cancel selection", "cancel")]
@@ -107,19 +144,19 @@ def menu():
     return json.dumps({"items": [{"name": "KOReader Rollback", "items": items}]}, indent=2).encode()
 
 
-def assemble(older, newer):
-    if (older.number, newer.number) != ("39", "40"):
-        raise ValueError("Unreviewed release pair")
+def assemble(stock, newer):
+    older = compatible(stock, newer)
     files = {"config.xml": (SOURCE / "config.xml").read_bytes(), "menu.json": menu(),
              "bin/schema.lua": (SOURCE / "schema.lua").read_bytes()}
     helper = newer.hashes.get("extensions/koreader/bin/libkohelper.sh", "-")
     script = ["#!/bin/sh", "# Includes KOReader KUAL updater modules (AGPL-3.0).",
               "umask 077", f"helper_hash={helper}",
-              f"state39={digest(older.state)}", f"state40={digest(newer.state)}"]
-    for current, target in ((older, newer), (newer, older)):
+              f"state39={digest(older.state)}", f"state40={digest(newer.state)}",
+              f"stock39={digest(stock.state)}", f"old_db={stock.hashes[DB]}"]
+    for key, current, target in (("40", older, newer), ("39", newer, older), ("stock", stock, newer)):
         data = transition(current, target)
-        files[f"bin/to-{target.number}.zip"] = data
-        script.append(f"hash{target.number}={digest(data)}")
+        files[f"bin/to-{key}.zip"] = data
+        script.append(f"hash{key}={digest(data)}")
     script.append(f'probe_hash={digest(files["bin/schema.lua"])}')
     for folder, modules in ((KUAL, ("status", "payload", "installed", "transaction")),
                             (SOURCE, ("backup", "switch", "main"))):

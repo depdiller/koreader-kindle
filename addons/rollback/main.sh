@@ -22,13 +22,14 @@ show_current() {
     [ -n "$installed_record" ] || stop 'No installation record. Choose a version to check files.'
     select_record || stop 'Cannot read installed release records.'
     case "$(digest "$stage/selected")" in
-        "$state39"|"$state40") ;;
+        "$state39") label="2025.10-39 + Sync" ;;
+        "$stock39") label="2025.10-39 (stock). Upgrade to 40 for sync safety" ;;
+        "$state40") label="2025.10-40" ;;
         *) stop 'Unknown or incomplete installation record.' ;;
     esac
     (cd "$storage" && sha256sum -c "$stage/previous" >/dev/null) ||
         stop 'Installed files differ from recorded release.'
-    current=${previous_package#koreader-kindlehf-v}
-    say "Verified KOReader ${current%.zip}. No pending recovery."
+    say "Verified KOReader $label. No pending recovery."
 }
 
 # A choice expires on reboot, on another action, or after two minutes.
@@ -64,8 +65,13 @@ case "${1:-}" in
     status) ;;
     choose|confirm)
         case "${2:-}" in
-            39) target=39; source_version=40; expected_hash=$hash39 ;;
-            40) target=40; source_version=39; expected_hash=$hash40 ;;
+            39) target=39; source_version=40; expected_hash=$hash39; route=39 ;;
+            40)
+                target=40; source_version=39; expected_hash=$hash40; route=40
+                db=$storage/koreader/plugins/vocabbuilder.koplugin/db.lua
+                if [ -f "$db" ] && [ "$(digest "$db")" = "$old_db" ]; then
+                    expected_hash=$hashstock; route=stock
+                fi ;;
             *) stop 'Unsupported release.' ;;
         esac
         if [ "$1" = confirm ]; then
@@ -89,7 +95,7 @@ if [ "$1" = choose ]; then
     now=$(date +%s) || exit 1
     (set -C; printf '%s %s\n' "$expected_hash" "$now" > "$ticket") || stop 'Cannot save selection.'
     if [ "$target" = 39 ]; then
-        say '40 to 39. Disable Vocabulary sync. Confirm 39 within 2 min to back up and switch.'
+        say '40 to 39 + Sync. Confirm 39 within 2 min. Vocabulary sync stays available.'
     else
         say '39 to 40. Confirm 40 within 2 min to back up and switch.'
     fi

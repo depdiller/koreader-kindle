@@ -40,6 +40,7 @@ class DatabaseCases:
                    " ALTER TABLE v RENAME TO vocabulary"),
             (d.db, "DELETE FROM title"),
             (d.db, "UPDATE vocabulary SET due_time=NULL"),
+            (d.cache, "UPDATE kindlehf_sync_target SET target='abcd'"),
             (d.cache, "UPDATE kindlehf_sync_target SET target='invalid!'"),
             (d.cache, "UPDATE kindlehf_sync_v2_guard SET lineage='1234'"),
         ):

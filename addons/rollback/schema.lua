@@ -42,7 +42,7 @@ end
 local function check_markers()
     if table_exists("kindlehf_sync_target") then
         local target = scalar("SELECT target FROM kindlehf_sync_target")
-        assert(target:match("^[0-9a-f]+$"), "invalid sync target")
+        assert(#target == 64 and target:match("^[0-9a-f]+$"), "invalid sync target")
     end
     if table_exists("kindlehf_sync_v2_guard") then
         assert(column_exists("kindlehf_sync_v2_guard", "version"))

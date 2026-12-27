@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Verify both published release archives on the same simulated Kindle."""
 from pathlib import Path
+import os
 import shutil
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from delivery.device.update_data import expect, MANUAL_STATE, STATE
 from delivery.rollback.harness import Device
-from delivery.rollback.package import Release, assemble, digest
+from delivery.rollback.package import Release, assemble, compatible, digest, ROOT
 
 
 def interrupt_without_extension(device, old, new):
@@ -37,10 +39,35 @@ def interrupt_without_extension(device, old, new):
     print("Stock Start recovered the interrupted release without the rollback extension")
 
 
-def roundtrip(root, old, new, kit):
+def sync(device, phase):
+    scratch = device.base / phase
+    scratch.mkdir()
+    subprocess.run(["luajit", ROOT / "tools/test-rollback-sync.lua", device.storage / "koreader",
+                    scratch, device.db, device.base / "remote.sqlite3", phase], check=True)
+    for path in (device.db, device.cache):
+        device.personal[path.relative_to(device.storage)] = path.read_bytes()
+
+
+def sync_suites(device, stock):
+    peer = device.base / "stock"
+    stock.archive.extractall(peer)
+    for name, flags in (("normal", []), ("faults", ["--transport-faults", "candidate-switch"])):
+        scratch = device.base / name
+        scratch.mkdir()
+        subprocess.run(["luajit", ROOT / "tools/test-vocab-sync.lua", device.storage / "koreader",
+                        scratch, *flags], check=True, env=dict(os.environ, KINDLEHF_VOCAB_V2_PEER=str(peer / "koreader")))
+    print("WebDAV, Dropbox, stale clients, conflict and failure cases passed on 39 + Sync")
+
+
+def roundtrip(root, stock, new, kit):
+    old = compatible(stock, new)
+    assert old.state != stock.state and old.state != new.state
     device = Device(root, kit, new, usb=True)
     device.click("status", "Verified KOReader 2025.10-40")
+    sync(device, "seed")
+    snapshots = {}
     for start, target in ((new, old), (old, new)):
+        snapshots[start.number] = dict(device.personal)
         number = target.number
         print(f"Checking {start.number} -> {number}", flush=True)
         device.click("choose " + number, "Confirm " + number)
@@ -48,7 +75,12 @@ def roundtrip(root, old, new, kit):
         device.click("confirm " + number, "Installed " + number)
         device.verify(target, start)
         assert device.state.read_bytes() == target.state and not device.usb.exists()
-        device.click("status", f"Verified KOReader 2025.10-{number}")
+        label = "39 + Sync" if target == old else "40"
+        device.click("status", f"Verified KOReader 2025.10-{label}")
+        if target == old:
+            sync_suites(device, stock)
+        sync(device, "rollback" if target == old else "return")
+        device.verify(target, start)
     copies = list((device.storage / ".kindlehf-rollback-backups").iterdir())
     assert len(copies) == 2
     for copy in copies:
@@ -56,12 +88,12 @@ def roundtrip(root, old, new, kit):
         record = MANUAL_STATE if from_usb else STATE
         assert (copy / record).read_bytes() == (new if from_usb else old).state
         assert not (copy / (STATE if from_usb else MANUAL_STATE)).exists()
-        for path, data in device.personal.items():
+        for path, data in snapshots["40" if from_usb else "39"].items():
             directories = ("koreader/settings", "koreader/docsettings", "koreader/hashdocsettings", "koreader/history")
             if str(path).startswith(directories) or ".sdr/" in str(path):
                 assert (copy / path).read_bytes() == data
     interrupt_without_extension(device, old, new)
-    print("USB rollback 40 -> 39 -> 40, all files, installation records and user data verified", digest(kit))
+    print("USB rollback 40 -> 39 + Sync -> 40, all files, installation records and user data verified", digest(kit))
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ from zipfile import ZipFile
 from delivery.device.update_fixture import Fixture
 from delivery.device.update_data import MANUAL_STATE, SCRIPT, STAGING, USER_FILES, write, expect
 from .package import FOLDER, digest
+from .usb import FILES, Volume, install
 
 
 def vocabulary(path, version=20261214):
@@ -27,8 +28,6 @@ def vocabulary(path, version=20261214):
         INSERT INTO title VALUES (1,'Book',1);
         INSERT INTO vocabulary(id,word,title_id,create_time,due_time,review_count,streak_count)
             VALUES ('keep','reader',1,123,456,0,0);
-        CREATE TABLE kindlehf_sync_v2_guard(version INTEGER PRIMARY KEY, lineage TEXT NOT NULL);
-        INSERT INTO kindlehf_sync_v2_guard VALUES(1,'00112233445566778899aabbccddeeff');
     """)
     conn.close()
 
@@ -45,7 +44,9 @@ class Device(Fixture):
         conn = sqlite3.connect(self.cache)
         conn.executescript("""
             CREATE TABLE kindlehf_sync_target(target TEXT PRIMARY KEY NOT NULL);
-            INSERT INTO kindlehf_sync_target VALUES ('abcd');
+            INSERT INTO kindlehf_sync_target VALUES (lower(hex(zeroblob(32))));
+            CREATE TABLE kindlehf_sync_v2_guard(version INTEGER PRIMARY KEY, lineage TEXT NOT NULL);
+            INSERT INTO kindlehf_sync_v2_guard VALUES(1,'00112233445566778899aabbccddeeff');
         """)
         conn.close()
         write(self.storage / "documents/Пример книги.sdr/metadata.lua", b"bookmark")
@@ -64,12 +65,15 @@ class Device(Fixture):
             assert all(p.startswith(FOLDER + "/") for p in extension.namelist())
             script = FOLDER + "/bin/switch.sh"
             assert (extension.getinfo(script).external_attr >> 16) & 0o111
-            extension.extractall(self.storage)
+        label, writes = install(Volume(self.storage), kit, digest(kit), apply=True)
+        assert label.startswith(current.number) and writes == len(FILES)
+        assert install(Volume(self.storage), kit, digest(kit)) == (label, 0)
         self.root = self.storage / FOLDER
         xml = ET.parse(self.root / "config.xml")
         menu = json.loads((self.root / xml.findtext("menus/menu")).read_text())
         items = menu["items"][0]["items"]
         self.actions = {item["params"]: item for item in items}
+        assert "39 + Sync" in self.actions["confirm 39"]["name"]
         assert len(items) == len(self.actions) == 6 and all(not item["exitmenu"] for item in items)
         assert all(item["action"] == "./bin/switch.sh" for item in items)
         self.driver = self.storage / script

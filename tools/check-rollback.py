@@ -30,7 +30,7 @@ def check(tmp, inputs):
                 "--output", tmp / number)
             path = tmp / number / "kindle.zip"
         releases.append(path)
-    kit = tmp / "KindleHF-Rollback-39-40-USB.zip"
+    kit = tmp / "KindleHF-Rollback-39-Sync-40-USB.zip"
     run("build_rollback.py", "--from-39", releases[0], "--from-40", releases[1], "--output", kit)
     run("test-rollback-releases.py", *releases, kit)
     return kit
