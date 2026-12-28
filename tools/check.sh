@@ -24,6 +24,7 @@ if [[ $output == core ]]; then exit 0; fi
 
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
+export KINDLEHF_ROLLBACK_CACHE=${KINDLEHF_ROLLBACK_CACHE:-$temp/rollback}
 
 python3 tools/dependencies.py status
 TZ=UTC python3 tools/build.py --ref HEAD --distribution --package kindle.zip --output "$temp/first"
@@ -33,6 +34,7 @@ cmp "$temp/first/kindle.zip" "$temp/second/kindle.zip"
 unzip -q "$temp/first/kindle.zip" -d "$temp/install"
 python3 tools/test-kual-update.py "$temp/first/kindle.zip"
 python3 -B tools/test-rollback.py
+python3 -B tools/test-rollback-install.py "$temp/first/kindle.zip"
 
 {
     find "$temp/install/koreader/patches" "$temp/install/koreader/plugins/koassistant.koplugin" \

@@ -2315,6 +2315,7 @@
       "owner": "build/KUAL",
       "sources": [
         "addons/kual/menu.json",
+        "addons/patches/1-rollback-menu.lua",
         "addons/kual/project-launch.patch",
         "addons/kual/koreader-ext.sh",
         "addons/kual/installed.sh",
