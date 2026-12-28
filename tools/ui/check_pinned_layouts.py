@@ -117,6 +117,7 @@ def verify(output: Path, profile: str) -> dict:
         require(labels.count(label) == 1, f"Missing or repeated tap on {label}")
     selected = [(kind, label) for kind, label, *_ in events["input"] if kind.startswith("hold")]
     expected_gestures = [(kind, word) for word, in expected[:3] for kind in ("hold", "hold_release")]
+    expected_gestures += [("hold", "starts"), ("hold_release", "starts")]
     expected_gestures += [("hold", "Anchorage"), ("hold_pan", "starts"), ("hold_release", "starts")]
     expected_gestures += [("hold", "Anchorage"), ("hold_release", "Anchorage")]
     require(selected == expected_gestures, "Missing hold or release")

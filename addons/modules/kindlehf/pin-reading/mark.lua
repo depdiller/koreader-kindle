@@ -2,15 +2,19 @@
 -- article. Vocabulary and Translation both check its identity.
 local Mark = {}
 
-function Mark.capture(highlight, session, state)
+local function snapshot(highlight, session, state)
     local previous = highlight.selected_text
-    if not previous or previous ~= session.selection or not highlight.hold_pos then return end
+    if not previous or not highlight.hold_pos then return end
     return {
         selection = previous, word = highlight.is_word_selection,
         position = highlight.hold_pos, screen = highlight.hold_screen_pos,
         start = highlight.selected_text_start_xpointer, link = highlight.selected_link,
         movement = state.moved, view = session.view,
     }
+end
+
+function Mark.capture(highlight, session, state)
+    if highlight.selected_text == session.selection then return snapshot(highlight, session, state) end
 end
 
 function Mark.restore(highlight, state, mark)
@@ -40,6 +44,45 @@ function Mark.apply(highlight, mark)
     highlight.selected_text = selection
     local box = Mark.bounds(highlight)
     require("ui/uimanager"):setDirty(highlight.dialog, "ui", box)
+end
+
+-- A tap provides a new range. On hold release ReaderHighlight has already
+-- applied it. In both paths the last displayed article owns the rollback.
+function Mark.lookup(highlight, state, pin, session, previous, tapped)
+    local reader = highlight.ui
+    local mark = tapped or snapshot(highlight, session, state)
+    local selection = mark and mark.selection or highlight.selected_text
+    local function apply()
+        highlight:clear()
+        Mark.apply(highlight, mark)
+    end
+    local function rollback(waiting)
+        local _, current = state.current()
+        if current ~= session or session.selection == selection then return end
+        -- ReaderDictionary clears the word itself when cancelling a search.
+        if highlight.selected_text and highlight.selected_text ~= selection then return end
+        if highlight.selected_text then highlight:clear() end
+        Mark.restore(highlight, state, previous)
+        if waiting and mark then
+            local restored = highlight.selected_text
+            return function()
+                local _, live = state.current()
+                if live ~= session or highlight.selected_text ~= restored or state.hold or state.closing then return end
+                apply()
+                return true
+            end
+        end
+    end
+    local function request()
+        if tapped then apply() end
+        return pin.lookup(reader, session.channel, selection.text, selection, rollback)
+    end
+    local ok, accepted = pcall(request)
+    if ok and accepted then return accepted end
+    local ticket = session.pending
+    if ticket and ticket.selection == selection then pin.cancel(reader, ticket) else rollback() end
+    if not ok then error(accepted, 0) end
+    return accepted
 end
 
 function Mark.afterDismiss(highlight, state, mark)

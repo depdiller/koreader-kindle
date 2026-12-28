@@ -34,7 +34,6 @@ loaded.kindle_pin_reading = {
     attach = function() table.insert(hooks, "attach") return true end,
     detach = function() table.insert(hooks, "detach") end,
 }
-
 local ui = { setDirty = noop }
 function ui:isWidgetShown(w) return w.shown end
 function ui:show(w)
@@ -66,7 +65,6 @@ local function scroll(h)
         scrollToRatio = function(_, ratio) box.page_number = 1 + math.floor(8 * ratio) end,
     }
 end
-
 local Quick = Container:extend{}
 function Quick:init()
     self._book_selection = self.highlight and self.highlight.selected_text
@@ -171,7 +169,6 @@ now = 400
 gesture(view, 495, 389)
 assert(not reader.routed and not session().expanded and #hooks == 1)
 assert(view.text_widget.htmlbox_widget.page_number == 4)
-
 local queries = 0
 loaded.kindle_pin_translation = { request = function(owner, text, selection)
     queries = queries + 1
@@ -196,6 +193,9 @@ assert(view.dict_index == 2 and view.text_widget.htmlbox_widget.page_number == 4
 assert(pin.setExpanded(reader, true) and draw().dict_frame[1][3].dimen.y == 420)
 assert(pin.collapse(reader))
 assert(not translated.shown and session().selection == silver)
+assert(pin.lookup(reader, "dict", "cancel", nil))
+Dictionary.done()
+assert(not session().pending and session().view == view and session().selection == silver)
 assert(pin.lookup(reader, "dict", "key", selectWord("key")))
 local stale = Dictionary.reply
 assert(pin.lookup(reader, "dict", "absent", selectWord("absent")))

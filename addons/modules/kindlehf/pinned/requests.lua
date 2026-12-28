@@ -6,10 +6,13 @@ local Refresh = load("refresh")
 local Requests = {}
 local requests = setmetatable({}, { __mode = "k" })
 
-local function marker(text, selection, current)
+local function marker(text, selection, current, cancel)
     -- ReaderDictionary carries the close callback through Trapper, presets
     -- and showDict. Use its identity, never an ambient "next dialog" flag.
-    local function complete() requests[complete] = nil end
+    local function complete()
+        if requests[complete] and cancel and current() then cancel() end
+        requests[complete] = nil
+    end
     requests[complete] = { text = text, selection = selection, current = current }
     return complete
 end
@@ -21,7 +24,7 @@ local function watch(message, reader, request)
     local native = message.handleEvent
     function message:handleEvent(event)
         local ges = event.handler == "onGesture" and event.args[1]
-        if self.invisible and ges and ges.ges == "tap" and ges.pos and request.current() then
+        if ges and ges.ges == "tap" and ges.pos and request.current() then
             local pin = package.loaded.kindle_pin
             local session = pin.current(reader)
             local buttons = session and session.view._pin_buttons
@@ -31,7 +34,7 @@ local function watch(message, reader, request)
                 if pin.current(reader) == session then pin.close(reader) end
                 return true
             end
-            if session then
+            if session and self.invisible then
                 request.tap = event
                 return true
             end
@@ -52,7 +55,9 @@ function Requests.request(reader, channel, text, selection, current)
     local dictionary = reader.dictionary
     if not dictionary then return false end
     local highlight = selection and reader.highlight
-    local done = current and marker(text, selection, current)
+    local pin = package.loaded.kindle_pin
+    local ticket = current and pin.current(reader).pending
+    local done = current and marker(text, selection, current, function() pin.cancel(reader, ticket) end)
     local boxes = selection and selection.sboxes
     if boxes and highlight.hold_pos and reader.view and reader.view.pageToScreenTransform then
         local screen = {}

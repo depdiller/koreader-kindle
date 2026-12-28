@@ -72,34 +72,7 @@ function Viewport.tap(highlight, state, pin, session, ges)
         position = position, screen = ges.pos:copy(), word = true, start = word.pos0,
         link = reader.link:getLinkFromGes(ges), selection = selection,
     }
-    local function apply()
-        highlight:clear()
-        state.mark.apply(highlight, mark)
-    end
-    local function rollback(waiting)
-        local _, current = state.current()
-        if current ~= session or session.selection == selection or highlight.selected_text ~= selection then return end
-        highlight:clear()
-        state.mark.restore(highlight, state, previous)
-        if waiting then
-            local restored = highlight.selected_text
-            return function()
-                local _, live = state.current()
-                if live ~= session or highlight.selected_text ~= restored or state.hold or state.closing then return end
-                apply()
-                return true
-            end
-        end
-    end
-    local function request()
-        apply()
-        return pin.lookup(reader, session.channel, selection.text, selection, rollback)
-    end
-    local ok, accepted = pcall(request)
-    if ok and accepted then return end
-    local ticket = session.pending
-    if ticket and ticket.selection == selection then pin.cancel(reader, ticket) else rollback() end
-    if not ok then error(accepted, 0) end
+    return state.mark.lookup(highlight, state, pin, session, previous, mark)
 end
 
 return Viewport

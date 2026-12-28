@@ -149,8 +149,10 @@ function Gestures.install(reader, state, bind)
             Gestures.cancel(reader, state, true)
             return true
         end
-        state.hold = nil
-        local handled = finish(self, ...)
+        state.hold, state.released = nil, hold.mark
+        local ok, handled = pcall(finish, self, ...)
+        state.released = nil
+        if not ok then error(handled, 0) end
         state.mark.afterDismiss(self, state, hold.mark)
         return handled
     end)
@@ -169,7 +171,7 @@ function Gestures.install(reader, state, bind)
             selection = session.selection
             self.selected_text = selection
         end
-        return pin.lookup(reader, session.channel, selection.text, selection)
+        return state.mark.lookup(self, state, pin, session, state.released)
     end)
 end
 
