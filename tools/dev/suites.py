@@ -17,7 +17,8 @@ MODULES = {
     "vocab": ("vocab", "presentation", "review", "words"),
     "common": (),
 }
-DELIVERY_TESTS = ("test-display.py", "test-module-boundaries.py", "test-dev-loop.py", "test-linked-worktree.py")
+DELIVERY_TESTS = ("test-display.py", "test-module-boundaries.py", "test-dev-loop.py",
+                  "test-linked-worktree.py", "test-rollback-distribution.py")
 
 
 def owner(filename):

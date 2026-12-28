@@ -26,6 +26,15 @@ local function published(row)
     if zip and sums then return tonumber(id), zip end
 end
 
+-- Dates are display metadata only. Never copy release titles or links into the picker.
+local months = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
+local function display_date(value)
+    if type(value) ~= "string" then return end
+    local year, month, day = value:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)T%d%d:%d%d:%d%dZ$")
+    month, day = months[tonumber(month)], tonumber(day)
+    if month and day and day >= 1 and day <= 31 then return day .. " " .. month .. " " .. year end
+end
+
 local function fetch()
     local input = io.open(dir .. "/releases.json", "rb")
     if not input then return end
@@ -34,17 +43,18 @@ local function fetch()
     local json = dofile("common/dkjson.lua")
     local rows, pos, err = json.decode(data)
     if err or type(rows) ~= "table" or not rows[1] or data:sub(pos):find("%S") then return end
-    local hashes = {}
+    local hashes, dates = {}, {}
     for _, row in ipairs(rows) do
         local n, hash = published(row)
         if n then
+            dates[n] = display_date(row.published_at)
             if hashes[n] ~= nil then hashes[n] = false else hashes[n] = hash end
         end
     end
-    return hashes
+    return hashes, dates
 end
 
-local remote = fetch()
+local remote, dates = fetch()
 local candidates = {}
 for line in io.lines(dir .. "/index") do
     local id, origin = line:match("^(%d+) %x+ %x+ (%x+)$")
@@ -64,5 +74,10 @@ assert(pins:close())
 table.sort(candidates, function(a, b) return a > b end)
 local output = assert(io.open(dir .. "/choices", "w"))
 assert(output:write(current, "\n"))
-for _, number in ipairs(candidates) do assert(output:write(number, "\n")) end
+local labels = assert(io.open(dir .. "/choices.dates", "w"))
+for _, number in ipairs(candidates) do
+    assert(output:write(number, "\n"))
+    if dates and dates[number] then assert(labels:write(number, " ", dates[number], "\n")) end
+end
+assert(labels:close())
 assert(output:close())

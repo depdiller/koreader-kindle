@@ -8,10 +8,18 @@ from zipfile import ZipFile
 from .package import DB, FOLDER, RELEASES, digest
 
 
-PREVIOUS_SHA256 = "ab1be5a0caf63e6da71c23dfcb86c18c7df1b54e4eba677ba91dc86ecf881a27"
-PREVIOUS_FILES = ("bin/schema.lua", "bin/switch.sh", "bin/to-39.zip", "bin/to-40.zip",
-                  "bin/to-stock.zip", "menu.json", "config.xml")
-FILES = ("bin/schema.lua", "bin/rollback.sh", "bin/catalog.lua", "bin/picker.lua", "bin/dialog.lua",
+PREVIOUS_SHA256 = {
+    "ab1be5a0caf63e6da71c23dfcb86c18c7df1b54e4eba677ba91dc86ecf881a27": "v2",
+    "094afde38c384d7c434f83f2fcfb0cb63a244d0f924c963ec550c60d8991bf55": "v3",
+}
+PREVIOUS_FILES = {
+    "v2": ("bin/schema.lua", "bin/switch.sh", "bin/to-39.zip", "bin/to-40.zip",
+           "bin/to-stock.zip", "menu.json", "config.xml"),
+    "v3": ("bin/schema.lua", "bin/rollback.sh", "bin/catalog.lua", "bin/picker.lua", "bin/dialog.lua",
+           "bin/v3-36.zip", "bin/v3-37.zip", "bin/v3-38.zip", "bin/v3-39.zip", "bin/v3-40.zip",
+           "menu.json", "config.xml"),
+}
+FILES = ("bin/schema.lua", "bin/rollback-v4.sh", "bin/catalog-v4.lua", "bin/picker-v4.lua", "bin/dialog-v4.lua",
          "bin/v3-39.zip", "bin/v3-40.zip", "menu.json", "config.xml")
 # Only read program files. The on-device command verifies every managed file
 # before switching, including the rest of the selected profile.
@@ -21,22 +29,27 @@ PROBES = (DB, "koreader/ffi/util.lua", "extensions/koreader/bin/koreader-ext.sh"
           "koreader/patches/27-vocab-anki.lua")
 
 
-def unpack(blob, expected, *, legacy=False):
+def contents(archive, names):
+    if sorted(archive.namelist()) != sorted(f"{FOLDER}/{name}" for name in names):
+        raise ValueError("Unexpected kit contents")
+    return {name: archive.read(f"{FOLDER}/{name}") for name in names}
+
+
+def unpack(blob, expected):
     if digest(blob) != expected:
         raise ValueError("USB kit SHA-256 mismatch")
     with ZipFile(BytesIO(blob)) as archive:
-        names = PREVIOUS_FILES if legacy else FILES
-        if not legacy:
-            optional = (f"bin/v3-{n}.zip" for n in sorted(RELEASES.keys() - {"39", "40"}))
-            extra = [name for name in optional if f"{FOLDER}/{name}" in archive.namelist()]
-            names = (*names[:-2], *extra, *names[-2:])
-        if sorted(archive.namelist()) != sorted(f"{FOLDER}/{name}" for name in names):
-            raise ValueError("Unexpected kit contents")
-        return {name: archive.read(f"{FOLDER}/{name}") for name in names}
+        optional = (f"bin/v3-{n}.zip" for n in sorted(RELEASES.keys() - {"39", "40"}))
+        extra = [name for name in optional if f"{FOLDER}/{name}" in archive.namelist()]
+        return contents(archive, (*FILES[:-2], *extra, *FILES[-2:]))
 
 
-def previous_files(blob):
-    return unpack(blob, PREVIOUS_SHA256, legacy=True)
+def previous_kit(blob):
+    version = PREVIOUS_SHA256.get(digest(blob))
+    if version is None:
+        raise ValueError("Expected the verified v2 or v3 ZIP for --previous")
+    with ZipFile(BytesIO(blob)) as archive:
+        return version, contents(archive, PREVIOUS_FILES[version])
 
 
 def identify(storage, files):
@@ -57,7 +70,7 @@ def identify(storage, files):
 
 
 def plan(files, old, found, restore):
-    """Only a complete, verified v2 installation may authorize a menu swap."""
+    """Only a complete, verified previous installation may authorize a menu swap."""
     menu, config = found["menu.json"], found["config.xml"]
     if old:
         for name, data in old.items():
@@ -78,7 +91,7 @@ def plan(files, old, found, restore):
             raise ValueError(f"Existing file differs, left untouched: {name}")
 
     if menu not in (None, files["menu.json"], old.get("menu.json")):
-        raise ValueError("Unknown menu.json, left untouched. Upgrading v2 requires --previous")
+        raise ValueError("Unknown menu.json, left untouched. Upgrading v2 or v3 requires --previous")
     # calibre MTP cannot rename. A missing active menu is recoverable only
     # after *both* payloads have been completely verified.
     upgrading = bool(old) and menu == old["menu.json"]
@@ -96,7 +109,7 @@ def plan(files, old, found, restore):
 
 def install(storage, blob, expected, apply=False, previous=None, restore=False):
     files = unpack(blob, expected)
-    old = previous_files(previous) if previous is not None else {}
+    old = previous_kit(previous)[1] if previous is not None else {}
     label = identify(storage, files)
     found = {name: storage.read(f"{FOLDER}/{name}") for name in files | old}
     writes, target = plan(files, old, found, restore)

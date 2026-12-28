@@ -16,6 +16,7 @@ runs:
     - name: Install Lua and evidence validator dependencies
       shell: bash
       run: |
+        echo "KINDLEHF_ROLLBACK_CACHE=$RUNNER_TEMP/rollback-inputs" >> "$GITHUB_ENV"
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends luajit lua-lpeg libutf8proc-dev python3-jsonschema python3-pypdf qemu-user libc6-armhf-cross libgcc-s1-armhf-cross python3-pil
     - name: Validate UI surface registration
@@ -55,11 +56,11 @@ runs:
       env:
         KINDLEHF_VOCAB_V2_PEER_ZIP: ${{ runner.temp }}/main-reference/kindle.zip
       run: bash tools/check.sh --output "$RUNNER_TEMP/checked-package"
-    - name: Verify USB rollback and Vocabulary sync across KUAL transitions
+    - name: Verify Update, rollback and Vocabulary sync across KUAL transitions
       shell: bash
       run: |
         python3 -B tools/check-rollback.py --output "$RUNNER_TEMP/rollback-kit.zip" "$RUNNER_TEMP/main-reference/kindle.zip" \
-          "$RUNNER_TEMP/checked-package/kindle.zip"
+          --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip"
     - name: Verify native PDF rollback and retry from the checked ARM archive
       shell: bash
       run: |
@@ -75,6 +76,10 @@ runs:
           -v "$RUNNER_TEMP/main-reference/kindle.zip:/stock.zip:ro" \
           -v "$RUNNER_TEMP/rollback-kit.zip:/kit.zip:ro" \
           kindlehf-verify python3 -B /tools/test-rollback-launcher.py /stock.zip /kit.zip
+        docker run --rm --network none \
+          -v "$PWD/tools:/tools:ro" \
+          -v "$RUNNER_TEMP/checked-package:/package:ro" \
+          kindlehf-verify python3 -B /tools/test-rollback-start.py /package/kindle.zip
         docker run --rm --network none \
           -v "$PWD/tools:/tools:ro" \
           -v "$RUNNER_TEMP/checked-package:/package:ro" \
@@ -175,3 +180,7 @@ runs:
         if-no-files-found: error
         retention-days: 7
         compression-level: 0
+    - name: Remove temporary rollback inputs
+      if: always()
+      shell: bash
+      run: rm -rf -- "${RUNNER_TEMP:?}/rollback-inputs"

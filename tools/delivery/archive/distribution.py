@@ -6,6 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import dependencies
 
+from ..rollback.bundled import stage_rollback
 from .overlay import DISTRIBUTION, copy_plugin
 
 
@@ -65,6 +66,8 @@ def stage_distribution(sources, stage, optional_plugins, apply_patch):
     if menu.is_file():
         shutil.copy2(menu, stage / "extensions/koreader/menu.json")
         apply_patch(addons / "kual/project-launch.patch", stage)
+        if (addons / "rollback/install.sh").is_file():
+            stage_rollback(addons, stage / "koreader/kindlehf-rollback")
         write_update_manifest(stage)
     optional = stage / "optional-plugins"
     for optional_plugin in optional_plugins:
