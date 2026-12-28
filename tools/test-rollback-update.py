@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Replay stock Wi-Fi Update, first launch, cancel, each rollback and Update again."""
 from argparse import ArgumentParser
+from io import BytesIO
 import json
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
-from delivery.device.update_data import SCRIPT, expect
+from delivery.device.update_data import LAUNCHER, MANUAL_STATE, SCRIPT, expect, lines, write
 from delivery.rollback.catalog_cases import bridge, index_row, select
-from delivery.rollback.first_start import BUNDLE, PATCH, FirstStart, previous_menu
+from delivery.rollback.first_start import BUNDLE, PATCH, SHARED, FirstStart, previous_menu
 from delivery.rollback.harness import Device
 from delivery.rollback.package import FOLDER, RELEASES, ROOT, Release, compatible, digest
 
@@ -32,6 +34,17 @@ def start_reader(device):
     with TemporaryDirectory(dir=device.base) as tmp:
         start = FirstStart(Path(tmp), {n: (device.storage / n).read_bytes() for n in names})
         start.install()
+        # Keep the actual Wi-Fi and stale USB records together. Only the paths
+        # instrumented by the simulator have different hashes.
+        record = device.state.read_bytes()
+        for name in (LAUNCHER, PATCH, BUNDLE + "install.sh"):
+            original = lines({name: (device.storage / name).read_bytes()}).encode()
+            assert record.count(original) == 1
+            record = record.replace(original, lines({name: start.payload[name]}).encode())
+        start.state.write_bytes(record)
+        manual = start.storage / MANUAL_STATE
+        if device.usb.exists():
+            shutil.copyfile(device.usb, manual)
         root = device.storage / FOLDER
         if root.exists():
             root.rename(start.root)
@@ -39,6 +52,10 @@ def start_reader(device):
         expect(outcome, 0, "Reader started")
         assert "deferred" not in outcome[1], outcome
         assert not (start.base / "network").exists()
+        assert start.state.read_bytes() == record
+        assert manual.exists() == device.usb.exists()
+        if manual.exists():
+            assert manual.read_bytes() == device.usb.read_bytes()
         assert start.files.items() <= extension(start.storage).items()
         start.root.rename(root)
 
@@ -53,8 +70,17 @@ def exercise(root, paths):
     choices = sorted(versions, key=int, reverse=True)
     d = Device(root, None, versions["39"], usb=True)
     old = d.storage / FOLDER
-    old.mkdir(parents=True)
-    (old / "menu.json").write_bytes(previous_menu("v3"))
+    with ZipFile(BytesIO(candidate.archive.read(BUNDLE + "kit.zip"))) as kit:
+        for name, checksum in SHARED.items():
+            body = kit.read(FOLDER + "/" + name)
+            assert digest(body) == checksum, name
+            write(old / name, body)
+    write(old / "menu.json", previous_menu("v3"))
+    # Inactive v3 programs must survive and must never be invoked.
+    for name in ("rollback.sh", "catalog.lua", "dialog.lua", "picker.lua"):
+        write(old / "bin" / name, b"legacy " + name.encode())
+    legacy = extension(d.storage)
+    del legacy["menu.json"]
     (d.assets / "releases").write_text(json.dumps(feed))
 
     def offer(number):
@@ -73,6 +99,8 @@ def exercise(root, paths):
 
     update(versions["39"], versions["39"])
     installed = extension(d.storage)
+    assert legacy.items() <= installed.items()
+    assert len(installed.keys() - legacy.keys()) == 5  # four v4 programs plus menu
     # Use a separate copy for host Lua/SQLite and the screen boundary.
     d.attach(shutil.copytree(old, root / "picker"))
     bridge(d)
