@@ -22,7 +22,7 @@ local function fitClose(button, side)
     button:update()
 end
 
--- Translation uses a full-width TextBoxWidget even for short titles.
+-- Dictionary uses TextWidget, Translation a full-width TextBoxWidget.
 local function fitTitle(bar, available)
     local title, group = bar.title_widget, bar.inner_title_group
     if not group then return end
@@ -45,56 +45,37 @@ local function fitTitle(bar, available)
     bar.title_group:resetLayout()
 end
 
--- Share Edit's geometry and baseline. The result count already reserves
--- Edit's width in the overlap group. Put Pin in the same trailing inset.
-local function wordRow(view)
-    local row = view.dict_frame[1][3]
-    local group = row[1]
-    local edit, count = group[2], group[3]
-    if row._pin_painter or not edit or not edit.image then return end
-    local paint, padding = row.paintTo, count and count.padding_right
-    local status = view._vocabulary_status
-    local max_status = status and status.max_width
-    row._pin_painter = true
-    function row:paintTo(bb, x, y)
-        local enabled = not view._pin_session and not view._pin_disabled
-        local step = edit:getSize().w + 1 -- GestureRange includes the far edge.
-        local inset = enabled and step + Screen:scaleByDPI(8) or 0
-        if count then count.padding_right = padding + inset end
-        local reserved = count and count:getSize().w or edit:getSize().w + inset
-        local width = math.max(1, group:getSize().w - reserved)
-        if view._vocabulary_word_width then
-            if view._vocabulary_word_width ~= width then
-                -- Preserve room for the headword even with large result and card counts.
-                local limit = enabled and math.max(Layout.target(), width - 2 * Layout.target()) or max_status
-                if status then status:setMaxWidth(limit) end
-                view._vocabulary_word_width = width
-                view:updateVocabularyStatus(view._vocabulary_badge_count)
-            end
-        elseif group[1] and group[1].max_width ~= width then
-            group[1]:setMaxWidth(width)
-        end
-        paint(self, bb, x, y)
-        view._pin_button = nil
-        if not enabled then return end
-        local hit, glyph = edit.dimen:copy(), edit.image.dimen
-        local offset = hit.x < x + self.dimen.w / 2 and step or -step
-        hit.x = hit.x + offset
-        view._pin_button = hit
-        local cx, cy = Symbols.center(glyph)
-        Symbols.pin(bb, cx + offset, cy, false, glyph.w)
+-- Dictionary keeps the stock word row. Match its counter-to-pencil gap
+-- without moving Close, whose native hit area extends under the new icon.
+local function besideClose(button, glyph, box, mirrored)
+    local side = box.w
+    -- Leave half a target (less the inner ink) between the two strokes.
+    local step = math.ceil(side / 2 + glyph.w / 4) + 1
+    local cx = glyph.x + math.floor(glyph.w / 2)
+    local split = math.floor(step / 2)
+    local close = box:copy()
+    if mirrored then
+        close.x = math.max(0, cx + split - side)
+        box.x = close.x + side + 1 -- GestureRange includes the far edge.
+    else
+        close.x = math.min(Screen:getWidth() - side, cx - split)
+        box.x = close.x - side
     end
+    for _, ranges in pairs(button.ges_events) do ranges[1].range = close end
+    -- In a maximized window the screen edge pushes the full Close target
+    -- inward. Keep the same clearance between Pin and the shared boundary.
+    if mirrored then return math.max(cx + step, box.x + split) end
+    return math.min(cx - step, close.x - split)
 end
 
 function Header.ordinary(view)
-    if view.dict_frame then return wordRow(view) end
-    local bar = view.titlebar
+    local bar = view.dict_title or view.titlebar
     if not bar or not bar.right_button or bar._pin_painter then return end
     local paint = bar.paintTo
     bar._pin_painter = true
     function bar:paintTo(bb, x, y)
         local button = self.right_button
-        if view._pin_disabled then
+        if view._pin_disabled or view._pin_session then
             view._pin_button = nil
             fitClose(button)
             fitTitle(self)
@@ -107,21 +88,25 @@ function Header.ordinary(view)
         fitTitle(self, offset - gap)
         paint(self, bb, x, y)
         local glyph = button.image and button.image.dimen
-        if glyph and glyph.x and glyph.x < x + self.width / 2 then offset = inset end
+        local mirrored = glyph and glyph.x and glyph.x < x + self.width / 2
+        if mirrored then offset = inset end
         -- Keep Close's flash in place when extending its hit area.
         local top = y
-        local frame = view.frame
+        local frame = view.dict_frame or view.frame
         if frame and frame.dimen and button.dimen and button.dimen.h < side then
             top = math.max(frame.dimen.y, y + button.dimen.h - side)
-            local hit = button.dimen:copy()
-            hit.y, hit.h = top, side
-            for _, ranges in pairs(button.ges_events) do
-                ranges[1].range = hit
+            if not view.dict_frame then
+                local hit = button.dimen:copy()
+                hit.y, hit.h = top, side
+                for _, ranges in pairs(button.ges_events) do ranges[1].range = hit end
             end
         end
         local box = Geom:new{ x = x + offset, y = top, w = side, h = side }
         view._pin_button = box
         local cx, cy = Symbols.center(box)
+        if view.dict_frame and glyph and glyph.x then
+            cx = besideClose(button, glyph, box, mirrored)
+        end
         if glyph and glyph.y and glyph.h and glyph.h > 0 then
             cy = glyph.y + math.floor(glyph.h * 0.525 + 0.5) -- mdlight/close.svg optical centre
         end

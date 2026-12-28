@@ -33,8 +33,7 @@ loaded.kindle_pin_reading = {
     attach = function() table.insert(hooks, "attach") return true end,
     detach = function() table.insert(hooks, "detach") end,
 }
-local ui = { setDirty = noop }
-function ui:isWidgetShown(w) return w.shown end
+local ui = { setDirty = noop, isWidgetShown = function(_, w) return w.shown end }
 function ui:show(w)
     w.shown = true
     if w.onShow then w:onShow() end
@@ -45,7 +44,10 @@ function ui:close(w)
 end
 loaded["ui/uimanager"] = ui
 local fake = Widget:extend{ free = noop, dimen = Geom:new{ w = 500, h = 68 } }
-function fake:paintTo(bb, x, y) paint[self.text or ""] = true; if self.icon == "hl.pin" then bb.pin_y = y end end
+function fake:paintTo(bb, x, y)
+    paint[self.text or ""] = true
+    if self.icon == "hl.pin" then bb.pin_x, bb.pin_y = x, y end
+end
 for _, name in ipairs{ "textwidget", "iconwidget", "infomessage", "buttontable", "inputdialog" } do
     loaded["ui/widget/" .. name] = fake
 end
@@ -80,7 +82,6 @@ function Quick:init()
         end
     end
     self.dict_title, self.dict_frame = title(), { { [3] = row } }
-    checkPin.row(row[1])
     self.definition_widget, self.movable = fake:new{}, {}
     self.button_table, self.text_widget = fake:new{}, scroll(300)
     self.lookupword, self.displayword = self.word, self.word
@@ -140,8 +141,7 @@ settings.showPin = true
 Dictionary.reply()
 local view = Dictionary.dict_window
 assert(not session() and view._pin_origin.selection == silver)
-local hit = checkPin.header(view, view.dict_title)
-gesture(view, hit.x + 30, hit.y + 30)
+gesture(view, checkPin.header(view, view.dict_title), 185)
 assert(session().selection == silver and draw() == view and hooks[1] == "attach" and session().height == 276)
 for key, center in pairs{ menu = 36, switch = 357, pin = 426, size = 495, close = 564 } do
     local hit = view._pin_buttons[key]
@@ -221,7 +221,7 @@ assert(pin.toggle(view) and not session() and view.shown and hooks[2] == "detach
 assert(not view.dict_frame[1][3].dimen)
 assert(pin.toggle(view) and not loaded.kindle_button_layouts.apply(nil) and session())
 assert(loaded.kindle_button_layouts.apply({ showPin = false, channels = "both" }))
-view.dict_frame[1][3]:paintTo({ paintRect = noop }, 0, 20)
+view.dict_title:paintTo({ paintRect = noop }, 0, 20)
 assert(not session() and not view._pin_button and view.shown)
 settings.showPin = true
 assert(pin.toggle(view) and pin.lookup(reader, "dict", "absent", nil))

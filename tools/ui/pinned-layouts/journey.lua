@@ -77,17 +77,14 @@ return function(test)
         local button = assert(view.button_table:getButtonById("vocabulary"))
         if enabled then
             local pin = assert(controls.header(view, "Pin"), "Show pin button did not expose Pin").dimen
-            local row = view.dict_frame[1][3][1]
-            local pencil = row[2].dimen
-            local count, word = row[3], view.lookup_word_text
-            local close = view.dict_title.right_button.ges_events.TapIconButton[1].range
-            assert(pin.y > close.y + close.h and view.dict_frame.dimen:contains(pin), "Pin outside word row")
-            assert(pin.y == pencil.y and pin.w == pencil.w and pin.h == pencil.h, "Pin differs from Edit")
-            local count_end = count.dimen.x + count.padding_left + view.displaynb_text:getSize().w
-            assert(pin.x + pin.w < pencil.x and count_end < pin.x,
-                "Pin overlaps another action")
-            local start_x = pencil.x + pencil.w - row:getSize().w
-            assert(start_x + word:getSize().w <= count.dimen.x, "Result count covers the word")
+            local button_x = view.dict_title.right_button
+            local close = button_x.ges_events.TapIconButton[1].range
+            local pencil = view.dict_frame[1][3][1][2].dimen
+            assert(pin.y == close.y and pin.h == close.h and pin.x + pin.w == close.x,
+                "Pin and Close must have adjacent targets")
+            assert(pin.y + pin.h <= pencil.y and view.dict_frame.dimen:contains(pin),
+                "Pin is outside the title bar")
+            assert(close:contains(button_x.image.dimen), "Close misses its icon")
             assert(button.icon == "hl.vocab", "Applied preview differs from Dictionary")
         else
             assert(not controls.header(view, "Pin"), "Pin visible on a clean profile")
@@ -136,7 +133,7 @@ return function(test)
 
     controls.tap(controls.header(view, "Expand"), "Expand")
     view = active("starts", true)
-    assert(not view._pin_button, "Second Pin in expanded word row")
+    assert(not view._pin_button, "Second Pin in expanded dictionary")
     panelShot("expanded")
     local html = view.shw_widget.htmlbox_widget
     assert(html.page_number == 1 and html.page_count > 1, "Short scroll fixture")
@@ -171,7 +168,7 @@ return function(test)
     controls.tap(controls.header(view, "Unpin"), "Unpin")
     assert(not session() and test.top() == view and reader.view.dimen.h == full)
     checkArticle(view, "Anchorage")
-    assert(view._pin_button and not view._pin_buttons, "Word row not restored")
+    assert(view._pin_button and not view._pin_buttons, "Title bar not restored")
     test.shot("unpin")
     controls.tap(controls.header(view, "Pin"), "Pin again")
     view = active("Anchorage", false)

@@ -1,40 +1,26 @@
 -- Run against the same dialog ownership and hooks as the lookup contract.
 -- Count live windows instead of comparing unstable Lua heap measurements.
 local checks = {}
-function checks.row(group)
-    local pencil = require("ui/geometry"):new{ x = 490, y = 224, w = 61, h = 61 }
-    group[2] = { dimen = pencil, getSize = function() return pencil end,
-        image = { dimen = { x = 502, y = 224, w = 32, h = 32 } } }
-    group[3] = { padding_right = 62,
-        getSize = function(self) return { w = self.padding_right + 40 } end }
-    group[1] = { setMaxWidth = function(self, width) self.max_width = width end }
-end
-
 function checks.header(window, bar)
-    local canvas = {}
-    bar.right_button.image = { dimen = { y = 173, w = 24, h = 24 } }
+    local canvas, button = {}, bar.right_button
+    local glyph = { x = 523, y = 173, w = 24, h = 24 }
+    button.image, button.ges_events = { dimen = glyph }, { tap = { {} }, hold = { {} } }
     bar:paintTo(canvas, 0, 162)
-    if window.dict_frame then
-        assert(not canvas.pin_y and not window._pin_button, "Pin displaced the title")
-        local row = window.dict_frame[1][3]
-        local group = row[1]
-        local pencil = group[2].dimen
-        row:paintTo({ paintRect = function() end }, 40, 224)
-        local hit = window._pin_button
-        assert(hit.x == 428 and hit.y == 224 and hit.w == pencil.w and hit.h == pencil.h)
-        assert(group[1].max_width == 328)
-        group[3].getSize = function(self) return { w = self.padding_right + 60 } end
-        row:paintTo({ paintRect = function() end }, 40, 224)
-        assert(group[1].max_width == 308 and window._pin_button.x == hit.x)
-        pencil.x, group[2].image.dimen.x = 40, 52
-        row:paintTo({ paintRect = function() end }, 40, 224)
-        assert(window._pin_button.x == 102, "Mirrored Pin overlaps Edit")
-        pencil.x, group[2].image.dimen.x = 490, 502
-        row:paintTo({ paintRect = function() end }, 40, 224)
-        return hit
-    end
     local hit = window._pin_button
-    assert(canvas.pin_y == 174 and hit.x == 438 and hit.y == 162 and hit.w == 61 and hit.h == 61)
+    assert(canvas.pin_y == 174 and hit.y == 162 and hit.w == 61 and hit.h == 61)
+    if not window.dict_frame then return assert(hit.x == 438) end
+    local close = button.ges_events.tap[1].range
+    assert(canvas.pin_x == 485 and hit.x + hit.w == close.x and close.x == 516)
+    assert(button.ges_events.hold[1].range == close)
+    glyph.x = 558
+    bar:paintTo(canvas, 0, 162)
+    assert(canvas.pin_x == 508 and window._pin_button.x + hit.w == 539, "Wide Pin overlaps Close")
+    glyph.x = 23
+    bar:paintTo(canvas, 0, 162)
+    assert(canvas.pin_x == 69 and window._pin_button.x == 62, "Mirrored Pin overlaps Close")
+    glyph.x = 523
+    bar:paintTo(canvas, 0, 162)
+    return canvas.pin_x + 12
 end
 
 local function drag(reader, session)
