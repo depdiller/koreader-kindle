@@ -2,30 +2,26 @@
 -- Only the platform, text renderer, lookup service and EPUB host are stand-ins.
 package.path = "runtime/kindlehf-v2025.10/koreader/frontend/?.lua;" .. package.path
 local loaded = package.loaded
-loaded.dbg = { guard = function() end }
+local function noop() end
+loaded.dbg = { guard = noop }
 local Widget = require("ui/widget/widget")
 local Container = require("ui/widget/container/widgetcontainer")
 local Geom = require("ui/geometry")
 table.pack = table.pack or function(...) return { n = select("#", ...), ... } end
 local Event = require("ui/event")
-local function noop() end
-local function yes() return true end
-local function width() return 600 end
-local function height() return 800 end
-local function side() return 61 end
 local function same(_, n) return n end
 local now, paint, reservations = 0, {}, {}
 local settings = { showPin = false, channels = "both", clearTap = true, switchStyle = "icon" }
 loaded.gettext = function(label) return label end
 loaded.datastorage = { getDataDir = function() return "addons" end }
 loaded.device = {
-    isTouchDevice = yes, input = { group = {} },
-    screen = { getWidth = width, getHeight = height, scaleByDPI = same },
+    isTouchDevice = function() return true end, input = { group = {} },
+    screen = { getWidth = function() return 600 end, getHeight = function() return 800 end, scaleByDPI = same },
 }
 loaded["ui/time"] = { now = function() return now end, ms = function(ms) return ms end }
 loaded["ui/font"] = { getFace = noop }
 loaded["ffi/blitbuffer"] = {}
-loaded.kindle_action_layout = { target = side }
+loaded.kindle_action_layout = { target = function() return 61 end }
 loaded.kindle_button_layouts = {
     get = function() return settings end,
     apply = function(cfg)
@@ -46,16 +42,9 @@ function ui:close(w)
     w:handleEvent(Event:new("CloseWidget"))
     w.shown = false
 end
-
 loaded["ui/uimanager"] = ui
 local fake = Widget:extend{ free = noop, dimen = Geom:new{ w = 500, h = 68 } }
-function fake:getSize()
-    if self.text then return Geom:new{ w = math.min(self.max_width or 600, 8 * #self.text), h = 18 } end
-    return self.dimen
-end
-function fake:paintTo()
-    if self.text then paint[self.text] = true end
-end
+function fake:paintTo() paint[self.text or ""] = true end
 for _, name in ipairs{ "textwidget", "iconwidget", "infomessage", "buttontable", "inputdialog" } do
     loaded["ui/widget/" .. name] = fake
 end
@@ -111,8 +100,7 @@ function Dictionary:showDict(word, results, _, _, done)
     Windows.show(reader, self.dict_window)
 end
 function Dictionary:onLookupWord(word, _, _, highlight, _, done)
-    self.highlight = highlight
-    self.done = done
+    self.highlight, self.done = highlight, done
     self.reply = function()
         self:showDict(word, { { no_result = word == "absent" }, {} }, nil, nil, done)
     end
@@ -136,9 +124,8 @@ local function draw()
     return view
 end
 local function selectWord(text)
-    local selection = { text = text }
-    reader.highlight.selected_text = selection
-    return selection
+    reader.highlight.selected_text = { text = text }
+    return reader.highlight.selected_text
 end
 local silver = selectWord("silver")
 Dictionary:onLookupWord("silver", true, nil, reader.highlight)
@@ -149,8 +136,15 @@ settings.showPin = true
 Dictionary.reply()
 local view = Dictionary.dict_window
 assert(not session() and view._pin_origin.selection == silver)
-view.dict_title:paintTo({ paintRect = noop }, 0, 20)
-gesture(view, view._pin_button.x + 30, 50)
+local function checkPin(window, bar)
+    local top
+    bar.right_button.image = { dimen = { y = 173, h = 24 } }
+    bar:paintTo({ paintRect = function(_, _, y) top = top or y end }, 0, 162)
+    local hit = window._pin_button
+    assert(top == 173 and hit.x == 438 and hit.y == 162 and hit.w == 61 and hit.h == 61)
+end
+checkPin(view, view.dict_title)
+gesture(view, 468, 185)
 assert(session().selection == silver and draw() == view and reservations[1] == 276)
 for key, center in pairs{ menu = 36, switch = 357, pin = 426, size = 495, close = 564 } do
     local hit = view._pin_buttons[key]
@@ -186,7 +180,7 @@ loaded.kindle_pin_translation = { request = function(owner, text, selection)
     }
     assert(pin.attach(translation, reader, "trans", text, selection))
     Windows.show(reader, translation)
-    return true
+    return translation
 end }
 gesture(view, 357, 554, "hold")
 assert(queries == 0)
@@ -233,4 +227,11 @@ assert(pin.close(reader) and not session() and not view.shown)
 assert(Dictionary:showNoResultsDialog("absent", nil, nil, nil, nil, Dictionary.done))
 Dictionary.reply()
 assert(not Windows.lastChild(reader) and not reader.highlight.selected_text)
+-- R18: unpin keeps the current page when the original range is gone.
+reader.highlight.selected_text = silver
+translated = loaded.kindle_pin_translation.request(reader, "silver", silver)
+checkPin(translated, translated.titlebar)
+assert(pin.toggle(translated))
+reader.highlight:clear()
+assert(pin.toggle(translated) and not translated.shown and not session())
 print("Pinned lookup contract OK")

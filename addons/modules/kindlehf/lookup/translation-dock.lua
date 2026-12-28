@@ -12,7 +12,9 @@ local Dock = {}
 
 function Dock.showActions(self, actions)
     local layouts = package.loaded.kindle_layout_actions
-    if layouts and layouts.custom("trans") then actions = layouts.translationMenu(self, actions) end
+    local custom = layouts and layouts.custom("trans")
+    local windows = custom and require("kindle_dialog_ownership")
+    if custom then actions = layouts.translationMenu(self, actions) end
     local menu
     local rows = {}
     local gap = Size.margin.default
@@ -24,6 +26,9 @@ function Dock.showActions(self, actions)
         local item = {
             id = action.id, text = action.text, align = "left", font_size = 18, font_bold = false,
             callback = function()
+                if custom and (self.child ~= menu or not windows.isActive(menu) or not windows.isActive(self)) then
+                    return
+                end
                 UIManager:close(menu)
                 action.callback()
             end,

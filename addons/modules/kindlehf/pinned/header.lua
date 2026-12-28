@@ -37,6 +37,19 @@ function Header.ordinary(view)
         end
         paint(self, bb, x, y)
         local cx, cy = Symbols.center(box)
+        -- TitleBar's padded button and its actual glyph have different centers.
+        local image = self.right_button.image
+        local glyph = image and image.dimen
+        if glyph and glyph.y and glyph.h and glyph.h > 0 then
+            cy = glyph.y + math.floor(glyph.h / 2)
+            local frame = view.dict_frame or view.frame
+            local area = frame and frame.dimen
+            local top = area and area.y or y
+            box.y = math.max(top, cy - math.floor(side / 2))
+            if area and area.h and area.h >= side then
+                box.y = math.min(box.y, top + area.h - side)
+            end
+        end
         Symbols.pin(bb, cx, cy, false)
     end
 end

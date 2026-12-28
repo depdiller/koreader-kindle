@@ -16,16 +16,7 @@ local function controller()
     if config.showPin and config.channels ~= "dict" then return pin end
 end
 
--- In fixed-layout books positions can be mutable page coordinates.
-local function endpoint(pos)
-    if type(pos) ~= "table" then return function(value) return pos == value end end
-    local page, x, y = pos.page, pos.x, pos.y
-    return function(value)
-        return value == pos and pos.page == page and pos.x == x and pos.y == y
-    end
-end
-
-local function liveRange(context)
+local function liveRange(context, snapshot)
     local selection = context.selection
     local highlight = context.reader.highlight
     if not selection then
@@ -34,17 +25,17 @@ local function liveRange(context)
             return context.reader.document == context.document and context.reader.highlight == highlight
         end
     end
-    local first, last, text = endpoint(selection.pos0), endpoint(selection.pos1), selection.text
+    local intact = snapshot(selection)
     return function()
         if context.reader.document ~= context.document or context.reader.highlight ~= highlight then return false end
-        if selection.text ~= text or not first(selection.pos0) or not last(selection.pos1) then return false end
+        if not intact(selection) then return false end
         return highlight.selected_text == selection or context.detached_selection and not highlight.selected_text
     end
 end
 
 -- A token distinguishes two requests for the very same occurrence. Capture
 -- the outgoing view too: switching back to Dictionary invalidates a reply.
-local function watch(context, pin, session)
+local function watch(context, pin, session, snapshot)
     local reader = context.reader
     local anchor = reader.highlight and reader.highlight.selected_text
     local previous = session and session.view
@@ -52,7 +43,7 @@ local function watch(context, pin, session)
     local ticket = session and session.pending
     local token = {}
     latest[reader] = token
-    context.live_range = liveRange(context)
+    context.live_range = liveRange(context, snapshot)
     context.is_current = function()
         if latest[reader] ~= token or controller() ~= pin or not context.live_range() then return false end
         if pin.current(reader) ~= session then return false end
@@ -62,13 +53,13 @@ local function watch(context, pin, session)
     end
 end
 
-function Bridge.ordinary(context)
+function Bridge.ordinary(context, snapshot)
     if not context.selection or context.annotation_index then return end
     local pin = controller()
     if not pin then return end
     local session = pin.current(context.reader)
     if session then context.pinned = true end
-    watch(context, pin, session)
+    watch(context, pin, session, snapshot)
 end
 
 local function matches(reader, selection, text)
@@ -80,7 +71,7 @@ local function matches(reader, selection, text)
         and dictionary:cleanSelection(original) == dictionary:cleanSelection(text)
 end
 
-function Bridge.adapter(capture, schedule)
+function Bridge.adapter(capture, schedule, snapshot)
     local function request(reader, text, selection)
         local pin = controller()
         if not pin or not reader or not reader.document then return false end
@@ -105,7 +96,7 @@ function Bridge.adapter(capture, schedule)
         end
         if context.reader ~= reader or context.selection ~= selection then return false end
         context.pinned = true
-        watch(context, pin, session)
+        watch(context, pin, session, snapshot)
         schedule(context)
         return true
     end
@@ -124,11 +115,32 @@ end
 function Bridge.current(view)
     local context = view.context
     if not context.live_range then return true end
-    if not context.live_range() then return false end
     local pin = installed()
     local session = pin and pin.current(context.reader)
     if session then return session.view == view and session.channel == "trans" and controller() == pin end
     return not context.pinned
+end
+
+-- Page turns retire the book range, not the article. Only actions that
+-- create a book note or capture its location for Vocabulary need this guard.
+function Bridge.canWrite(context)
+    if not context.live_range then return true end
+    local selection = context.selection
+    return selection and selection.pos0 and selection.pos1 and context.live_range()
+end
+
+function Bridge.saveAction(context, save)
+    if not context.live_range or not save then return save end
+    if not Bridge.canWrite(context) then return end
+    return function(word, text, reader, source, options)
+        if source ~= context.selection or not Bridge.canWrite(context) then return end
+        -- A pending Replace dialog can outlive the range and the selected text.
+        local current = options.current
+        options.current = function()
+            return current() and Bridge.canWrite(context)
+        end
+        return save(word, text, reader, source, options)
+    end
 end
 
 -- ReaderDictionary registers its lookup as a reader child. Keep an unrelated

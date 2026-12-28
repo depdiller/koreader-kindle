@@ -1,10 +1,12 @@
 local UIManager = require("ui/uimanager")
 local Notification = require("ui/widget/notification")
 local Layout = require("kindle_action_layout")
+local _ = require("gettext")
 local base = require("datastorage"):getDataDir() .. "/patches/kindlehf/"
 local arrange = dofile(base .. "layout-actions/rows.lua")
+local equal = dofile(base .. "layouts/model.lua").equal
 
--- Only catalog entries are projected. There is deliberately no book range,
+-- Samples are inert. There is deliberately no book range,
 -- clipboard, save callback or live lookup widget in the preview.
 local function explain(page, label)
     if not page:active() then return end
@@ -15,6 +17,7 @@ local function sample(page, draft, layout, id)
     local label = draft:label(id, layout)
     local button = page:button("sample_" .. id, label, function() explain(page, label) end)
     button.layout_id = id
+    button.font_bold = draft.owner == "clip" and id == "save"
     local hold = label
     if id == "word" then hold = layout.definition and "Copy word" or "Copy definition" end
     button.hold_callback = function() explain(page, hold) end
@@ -38,6 +41,13 @@ local function project(page, scope, layout, trigger)
         return trigger
     end
     local width = page.width - Layout.menuFrameWidth()
+    if owner == "clip" then
+        -- The translation dock always reserves its last slot for dismissal.
+        local label = _("Cancel selection")
+        samples[#samples + 1] = page:button("cancel_selection", label, function() explain(page, label) end)
+        -- Stock uses row wrapping only. Only a custom layout spills into More.
+        if equal(layout, scope.defaults.layout) then width = nil end
+    end
     local groups, flip = arrange(owner, { samples }, nil, source, more, width)
     if scope.selection and flip then groups[1], groups[2] = groups[2], groups[1] end
     return groups, menu
@@ -46,6 +56,21 @@ end
 local function append(page, actions)
     if #actions == 0 then return end
     local width = page.width - Layout.menuFrameWidth()
+    if actions[#actions].id == "cancel_selection" then
+        -- Match translation-dock's separated row, with Cancel alone if necessary.
+        if Layout.fit(actions, width, true) then return page:add(unpack(actions)) end
+        local cancel = { table.remove(actions) }
+        if #actions > 0 and Layout.fit(actions, width, true) and Layout.fit(cancel, width, true) then
+            page:add(unpack(actions))
+            return page:add(cancel[1])
+        end
+        actions[#actions + 1] = cancel[1]
+        for _, action in ipairs(actions) do
+            Layout.fit({ action }, width, true)
+            page:add(action)
+        end
+        return
+    end
     for _, row in ipairs(Layout.toolbarRows(actions, width)) do
         -- An all-icon row has no flexible cells. Centre every glyph in its share.
         local icons = true

@@ -149,44 +149,24 @@ deferred()
 assert(requests == 2)
 config.channels, offline = "both", false
 
-local function stale(change)
-    during = change
+local function stale(owner, key, value, completed, malformed)
+    local previous = owner[key]
+    during = function(result)
+        owner[key] = value
+        return completed, malformed or result
+    end
     assert(request(live, "tide", tide))
-    assert(#ui.views == 2 and #ui.messages == 0)
-    during = nil
+    assert(owner[key] == value and #ui.views == 2 and #ui.messages == 0)
+    owner[key], during = previous, nil
 end
-stale(function(result)
-    highlight.selected_text = span("tide", 8)
-    return true, result
-end)
-assert(highlight.selected_text.pos0 == 8)
-highlight.selected_text = tide
+stale(highlight, "selected_text", span("tide", 8), true)
 tide.pos0 = { page = 2, x = 70, y = 31 }
-stale(function(result)
-    tide.pos0.y = 56
-    return true, result
-end)
+stale(tide.pos0, "y", 56, true)
 tide.pos0 = 1
-stale(function()
-    live.document = {}
-    return false
-end)
-live.document = entry.context.document
-stale(function()
-    reader.instance = {}
-    return true, {}
-end)
-reader.instance = live
-stale(function()
-    session.channel = "dict"
-    return false
-end)
-session.channel = "trans"
-stale(function(result)
-    config.showPin = false
-    return true, result
-end)
-config.showPin = true
+stale(live, "document", {}, false)
+stale(reader, "instance", {}, true, {})
+stale(session, "channel", "dict", false)
+stale(config, "showPin", false, true)
 
 -- A live cancellation and a malformed response keep the source for retry.
 during = function() return false end
@@ -218,8 +198,27 @@ local icons, labels = view:selectionActions()
 assert(labels[1].id == "save_definition")
 labels[1].callback()
 assert(saved.current())
+-- PageUpdate clears the source. Reading survives Pin and Unpin, writing does not.
+highlight:clear()
+copy()
+assert(clipboard == "marea" and not saved.current())
+saved, clipboard = nil, nil
+labels[1].callback()
+assert(not saved)
+icons, labels = view:selectionActions()
+assert(icons[2].id == "copy_selection" and labels[1].id == "cancel_selection")
+view.selected_translation = nil
+copy = view:makeDockRows()[1][1].callback
+local pinned = session
+session, view.context.pinned = nil, nil
+copy()
+assert(clipboard == "marea")
+session, view.context.pinned, clipboard = pinned, true, nil
 highlight.selected_text = phrase
-assert(not saved.current())
+live.document = {}
+copy()
+assert(not clipboard)
+live.document = view.context.document
 assert(request(live, phrase.text, phrase))
 copy()
 assert(not clipboard and session.view.context.selection == phrase)

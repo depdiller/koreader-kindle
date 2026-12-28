@@ -13,7 +13,7 @@ loaded.dbg.guard = no
 loaded.logger.warn = no
 loaded["ffi/util"].orderedPairs = pairs
 setmetatable(loaded.gettext, { __call = function(_, label) return label end })
-local w, h, dpi, current, store, reject, max_height
+local w, h, dpi, advance, current, store, reject, max_height
 local screen = {
     getWidth = function() return w end, getHeight = function() return h end,
     scaleBySize = function(_, x) return math.ceil(x * math.min(w, h) / 600) end,
@@ -33,7 +33,7 @@ function Label:init()
     local size = self.face and self.face.size or 0
     local text = self.text or ""
     local _, breaks = text:gsub("\n", "")
-    self.dimen = { w = self.width or math.ceil(#text * size * 0.53),
+    self.dimen = { w = self.width or math.ceil(#text * (advance or size * 0.53)),
         h = self.height or math.ceil((breaks + 1) * size * 1.3) }
 end
 for _, name in ipairs({ "textwidget", "textboxwidget", "iconwidget" }) do
@@ -117,6 +117,10 @@ local function scenario()
     dofile("addons/patches/2-dialog-ownership.lua")
     local api = loaded.kindle_button_layouts
     local Editor = loaded.kindle_button_editor
+    local function open(owner, ...)
+        Editor.open(owner, Parent)
+        press(...)
+    end
     for _, target in ipairs({ reader, files }) do
         target.tabs = { { id = "tools" } }
         target:setUpdateItemTable()
@@ -141,8 +145,7 @@ local function scenario()
     assert(not current:getButtonById("icon"))
     press("both")
     assert(get("text").label_container[1][1].checked)
-    press("done")
-    press("add", "add_word", "earlier", "appearance", "gestures", "done", "preview")
+    press("done", "add", "add_word", "earlier", "appearance", "gestures", "done", "preview")
     assert(get("sample_word").text == "Copy definition")
     press("sample_word")
     assert(manager.notice:match("Copy definition"))
@@ -170,33 +173,33 @@ local function scenario()
     press("back", "apply")
     assert(not current and store.showPin and store.switchStyle == "text")
     assert(store.layouts.dict.a[1] == "word" and store.layouts.dict.definition)
-    Editor.open("trans", Parent)
-    press("pinned", "clearTap", "done", "apply")
+    open("trans", "pinned", "clearTap", "done", "apply")
     Editor.open("dict", Parent)
     stale()
     press("undo", "apply")
     assert(store.switchStyle == "icon" and not store.clearTap and not api.custom("dict"))
-    Editor.open("book", Parent)
-    press("edit_note", "move_b", "done", "flip", "preview", "edit", "apply")
+    open("book", "edit_note", "move_b", "done", "flip", "preview", "edit", "apply")
     assert(store.layouts.book.flip and store.layouts.book.b[1] == "note")
-    Editor.open("article", Parent)
-    press("edit_save")
+    open("article", "edit_save")
     assert(not current:getButtonById("move_a") and not current:getButtonById("remove"))
     press("move_m", "done", "preview", "more", "back", "edit", "apply")
-    Editor.open("clip", Parent)
-    press("edit_lookup")
+    open("clip", "edit_lookup")
     assert(not current:getButtonById("move_m"))
     press("appearance", "appearance", "done")
     assert(not get("apply").enabled)
-    press("edit_lookup", "appearance", "done", "edit_note", "move_m", "done", "preview", "edit", "apply")
+    press("edit_lookup", "appearance", "done", "edit_note", "appearance", "done")
+    press("edit_copy", "appearance", "done", "preview")
+    assert(get("cancel_selection").text == "Cancel selection" and not current:getButtonById("sample_save"))
+    if advance then assert(current.buttontable.width == 580 and get("sample_copy")) end
+    press("more", "sample_save", "back", "original")
+    assert(get("cancel_selection") and get("sample_save") and not current:getButtonById("more"))
+    press("draft", "edit", "edit_note", "move_m", "done", "preview", "edit", "apply")
     assert(api.custom("clip") and api.custom("article") and api.custom("book"))
-    Editor.open("dict", Parent)
-    press("add", "add_find", "move_b", "done", "edit_find", "remove", "undo")
+    open("dict", "add", "add_find", "move_b", "done", "edit_find", "remove", "undo")
     current:onClose()
     press("discard")
     assert(not current and not api.custom("dict"))
-    Editor.open("book", Parent)
-    press("reset", "confirm", "undo", "reset", "confirm", "apply")
+    open("book", "reset", "confirm", "undo", "reset", "confirm", "apply")
     assert(not api.custom("book") and api.custom("clip"))
     Editor.open("book", Parent)
     for _, action in ipairs({ "find", "highlight", "note", "copy", "translate" }) do
@@ -214,19 +217,15 @@ local function scenario()
     assert(not store.showPin and not api.custom("dict"))
     press("apply")
     assert(store.showPin and api.custom("dict") and not Parent._kindle_layout_editor)
-    Editor.open("trans", Parent)
-    press("pinned", "trans", "done", "preview")
+    open("trans", "pinned", "trans", "done", "preview")
     assert(get("status") and not current:getButtonById("switch"))
     press("apply")
-    Editor.open("dict", Parent)
-    press("preview")
+    open("dict", "preview")
     assert(not current:getButtonById("status"))
     press("edit", "pinned", "showPin", "done", "apply")
-    Editor.open("trans", Parent)
-    press("undo", "apply")
+    open("trans", "undo", "apply")
     assert(store.channels == "both" and not store.showPin and api.custom("dict"))
-    Editor.open("trans", Parent)
-    press("pinned", "showPin", "done")
+    open("trans", "pinned", "showPin", "done")
     store.clearTap = true
     press("apply")
     assert(current.title:match("Settings changed") and not store.showPin)
@@ -234,7 +233,8 @@ local function scenario()
     print(("Button editor: %dx%d at %d dpi passed, tallest dialog %d px"):format(w, h, dpi, max_height))
 end
 
-for _, profile in ipairs({ { 600, 800, 160 }, { 1272, 1696, 300 }, { 1696, 1272, 300 } }) do
-    w, h, dpi = unpack(profile)
+-- At 580 inner pixels and 8 px advance the four labels fit only without Cancel.
+for _, profile in ipairs({ { 600, 800, 160 }, { 628, 800, 160, 8 }, { 1272, 1696, 300 }, { 1696, 1272, 300 } }) do
+    w, h, dpi, advance = unpack(profile)
     scenario()
 end

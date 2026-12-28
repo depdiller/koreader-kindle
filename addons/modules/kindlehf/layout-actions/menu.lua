@@ -10,11 +10,23 @@ local function panel(owner, parent)
     return parent
 end
 
+-- Selection dialogs are built after the trigger, sometimes from a copy
+-- of its spec. Only the dialog containing that trigger may open its menu.
+local function ownsTrigger(host, callback)
+    for _, row in ipairs(host.buttons) do
+        for _, item in ipairs(row) do
+            if item.id == "layout_more" and item.layout_trigger == callback then return true end
+        end
+    end
+    return false
+end
+
 -- Keep the selection and its owner alive. Close only this menu before
 -- handing a command back to the original popup or translation dock.
-local function show(owner, parent, actions)
+local function show(owner, parent, actions, callback)
     local host = panel(owner, parent)
     if not Windows.isActive(host) then return end
+    if (owner == "book" or owner == "article") and not ownsTrigger(host, callback) then return end
     local buttons = host.button_table or host
     local trigger = buttons:getButtonById("layout_more")
     if not trigger or not trigger.dimen then return end
@@ -59,8 +71,13 @@ local function show(owner, parent, actions)
 end
 
 return function(owner, parent, actions)
+    local selection = parent.selected_text
+    local function open()
+        if owner == "book" and parent.selected_text ~= selection then return end
+        show(owner, parent, actions, open)
+    end
     return {
         id = "layout_more", text = _("More"), font_size = 18, font_bold = false,
-        callback = function() show(owner, parent, actions) end,
+        layout_trigger = open, callback = open,
     }
 end

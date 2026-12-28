@@ -1,7 +1,7 @@
 local dir = require("datastorage"):getDataDir() .. "/patches/kindlehf/layout-actions/"
 local arrange = dofile(dir .. "rows.lua")
 local more = dofile(dir .. "menu.lua")
-local protect = dofile(dir .. "binding.lua")
+local protect, snapshot = dofile(dir .. "binding.lua")
 local Actions = {}
 
 function Actions.custom(owner)
@@ -33,6 +33,6 @@ function Actions.flip(rows, count)
     return result
 end
 
-dofile(dir .. "dictionary.lua")(Actions, protect)
+dofile(dir .. "dictionary.lua")(Actions, protect, snapshot)
 dofile(dir .. "translation.lua")(Actions)
 package.loaded.kindle_layout_actions = Actions

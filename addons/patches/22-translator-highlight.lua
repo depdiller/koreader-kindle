@@ -41,12 +41,14 @@ function TranslationView:currentSource()
 end
 
 function TranslationView:addBookNote(text)
+    if not Bridge.canWrite(self.context) then return end
     local reader = readSource(self.context)
     local index, selection = Source.noteTarget(self.context, reader)
     if index or selection then Actions.editNote(reader.highlight, index, selection, text) end
 end
 
 local function noteAction(view, reader)
+    if not Bridge.canWrite(view.context) then return end
     local index, selection = Source.noteTarget(view.context, reader)
     if not index and not selection then return end
     return function(text) view:addBookNote(text) end
@@ -83,6 +85,7 @@ local function nestedLookup(view)
 end
 
 local function capture(word, reader, source, owner)
+    if not Bridge.canWrite(owner.context) then return end
     local notes = package.loaded.vocab_notes
     if notes then return Actions.capture(notes, word, reader, source, owner) end
 end
@@ -104,7 +107,7 @@ function TranslationView:selectionActions()
         capture = capture,
         note = noteAction(self, reader),
         copy = Device:hasClipboard() and Actions.copy,
-        save = saveVocabularySelection,
+        save = Bridge.saveAction(context, saveVocabularySelection),
         saved = function() self.vocabulary_saved = true end,
         clear = function() self:clearTranslationSelection() end,
     })
@@ -174,7 +177,7 @@ end
 
 package.loaded.kindle_pin_translation = Bridge.adapter(captureSource, function(context)
     Request.schedule(context, requestPorts(Translator))
-end)
+end, Source.snapshot)
 
 local original_show = Translator.showTranslation
 function Translator:showTranslation(text, detailed_view, source_lang, target_lang, from_highlight, index)
@@ -182,7 +185,7 @@ function Translator:showTranslation(text, detailed_view, source_lang, target_lan
         return original_show(self, text, detailed_view, source_lang, target_lang, from_highlight, index)
     end
     local context = captureSource(text, from_highlight, index)
-    Bridge.ordinary(context)
+    Bridge.ordinary(context, Source.snapshot)
     Request.schedule(context, requestPorts(self, source_lang, target_lang))
 end
 
@@ -192,6 +195,6 @@ function Translator:_showTranslation(text, detailed_view, source_lang, target_la
         return original_detailed(self, text, detailed_view, source_lang, target_lang, from_highlight, index)
     end
     local context = captureSource(text, from_highlight, index)
-    Bridge.ordinary(context)
+    Bridge.ordinary(context, Source.snapshot)
     return Request.run(context, requestPorts(self, source_lang, target_lang))
 end

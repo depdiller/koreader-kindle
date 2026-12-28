@@ -35,6 +35,18 @@ return function(test)
         assert(reader.view.dimen.h == full - state.reserve, "Panel and book disagree about height")
         local hit = state.view._pin_buttons
         assert(hit and hit.switch and hit.pin and hit.close and hit.size, "Incomplete header")
+        local previous, step
+        for _, name in ipairs{ "switch", "pin", "size", "close" } do
+            local control = hit[name]
+            assert(control.y == box.y and control.h == hit.close.h and control.w == hit.close.w,
+                "Misaligned pinned button " .. name)
+            if previous then
+                local distance = control.x - previous.x
+                assert(distance >= control.w and (not step or step == distance), "Uneven header spacing")
+                step = distance
+            end
+            previous = control
+        end
         if state.folded then
             assert(state.empty and not state.text and not state.selection and not hit.menu)
             assert(not state.view.results and not state.view[1].dock, "Stale controls after clear")

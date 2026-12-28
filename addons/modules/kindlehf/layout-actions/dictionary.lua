@@ -29,16 +29,16 @@ end
 -- Native Dictionary defers Highlight until close. Pin may retire an old
 -- window after ReaderHighlight has already selected the next occurrence.
 -- Save the requested range without clearing that new selection.
-local function bindDeferredSave(view)
+local function bindDeferredSave(view, snapshot)
     local highlight, reader = view.highlight, view.ui
     local selection = highlight and highlight.selected_text
     if not selection or not reader then return end
-    local document, first, last = reader.document, selection.pos0, selection.pos1
+    local document, intact = reader.document, snapshot(selection)
     function view:_layout_highlight(preserve)
         if not self.save_highlight then return end
         local current = highlight.selected_text
         if self.ui ~= reader or reader.document ~= document or reader.highlight ~= highlight
-                or selection.pos0 ~= first or selection.pos1 ~= last then
+                or not intact(selection) then
             self.save_highlight = false
             return
         end
@@ -55,7 +55,6 @@ end
 -- When that label is in More or represented by a glyph, redirect only that
 -- one repaint. The actual toggle and close-time save remain native.
 local function bindHighlight(view, action, in_menu, native_hold)
-    bindDeferredSave(view)
     local run = action.callback
     if not in_menu and not action.icon then return end
     local label = action.text or _("Highlight")
@@ -85,7 +84,7 @@ local function bindHighlight(view, action, in_menu, native_hold)
     end
 end
 
-return function(api, protect)
+return function(api, protect, snapshot)
     function api.dictionary(view, buttons, groups, assistant, width)
         local config = package.loaded.kindle_button_layouts.get().layouts.dict
         local commands, native_hold = {}
@@ -112,7 +111,10 @@ return function(api, protect)
         local rows, menu = api.rows("dict", { commands }, view, width)
         local function prepare(row, in_menu)
             for _, item in ipairs(row) do
-                if item.id == "highlight" then bindHighlight(view, item, in_menu, native_hold) end
+                if item.id == "highlight" then
+                    bindDeferredSave(view, snapshot)
+                    bindHighlight(view, item, in_menu, native_hold)
+                end
                 if item.id == "vocabulary" then protect(view, item) end
                 if item.id == "highlight" or item.id == "search" then
                     local run = item.callback

@@ -2,6 +2,8 @@ local Windows = require("kindle_dialog_ownership")
 local base = require("datastorage"):getDataDir() .. "/patches/kindlehf/"
 local ready = dofile(base .. "vocabulary/storage/dictionary-action.lua")
 
+local snapshot = dofile(base .. "lookup/source.lua").snapshot
+
 -- The native Vocabulary plugin captures the source when it receives
 -- DictButtonsReady. A reused view needs a new binding even for the same word.
 local function identity(view)
@@ -12,7 +14,7 @@ local function identity(view)
     local article = view.results[view.dict_index]
     local definition = article and article.definition
     local selection = view._book_selection or view.highlight and view.highlight.selected_text
-    local first, last = selection and selection.pos0, selection and selection.pos1
+    local intact = selection and snapshot(selection)
     local function canRebind()
         if view.ui ~= reader or reader and reader.document ~= document then return false end
         local current = view.vocabulary_lookup_context
@@ -23,14 +25,14 @@ local function identity(view)
         if word ~= view.word or candidate.word ~= original then return false end
         local range = view._book_selection or view.highlight and view.highlight.selected_text
         if not range or not selection then return range == selection end
-        return first == range.pos0 and last == range.pos1
+        return intact(range)
     end
     local function matches()
         if view.ui ~= reader or reader and reader.document ~= document then return false end
         if view.word ~= word or view.vocabulary_lookup_context ~= context then return false end
         if context and context.entry ~= entry then return false end
         if view.results[view.dict_index] ~= article or article and article.definition ~= definition then return false end
-        if selection and (selection.pos0 ~= first or selection.pos1 ~= last) then return false end
+        if selection and not intact(selection) then return false end
         if view._book_selection and view._book_selection ~= selection then return false end
         return not entry or entry.word == original and entry.source == source
     end
@@ -64,7 +66,7 @@ local function install(view, spec, native)
     return canRebind
 end
 
-return function(view, spec)
+local function protect(view, spec)
     local canRebind = install(view, spec, spec)
     function view:_layout_sync()
         if self._layout_binding and self._layout_binding() then return end
@@ -83,3 +85,5 @@ return function(view, spec)
         return true
     end
 end
+
+return protect, snapshot

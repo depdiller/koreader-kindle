@@ -26,7 +26,7 @@ function TranslationView.create(context, title, text, display_text)
 end
 
 -- Menus and custom rows may retain a callback after their layout has been
--- replaced. The view and the original book range must still own the action.
+-- replaced. A page turn leaves this view active for reading and copying.
 function TranslationView:guardCallbacks(rows, slot)
     if not self.context.live_range then return end
     local token = {}

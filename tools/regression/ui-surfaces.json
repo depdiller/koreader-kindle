@@ -2404,6 +2404,7 @@
         "addons/modules/kindlehf/layout-editor/draft.lua",
         "addons/modules/kindlehf/layout-editor/pages.lua",
         "addons/modules/kindlehf/layout-editor/preview.lua",
+        "addons/modules/kindlehf/lookup/source.lua",
         "addons/modules/kindlehf/layouts/model.lua",
         "addons/modules/kindlehf/layouts/settings.lua",
         "addons/patches/2-button-editor.lua",
@@ -2428,6 +2429,7 @@
       "id": "pinned-lookup",
       "sources": [
         "addons/modules/kindlehf/lookup/pin-translation.lua",
+        "addons/modules/kindlehf/lookup/source.lua",
         "addons/modules/kindlehf/pin-reading/gestures.lua",
         "addons/modules/kindlehf/pin-reading/mark.lua",
         "addons/modules/kindlehf/pin-reading/viewport.lua",
