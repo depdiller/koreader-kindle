@@ -79,7 +79,7 @@ local function menu(name)
     local order = require("ui/elements/" .. name .. "_menu_order")
     local sorter = require("ui/menusorter")
     return { ui = Parent, order = order, setUpdateItemTable = function(self)
-        local items = { ["KOMenu:menu_buttons"] = {}, setting = {}, taps_and_gestures = {}, navigation = {} }
+        local items = { ["KOMenu:menu_buttons"] = {}, setting = {}, taps_and_gestures = {}, navigation = {}, gesture_manager = {} }
         self.tab_item_table = self.tabs or sorter:sort(items, order)
     end }
 end
@@ -128,16 +128,17 @@ local function scenario()
         target.tabs = nil
         target.order["KOMenu:disabled"] = { "kindlehf_button_layouts" }
         target:setUpdateItemTable()
-        assert(#target.tab_item_table[1] == 2)
+        assert(#target.tab_item_table[1] == 2 and #target.tab_item_table[1][1].sub_item_table == 1)
         target.order["KOMenu:disabled"] = nil
         target:setUpdateItemTable()
         target.tabs = target.tab_item_table
         target:setUpdateItemTable()
         local settings = target.tab_item_table[1]
-        assert(#settings == 3 and settings[2].text == "Button layouts")
-        assert(#settings[2].sub_item_table == 5)
+        local gestures = settings[1].sub_item_table
+        assert(#settings == 2 and #gestures == 2 and gestures[1].id == "gesture_manager")
+        assert(gestures[2].text == "Button layouts" and #gestures[2].sub_item_table == 5)
     end
-    reader.tab_item_table[1][2].sub_item_table[1].callback()
+    reader.tab_item_table[1][1].sub_item_table[2].sub_item_table[1].callback()
     assert(not api.get().showPin and not get("apply").enabled)
     press("pinned")
     assert(not get("both").enabled and not get("clearTap").enabled)
@@ -206,7 +207,7 @@ local function scenario()
         press("edit_" .. action, "move_b", "done")
     end
     press("flip", "preview", "edit", "cancel", "discard")
-    files.tab_item_table[1][2].sub_item_table[1].callback()
+    files.tab_item_table[1][1].sub_item_table[2].sub_item_table[1].callback()
     press("pinned", "showPin", "done", "edit_vocab", "appearance", "done", "preview")
     assert(get("sample_vocab").icon == "hl.vocab" and get("switch").icon == "hl.translate")
     press("switch")
@@ -232,7 +233,6 @@ local function scenario()
     press("back", "cancel", "discard")
     print(("Button editor: %dx%d at %d dpi passed, tallest dialog %d px"):format(w, h, dpi, max_height))
 end
-
 -- At 580 inner pixels and 8 px advance the four labels fit only without Cancel.
 for _, profile in ipairs({ { 600, 800, 160 }, { 628, 800, 160, 8 }, { 1272, 1696, 300 }, { 1696, 1272, 300 } }) do
     w, h, dpi, advance = unpack(profile)

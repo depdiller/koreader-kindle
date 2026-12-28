@@ -46,16 +46,19 @@ local function entry(parent)
     return { id = menu_id, text = "Button layouts", sub_item_table = choices }
 end
 
--- Insert after KOReader has merged the user's menu order. A missing Settings
--- tab must not send this item to the first tab via MenuSorter's orphan path.
+-- Keep the native Settings tab and its pagination intact. Only extend the
+-- merged gestures submenu if the user has left it in Settings.
 local function insert(settings, parent)
-    local after, before
-    for i, item in ipairs(settings) do
-        if item.id == menu_id then return end
-        if item.id == "taps_and_gestures" then after = i + 1 end
-        if item.id == "navigation" then before = i end
+    for _, item in ipairs(settings) do
+        if item.id == "taps_and_gestures" and type(item.sub_item_table) == "table" then
+            local gestures = item.sub_item_table
+            for _, child in ipairs(gestures) do
+                if child.id == menu_id then return end
+            end
+            table.insert(gestures, entry(parent))
+            return
+        end
     end
-    table.insert(settings, after or before or #settings + 1, entry(parent))
 end
 
 local function install(menu, name)

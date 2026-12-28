@@ -31,6 +31,7 @@ return function(test)
         settings:onShowMenu(3) -- setting tab in reader_menu_order.lua
         UI:forceRePaint()
         local menu = settings.menu_container[1]
+        choose(menu, "Taps and gestures")
         choose(menu, "Button layouts")
         choose(menu, "Dictionary")
         assert(not button("apply").enabled, "Clean draft is already actionable")
