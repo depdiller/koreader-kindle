@@ -44,6 +44,19 @@ local function watch(context, pin, session, snapshot)
     local token = {}
     latest[reader] = token
     context.live_range = liveRange(context, snapshot)
+    if ticket and ticket.channel == "trans" then
+        context.on_defer = function()
+            ticket.deferred = true
+            local resume = ticket.rollback and ticket.rollback(true)
+            return function()
+                if latest[reader] ~= token or controller() ~= pin or pin.current(reader) ~= session
+                        or session.pending ~= ticket then return false end
+                ticket.deferred = nil
+                return not resume or resume()
+            end
+        end
+        context.on_failure = function() pin.cancel(reader, ticket) end
+    end
     context.is_current = function()
         if latest[reader] ~= token or controller() ~= pin or not context.live_range() then return false end
         if pin.current(reader) ~= session then return false end
@@ -105,7 +118,7 @@ end
 
 function Bridge.attach(view, reader)
     local context = view.context
-    context.is_current = nil -- release the previous window and its closures
+    context.is_current, context.on_failure, context.on_defer = nil, nil, nil
     local pin = controller()
     if pin and reader and context.live_range and not context.detached_selection then
         pin.attach(view, reader, "trans", context.original, context.selection)

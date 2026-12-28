@@ -1,6 +1,8 @@
 local Windows = require("kindle_dialog_ownership")
 local load = ...
 local Scroll = load("scroll")
+local Geometry = load("geometry")
+local Refresh = load("refresh")
 local Requests = {}
 local requests = setmetatable({}, { __mode = "k" })
 
@@ -10,6 +12,32 @@ local function marker(text, selection, current)
     local function complete() requests[complete] = nil end
     requests[complete] = { text = text, selection = selection, current = current }
     return complete
+end
+
+-- Trapper routes a second tap to the invisible "Searching..." dialog.
+-- Keep the last tap, but let Close interrupt immediately. Keep native cancel
+-- and never run two searches against the same ReaderDictionary at once.
+local function watch(message, reader, request)
+    local native = message.handleEvent
+    function message:handleEvent(event)
+        local ges = event.handler == "onGesture" and event.args[1]
+        if self.invisible and ges and ges.ges == "tap" and ges.pos and request.current() then
+            local pin = package.loaded.kindle_pin
+            local session = pin.current(reader)
+            local buttons = session and session.view._pin_buttons
+            if buttons and Geometry.contains(buttons.close, ges.pos) then
+                request.tap = nil
+                native(self, event)
+                if pin.current(reader) == session then pin.close(reader) end
+                return true
+            end
+            if session then
+                request.tap = event
+                return true
+            end
+        end
+        return native(self, event)
+    end
 end
 
 function Requests.request(reader, channel, text, selection, current)
@@ -33,7 +61,12 @@ function Requests.request(reader, channel, text, selection, current)
         end
         boxes = screen
     end
-    return dictionary:onLookupWord(text, not selection, boxes, highlight, nil, done)
+    local accepted = dictionary:onLookupWord(text, not selection, boxes, highlight, nil, done)
+    local message = dictionary.lookup_progress_msg
+    if accepted and message and message.invisible and requests[done] and current() then
+        watch(message, reader, requests[done])
+    end
+    return accepted
 end
 
 function Requests.capture(view)
@@ -89,7 +122,11 @@ end
 function Requests.install(pin, Dictionary, QuickLookup)
     local init = QuickLookup.init
     function QuickLookup:init()
-        init(self)
+        if self.ui and pin.current(self.ui) then
+            Refresh.construct(init, self)
+        else
+            init(self)
+        end
         local origin = self.vocabulary_lookup_context
         if self.is_wiki or self.is_wiki_fullpage or self.selected_link
                 or origin and origin.parent or not self.ui or not self.ui.highlight then return end
@@ -123,6 +160,16 @@ function Requests.install(pin, Dictionary, QuickLookup)
     local show = Dictionary.showDict
     function Dictionary:showDict(word, results, boxes, link, done, ...)
         if obsolete(self, done) then return end
+        local request = requests[done]
+        if request and request.tap then
+            local event = request.tap
+            request.tap = nil
+            self:dismissLookupInfo()
+            pin.current(self.ui).view:handleEvent(event)
+            -- A new lookup owns its own progress dialog. Never dismiss it
+            -- when rejecting this superseded result.
+            if not request.current() then return end
+        end
         return show(self, word, results, boxes, link, done, ...)
     end
 end

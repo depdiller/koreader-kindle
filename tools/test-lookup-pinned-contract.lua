@@ -10,7 +10,7 @@ local Geom = require("ui/geometry")
 table.pack = table.pack or function(...) return { n = select("#", ...), ... } end
 local Event = require("ui/event")
 local function same(_, n) return n end
-local now, paint, reservations = 0, {}, {}
+local now, paint, hooks = 0, {}, {}
 local settings = { showPin = false, channels = "both", clearTap = true, switchStyle = "icon" }
 loaded.gettext = function(label) return label end
 loaded.datastorage = { getDataDir = function() return "addons" end }
@@ -30,7 +30,10 @@ loaded.kindle_button_layouts = {
         return true
     end,
 }
-loaded.kindle_pin_reading = { reserve = function(_, h) table.insert(reservations, h) end }
+loaded.kindle_pin_reading = {
+    attach = function() table.insert(hooks, "attach") return true end,
+    detach = function() table.insert(hooks, "detach") end,
+}
 
 local ui = { setDirty = noop }
 function ui:isWidgetShown(w) return w.shown end
@@ -145,7 +148,7 @@ local function checkPin(window, bar)
 end
 checkPin(view, view.dict_title)
 gesture(view, 468, 185)
-assert(session().selection == silver and draw() == view and reservations[1] == 276)
+assert(session().selection == silver and draw() == view and hooks[1] == "attach" and session().height == 276)
 for key, center in pairs{ menu = 36, switch = 357, pin = 426, size = 495, close = 564 } do
     local hit = view._pin_buttons[key]
     assert(hit.x + 30 == center and hit.w == 61 and hit.h == 61)
@@ -159,14 +162,14 @@ reader.routed = nil
 view.text_widget.htmlbox_widget.page_number = 4
 view.dict_index = 2
 gesture(view, 495, 554)
-assert(draw() == view and session().expanded and session().height == 441 and #reservations == 1)
+assert(draw() == view and session().expanded and session().height == 441 and #hooks == 1)
 local row = view.dict_frame[1][3].dimen
 assert(row.w == 548 and row.h == 70 and row.y == 420)
 gesture(view, 495, 389)
 draw()
 now = 400
 gesture(view, 495, 389)
-assert(not reader.routed and not session().expanded and #reservations == 1)
+assert(not reader.routed and not session().expanded and #hooks == 1)
 assert(view.text_widget.htmlbox_widget.page_number == 4)
 
 local queries = 0
@@ -203,19 +206,18 @@ assert(draw() ~= view and paint["No definition found."] and paint.absent and not
 assert(pin.setExpanded(reader, true))
 local missing = draw()
 assert(paint.absent and not missing[1].extra and missing[1].dock)
-assert(pin.clear(reader))
-local empty = draw()
-assert(session().folded and session().text == nil and reservations[2] == 61)
-gesture(empty, 495, 769)
-draw()
-assert(paint["Hold a word to look it up."] and reservations[3] == 276)
+pin.clear(reader)
+assert(draw() == missing and session().text == "absent" and session().expanded)
+assert(pin.place(reader, true) and draw() == missing and session().area.y == 0)
+assert(not pin.place(reader, true) and #hooks == 1)
+assert(pin.place(reader, false) and pin.collapse(reader) and session().area.y == 524)
 settings.channels = "dict"
 assert(not pin.switch(reader))
 assert(pin.lookup(reader, "dict", "key", selectWord("key")))
 Dictionary.reply()
 view = draw()
 assert(not view._pin_buttons.switch and session().text == "key" and not session().expanded)
-assert(pin.toggle(view) and not session() and view.shown and reservations[4] == 0)
+assert(pin.toggle(view) and not session() and view.shown and hooks[2] == "detach" and #hooks == 2)
 assert(not view.dict_frame[1][3].dimen)
 assert(pin.toggle(view) and not loaded.kindle_button_layouts.apply(nil) and session())
 assert(loaded.kindle_button_layouts.apply({ showPin = false, channels = "both" }))

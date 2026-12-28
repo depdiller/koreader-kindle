@@ -9,9 +9,36 @@ local function scale(n)
     return Screen:scaleByDPI(n)
 end
 
--- KOReader v2025.10 has no pin asset. Rasterize the same upright pin for
--- the two states, keeping the outline and changing just the head fill.
-function Symbols.pin(bb, cx, cy, filled)
+-- Match the ordinary TitleBar's scaleBySize icon, independent of the
+-- physical tap target. mdlight/close.svg has its ink at y=10.5/20.
+local function outline(bb, cx, cy, size)
+    local black = BB.COLOR_BLACK
+    if size then
+        cy = cy + math.floor(size * 0.525 + 0.5) - math.floor(size / 2)
+    else
+        size = scale(32)
+    end
+    local radius = math.floor(size / 3 + 0.5)
+    local half = math.floor(size * 3 / 8 + 0.5)
+    local cap = math.floor(size / 4 + 0.5)
+    local body = math.floor(size / 6 + 0.5)
+    local stroke = math.max(1, math.floor(size / 17 + 0.5))
+    local stem = math.max(2, 2 * math.floor(size / 28 + 0.5))
+    local brim = cy + math.floor(size / 12 + 0.5)
+    local shoulder = brim - radius + body
+    bb:paintRect(cx - cap, cy - half, 2 * cap, stroke, black)
+    for y = cy - half + stroke, brim - 1 do
+        local edge = body + math.max(0, y - shoulder)
+        bb:paintRect(cx - edge, y, stem, 1, black)
+        bb:paintRect(cx + edge - stem, y, stem, 1, black)
+    end
+    bb:paintRect(cx - radius, brim, 2 * radius, stroke, black)
+    bb:paintRect(cx - stem / 2, brim + stroke, stem, cy + half - brim - stroke, black)
+end
+
+-- Keep the pinned panel's original filled icon and geometry.
+function Symbols.pin(bb, cx, cy, filled, size)
+    if not filled then return outline(bb, cx, cy, size) end
     local black = BB.COLOR_BLACK
     local stroke = scale(2)
     local function bar(radius, y)
@@ -22,21 +49,10 @@ function Symbols.pin(bb, cx, cy, filled)
     bb:paintRect(cx - math.floor(stroke / 2), cy + scale(4), stroke, scale(8), black)
     local shoulder = scale(5)
     local body = scale(6)
-    if filled then
-        bb:paintRect(cx - body, cy - scale(11), 2 * body, scale(11), black)
-    else
-        bb:paintRect(cx - body, cy - scale(11), stroke, scale(11), black)
-        bb:paintRect(cx + body - stroke, cy - scale(11), stroke, scale(11), black)
-    end
+    bb:paintRect(cx - body, cy - scale(11), 2 * body, scale(11), black)
     for i = 0, shoulder - 1 do
         local half = body + i
-        local y = cy - 1 + i
-        if filled then
-            bb:paintRect(cx - half, y, 2 * half, 1, black)
-        else
-            bb:paintRect(cx - half, y, stroke, 1, black)
-            bb:paintRect(cx + half - stroke, y, stroke, 1, black)
-        end
+        bb:paintRect(cx - half, cy - 1 + i, 2 * half, 1, black)
     end
 end
 

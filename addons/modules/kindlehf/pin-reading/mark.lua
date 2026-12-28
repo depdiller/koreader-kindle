@@ -20,6 +20,11 @@ function Mark.restore(highlight, state, mark)
     if reader._kindle_pin_reading ~= state then return end
     local _, session = state.current()
     if not session or session.view ~= mark.view or session.selection ~= mark.selection then return end
+    Mark.apply(highlight, mark)
+end
+
+function Mark.apply(highlight, mark)
+    local reader = highlight.ui
     local selection = mark.selection
     if reader.paging then
         highlight.view.highlight.temp[mark.position.page] = selection.sboxes
@@ -33,6 +38,8 @@ function Mark.restore(highlight, state, mark)
     highlight.is_word_selection = mark.word
     highlight.selected_text_start_xpointer = mark.start
     highlight.selected_text = selection
+    local box = Mark.bounds(highlight)
+    require("ui/uimanager"):setDirty(highlight.dialog, "ui", box)
 end
 
 function Mark.afterDismiss(highlight, state, mark)
@@ -50,15 +57,20 @@ function Mark.afterDismiss(highlight, state, mark)
     end
 end
 
--- ReaderHighlight:clear invalidates the entire screen. Only a live CRE
--- word has reliable boxes. Keep the native path for PDF and range selection.
-function Mark.clear(refresh, native, highlight, ...)
+function Mark.bounds(highlight)
     local selection = highlight.selected_text
-    if not highlight.ui.rolling or not highlight.is_word_selection or not selection
-            or not selection.sboxes or #selection.sboxes == 0 or highlight.restore_page_mode_func then
-        return native(highlight, ...)
-    end
+    if not selection or not selection.sboxes or #selection.sboxes == 0 then return end
     local box = require("ui/geometry").boundingBox(selection.sboxes)
+    if highlight.ui.paging and highlight.hold_pos then
+        return highlight.view:pageToScreenTransform(highlight.hold_pos.page, box)
+    end
+    return box
+end
+
+-- Keep ReaderHighlight's native invalidation when no exact box is known.
+function Mark.clear(refresh, native, highlight, ...)
+    local box = highlight.is_word_selection and not highlight.restore_page_mode_func and Mark.bounds(highlight)
+    if not box then return native(highlight, ...) end
     return refresh.word(native, highlight, box, ...)
 end
 

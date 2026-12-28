@@ -1,24 +1,11 @@
 local InputDialog = require("ui/widget/inputdialog")
-local InputContainer = require("ui/widget/container/inputcontainer")
 local ButtonTable = require("ui/widget/buttontable")
-local UIManager = require("ui/uimanager")
 local Windows = require("kindle_dialog_ownership")
 local Screen = require("device").screen
 local _ = require("gettext")
 local load = ...
 local Symbols = load("symbols")
 local Messages = {}
-
-function Messages.empty(reader)
-    return InputContainer:new{
-        onClose = function(self)
-            UIManager:close(self)
-            return true
-        end,
-        key_events = { Close = { { require("device").input.group.Back } } },
-        ui = reader,
-    }
-end
 
 function Messages.missing(view)
     local result = view.results and view.results[view.dict_index]
@@ -52,7 +39,6 @@ function Messages.edit(session)
 end
 
 function Messages.dock(session)
-    if session.folded then return end
     local row = {}
     local view = session.view
     local function add(label, callback)
@@ -63,13 +49,9 @@ function Messages.dock(session)
             end,
         }
     end
-    local label = _("Edit lookup")
-    if session.empty then
-        label = session.channel == "dict" and _("Look up a word") or _("Translate a word")
-    end
-    add(label, function() Messages.edit(session) end)
+    add(_("Edit lookup"), function() Messages.edit(session) end)
     local settings = package.loaded.kindle_button_layouts.get()
-    if not session.empty and session.channel == "dict" and settings.channels == "both" then
+    if session.channel == "dict" and settings.channels == "both" then
         add(_("Translate"), function()
             local selection = session.selection
             if selection ~= session.reader.highlight.selected_text then selection = nil end
@@ -79,12 +61,8 @@ function Messages.dock(session)
     return ButtonTable:new{ width = Screen:getWidth(), buttons = { row }, show_parent = view }
 end
 
-function Messages.paint(session, bb, area)
-    local label = _("No definition found.")
-    if session.empty then
-        label = session.channel == "dict" and _("Hold a word to look it up.") or _("Hold a word to translate it.")
-    end
-    Symbols.text(bb, area, label, 19, 0, false, true)
+function Messages.paint(bb, area)
+    Symbols.text(bb, area, _("No definition found."), 19, 0, false, true)
 end
 
 return Messages

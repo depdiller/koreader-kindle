@@ -1,4 +1,3 @@
-local Device = require("device")
 local UIManager = require("ui/uimanager")
 local InfoMessage = require("ui/widget/infomessage")
 local Layout = require("kindle_action_layout")
@@ -21,34 +20,25 @@ local function header(pin, session, gesture)
         UIManager:show(InfoMessage:new{ text = tip, timeout = 2 })
     elseif contains(hit.close, point) then
         if hold and view.onHoldClose then return view:onHoldClose() end
-        view:onClose()
+        pin.close(reader)
     elseif contains(hit.pin, point) then
         if not hold then pin.toggle(view) end
     elseif contains(hit.size, point) then
         if hold then return end
-        session.guard = { box = hit.size, until_time = time.now() + time.ms(500) }
+        if session.expanded and not session.at_top then
+            session.guard = { box = hit.size, until_time = time.now() + time.ms(500) }
+        end
         pin.setExpanded(reader, not session.expanded)
     elseif contains(hit.menu, point) then
         if session.channel == "trans" then return view:onShowMenu() end
         if hold then return view:showResultsAltMenu() end
         view:onShowResultsMenu()
-    elseif contains(hit.title, point) and not session.empty then
+    elseif contains(hit.title, point) then
         if session.channel == "trans" then return view:showOriginal() end
         if hold or Messages.missing(view) then return Messages.edit(session) end
         -- Includes patch 21's Vocabulary hit area and TogglePreferredDict.
         view:onTap(nil, gesture)
     end
-end
-
-local function book(pin, session, event, gesture)
-    local reader = session.reader
-    if session.expanded and not session.empty then
-        local swipe = gesture.ges == "swipe" and gesture.direction == "west"
-        local margin = gesture.ges == "tap" and gesture.pos.x >= Device.screen:getWidth() - Layout.target() / 4
-        if swipe or margin then return pin.collapse(reader) end
-    end
-    reader:handleEvent(event)
-    return true
 end
 
 local function route(pin, session, view, event, gesture, native)
@@ -64,7 +54,7 @@ local function route(pin, session, view, event, gesture, native)
     -- A new deliberate action supersedes a pending response, including a
     -- translation whose Wi-Fi prompt was dismissed without a callback.
     if kind == "hold" or inside and (kind == "tap" or kind == "swipe") then
-        session.pending = nil
+        pin.cancel(session.reader, session.pending)
     end
     local in_header = inside and point.y < session.area.y + Layout.target()
     if kind == "hold" then
@@ -81,10 +71,15 @@ local function route(pin, session, view, event, gesture, native)
         end
         if source == "panel" and not inside then return true end
     end
-    if not inside then return book(pin, session, event, gesture) end
-    if in_header then
-        header(pin, session, gesture)
-    elseif session.empty or Messages.missing(view) then
+    if not inside then
+        session.reader:handleEvent(event)
+    elseif in_header then
+        if kind == "swipe" and (gesture.direction == "north" or gesture.direction == "south") then
+            pin.place(session.reader, gesture.direction == "north")
+        else
+            header(pin, session, gesture)
+        end
+    elseif Messages.missing(view) then
         if view[1].dock then view[1].dock:handleEvent(event) end
     elseif kind == "swipe" and not contains(view[1].body_area, point) then
         return true

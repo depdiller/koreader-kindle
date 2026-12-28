@@ -1,118 +1,105 @@
--- A temporary CRE viewport. Keep physical screen size, book navigation,
--- settings and page margins intact. ReaderRolling uses ui.dimen for scrolling.
+-- Hit-test in document coordinates. A tap never enters the hold recognizer,
+-- starts a timer or changes the page geometry.
 local Viewport = {}
 
-local function footerZones(reader)
-    local zones = {}
-    for _, name in ipairs({ "readerfooter_tap", "readerfooter_hold" }) do
-        local zone = reader._zones and reader._zones[name]
-        local range = zone and zone.gs_range and zone.gs_range.range
-        if range and math.abs(range.y + range.h - reader.dimen.h) < 1 then
-            zones[range] = range.y
-        end
-    end
-    return zones
+local function point(pos)
+    return { page = pos.page, rotation = pos.rotation, x = pos.x, y = pos.y, zoom = pos.zoom }
 end
 
-local function layout(reader, state, height)
-    local view = reader.view
-    local size = state.full
-    if height > 0 then
-        size = state.full:copy()
-        size.h = size.h - height
-    end
-    reader.dimen = size
-    view.dimen = height == 0 and state.view or size
-    if state.footer then
-        state.footer.h = height == 0 and state.footer_height or size.h
-    end
-    -- Move only the bottom-anchored minibar hit areas with the footer.
-    for range, y in pairs(state.zones) do range.y = y - height end
-    view:resetHighlightBoxesCache()
-    view:recalculate()
-end
-
-local function position(reader, state, height, selection)
-    local doc, rolling, view = reader.document, reader.rolling, reader.view
-    local top = rolling.current_pos
-    local anchor = rolling.xpointer or doc:getXPointer()
-    if view.view_mode == "page" and selection then
-        anchor = selection.pos0
-    end
-    layout(reader, state, height)
-    doc:setViewDimen(view.dimen)
-    doc:resetCallCache()
-    doc:getCurrentPos() -- force CRE to finish layout before resolving XPointers
-    rolling.xpointer = anchor
-    rolling:updatePos(true) -- native metadata, flows, PageUpdate and DocumentRerendered
-    if view.view_mode == "scroll" then
-        if height == 0 and not state.moved then top = state.top end
-        local footer = view.footer:getHeight()
-        local limit = view.dimen.h - footer
-        if selection and height > 0 then
-            local box = selection.sboxes and selection.sboxes[1]
-            local bottom = doc:getPosFromXPointer(selection.pos0) + (box and box.h or 0)
-            top = math.max(top, bottom - limit)
-        end
-        rolling:_gotoPos(math.min(top, math.max(0, doc.info.doc_height - limit)))
-        rolling.xpointer = doc:getXPointer()
-    end
-    if selection then
-        selection.sboxes = doc:getScreenBoxesFromPositions(selection.pos0, selection.pos1)
-    end
-end
-
-local function resize(reader, state, height)
+local function hit(reader, pos)
+    local position = reader.view:screenToPageTransform(pos)
+    if not position then return end
     local doc = reader.document
-    local selection = reader.highlight.selected_text
-    if not selection or type(selection.pos0) ~= "string" or not selection.pos1 then
-        selection = nil
+    local ok, word = pcall(doc.getWordFromPosition, doc, position, true)
+    if not ok or not word or not word.word or not word.word:find("%S") then return end
+    -- Kopt can return a nearby word even for whitespace.
+    local box = word.sbox
+    if not box or position.x < box.x or position.x >= box.x + box.w
+            or position.y < box.y or position.y >= box.y + box.h then return end
+    if reader.paging then
+        if not word.pos or not word.pbox then return end
+    elseif not word.pos0 or not word.pos1 then
+        return
     end
-    -- Partial rendering may start an asynchronous reload for a temporary
-    -- height. Pause it for this layout only, never change the user's setting.
-    local partial = doc:isPartialRerenderingEnabled()
-    if partial then doc:enablePartialRerendering(false) end
-    local ok, err = pcall(function()
-        doc:enableInternalHistory(true)
-        position(reader, state, height, selection)
-    end)
-    local restored, reason = pcall(doc.enableInternalHistory, doc, false)
-    if partial then doc:enablePartialRerendering(true) end
-    if not restored then error(reason, 0) end
-    if not ok then error(err, 0) end
-    reader.rolling:onRedrawCurrentView()
+    return word, position
 end
 
-function Viewport.reserve(reader, state, height)
-    local doc, view = reader.document, reader.view
-    if state.height == height then return true end
-    if height == 0 and not state.height then return true end
-    if not state.full then
-        if not reader.rolling or reader.paging or not doc or not doc.setViewDimen
-                or reader.rolling.rendering_state or doc:isRerenderingDelayed() then
-            return false
+local function repeated(highlight, session, word)
+    local old = highlight.selected_text
+    if not old or not highlight.is_word_selection or not highlight.hold_pos then return false end
+    if old ~= session.selection and not (session.pending and session.pending.selection == old) then
+        return false
+    end
+    if word.pos0 then return old.pos0 == word.pos0 and old.pos1 == word.pos1 end
+    local a, b = old.pboxes and old.pboxes[1], word.pbox
+    return a and b and old.pos0.page == word.pos.page and a.x == b.x and a.y == b.y
+        and a.w == b.w and a.h == b.h
+end
+
+-- Mirror ReaderHighlight's native selection shape. PDF uses two independent
+-- endpoints; CRE draws exactly the range returned by the non-mutating probe.
+local function selectionFor(reader, word)
+    local selection = {
+        text = word.word, pos0 = word.pos0 or point(word.pos), pos1 = word.pos1 or point(word.pos),
+        sboxes = { word.sbox }, pboxes = word.pbox and { word.pbox },
+    }
+    local language = reader.languagesupport
+    if language and language:hasActiveLanguagePlugins() then
+        selection = language:improveWordSelection(selection) or selection
+    end
+    return selection
+end
+
+function Viewport.tap(highlight, state, pin, session, ges)
+    local reader = highlight.ui
+    local word, position = hit(reader, ges.pos)
+    if not word or repeated(highlight, session, word) then
+        -- A dry CRE hit test can clear the document's drawn range even
+        -- though ReaderHighlight still owns it. Restore without refreshing.
+        local old = highlight.selected_text
+        if reader.rolling and old and old.pos0 and old.pos1 then
+            reader.document:getTextFromXPointers(old.pos0, old.pos1, true)
         end
-        state.full, state.view = reader.dimen, view.dimen
-        state.zones = footerZones(reader)
-        state.top = reader.rolling.current_pos
-        local footer = view.footer.footer_positioner
-        state.footer = footer and footer.dimen
-        state.footer_height = state.footer and state.footer.h
+        return
     end
-    if state.document ~= doc or not doc then return false end
-    if height > 0 and state.full.h - height <= view.footer:getHeight() then return false end
-    state.resizing = true
-    local ok, err = pcall(resize, reader, state, height)
-    if not ok and height > 0 then
-        -- A failed reflow must not leave the document and its blit buffer
-        -- at different sizes. Restore the last working viewport first.
-        local restored, reason = pcall(resize, reader, state, state.height or 0)
-        if not restored then err = reason end
+    local previous = state.mark.capture(highlight, session, state)
+    local selection = selectionFor(reader, word)
+    -- A language plugin may expand different tapped characters to the same range.
+    if word.pos0 and (selection.pos0 ~= word.pos0 or selection.pos1 ~= word.pos1) then
+        if repeated(highlight, session, selection) then return end
     end
-    state.resizing = nil
-    if not ok then error(err, 0) end
-    state.height = height
-    return true
+    local mark = {
+        position = position, screen = ges.pos:copy(), word = true, start = word.pos0,
+        link = reader.link:getLinkFromGes(ges), selection = selection,
+    }
+    local function apply()
+        highlight:clear()
+        state.mark.apply(highlight, mark)
+    end
+    local function rollback(waiting)
+        local _, current = state.current()
+        if current ~= session or session.selection == selection or highlight.selected_text ~= selection then return end
+        highlight:clear()
+        state.mark.restore(highlight, state, previous)
+        if waiting then
+            local restored = highlight.selected_text
+            return function()
+                local _, live = state.current()
+                if live ~= session or highlight.selected_text ~= restored or state.hold or state.closing then return end
+                apply()
+                return true
+            end
+        end
+    end
+    local function request()
+        apply()
+        return pin.lookup(reader, session.channel, selection.text, selection, rollback)
+    end
+    local ok, accepted = pcall(request)
+    if ok and accepted then return end
+    local ticket = session.pending
+    if ticket and ticket.selection == selection then pin.cancel(reader, ticket) else rollback() end
+    if not ok then error(accepted, 0) end
 end
 
 return Viewport

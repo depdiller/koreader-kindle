@@ -23,14 +23,19 @@ function Refresh.word(native, highlight, box, ...)
     return scoped(limit, native, highlight, ...)
 end
 
-function Refresh.resize(native, reader, ...)
-    -- A temporary viewport triggers a PageUpdate but is not a page turn.
-    -- Do not advance KOReader's periodic full refresh counter.
-    local function layout(widget, mode, region)
-        if widget == reader.view.dialog and mode == "partial" then return "ui", region end
-        return mode, region
+-- ScrollTextWidget queues its initial scrollbar rect before the native
+-- dialog has a position. A replacement has already discarded that widget
+-- when the deferred callback runs. Refresh the actual panel in its place.
+function Refresh.construct(native, view)
+    local function init(widget, mode, region)
+        if widget ~= view or type(mode) ~= "function" then return mode, region end
+        return function(...)
+            local session = view._pin_session
+            if session and session.area then return "ui", session.area:copy() end
+            return mode(...)
+        end, region
     end
-    return scoped(layout, native, reader, ...)
+    return scoped(init, native, view)
 end
 
 function Refresh.close(native, view, ...)

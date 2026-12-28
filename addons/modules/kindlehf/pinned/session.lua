@@ -13,28 +13,18 @@ return function(ports)
         return cfg and cfg.showPin and (cfg.channels == "both" or cfg.channels == channel)
     end
 
-    local function render(session)
-        local height = ports.render(session)
-        if session.reserve ~= height then
-            session.reserve = height
-            ports.reserve(session.reader, height)
-        end
-    end
-
     local function replace(session, view, channel, text, selection)
         local old = session.view
         if session.text ~= text or session.selection ~= selection then
             session.cache = {}
-        elseif old and session.channel ~= channel and not session.empty then
+        elseif old and session.channel ~= channel then
             session.cache[session.channel] = ports.capture(old)
         end
         session.pending = nil
-        if session.empty then session.expanded = false end
         session.view, session.channel = view, channel
         session.text, session.selection = text, selection
-        session.empty = text == nil
         view._pin_session = session
-        render(session)
+        ports.render(session)
         if old then
             old._pin_session = nil
             ports.retire(old, selection ~= nil)
@@ -57,13 +47,19 @@ return function(ports)
         return true
     end
 
-    function Pin.detach(view)
+    local function release(view)
         local session = view._pin_session
         if not session or session.view ~= view or active[session.reader] ~= session then return end
         local reader = session.reader
+        Pin.cancel(reader, session.pending)
         active[reader], view._pin_session = nil, nil
         session.pending, session.view, session.cache = nil, nil, nil
-        ports.reserve(reader, 0)
+        return reader
+    end
+
+    function Pin.detach(view)
+        local reader = release(view)
+        if reader then ports.detach(reader) end
     end
 
     function Pin.toggle(view)
@@ -73,7 +69,8 @@ return function(ports)
         local session = active[reader]
         if session then
             if session.view ~= view then return end
-            if session.empty or session.selection and reader.highlight.selected_text ~= session.selection then
+            Pin.cancel(reader, session.pending)
+            if session.selection and reader.highlight.selected_text ~= session.selection then
                 return Pin.close(reader)
             end
             if view.selected_translation then view:clearTranslationSelection() end
@@ -82,6 +79,7 @@ return function(ports)
             ports.restore(view)
         elseif enabled(origin.channel) then
             if view.selected_translation then view:clearTranslationSelection() end
+            if not ports.attach(reader) then return end
             session = { reader = reader, expanded = false }
             active[reader] = session
             replace(session, view, origin.channel, origin.text, origin.selection)
@@ -93,8 +91,12 @@ return function(ports)
         local session = active[reader]
         if not session then return end
         local view = session.view
-        Pin.detach(view)
-        ports.retire(view, false)
+        -- Invalidate pending replies immediately but keep the word-sized
+        -- refresh hook until native close has cleared the source range.
+        release(view)
+        local ok, err = pcall(ports.retire, view, false)
+        ports.detach(reader)
+        if not ok then error(err, 0) end
         return true
     end
 
@@ -103,7 +105,7 @@ return function(ports)
         if not session or session.expanded == expanded then return end
         if session.view.selected_translation then session.view:clearTranslationSelection() end
         session.expanded = expanded
-        render(session)
+        ports.render(session)
         return true
     end
 
@@ -111,21 +113,29 @@ return function(ports)
         return Pin.setExpanded(reader, false)
     end
 
+    -- A page turn invalidates a request for the previous range. The last
+    -- article stays readable, but no longer owns a selection on the new page.
     function Pin.clear(reader)
         local session = active[reader]
-        if not session then return end
-        session.pending = nil
-        if session.empty then return Pin.collapse(reader) end
-        session.expanded = false
-        local view = ports.empty(reader, session.channel)
-        view._pin_origin = { reader = reader, channel = session.channel }
-        ports.bind(view, Pin)
-        replace(session, view, session.channel)
-        ports.show(reader, view)
+        if session then session.pending = nil end
+    end
+
+    function Pin.place(reader, at_top)
+        local session = active[reader]
+        if not session or (session.at_top or false) == at_top then return end
+        session.at_top = at_top
+        ports.render(session)
         return true
     end
 
-    function Pin.lookup(reader, channel, text, selection)
+    function Pin.cancel(reader, ticket)
+        local session = active[reader]
+        if not session or not ticket or session.pending ~= ticket then return end
+        session.pending = nil
+        if ticket.rollback then ticket.rollback() end
+    end
+
+    function Pin.lookup(reader, channel, text, selection, rollback)
         local session = active[reader]
         if not text or text == "" or not session then return end
         if selection and selection ~= reader.highlight.selected_text then return end
@@ -135,7 +145,7 @@ return function(ports)
             session.pending = nil
             return true
         end
-        local ticket = { channel = channel, text = text, selection = selection }
+        local ticket = { channel = channel, text = text, selection = selection, rollback = rollback }
         session.pending = ticket
         local cached = same and session.cache[channel]
         if cached and ports.reopen(reader, cached, text, selection) then return true end
@@ -151,13 +161,6 @@ return function(ports)
         if not session then return end
         local channel = session.channel == "dict" and "trans" or "dict"
         if not enabled(channel) then return end
-        if session.empty then
-            session.pending = nil
-            session.channel = channel
-            session.view._pin_origin.channel = channel
-            render(session)
-            return true
-        end
         local selection = session.selection
         if selection ~= reader.highlight.selected_text then selection = nil end
         return Pin.lookup(reader, channel, session.text, selection)
@@ -171,8 +174,8 @@ return function(ports)
             if not cfg or not cfg.showPin or not enabled(session.channel) then
                 Pin.toggle(view)
             else
-                if session.pending and not enabled(session.pending.channel) then session.pending = nil end
-                render(session)
+                if session.pending and not enabled(session.pending.channel) then Pin.cancel(reader, session.pending) end
+                ports.render(session)
             end
         end
     end

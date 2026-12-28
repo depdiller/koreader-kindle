@@ -18,6 +18,7 @@ function Request.run(context, ports)
     local translated, details, display
     if completed then translated, details, display = ports.format(result) end
     if not translated then
+        if context.on_failure then context.on_failure() end
         if not context.pinned then ports.clearHighlight(context, reader) end
         ports.failure(completed)
         return
@@ -32,15 +33,18 @@ function Request.run(context, ports)
 end
 
 function Request.schedule(context, ports)
-    local started = false
+    local started, resume = false, nil
     local function run()
         if started then return end
         started = true
+        if resume and not resume() then return end
         if not current(context, ports) then return end
         ports.wrap(function() Request.run(context, ports) end)
     end
     if not ports.defer(run) then
         run()
+    elseif not started and context.on_defer and current(context, ports) then
+        resume = context.on_defer()
     elseif not started and not context.pinned and current(context, ports) then
         -- Wi-Fi may be cancelled without ever invoking the deferred callback.
         ports.clearHighlight(context, ports.reader(context), true)

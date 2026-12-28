@@ -10,19 +10,16 @@ local function contains(box, pos)
         and pos.y >= box.y and pos.y < box.y + box.h
 end
 
-local function wordAt(reader, pos)
-    local p = reader.view:screenToPageTransform(pos)
-    if not p then return false end
-    local ok, word = pcall(reader.document.getWordFromPosition, reader.document, p, true)
-    return ok and word and word.word and word.word ~= "" and contains(word.sbox, p)
-end
-
 local function tap(native, highlight, state, arg, ges)
     local pin, session = state.current()
     if not session or not ges or highlight.select_mode or highlight.highlight_dialog
             or highlight._current_indicator_pos then
         return native(highlight, arg, ges)
     end
+    if contains(session.area, ges.pos) then return true end
+    -- A dismissed Wi-Fi prompt supplies no callback. A new tap can retry
+    -- the same word and invalidates the old network continuation.
+    if session.pending and session.pending.deferred then pin.cancel(highlight.ui, session.pending) end
     if state.hold then
         Gestures.cancel(highlight.ui, state, true)
         return true
@@ -38,20 +35,15 @@ local function tap(native, highlight, state, arg, ges)
     end
     if not ok then error(handled, 0) end
     if handled then return handled end
-    if not wordAt(highlight.ui, ges.pos) then return end
-    local settings = package.loaded.kindle_button_layouts
-    if settings and settings.get and settings.get().clearTap and not session.folded and pin.clear then
-        highlight:clear()
-        pin.clear(highlight.ui)
-    end
+    state.viewport.tap(highlight, state, pin, session, ges)
     return true
 end
 
 -- Reuse an existing visible mark without clearing/repainting it. Compare the
 -- range too: another occurrence of the same word must replace the source.
-local function repeatHold(highlight, ges, session)
+local function repeatHold(highlight, ges)
     local old = highlight.selected_text
-    if not old or not highlight.is_word_selection or session.folded or highlight.clear_id
+    if not old or not highlight.is_word_selection or highlight.clear_id
             or highlight.select_mode or highlight.highlight_dialog or highlight.view.highlight.disabled
             or not highlight.ui.rolling or not highlight.hold_pos
             or highlight.released_hold_pos ~= highlight.hold_pos then return false end
@@ -113,7 +105,7 @@ function Gestures.install(reader, state, bind)
         if not session then return start(self, arg, ges) end
         if contains(session.area, ges.pos) then return true end
         local mark = state.mark.capture(self, session, state)
-        local handled = repeatHold(self, ges, session) or start(self, arg, ges)
+        local handled = repeatHold(self, ges) or start(self, arg, ges)
         if self.hold_pos and not self.select_mode then
             state.hold = {
                 word = self.selected_text,
