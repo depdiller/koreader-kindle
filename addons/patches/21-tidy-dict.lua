@@ -45,6 +45,7 @@ end
 local orig_onClose = DictQuickLookup.onClose
 function DictQuickLookup:onClose(keep_selection)
     -- Let the native Save and window handoff callbacks run before clearing.
+    if self._layout_highlight then self:_layout_highlight(keep_selection) end
     self._closing_lookup = true
     local owns_selection = self._book_selection ~= nil
     local ok, result = pcall(orig_onClose, self, keep_selection or owns_selection)
@@ -97,6 +98,7 @@ function DictQuickLookup:onCloseWidget()
         close_callback = self.dict_close_callback
         self.dict_close_callback = nil
     end
+    self._layout_binding = nil
     Heading.free(self)
     local result = orig_onCloseWidget(self)
     local source = self._kindle_lookup_source
@@ -134,6 +136,7 @@ function DictQuickLookup:update()
         text_w:clearHighlight()
     end
     orig_update(self)
+    if self._layout_sync and self:_layout_sync() then return end
     if self.refreshVocabularyAction then self:refreshVocabularyAction() end
 end
 
