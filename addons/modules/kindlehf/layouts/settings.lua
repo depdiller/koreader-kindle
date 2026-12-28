@@ -25,9 +25,19 @@ return function(model, currentSettings)
         return settings, read(settings)
     end
 
-    function layouts.get()
+    -- Rendering can fall back to stock controls. Saving a draft must never
+    -- replace another window's settings with that fallback.
+    function layouts.readForEdit()
         local ok, _, value, problem = pcall(load)
-        return ok and not problem and model.snapshot(value) or model.defaults()
+        if not ok or problem then return nil, "Could not read button layout settings." end
+        if value == nil then return model.defaults() end
+        local snapshot = model.snapshot(value)
+        if not snapshot then return nil, "Invalid button layout settings." end
+        return snapshot
+    end
+
+    function layouts.get()
+        return layouts.readForEdit() or model.defaults()
     end
 
     function layouts.custom(owner)

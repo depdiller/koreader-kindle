@@ -1,4 +1,3 @@
-local BB = require("ffi/blitbuffer")
 local IconWidget = require("ui/widget/iconwidget")
 local TextWidget = require("ui/widget/textwidget")
 local Font = require("ui/font")
@@ -9,35 +8,16 @@ local function scale(n)
     return Screen:scaleByDPI(n)
 end
 
--- KOReader v2025.10 has no pin asset. Rasterize the same upright pin for
--- the two states, keeping the outline and changing just the head fill.
-function Symbols.pin(bb, cx, cy, filled)
-    local black = BB.COLOR_BLACK
-    local stroke = scale(2)
-    local function bar(radius, y)
-        bb:paintRect(cx - scale(radius), cy + scale(y), 2 * scale(radius), stroke, black)
-    end
-    bar(9, -12)
-    bar(11, 3)
-    bb:paintRect(cx - math.floor(stroke / 2), cy + scale(4), stroke, scale(8), black)
-    local shoulder = scale(5)
-    local body = scale(6)
-    if filled then
-        bb:paintRect(cx - body, cy - scale(11), 2 * body, scale(11), black)
-    else
-        bb:paintRect(cx - body, cy - scale(11), stroke, scale(11), black)
-        bb:paintRect(cx + body - stroke, cy - scale(11), stroke, scale(11), black)
-    end
-    for i = 0, shoulder - 1 do
-        local half = body + i
-        local y = cy - 1 + i
-        if filled then
-            bb:paintRect(cx - half, y, 2 * half, 1, black)
-        else
-            bb:paintRect(cx - half, y, stroke, 1, black)
-            bb:paintRect(cx + half - stroke, y, stroke, 1, black)
-        end
-    end
+-- Ordinary buttons follow the scaleBySize glyph of the adjacent control.
+-- The compact toolbar uses the same DPI-based icon scale as the switch.
+function Symbols.pin(bb, cx, cy, filled, size)
+    size = size or scale(30)
+    local icon = IconWidget:new{
+        icon = filled and "hl.pinned" or "hl.pin", width = size, height = size, alpha = true,
+    }
+    local half = math.floor(size / 2)
+    icon:paintTo(bb, cx - half, cy - half)
+    icon:free()
 end
 
 function Symbols.text(bb, box, label, size, offset, bold, center)

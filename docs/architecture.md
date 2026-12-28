@@ -39,10 +39,13 @@ _Рабочая сборка Kindle HF на базе KOReader v2025.10. Архи
 
 ## Модули
 
-[Контракты, матрицы и владельцы девяти блоков](tasks/kh1/contracts.md). Сборщик помещает 100 модулей в подпапку `koreader/patches/kindlehf/`. Загрузчик верхнеуровневых Lua-патчей её не обходит. Владельцы загружают модули явно из `DataStorage:getDataDir()`, поэтому один комплект поддерживает отдельный `KO_HOME`.
+[Контракты, матрицы и владельцы девяти блоков](tasks/kh1/contracts.md). Сборщик помещает модули в подпапку `koreader/patches/kindlehf/`. Загрузчик верхнеуровневых Lua-патчей её не обходит. Владельцы загружают модули явно из `DataStorage:getDataDir()`, поэтому один комплект поддерживает отдельный `KO_HOME`.
 
 | Каталог и модули | Владелец и граница |
 | --- | --- |
+| [layout-editor](../addons/modules/kindlehf/layout-editor/) | Button layouts. Черновик хранит правки до Apply. Окно и образец используют общие кнопки и подписи из widgets.lua. |
+| [layouts](../addons/modules/kindlehf/layouts/) и [layout-actions](../addons/modules/kindlehf/layout-actions/) | Формат настроек, доступность команд и распределение по рядам. |
+| [pinned](../addons/modules/kindlehf/pinned/) и [pin-reading](../addons/modules/kindlehf/pin-reading/) | Dictionary и Translation владеют окном и статьёй. Модуль чтения обрабатывает жесты и выделение в книге. |
 | [assistant](../addons/modules/kindlehf/assistant/) · `definition.lua` | KOAssistant сохраняет исходное слово при вложенном поиске и определяет вид ответа. |
 | [lookup](../addons/modules/kindlehf/lookup/) · `source.lua`, `selection.lua` | Dictionary и Translator проверяют принадлежность документа и выделения, выбирают слово и источник. |
 | [platform](../addons/modules/kindlehf/platform/) · `library.lua` | FileManager выбирает библиотеку при запуске и формирует изменение настроек для следующего запуска. |
@@ -139,7 +142,7 @@ local popup, popupWidth = Layout.selectionMenu(actions, width, {
 
 Диаграмма показывает путь успешного создания плагина при открытии книги или файлового менеджера. [Редактируемая схема PlantUML](diagrams/plugin-startup.puml).
 
-[`userpatch.lua`](../runtime/kindlehf-v2025.10/koreader/frontend/userpatch.lua) читает обычные файлы `<DataStorage:getDataDir()>/patches/` без рекурсии. На Kindle без `KO_HOME` каталог данных — текущий каталог установки. Первая цифра имени задаёт фазу. `0` — ранний запуск после обновления при наличии маркера, `1` — ранний запуск каждый раз, `2` — после загрузки UIManager, `8` — перед сохранением настроек при завершении, `9` — после `Device:exit()`. Внутри фазы действует естественная сортировка. Один вход проекта выполняется в фазе `1`, остальные 17 в фазе `2`. [Справка User patches](https://github.com/koreader/koreader/wiki/User-patches).
+[`userpatch.lua`](../runtime/kindlehf-v2025.10/koreader/frontend/userpatch.lua) читает обычные файлы `<DataStorage:getDataDir()>/patches/` без рекурсии. На Kindle без `KO_HOME` каталог данных — текущий каталог установки. Первая цифра имени задаёт фазу. `0` — ранний запуск после обновления при наличии маркера, `1` — ранний запуск каждый раз, `2` — после загрузки UIManager, `8` — перед сохранением настроек при завершении, `9` — после `Device:exit()`. Внутри фазы действует естественная сортировка. Язык интерфейса и запуск меню отката обрабатываются в фазе `1`. Остальные патчи проекта выполняются в фазе `2`. [Справка User patches](https://github.com/koreader/koreader/wiki/User-patches).
 
 Каждый Lua-файл запускается через `pcall(dofile, fullpath)`. Результат пишется в `userpatch.execution_status`, ошибка попадает в лог, а ошибка при загрузке позднего патча ещё выводится через `InfoMessage`. Статус успешной загрузки описывает исполнение верхнеуровневого Lua. Он не подтверждает, что подменённый метод вызван в нужном сценарии, и не восстанавливает частично заменённые методы.
 

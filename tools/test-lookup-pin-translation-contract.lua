@@ -102,6 +102,7 @@ local session, attaches, detaches = nil, 0, 0
 loaded.kindle_button_layouts = { get = function() return config end }
 loaded.kindle_pin = {
     current = function(r) if r == live then return session end end,
+    cancel = function(r, ticket) assert(r == live and ticket == session.pending) session.pending = nil end,
     attach = function(view, r, channel, text, selection)
         assert(not view.shown and r == live and channel == "trans")
         if selection then assert(selection == highlight.selected_text and text == selection.text) end
@@ -113,7 +114,6 @@ loaded.kindle_pin = {
         detaches = detaches + 1
     end,
 }
-
 -- Off keeps the ordinary close path. The pin may also start in Translate only.
 highlight.selected_text = tide
 translator:showTranslation("tide", true, nil, nil, true)
@@ -130,7 +130,6 @@ assert(not request(live, "obsolete", tide))
 config.channels = "dict"
 assert(not request(live, "tide", tide))
 config.channels = "both"
-
 -- No work from a stale deferred callback, including on an identical query.
 offline = true
 assert(request(live, "tide", tide))
@@ -167,13 +166,14 @@ stale(live, "document", {}, false)
 stale(reader, "instance", {}, true, {})
 stale(session, "channel", "dict", false)
 stale(config, "showPin", false, true)
-
 -- A live cancellation and a malformed response keep the source for retry.
 during = function() return false end
-assert(request(live, "tide", tide))
+session.pending = { channel = "trans" }
+assert(request(live, "tide", tide) and not session.pending)
 assert(ui.messages[1].text == "Translation interrupted." and highlight.selected_text == tide)
 during = function() return true, {} end
-assert(request(live, "tide", tide))
+session.pending = { channel = "trans" }
+assert(request(live, "tide", tide) and not session.pending)
 assert(ui.messages[2].text == "Translation failed." and highlight.selected_text == tide)
 during = nil
 assert(request(live, "tide", tide))
@@ -226,6 +226,7 @@ local latest = session.view
 latest.selected_translation = "faro"
 icons, labels = latest:selectionActions()
 assert(icons[2].id == "book_note" and labels[1].id == "cancel_selection")
+live.dictionary.dict_window = nil -- A second nested dictionary was just closed.
 ui:close(view)
 assert(not nested.shown)
 ui:close(latest)

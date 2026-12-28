@@ -6,7 +6,8 @@ local equal = dofile(base .. "layouts/model.lua").equal
 local Draft = {}
 Draft.__index = Draft
 
-local fields = { "showPin", "channels", "clearTap", "switchStyle" }
+-- The legacy clearTap field stays in storage, outside editing, Reset and Undo.
+local fields = { "showPin", "channels", "switchStyle" }
 local groups = { "a", "b", "m" }
 
 local function locate(layout, id)
@@ -17,8 +18,9 @@ local function locate(layout, id)
 end
 
 local function snapshot(owner, config)
-    local result = { layout = copy(config.layouts[owner]) }
-    if owner == "dict" or owner == "trans" then
+    local result = {}
+    if owner ~= "pin" then result.layout = copy(config.layouts[owner]) end
+    if owner == "pin" or owner == "dict" or owner == "trans" then
         for _, name in ipairs(fields) do result[name] = config[name] end
     end
     return result
@@ -29,9 +31,9 @@ function Draft.new(owner, api, previous)
     local self = setmetatable({
         owner = owner, api = api, previous = previous, original = initial,
         current = copy(initial), defaults = snapshot(owner, api.defaults()),
-        items = api.catalog(owner), commands = {}, history = {},
+        items = owner == "pin" and {} or api.catalog(owner), commands = {}, history = {},
         selection = owner == "book" or owner == "article",
-        pinned = owner == "dict" or owner == "trans",
+        pinned = owner == "pin" or owner == "dict" or owner == "trans",
     }, Draft)
     for _, item in ipairs(self.items) do self.commands[item.id] = item end
     return self
@@ -74,23 +76,27 @@ function Draft:apply()
     if self.api ~= package.loaded.kindle_button_layouts then
         return nil, "Settings changed. Reopen this layout."
     end
-    local config = self.api.get()
+    local config, problem = self.api.readForEdit()
+    if not config then return nil, problem end
     if not equal(snapshot(self.owner, config), self.original) then
         return nil, "Settings changed. Reopen this layout."
     end
-    config.layouts[self.owner] = copy(self.current.layout)
+    if self.owner ~= "pin" then config.layouts[self.owner] = copy(self.current.layout) end
     if self.pinned then
         for _, key in ipairs(fields) do config[key] = self.current[key] end
     end
     local ok, reason = self.api.apply(config)
     if not ok then return nil, reason end
-    self.previous[self.owner] = copy(self.original)
-    -- Undo apply in the other window must retain later changes to shared fields.
-    local other = self.owner == "dict" and "trans" or "dict"
-    if self.pinned and self.previous[other] then
-        for _, key in ipairs(fields) do
-            if self.current[key] ~= self.original[key] then
-                self.previous[other][key] = self.current[key]
+    if self.owner ~= "pin" then self.previous[self.owner] = copy(self.original) end
+    -- The shared panel has no button layout of its own. Preserve each
+    -- editor's undo history while updating just the shared fields it changed.
+    if self.pinned then
+        for _, other in ipairs({ "dict", "trans" }) do
+            local prior = self.previous[other]
+            if prior and other ~= self.owner then
+                for _, key in ipairs(fields) do
+                    if self.current[key] ~= self.original[key] then prior[key] = self.current[key] end
+                end
             end
         end
     end
@@ -168,6 +174,27 @@ function Draft:icon(id, layout, group)
     elseif index(layout.icons, id) then
         return self.commands[id].icon
     end
+end
+
+function Draft:additions()
+    local result = {}
+    for _, item in ipairs(self.items) do
+        if not self:location(item.id) then result[#result + 1] = item end
+    end
+    return result
+end
+
+function Draft:groupName(group)
+    if group == "m" then return self.owner == "trans" and "Title menu" or "More" end
+    if self.selection then return group == "a" and "Icons" or "Text buttons" end
+    return group == "a" and "Bottom bar" or "Upper row"
+end
+
+function Draft:option(key, choice)
+    if type(choice) == "boolean" then choice = not self.current[key] end
+    if self.current[key] == choice then return end
+    self:change(function(value) value[key] = choice end)
+    return true
 end
 
 return Draft

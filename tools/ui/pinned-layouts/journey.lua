@@ -9,6 +9,9 @@ local function checkArticle(view, word)
         assert(result.dict == "Coastal terms" and not result.is_html)
         assert(result.definition:find("A sheltered place for ships.", 1, true))
         assert(view.stw_widget, "Plain definition was not laid out")
+        local body = view.stw_widget.text_widget.text
+        assert(view.definition ~= result.definition, "Lost built-in query on original window")
+        assert(body == (view._pin_session and result.definition or view.definition), "Unexpected query footer")
     else
         assert(word == "starts" and result.dict == "English verbs" and result.is_html)
         assert(result.definition:find("Begins a process or activity.", 1, true))
@@ -31,8 +34,9 @@ return function(test)
         local state = session()
         local box = state.area
         assert(state.view == test.top(), "Panel is hidden at " .. stage)
-        assert(box.x == 0 and box.w == screen:getWidth() and box.y + box.h == screen:getHeight())
-        assert(reader.view.dimen.h == full - state.reserve, "Panel and book disagree about height")
+        assert(box.x == 0 and box.w == screen:getWidth())
+        assert(box.y == (state.at_top and 0 or screen:getHeight() - box.h))
+        assert(reader.view.dimen.h == full, "Pin changed the book viewport")
         local hit = state.view._pin_buttons
         assert(hit and hit.switch and hit.pin and hit.close and hit.size, "Incomplete header")
         local previous, step
@@ -47,11 +51,7 @@ return function(test)
             end
             previous = control
         end
-        if state.folded then
-            assert(state.empty and not state.text and not state.selection and not hit.menu)
-            assert(not state.view.results and not state.view[1].dock, "Stale controls after clear")
-        end
-        test.record("panel", stage, box.y, box.h, state.reserve, reader.rolling.current_page)
+        test.record("panel", stage, box.y, box.h, reader.view.dimen.h, reader.rolling.current_page)
         test.shot(stage)
     end
 
@@ -59,7 +59,7 @@ return function(test)
         local panel = test.await("pinned " .. word, function()
             local current = session()
             if current and current.view and current.view == test.top() and current.view.lookupword == word
-                    and current.expanded == expanded and not current.folded then
+                    and current.expanded == expanded then
                 return current
             end
         end)
@@ -76,7 +76,15 @@ return function(test)
         checkArticle(view, "Anchorage")
         local button = assert(view.button_table:getButtonById("vocabulary"))
         if enabled then
-            assert(controls.header(view, "Pin"), "Show pin button did not expose Pin")
+            local pin = assert(controls.header(view, "Pin"), "Show pin button did not expose Pin").dimen
+            local button_x = view.dict_title.right_button
+            local close = button_x.ges_events.TapIconButton[1].range
+            local pencil = view.dict_frame[1][3][1][2].dimen
+            assert(pin.y == close.y and pin.h == close.h and pin.x + pin.w == close.x,
+                "Pin and Close must have adjacent targets")
+            assert(pin.y + pin.h <= pencil.y and view.dict_frame.dimen:contains(pin),
+                "Pin is outside the title bar")
+            assert(close:contains(button_x.image.dimen), "Close misses its icon")
             assert(button.icon == "hl.vocab", "Applied preview differs from Dictionary")
         else
             assert(not controls.header(view, "Pin"), "Pin visible on a clean profile")
@@ -107,8 +115,6 @@ return function(test)
     test.shot("ordinary")
     controls.tap(controls.header(view, "Pin"), "Pin")
     active("Anchorage", false)
-    local small = reader.view.dimen.h
-    assert(small < full and small > screen:getHeight() / 2, "Unexpected reserved viewport")
     panelShot("pinned")
 
     local release = controls.hold("starts")
@@ -117,42 +123,78 @@ return function(test)
     panelShot("hold")
     release()
     view = active("starts", false)
-    assert(#test.requests == 3 and reader.view.dimen.h == small, "Lookup count or viewport changed")
+    assert(#test.requests == 3, "Lookup count changed")
     panelShot("second")
+    -- A bare margin used to forward to the detached MovableContainer.
+    local margin = view[1].body_area:copy()
+    margin.w = 2
+    controls.swipe(margin, "north")
+    assert(view.shw_widget.htmlbox_widget.page_number == 1, "Margin changed the article")
 
     controls.tap(controls.header(view, "Expand"), "Expand")
     view = active("starts", true)
-    assert(reader.view.dimen.h == small, "Expanding reflowed the book")
+    assert(not view._pin_button, "Second Pin in expanded dictionary")
     panelShot("expanded")
+    local html = view.shw_widget.htmlbox_widget
+    assert(html.page_number == 1 and html.page_count > 1, "Short scroll fixture")
+    controls.swipe(view[1].body_area, "north")
+    assert(html.page_number == 2, "Article swipe missed the next page")
+    panelShot("scrolled")
+    controls.swipe(view[1].body_area, "south")
+    assert(html.page_number == 1, "Article did not scroll back")
     controls.tap(controls.header(view, "Shrink"), "Shrink")
     active("starts", false)
-    assert(reader.view.dimen.h == small, "Shrinking reflowed the book")
     panelShot("compact")
 
-    controls.tapText("starts")
-    test.await("empty header", function() return session() and session().folded end)
-    assert(not reader.highlight.selected_text and reader.view.dimen.h > small)
-    panelShot("folded")
-    controls.tapText("starts")
-    assert(session().folded and #test.requests == 3 and reader.rolling.current_page == page)
-    panelShot("again")
-
-    local reopen = controls.hold("Anchorage")
-    assert(session().folded and #test.requests == 3, "Holding reopened the panel before release")
-    reopen()
+    controls.tapText("Anchorage")
     view = active("Anchorage", false)
-    assert(reader.view.dimen.h == small and #test.requests == 4)
+    assert(#test.requests == 4, "Tap did not perform a single lookup")
+    panelShot("tapped")
+    controls.tapText("Anchorage")
+    assert(active("Anchorage", false) == view)
+    panelShot("again")
+    controls.margin()
+    assert(active("Anchorage", false) == view and #test.requests == 4)
+    panelShot("blank")
+
+    controls.swipe(view._pin_buttons.title, "north")
+    assert(active("Anchorage", false) == view and session().at_top)
+    panelShot("raised")
+    controls.swipe(view._pin_buttons.title, "south")
+    assert(active("Anchorage", false) == view and not session().at_top)
     panelShot("reopen")
     test.transitions(test, session, active)
     view = active("Anchorage", false)
     controls.tap(controls.header(view, "Unpin"), "Unpin")
     assert(not session() and test.top() == view and reader.view.dimen.h == full)
     checkArticle(view, "Anchorage")
+    assert(view._pin_button and not view._pin_buttons, "Title bar not restored")
     test.shot("unpin")
     controls.tap(controls.header(view, "Pin"), "Pin again")
     view = active("Anchorage", false)
     panelShot("repin")
+    controls.tapText("starts")
+    controls.tapText("the")
+    test.await("last rapid tap", function()
+        return session() and session().text == "the" and session().view == test.top()
+    end)
+    assert(reader.highlight.selected_text.text == "the" and #test.requests == 9)
+    panelShot("rapid")
+    controls.tapText("Anchorage")
+    view = active("Anchorage", false)
+    local start_box = { x = 0, y = 0, w = screen:getWidth(), h = session().area.y }
+    controls.swipe(start_box, "west")
+    test.await("next book page", function() return reader.rolling.current_page ~= page end)
+    assert(session() and session().view == view and not reader.highlight.selected_text)
+    checkArticle(view, "Anchorage")
+    test.shot("turned")
+    controls.swipe(start_box, "east")
+    test.await("previous book page", function() return reader.rolling.current_page == page end)
+    assert(session().view == view and #test.requests == 10)
+    controls.tapText("starts")
     controls.tap(controls.header(view, "Close pinned"), "Close pinned")
+    test.await("first close during lookup", function() return not session() end)
     returned()
+    assert(not reader.highlight.selected_text, "Pending word survived close")
     test.shot("return")
 end

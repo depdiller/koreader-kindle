@@ -119,7 +119,7 @@ local function damaged(change)
     reject(sample)
     assert(saved == settings.data[key] and writes == 2)
     settings.data[key] = sample
-    assert(not api.get().showPin and not api.custom("book"))
+    assert(not api.readForEdit() and not api.get().showPin and not api.custom("book"))
     assert(settings.data[key] == sample and writes == 2)
     settings.data[key] = saved
 end
@@ -163,9 +163,10 @@ reject(stock)
 env.G_reader_settings = settings
 local read, write = settings.readSetting, settings.saveSetting
 settings.readSetting = function() error("unavailable") end
-assert(not api.get().showPin)
+assert(not api.readForEdit() and not api.get().showPin)
 reject(stock)
 settings.readSetting = function() return nil, "unavailable" end
+assert(not api.readForEdit())
 reject(stock)
 assert(writes == 2)
 settings.readSetting = read

@@ -2405,6 +2405,7 @@
         "addons/modules/kindlehf/layout-editor/draft.lua",
         "addons/modules/kindlehf/layout-editor/pages.lua",
         "addons/modules/kindlehf/layout-editor/preview.lua",
+        "addons/modules/kindlehf/layout-editor/widgets.lua",
         "addons/modules/kindlehf/lookup/source.lua",
         "addons/modules/kindlehf/layouts/model.lua",
         "addons/modules/kindlehf/layouts/settings.lua",
@@ -2429,6 +2430,8 @@
     {
       "id": "pinned-lookup",
       "sources": [
+        "addons/icons/hl.pin.svg",
+        "addons/icons/hl.pinned.svg",
         "addons/modules/kindlehf/lookup/pin-translation.lua",
         "addons/modules/kindlehf/lookup/source.lua",
         "addons/modules/kindlehf/pin-reading/gestures.lua",

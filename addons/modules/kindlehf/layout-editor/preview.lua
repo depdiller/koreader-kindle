@@ -2,6 +2,7 @@ local UIManager = require("ui/uimanager")
 local Notification = require("ui/widget/notification")
 local Layout = require("kindle_action_layout")
 local _ = require("gettext")
+local Bidi = require("ui/bidi")
 local base = require("datastorage"):getDataDir() .. "/patches/kindlehf/"
 local arrange = dofile(base .. "layout-actions/rows.lua")
 local equal = dofile(base .. "layouts/model.lua").equal
@@ -10,16 +11,26 @@ local equal = dofile(base .. "layouts/model.lua").equal
 -- clipboard, save callback or live lookup widget in the preview.
 local function explain(page, label)
     if not page:active() then return end
-    UIManager:show(Notification:new{ text = "Preview · " .. label })
+    UIManager:show(Notification:new{ text = page.name == "preview" and "Preview · " .. label or label })
 end
 
 local function sample(page, draft, layout, id)
     local label = draft:label(id, layout)
-    local button = page:button("sample_" .. id, label, function() explain(page, label) end)
+    local preview = page.name == "preview"
+    local function onTap()
+        if preview then return explain(page, label) end
+        if page.arg ~= id then page:show("detail", id) end
+    end
+    local button = page:button((preview and "sample_" or "edit_") .. id, label, onTap)
+    button.selected = page.arg == id
     button.layout_id = id
-    button.font_bold = draft.owner == "clip" and id == "save"
+    if id == "translation" then button.label_padding = math.ceil(Layout.target() / 4) end
+    button.font_bold = id == "save" or id == "vocab"
+    if id == "highlight" then
+        button.min_width = Layout.measure({ text = _("Unhighlight"), font_size = 18 }, Layout.target())
+    end
     local hold = label
-    if id == "word" then hold = layout.definition and "Copy word" or "Copy definition" end
+    if preview and id == "word" then hold = layout.definition and "Copy word" or "Copy definition" end
     button.hold_callback = function() explain(page, hold) end
     return button
 end
@@ -41,15 +52,38 @@ local function project(page, scope, layout, trigger)
         return trigger
     end
     local width = page.width - Layout.menuFrameWidth()
-    if owner == "clip" then
+    if owner == "dict" then
+        local rtl = Bidi.mirroredUILayout()
+        local function arrow(id, name)
+            local button = page:button(id, nil, nil, false)
+            button.icon = "chevron." .. name
+            samples[#samples + 1] = button
+        end
+        arrow("prev_dict", rtl and "right" or "left")
+        arrow("next_dict", rtl and "left" or "right")
+    elseif owner == "clip" then
         -- The translation dock always reserves its last slot for dismissal.
         local label = _("Cancel selection")
-        samples[#samples + 1] = page:button("cancel_selection", label, function() explain(page, label) end)
+        samples[#samples + 1] = page:button("cancel_selection", label,
+            function() explain(page, label) end, page.name == "preview")
         -- Stock uses row wrapping only. Only a custom layout spills into More.
         if equal(layout, scope.defaults.layout) then width = nil end
     end
     local groups, flip = arrange(owner, { samples }, nil, source, more, width)
-    if scope.selection and flip then groups[1], groups[2] = groups[2], groups[1] end
+    if scope.selection then
+        -- Keep the same icon grid and label pairs as the native selection popup.
+        local primary = #groups[1]
+        groups = Layout.selectionRows(groups[1], groups[2], page.selection_width, nil, owner == "article")
+        if flip then
+            local moved = {}
+            while primary > 0 do
+                local row = table.remove(groups, 1)
+                primary = primary - #row
+                moved[#moved + 1] = row
+            end
+            for _, row in ipairs(moved) do groups[#groups + 1] = row end
+        end
+    end
     return groups, menu
 end
 
@@ -84,49 +118,35 @@ local function append(page, actions)
     end
 end
 
-local function header(page, draft, value, switch, menu)
-    local owner = draft.owner
-    local enabled = value.showPin and (value.channels == "both" or value.channels == owner)
-    local row = {}
-    if menu then row[1] = menu end
-    if enabled then
-        row[#row + 1] = page:button("status", "Pinned panel", function() end, false)
-    end
-    if enabled and value.channels == "both" then
-        local target = owner == "dict" and "Translate" or "Dictionary"
-        local button = page:button("switch", target, switch)
-        if value.switchStyle == "icon" then
-            button.text = nil
-            button.icon = owner == "dict" and "hl.translate" or "hl.dict"
-            button.width = Layout.target()
-            button.hold_callback = function() explain(page, target) end
+local function bars(page, scope, rows, hint)
+    local previous
+    for i, row in ipairs(rows) do
+        local group = scope.selection and (row[1].icon and "a" or "b")
+            or (i == #rows and "a" or "b")
+        if group ~= previous then
+            local active = page.name == "detail" and scope:location(page.arg)
+            page:section(scope:groupName(group), (active == group or not active and i == 1) and hint or nil)
         end
-        row[#row + 1] = button
+        append(page, row)
+        previous = group
     end
-    if #row > 0 then table.insert(page.rows, row) end
 end
 
 local function preview(page, draft, state)
     state = state or { original = false }
     local value = state.original and draft.original or draft.current
     local scope = draft
-    local layout = value.layout
-    local title = page.session.title
+    local layout, title = value.layout, page.session.title
     if state.other then
-        local owner = draft.owner == "dict" and "trans" or "dict"
-        scope = draft.new(owner, draft.api, {})
+        scope = draft.new(draft.owner == "dict" and "trans" or "dict", draft.api, {})
         layout = scope.current.layout
-        title = owner == "dict" and "Dictionary" or "Translation"
+        title = scope.owner == "dict" and "Dictionary" or "Translation"
     end
     local function change(original, other, menu)
         page:show("preview", { original = original, other = other, menu = menu })
     end
-    local function showMenu()
-        change(state.original, state.other, true)
-    end
-    local menu = scope.owner == "trans" and "Menu" or "More"
+    local menu = scope:groupName("m")
     page.title = title .. "  ·  Preview"
-    if state.menu then page.title = page.title .. "  ·  " .. menu end
     local function tab(key, text, original)
         local button = page:button(key, text, function()
             if state.original ~= original then change(original, false, false) end
@@ -136,27 +156,44 @@ local function preview(page, draft, state)
         return button
     end
     page:add(tab("original", "Original", true), tab("draft", "Draft", false))
-    local trigger = page:button("more", menu, showMenu)
+    local trigger = page:button("more", menu, function() change(state.original, state.other, true) end)
     local rows, entries = project(page, scope, layout, trigger)
     if state.menu then
+        page:section(menu)
         for _, entry in ipairs(entries) do
-            page:add(sample(page, scope, layout, entry.layout_id))
+            local button = sample(page, scope, layout, entry.layout_id)
+            button.align = "left"
+            page:add(button)
         end
-    else
-        if scope.pinned then
-            local menuButton = scope.owner == "trans" and #entries > 0 and trigger
-            header(page, scope, value, function()
-                change(state.original, not state.other, false)
-            end, menuButton)
-        end
-        for _, row in ipairs(rows) do append(page, row) end
-    end
-    if state.menu then
         page:add(page:button("back", "Back", function() change(state.original, state.other, false) end))
     else
+        local dict = scope.owner == "dict"
+        local pinned = scope.pinned and value.showPin and (value.channels == "both" or value.channels == scope.owner)
+        local header = {}
+        if scope.owner == "trans" and #entries > 0 then
+            trigger.sample = "appbar.menu"
+            header[1] = trigger
+        end
+        local target = dict and "Translate" or "Dictionary"
+        if pinned and value.channels == "both" then
+            local button = page:button("switch", target, function() change(state.original, not state.other) end)
+            if value.switchStyle == "icon" then
+                button.icon, button.text = dict and "hl.translate" or "hl.dict", nil
+                button.hold_callback = function() explain(page, target) end
+            end
+            header[#header + 1] = button
+        end
+        if #header > 0 then
+            page:section(pinned and "Pinned panel" or "Header", pinned and value.channels == "both"
+                and "Switch to " .. target or nil)
+            page:add(unpack(header))
+        elseif pinned then
+            page.title = title .. "  ·  Preview  ·  Pinned"
+        end
+        bars(page, scope, rows, dict and "Multiple results" or nil)
         page:add(page:button("edit", "Edit", "overview"),
             page:button("apply", "Apply", function() page:apply() end, draft:dirty() and not state.original))
     end
 end
 
-return preview
+return { preview = preview, project = project, append = append, bars = bars }

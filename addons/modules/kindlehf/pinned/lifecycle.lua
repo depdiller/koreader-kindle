@@ -5,28 +5,32 @@ local load = ...
 local Header = load("header")
 local Input = load("input")
 local Panel = load("panel")
+local Scroll = load("scroll")
 local Refresh = load("refresh")
 local Messages = load("messages")
 local Requests = load("requests")
 
 local Ports = {
     capture = Requests.capture, reopen = Requests.reopen, request = Requests.request,
-    empty = Messages.empty, missing = Messages.missing,
+    missing = Messages.missing,
     render = Panel.render, restore = Panel.restore,
-    visible = Windows.isActive, show = Windows.show,
+    visible = Windows.isActive,
 }
 
 function Ports.settings()
     local layouts = package.loaded.kindle_button_layouts
     local reading = package.loaded.kindle_pin_reading
-    if layouts and layouts.get and reading and reading.reserve and Device:isTouchDevice() then
+    if layouts and layouts.get and reading and reading.attach and reading.detach and Device:isTouchDevice() then
         return layouts.get()
     end
 end
 
-function Ports.reserve(reader, height)
-    local reading = package.loaded.kindle_pin_reading
-    if reading and reading.reserve then reading.reserve(reader, height) end
+function Ports.attach(reader)
+    return package.loaded.kindle_pin_reading.attach(reader)
+end
+
+function Ports.detach(reader)
+    package.loaded.kindle_pin_reading.detach(reader)
 end
 
 local function clearOwned(view)
@@ -39,26 +43,22 @@ end
 
 function Ports.retire(view, preserve)
     if not UIManager:isWidgetShown(view) or Windows.isClosing(view) then return end
-    Windows.closeChildren(view)
+    -- Still retire the parent if a child failed. The ownership hook
+    -- retries any remaining children when the native window is closed.
+    local ok, err = pcall(Windows.closeChildren, view)
     if view.dict_frame then
-        -- Limit refresh only while replacing an article. A real dismissal
-        -- may have restored the entire viewport underneath.
-        if preserve then return Refresh.close(view.onClose, view, true) end
-        view:onClose(false)
+        Refresh.close(view.onClose, view, preserve)
     else
         if not preserve then clearOwned(view) end
         Windows.close(view)
     end
+    if not ok then error(err, 0) end
 end
 
 local function refresh(view)
     local session = view._pin_session
     if not session or session.view ~= view then return end
-    local height = Panel.render(session)
-    if session.reserve ~= height then
-        session.reserve = height
-        Ports.reserve(session.reader, height)
-    end
+    Panel.render(session)
 end
 
 local function translation(view)
@@ -89,7 +89,7 @@ end
 function Ports.bind(view, pin)
     Header.ordinary(view)
     Input.attach(view, pin)
-    if view.scroll_text_w then translation(view) end
+    if view.scroll_text_w then translation(view) elseif view.update then Scroll.bind(view) end
 
     local show, close = view.onShow, view.onCloseWidget
     function view:onShow(...)
