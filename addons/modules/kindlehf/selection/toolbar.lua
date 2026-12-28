@@ -18,9 +18,20 @@ local function buttons(highlight, index, limits, collect)
     local icons, tools, ai = collect(highlight, index, {
         definition = _("Quick Define"), explain = _("Explain"), ask = _("Ask AI…") .. forward,
     })
-    local primary = {}
-    for _, item in ipairs(icons) do
-        primary[#primary + 1] = Layout.selectionIcon(item.button, item.role)
+    local primary, flip = {}
+    local custom = package.loaded.kindle_layout_actions
+    if custom and custom.custom("book") then
+        for _, item in ipairs(icons) do
+            item.button.id = item.button.id or item.role
+            primary[#primary + 1] = item.button
+        end
+        local groups
+        groups, flip = custom.rows("book", { primary, tools }, highlight)
+        primary, tools = groups[1], groups[2]
+    else
+        for _, item in ipairs(icons) do
+            primary[#primary + 1] = Layout.selectionIcon(item.button, item.role)
+        end
     end
     for _, group in ipairs({ primary, tools, ai }) do
         for _, button in ipairs(group) do
@@ -28,7 +39,7 @@ local function buttons(highlight, index, limits, collect)
             button.font_bold = false
         end
     end
-    return primary, tools, ai
+    return primary, tools, ai, flip
 end
 
 local function addAssistant(primary, tools, actions, target, open)
@@ -75,12 +86,13 @@ local function copies(actions)
     return result
 end
 
-local function stacked(highlight, primary, tools, max_width, dialogs)
+local function stacked(highlight, primary, tools, max_width, dialogs, flip)
     local function build(width)
         local rows, total = Layout.selectionRows(copies(primary), copies(tools), width, function(action)
             local run = action.callback
             action.callback = function() dialogs.fullName(highlight.highlight_dialog, action.text, run) end
         end)
+        if flip then rows = package.loaded.kindle_layout_actions.flip(rows, #primary) end
         return dialogs.new(rows, total)
     end
     local dialog = build(max_width)
@@ -112,13 +124,14 @@ end
 return function(dialogs, policy, openActions, collect)
     return function(highlight, index)
         local limits = dimensions()
-        local primary, tools, actions = buttons(highlight, index, limits, collect)
+        local primary, tools, actions, flip = buttons(highlight, index, limits, collect)
         local ai = addAssistant(primary, tools, actions, limits.target, function()
             openActions(highlight, index, actions, limits)
         end)
         if #primary == 0 and #tools == 0 then return end
         local dialog = inlineAssistant(primary, tools, ai, limits, dialogs)
-            or stacked(highlight, primary, tools, limits.max_width, dialogs)
-        dialogs.show(highlight, index, orient(highlight, index, dialog, dialogs, policy))
+            or stacked(highlight, primary, tools, limits.max_width, dialogs, flip)
+        if flip == nil then dialog = orient(highlight, index, dialog, dialogs, policy) end
+        dialogs.show(highlight, index, dialog)
     end
 end

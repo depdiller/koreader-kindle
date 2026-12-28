@@ -1,0 +1,240 @@
+-- Run from the repository root with luajit tools/test-ui-button-editor-contract.lua.
+-- Use KOReader's ButtonDialog, ButtonTable, Button, marks, containers and sizes.
+-- Substitute the framebuffer, text metrics and system services. No settings I/O.
+local root = "runtime/kindlehf-v2025.10/koreader/frontend/"
+package.path = root .. "?.lua;" .. package.path
+local loaded = package.loaded
+local function no() return false end
+for _, name in ipairs({ "dbg", "logger", "ffi/blitbuffer", "ffi/utf8proc", "ffi/util", "libs/libkoreader-lfs",
+        "ffi/sha2", "gettext", "ui/time", "depgraph" }) do
+    loaded[name] = {}
+end
+loaded.dbg.guard = no
+loaded.logger.warn = no
+loaded["ffi/util"].orderedPairs = pairs
+setmetatable(loaded.gettext, { __call = function(_, label) return label end })
+local w, h, dpi, current, store, reject, max_height
+local screen = {
+    getWidth = function() return w end, getHeight = function() return h end,
+    scaleBySize = function(_, x) return math.ceil(x * math.min(w, h) / 600) end,
+    getRotationMode = function() return w > h and 1 or 0 end,
+    getSize = function() return { w = w, h = h } end,
+}
+loaded.device = { screen = screen, getDeviceScreenDPI = function() return dpi end,
+    hasKeys = no, hasDPad = no, hasExitOptions = no, isTouchDevice = function() return true end }
+loaded.datastorage = { getDataDir = function() return "addons" end }
+loaded["ui/bidi"] = { mirroredUILayout = no }
+loaded["ui/font"] = { getFace = function(_, name, size)
+    return { size = screen:scaleBySize(size or (name == "infofont" and 24 or 22)) }
+end }
+local Widget = require("ui/widget/widget")
+local Label = Widget:extend{ free = no, isTruncated = no, getBaseline = function() return 16 end }
+function Label:init()
+    local size = self.face and self.face.size or 0
+    local text = self.text or ""
+    local _, breaks = text:gsub("\n", "")
+    self.dimen = { w = self.width or math.ceil(#text * size * 0.53),
+        h = self.height or math.ceil((breaks + 1) * size * 1.3) }
+end
+for _, name in ipairs({ "textwidget", "textboxwidget", "iconwidget" }) do
+    loaded["ui/widget/" .. name] = Label
+end
+local Parent = { shown = true }
+local manager = { setDirty = no, unschedule = no, nextTick = function(_, fn) fn() end }
+function manager:isWidgetShown(widget) return widget.shown end
+function manager:show(widget)
+    if widget.text then self.notice = widget.text return end
+    assert(not current)
+    current, widget.shown = widget, true
+    local frame = widget.movable[1]:getSize()
+    assert(frame.h <= h and frame.w <= w and not widget.cropping_widget, widget.title)
+    max_height = math.max(max_height, frame.h)
+    local minimum = math.ceil(9.6 * dpi / 25.4)
+    for _, row in ipairs(widget.buttontable.buttons_layout) do
+        local total = 0
+        for _, b in ipairs(row) do
+            local size = b:getSize()
+            assert(size.w >= minimum and size.h >= minimum, b.text or b.icon)
+            total = total + size.w
+        end
+        assert(total + (#row - 1) * widget.buttontable.sep_width <= widget.buttontable.width)
+    end
+end
+function manager:close(widget)
+    assert(widget == current)
+    widget:onCloseWidget()
+    current, widget.shown = nil, false
+end
+loaded["ui/uimanager"] = manager
+G_defaults = { readSetting = function() return 32 end }
+G_reader_settings = {
+    readSetting = function() return store end,
+    isFalse = function(_, key) return key == "flash_ui" end,
+    saveSetting = function(_, _, value)
+        if reject then return false end
+        store = value
+    end,
+}
+local function menu(name)
+    local order = require("ui/elements/" .. name .. "_menu_order")
+    local sorter = require("ui/menusorter")
+    return { ui = Parent, order = order, setUpdateItemTable = function(self)
+        local items = { ["KOMenu:menu_buttons"] = {}, setting = {}, taps_and_gestures = {}, navigation = {} }
+        self.tab_item_table = self.tabs or sorter:sort(items, order)
+    end }
+end
+local source = dofile
+function dofile(path)
+    return source((path:gsub("^addons/patches/kindlehf/", "addons/modules/kindlehf/")))
+end
+
+local function get(id)
+    return assert(current:getButtonById(id), current.title .. " missing " .. id)
+end
+local function press(...)
+    for _, id in ipairs({ ... }) do
+        local b = get(id)
+        assert(b.enabled, id)
+        b:onTapSelectButton()
+    end
+end
+
+local function scenario()
+    local reader, files = menu("reader"), menu("filemanager")
+    loaded["apps/reader/modules/readermenu"] = reader
+    loaded["apps/filemanager/filemanagermenu"] = files
+    store, max_height = nil, 0
+    for name in pairs(loaded) do
+        if name:match("^ui/widget/") and not name:match("widget$") then loaded[name] = nil end
+    end
+    loaded["ui/widget/notification"] = { new = function(_, item) return item end }
+    loaded.kindle_button_layouts = nil
+    loaded["ui/size"] = nil
+    dofile("addons/patches/2-action-layout.lua")
+    dofile("addons/patches/2-button-editor.lua")
+    assert(not loaded.kindle_button_editor.open("dict", Parent))
+    dofile("addons/patches/2-button-layouts.lua")
+    dofile("addons/patches/2-dialog-ownership.lua")
+    local api = loaded.kindle_button_layouts
+    local Editor = loaded.kindle_button_editor
+    for _, target in ipairs({ reader, files }) do
+        target.tabs = { { id = "tools" } }
+        target:setUpdateItemTable()
+        assert(#target.tab_item_table[1] == 0)
+        target.tabs = nil
+        target.order["KOMenu:disabled"] = { "kindlehf_button_layouts" }
+        target:setUpdateItemTable()
+        assert(#target.tab_item_table[1] == 2)
+        target.order["KOMenu:disabled"] = nil
+        target:setUpdateItemTable()
+        target.tabs = target.tab_item_table
+        target:setUpdateItemTable()
+        local settings = target.tab_item_table[1]
+        assert(#settings == 3 and settings[2].text == "Button layouts")
+        assert(#settings[2].sub_item_table == 5)
+    end
+    reader.tab_item_table[1][2].sub_item_table[1].callback()
+    assert(not api.get().showPin and not get("apply").enabled)
+    press("pinned")
+    assert(not get("both").enabled and not get("clearTap").enabled)
+    press("showPin", "text", "trans", "showPin", "showPin")
+    assert(not current:getButtonById("icon"))
+    press("both")
+    assert(get("text").label_container[1][1].checked)
+    press("done")
+    press("add", "add_word", "earlier", "appearance", "gestures", "done", "preview")
+    assert(get("sample_word").text == "Copy definition")
+    press("sample_word")
+    assert(manager.notice:match("Copy definition"))
+    assert(get("sample_word"):onHoldSelectButton())
+    assert(get("sample_word"):onHoldReleaseSelectButton())
+    assert(manager.notice:match("Copy word"))
+    press("original")
+    assert(not current:getButtonById("sample_word") and not current:getButtonById("switch"))
+    press("draft", "switch", "more", "back", "switch", "edit", "cancel", "back")
+    assert(not store)
+    if dpi == 300 then
+        local before = current
+        w, h = h, w
+        current:onScreenResize()
+        assert(current ~= before and get("apply").enabled)
+        w, h = h, w
+        current:onSetRotationMode()
+    end
+    local stale = get("apply").callback
+    assert(get("apply"):onHoldSelectButton() and not store)
+    reject = true
+    press("apply")
+    assert(current.title:match("Could not save") and not store)
+    reject = false
+    press("back", "apply")
+    assert(not current and store.showPin and store.switchStyle == "text")
+    assert(store.layouts.dict.a[1] == "word" and store.layouts.dict.definition)
+    Editor.open("trans", Parent)
+    press("pinned", "clearTap", "done", "apply")
+    Editor.open("dict", Parent)
+    stale()
+    press("undo", "apply")
+    assert(store.switchStyle == "icon" and not store.clearTap and not api.custom("dict"))
+    Editor.open("book", Parent)
+    press("edit_note", "move_b", "done", "flip", "preview", "edit", "apply")
+    assert(store.layouts.book.flip and store.layouts.book.b[1] == "note")
+    Editor.open("article", Parent)
+    press("edit_save")
+    assert(not current:getButtonById("move_a") and not current:getButtonById("remove"))
+    press("move_m", "done", "preview", "more", "back", "edit", "apply")
+    Editor.open("clip", Parent)
+    press("edit_lookup")
+    assert(not current:getButtonById("move_m"))
+    press("appearance", "appearance", "done")
+    assert(not get("apply").enabled)
+    press("edit_lookup", "appearance", "done", "edit_note", "move_m", "done", "preview", "edit", "apply")
+    assert(api.custom("clip") and api.custom("article") and api.custom("book"))
+    Editor.open("dict", Parent)
+    press("add", "add_find", "move_b", "done", "edit_find", "remove", "undo")
+    current:onClose()
+    press("discard")
+    assert(not current and not api.custom("dict"))
+    Editor.open("book", Parent)
+    press("reset", "confirm", "undo", "reset", "confirm", "apply")
+    assert(not api.custom("book") and api.custom("clip"))
+    Editor.open("book", Parent)
+    for _, action in ipairs({ "find", "highlight", "note", "copy", "translate" }) do
+        press("edit_" .. action, "move_b", "done")
+    end
+    press("flip", "preview", "edit", "cancel", "discard")
+    files.tab_item_table[1][2].sub_item_table[1].callback()
+    press("pinned", "showPin", "done", "edit_vocab", "appearance", "done", "preview")
+    assert(get("sample_vocab").icon == "hl.vocab" and get("switch").icon == "hl.translate")
+    press("switch")
+    assert(get("switch").icon == "hl.dict")
+    press("original")
+    assert(get("sample_vocab").text == "Add to Vocabulary" and not get("apply").enabled)
+    press("draft")
+    assert(not store.showPin and not api.custom("dict"))
+    press("apply")
+    assert(store.showPin and api.custom("dict") and not Parent._kindle_layout_editor)
+    Editor.open("trans", Parent)
+    press("pinned", "trans", "done", "preview")
+    assert(get("status") and not current:getButtonById("switch"))
+    press("apply")
+    Editor.open("dict", Parent)
+    press("preview")
+    assert(not current:getButtonById("status"))
+    press("edit", "pinned", "showPin", "done", "apply")
+    Editor.open("trans", Parent)
+    press("undo", "apply")
+    assert(store.channels == "both" and not store.showPin and api.custom("dict"))
+    Editor.open("trans", Parent)
+    press("pinned", "showPin", "done")
+    store.clearTap = true
+    press("apply")
+    assert(current.title:match("Settings changed") and not store.showPin)
+    press("back", "cancel", "discard")
+    print(("Button editor: %dx%d at %d dpi passed, tallest dialog %d px"):format(w, h, dpi, max_height))
+end
+
+for _, profile in ipairs({ { 600, 800, 160 }, { 1272, 1696, 300 }, { 1696, 1272, 300 } }) do
+    w, h, dpi = unpack(profile)
+    scenario()
+end
