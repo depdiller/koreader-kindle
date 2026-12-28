@@ -16,12 +16,21 @@ return function(test)
     local controls = {}
 
     -- These are the same post-recognition gestures as in epub-selection.lua.
-    local function gesture(kind, point, label)
+    local function gesture(kind, point, label, direction)
         assert(point.x >= 0 and point.x < screen:getWidth()
             and point.y >= 0 and point.y < screen:getHeight(), "Offscreen input: " .. label)
         test.record("input", kind, label, point.x, point.y)
-        UI:sendEvent(Event:new("Gesture", { ges = kind, pos = point, time = time.now() }))
+        UI:sendEvent(Event:new("Gesture", { ges = kind, pos = point, time = time.now(),
+            direction = direction, distance = direction and 120 }))
         UI:forceRePaint()
+    end
+
+    function controls.margin()
+        gesture("tap", Geom:new{ x = 2, y = math.floor(screen:getHeight() / 3) }, "Margin")
+    end
+
+    function controls.swipe(box, direction)
+        gesture("swipe", center(box), direction, direction)
     end
 
     function controls.phrase(first, last)
@@ -52,6 +61,17 @@ return function(test)
     end
 
     function controls.word(label)
+        if reader.paging then
+            for _, item in ipairs(reader.document:getTextBoxes(1)[1]) do
+                local point = center(reader.view:pageToScreenTransform(1, Geom:new{
+                    x = item.x0, y = item.y0, w = item.x1 - item.x0, h = item.y1 - item.y0,
+                }))
+                local pos = reader.view:screenToPageTransform(point)
+                local word = pos and reader.document:getWordFromPosition(pos)
+                if word and word.word == label then return point end
+            end
+            error("No hittable PDF word: " .. label)
+        end
         -- The two adjacent test words are in the first sentence of the EPUB.
         for y = 8, math.floor(screen:getHeight() / 2), 8 do
             for x = 8, screen:getWidth() - 8, 8 do
