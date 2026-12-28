@@ -61,20 +61,27 @@ class Device(Fixture):
         for path in current.hashes:
             write(self.storage / path, current.archive.read(path))
         (self.usb if usb else self.state).write_bytes(current.state)
+        self.root = self.storage / FOLDER
+        self.tool("sync", "exit 0")
+        if kit is None:
+            return  # Standard Update must supply the entire extension.
         with ZipFile(BytesIO(kit)) as extension:
             assert all(p.startswith(FOLDER + "/") for p in extension.namelist())
-            script = FOLDER + "/bin/rollback.sh"
+            script = FOLDER + "/bin/rollback-v4.sh"
             assert (extension.getinfo(script).external_attr >> 16) & 0o111
         label, writes = install(Volume(self.storage), kit, digest(kit), apply=True)
         assert label.startswith(current.number) and writes == len(unpack(kit, digest(kit)))
         assert install(Volume(self.storage), kit, digest(kit)) == (label, 0)
-        self.root = self.storage / FOLDER
+        self.attach(self.root)
+
+    def attach(self, root):
+        self.root = root
         xml = ET.parse(self.root / "config.xml")
         menu = json.loads((self.root / xml.findtext("menus/menu")).read_text())
         self.entry, = menu["items"]
-        assert self.entry["name"] == "Откатить KOReader…" and self.entry["params"] == "open"
-        assert self.entry["action"] == "./bin/rollback.sh" and self.entry["exitmenu"]
-        self.driver = self.storage / script
+        assert self.entry["name"] == "Roll Back KOReader…" and self.entry["params"] == "open"
+        assert self.entry["action"] == "./bin/rollback-v4.sh" and self.entry["exitmenu"]
+        self.driver = root / self.entry["action"]
         program = self.driver.read_text()
         # Run the same Lua probe against host SQLite. ARM builds in CI use the
         # exact two binaries from the pinned ZIP via QEMU.
@@ -87,7 +94,6 @@ class Device(Fixture):
         self.driver.write_text(program.replace("storage=/mnt/us", f"storage='{self.storage}'")
                                .replace("lock=/tmp/koreader-project.lock", f"lock='{self.lock}'")
                                .replace("ticket=/tmp/kindlehf-rollback-confirm", f"ticket='{self.ticket}'"))
-        self.tool("sync", "exit 0")
         self.tool("curl", "echo unexpected network > \"$TEST_ROOT/network\"; exit 6")
 
     def start(self, fault="", action="update_koreader", *args):
@@ -129,10 +135,14 @@ class Device(Fixture):
             if process.poll() is None:
                 self.kill(process)
 
-    def verify(self, current, other):
+    def verify(self, current, other, *, stale_usb=None):
         for name, checksum in current.hashes.items():
             assert digest((self.storage / name).read_bytes()) == checksum, name
         assert not any((self.storage / p).exists() for p in other.hashes.keys() - current.hashes.keys())
-        assert (self.usb if self.usb.exists() else self.state).read_bytes() == current.state
+        if stale_usb is None:
+            assert (self.usb if self.usb.exists() else self.state).read_bytes() == current.state
+        else:
+            assert self.usb.read_bytes() == stale_usb.state
+            assert self.state.read_bytes() == current.state
         for name, data in self.personal.items():
             assert (self.storage / name).read_bytes() == data, name

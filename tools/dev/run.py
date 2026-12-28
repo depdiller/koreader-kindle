@@ -22,7 +22,7 @@ make test                 All local core contracts
 make test MODULE=...      Module contracts plus common tests
 make ui SCENARIO=... PROFILE=...   Worktree UI, one cycle, temporary output
 make check                Full tools/check.sh on clean HEAD
-make rollback             USB, KUAL picker and Vocabulary sync for releases 36-40, optional OUTPUT=new.zip
+make rollback             Update, Start, rollback and Vocabulary sync for releases 36-41, optional OUTPUT=new.zip
 
 MODULE     {', '.join(suites.MODULES)}
 SCENARIO   {', '.join(desktop.SCENARIOS)}
@@ -80,8 +80,14 @@ def execute(target, scratch, env):
         suites.run_tests(run, cases)
     elif target == "rollback":
         run([sys.executable, "-B", "tools/test-rollback.py"])
+        os.environ.setdefault("KINDLEHF_ROLLBACK_CACHE", str(Path(scratch) / "cache"))
+        release = Path(scratch) / "release"
+        run([sys.executable, "-B", "tools/build.py", "--worktree", "--distribution",
+             "--package", "kindle.zip", "--output", str(release)])
+        archive = str(release / "kindle.zip")
+        run([sys.executable, "-B", "tools/test-rollback-install.py", archive])
         output = ["--output", env["OUTPUT"]] if env.get("OUTPUT") else []
-        run([sys.executable, "-B", "tools/check-rollback.py", *output])
+        run([sys.executable, "-B", "tools/check-rollback.py", "--distribution-zip", archive, *output])
     elif target == "check":
         check_commit(git, run)
     elif target == "ui":

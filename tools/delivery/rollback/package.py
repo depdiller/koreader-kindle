@@ -1,4 +1,4 @@
-"""Build the USB-only extension from exact, independently released packages."""
+"""Build the KUAL extension from exact, independently released packages."""
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
@@ -48,8 +48,9 @@ class Release:
     archive: ZipFile
 
     @classmethod
-    def load(cls, number, blob):
-        if digest(blob) != RELEASES[number]:
+    def load(cls, number, blob, *, expected=None):
+        archive_hash = RELEASES.get(number, expected)
+        if digest(blob) != archive_hash:
             raise ValueError(f"Expected the official KindleHF 2025.10-{number} ZIP")
         archive = ZipFile(BytesIO(blob))
         entries = archive.infolist()
@@ -69,7 +70,7 @@ class Release:
                     and p != "koreader/update_once.marker"}
         if required != hashes.keys():
             raise ValueError("Incomplete installation manifest")
-        header = f"{RELEASES[number]}  koreader-kindlehf-v2025.10-{number}.zip\n".encode()
+        header = f"{archive_hash}  koreader-kindlehf-v2025.10-{number}.zip\n".encode()
         return cls(number, header + manifest, manifest, hashes, archive)
 
 
@@ -132,20 +133,20 @@ def transition(sources, target, stock):
 
 
 def menu():
-    entry = {"name": "Откатить KOReader…", "action": "./bin/rollback.sh",
+    entry = {"name": "Roll Back KOReader…", "action": "./bin/rollback-v4.sh",
              "params": "open", "status": False, "exitmenu": True}
     return json.dumps({"items": [entry]}, ensure_ascii=False, indent=2).encode()
 
 
-def assemble(stock, newer, history=()):
+def assemble(stock, newer, history=(), *, source=SOURCE, kual=KUAL):
     profiles = [newer, compatible(stock, newer)] + [compatible(s, newer) for s in history]
     if len({s.number for s in profiles}) != len(profiles):
         raise ValueError("Duplicate rollback profile")
-    files = {"config.xml": (SOURCE / "config.xml").read_bytes(), "menu.json": menu()}
+    files = {"config.xml": (source / "config.xml").read_bytes(), "menu.json": menu()}
     script = ["#!/bin/sh", "# Includes KOReader KUAL updater modules (AGPL-3.0).", "umask 077"]
     for module in ("schema", "dialog", "picker", "catalog"):
-        name = f"bin/{module}.lua"
-        files[name] = (SOURCE / f"{module}.lua").read_bytes()
+        name = "bin/schema.lua" if module == "schema" else f"bin/{module}-v4.lua"
+        files[name] = (source / f"{module}.lua").read_bytes()
         script.append(f"{module}_hash={digest(files[name])}")
     for key, path in (("helper", "extensions/koreader/bin/libkohelper.sh"),
                       ("launcher", "koreader/koreader.sh")):
@@ -163,8 +164,8 @@ def assemble(stock, newer, history=()):
                                                 "extensions/koreader/")) or path == "koreader/koreader.sh":
             script.append(f"{checksum}  {path}")
     script.extend(["PROTECTED", "}"])
-    for folder, modules in ((KUAL, ("status", "payload", "installed", "transaction")),
-                            (SOURCE, ("backup", "catalog", "remote", "switch", "main"))):
+    for folder, modules in ((kual, ("status", "payload", "installed", "transaction")),
+                            (source, ("backup", "catalog", "remote", "switch", "main"))):
         script.extend((folder / f"{module}.sh").read_text() for module in modules)
-    files["bin/rollback.sh"] = ("\n".join(script) + "\n").encode()
-    return pack({f"{FOLDER}/{name}": data for name, data in files.items()}, {f"{FOLDER}/bin/rollback.sh"})
+    files["bin/rollback-v4.sh"] = ("\n".join(script) + "\n").encode()
+    return pack({f"{FOLDER}/{name}": data for name, data in files.items()}, {f"{FOLDER}/bin/rollback-v4.sh"})

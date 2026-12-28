@@ -25,12 +25,19 @@ def exercise(runtime, profile, output, case, choices, expected=None, error=None)
     evidence = output / profile / case
     evidence.mkdir(parents=True, exist_ok=True)
     (stage / "choices").write_text(choices)
+    picker = stage / "picker-v4.lua"
+    shutil.copyfile(PICKER, picker)
+    shutil.copyfile(PICKER.with_name("dialog.lua"), stage / "dialog-v4.lua")
+    if case in {"choose", "sync", "official", "wide"}:
+        dates = {"41": "28 Dec 2026", "40": "27 Dec 2026"}
+        (stage / "choices.dates").write_text("".join(
+            f"{n} {dates.get(n, '14 Dec 2026')}\n" for n in choices.splitlines()[1:]))
     target = stage / "choice"
     env = dict(HOME=str(stage), KO_HOME=str(stage / "scratch"), LC_ALL="C.UTF-8",
                SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software", PATH=os.defpath,
                EMULATE_READER_W=str(width), EMULATE_READER_H=str(height),
                EMULATE_READER_DPI=str(dpi), EMULATE_BW_SCREEN="1", EMULATE_BB_TYPE="BB8")
-    command = ["./luajit", DRIVER, PICKER, stage / "choices", target, case, evidence]
+    command = ["./luajit", DRIVER, picker, stage / "choices", target, case, evidence]
     result = subprocess.run(command, cwd=runtime, env=env, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, timeout=30)
     (evidence / "run.log").write_bytes(result.stdout)
@@ -52,6 +59,9 @@ def exercise(runtime, profile, output, case, choices, expected=None, error=None)
         if not any(row.split("\t")[5:10] == ["full", "0", "0", str(width), str(height)]
                    for row in trace if row.startswith("update\t1\t")):
             raise AssertionError(f"{profile} missing initial full refresh")
+        modes = [row.split("\t")[5] for row in trace if row.startswith("update\t")]
+        if modes[0] != "full" or set(modes[1:]) != {"ui"}:
+            raise AssertionError(f"{profile} unexpected picker refresh {modes}")
         probes = [line.split("\t") for line in trace if line.startswith("probe\t")]
         if [row[2] for row in probes] != frames + ["end"] or any(int(row[3]) for row in probes):
             raise AssertionError(f"{profile} incomplete refresh {probes}")
@@ -77,9 +87,10 @@ def main():
         output = args.output.resolve() if args.output else root / "evidence"
         for profile in ([args.profile] if args.profile else PROFILES_TO_TEST):
             params = (runtime, profile, output)
-            exercise(*params, "choose", "39\n38\n37\n36\n35\n34\n33\n32\n31\n30\n", b"30\n")
-            exercise(*params, "sync", "39\n38\n37\n", b"38\n")
-            exercise(*params, "official", "41\n40\n", b"40\n")
+            exercise(*params, "choose", "".join(f"{n}\n" for n in range(49, 35, -1)), b"36\n")
+            exercise(*params, "sync", "39\n38\n37\n36\n", b"38\n")
+            exercise(*params, "official", "42\n41\n40\n39\n38\n37\n36\n", b"40\n")
+            exercise(*params, "wide", "99999999\n99999998\n", b"99999998\n")
             exercise(*params, "empty", "36\n")
             for case in ("cancel", "outside", "back", "quit"):
                 exercise(*params, case, "40\n39\n")

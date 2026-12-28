@@ -89,12 +89,12 @@ class Rollback(DatabaseCases, RemoteCases, UsbCases, unittest.TestCase):
         d.state.write_bytes(self.old.state)
         d.usb.write_bytes(self.new.state)
         d.click("choose 39", "Confirm 39")
-        d.click("confirm 39", "Installed 39")
+        d.click("confirm 39", "Installed v2025.10-39")
         d.verify(self.old, self.new)
         self.assertFalse(d.usb.exists())
         d.click("confirm 39", "Prepare 39 again", True)
         d.click("choose 40", "Confirm 40")
-        d.click("confirm 40", "Installed 40")
+        d.click("confirm 40", "Installed v2025.10-40")
         d.verify(self.new, self.old)
         d.driver = d.stock
         d.tool("curl", 'while [ "$#" -gt 2 ]; do shift; done; head -1 "$TEST_ROOT/offered" > "$1"')
@@ -105,19 +105,19 @@ class Rollback(DatabaseCases, RemoteCases, UsbCases, unittest.TestCase):
     def test_older_manual_install_over_wifi(self):
         d = self.device
         d.click("choose 39", "Confirm 39")
-        d.click("confirm 39", "Installed 39")
+        d.click("confirm 39", "Installed v2025.10-39")
         d.state.rename(d.usb)
         d.state.write_bytes(self.new.state)
         d.click("status", "Verified KOReader 2025.10-39")
         d.click("choose 40", "Confirm 40")
-        d.click("confirm 40", "Installed 40")
+        d.click("confirm 40", "Installed v2025.10-40")
         d.verify(self.new, self.old)
         self.assertFalse(d.usb.exists())
 
     def test_private_profile_rejects_older_offers_and_accepts_official_release(self):
         d = self.device
         d.click("choose 39", "Confirm 39")
-        d.click("confirm 39", "Installed 39 + Sync")
+        d.click("confirm 39", "Installed v2025.10-39. Start KOReader in KUAL.")
         d.driver = d.stock
         d.install_tools()
         write(d.assets / "SHA256SUMS", self.stock39.state.splitlines(keepends=True)[0])
@@ -133,10 +133,10 @@ class Rollback(DatabaseCases, RemoteCases, UsbCases, unittest.TestCase):
         d = Device(self.root / "legacy", self.kit, self.stock39, usb=True)
         d.click("status", "39 (stock)")
         d.click("choose 40", "Confirm 40")
-        d.click("confirm 40", "Installed 40")
+        d.click("confirm 40", "Installed v2025.10-40")
         d.verify(self.new, self.stock39)
         d.click("choose 39", "Confirm 39")
-        d.click("confirm 39", "Installed 39 + Sync")
+        d.click("confirm 39", "Installed v2025.10-39. Start KOReader in KUAL.")
         d.verify(self.old, self.new)
         self.assertEqual((d.storage / DB).read_bytes(), self.new.archive.read(DB))
 
@@ -189,7 +189,7 @@ class Rollback(DatabaseCases, RemoteCases, UsbCases, unittest.TestCase):
         d.verify(self.new, self.old)
         d.click("status", "Verified KOReader 2025.10-40")
         d.click("choose 39", "Confirm 39")
-        d.click("confirm 39", "Installed 39")
+        d.click("confirm 39", "Installed v2025.10-39")
         d.verify(self.old, self.new)
 
     def test_denies_non_release_inputs(self):

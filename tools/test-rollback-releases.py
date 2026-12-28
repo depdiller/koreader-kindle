@@ -72,7 +72,7 @@ def roundtrip(root, stock, new, kit):
         print(f"Checking {start.number} -> {number}", flush=True)
         device.click("choose " + number, "Confirm " + number)
         device.verify(start, target)
-        device.click("confirm " + number, "Installed " + number)
+        device.click("confirm " + number, "Installed v2025.10-" + number)
         device.verify(target, start)
         assert device.state.read_bytes() == target.state and not device.usb.exists()
         label = "39 + Sync" if target == old else "40"

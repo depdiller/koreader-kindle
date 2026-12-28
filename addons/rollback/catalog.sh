@@ -39,7 +39,7 @@ resolve_source() {
 }
 
 list_versions() {
-    [ "$(digest "$bin/catalog.lua")" = "$catalog_hash" ] || return 1
+    [ "$(digest "$bin/catalog-v4.lua")" = "$catalog_hash" ] || return 1
     # A missing network is normal. Ignore partial pages, never follow asset URLs
     # from JSON, and keep the verified local cache available on transport errors.
     if curl -q --silent --fail --proto '=https' --tlsv1.2 --connect-timeout 3 --max-time 7 \
@@ -47,7 +47,7 @@ list_versions() {
         --output "$stage/page" 'https://api.github.com/repos/depdiller/koreader-kindle/releases?per_page=100'; then
         mv "$stage/page" "$stage/releases.json" || return 1
     fi
-    (cd "$storage/koreader" && unset LUA_INIT && ./luajit "$bin/catalog.lua" "$stage" "$source_version") ||
+    (cd "$storage/koreader" && unset LUA_INIT && ./luajit "$bin/catalog-v4.lua" "$stage" "$source_version") ||
         return 1
     if [ "$source_version" -gt 40 ]; then
         grep -Fxq "$source_version ${previous_release%% *}" "$stage/published" ||
@@ -59,8 +59,8 @@ list_versions() {
 # Use a private copy of the exact Kindle wrapper to handle the window manager,
 # input and screen restoration. Never boot reader.lua or open the user's profile.
 pick_version() {
-    [ "$(digest "$bin/picker.lua")" = "$picker_hash" ] &&
-        [ "$(digest "$bin/dialog.lua")" = "$dialog_hash" ] &&
+    [ "$(digest "$bin/picker-v4.lua")" = "$picker_hash" ] &&
+        [ "$(digest "$bin/dialog-v4.lua")" = "$dialog_hash" ] &&
         [ "$(digest "$storage/koreader/koreader.sh")" = "$launcher_hash" ] || return 1
     mkdir "$stage/home" || return 1
     sed -e 's|^    \./reader\.lua "\$@" >>crash\.log 2>\&1$|    ./luajit "$@" >>"$KO_HOME/picker.log" 2>\&1|' \
@@ -71,5 +71,5 @@ pick_version() {
         "$storage/koreader/koreader.sh" > "$stage/launcher.sh" || return 1
     grep -Fq './luajit "$@"' "$stage/launcher.sh" || return 1
     KO_HOME="$stage/home" KOREADER_PROJECT_LOCKED=1 /bin/sh "$stage/launcher.sh" --kual \
-        "$bin/picker.lua" "$stage/choices" "$stage/choice"
+        "$bin/picker-v4.lua" "$stage/choices" "$stage/choice"
 }

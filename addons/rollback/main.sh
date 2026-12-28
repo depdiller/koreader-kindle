@@ -93,7 +93,7 @@ if [ "$1" != open ]; then
         40) [ "$source_version" -lt 40 ] || stop 'Requires 2025.10-39. Check installed version.' ;;
     esac
 fi
-say "Checking installed release $source_version..."
+say "Checking KOReader v2025.10-$source_version..."
 open_transition
 if [ "$1" = choose ]; then
     now=$(date +%s) || exit 1
