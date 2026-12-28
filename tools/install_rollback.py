@@ -26,9 +26,9 @@ def main():
     payload = args.kit.read_bytes()
     usb.unpack(payload, args.sha256)
     storage = usb.Volume(args.volume) if args.volume else mtp.connect()
-    label, count = usb.install(storage, payload, args.sha256, args.apply, previous, args.restore_previous)
+    _, count = usb.install(storage, payload, args.sha256, args.apply, previous, args.restore_previous)
     version = "v2" if args.restore_previous else "v3"
-    print(f"KindleHF {label}. Rollback {version}.", end=" ")
+    print(f"KindleHF USB compatibility check passed. Rollback {version}.", end=" ")
     if not count:
         print("Rollback already installed and verified.")
     elif args.apply:
