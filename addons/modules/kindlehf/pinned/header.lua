@@ -22,8 +22,7 @@ local function fitClose(button, side)
     button:update()
 end
 
--- Keep the native face, baseline and line budget. Dictionary uses a
--- TextWidget, Translation a full-width TextBoxWidget even for short titles.
+-- Translation uses a full-width TextBoxWidget even for short titles.
 local function fitTitle(bar, available)
     local title, group = bar.title_widget, bar.inner_title_group
     if not group then return end
@@ -46,8 +45,50 @@ local function fitTitle(bar, available)
     bar.title_group:resetLayout()
 end
 
+-- Share Edit's geometry and baseline. The result count already reserves
+-- Edit's width in the overlap group. Put Pin in the same trailing inset.
+local function wordRow(view)
+    local row = view.dict_frame[1][3]
+    local group = row[1]
+    local edit, count = group[2], group[3]
+    if row._pin_painter or not edit or not edit.image then return end
+    local paint, padding = row.paintTo, count and count.padding_right
+    local status = view._vocabulary_status
+    local max_status = status and status.max_width
+    row._pin_painter = true
+    function row:paintTo(bb, x, y)
+        local enabled = not view._pin_session and not view._pin_disabled
+        local step = edit:getSize().w + 1 -- GestureRange includes the far edge.
+        local inset = enabled and step + Screen:scaleByDPI(8) or 0
+        if count then count.padding_right = padding + inset end
+        local reserved = count and count:getSize().w or edit:getSize().w + inset
+        local width = math.max(1, group:getSize().w - reserved)
+        if view._vocabulary_word_width then
+            if view._vocabulary_word_width ~= width then
+                -- Preserve room for the headword even with large result and card counts.
+                local limit = enabled and math.max(Layout.target(), width - 2 * Layout.target()) or max_status
+                if status then status:setMaxWidth(limit) end
+                view._vocabulary_word_width = width
+                view:updateVocabularyStatus(view._vocabulary_badge_count)
+            end
+        elseif group[1] and group[1].max_width ~= width then
+            group[1]:setMaxWidth(width)
+        end
+        paint(self, bb, x, y)
+        view._pin_button = nil
+        if not enabled then return end
+        local hit, glyph = edit.dimen:copy(), edit.image.dimen
+        local offset = hit.x < x + self.dimen.w / 2 and step or -step
+        hit.x = hit.x + offset
+        view._pin_button = hit
+        local cx, cy = Symbols.center(glyph)
+        Symbols.pin(bb, cx + offset, cy, false, glyph.w)
+    end
+end
+
 function Header.ordinary(view)
-    local bar = view.dict_title or view.titlebar
+    if view.dict_frame then return wordRow(view) end
+    local bar = view.titlebar
     if not bar or not bar.right_button or bar._pin_painter then return end
     local paint = bar.paintTo
     bar._pin_painter = true
@@ -67,10 +108,9 @@ function Header.ordinary(view)
         paint(self, bb, x, y)
         local glyph = button.image and button.image.dimen
         if glyph and glyph.x and glyph.x < x + self.width / 2 then offset = inset end
-        -- On Compact the stock Close ends just above the pencil. Extend
-        -- both targets into the frame border, keeping Close's flash in place.
+        -- Keep Close's flash in place when extending its hit area.
         local top = y
-        local frame = view.dict_frame or view.frame
+        local frame = view.frame
         if frame and frame.dimen and button.dimen and button.dimen.h < side then
             top = math.max(frame.dimen.y, y + button.dimen.h - side)
             local hit = button.dimen:copy()
@@ -83,7 +123,7 @@ function Header.ordinary(view)
         view._pin_button = box
         local cx, cy = Symbols.center(box)
         if glyph and glyph.y and glyph.h and glyph.h > 0 then
-            cy = glyph.y + math.floor(glyph.h / 2)
+            cy = glyph.y + math.floor(glyph.h * 0.525 + 0.5) -- mdlight/close.svg optical centre
         end
         Symbols.pin(bb, cx, cy, false, glyph and glyph.w)
     end
@@ -116,11 +156,14 @@ local function caption(session, bb, box)
     Symbols.source(bb, word, source, suffix)
 end
 
-function Header.paint(session, bb, area, config)
+function Header.layout(area, config)
+    return Geometry.header(area.w, area.y, Layout.target(), Screen:scaleByDPI(8),
+        config.channels == "both", config.switchStyle == "text")
+end
+
+function Header.paint(session, bb, area, config, hit)
     local view, channel = session.view, session.channel
-    local side, gap = Layout.target(), Screen:scaleByDPI(8)
-    local text = config.switchStyle == "text"
-    local hit = Geometry.header(area.w, area.y, side, gap, config.channels == "both", text)
+    local side = Layout.target()
     view._pin_buttons = hit
     local border = Screen:scaleByDPI(1)
     local edge = session.at_top and area.y + area.h - border or area.y
@@ -139,7 +182,7 @@ function Header.paint(session, bb, area, config)
     end
     caption(session, bb, hit.title)
     if hit.switch then
-        if text then
+        if config.switchStyle == "text" then
             local label = channel == "dict" and _("Translate") or _("Dictionary")
             Symbols.text(bb, hit.switch, label, 16, 0, false, true)
         else

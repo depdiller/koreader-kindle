@@ -1,4 +1,3 @@
-local BB = require("ffi/blitbuffer")
 local IconWidget = require("ui/widget/iconwidget")
 local TextWidget = require("ui/widget/textwidget")
 local Font = require("ui/font")
@@ -9,51 +8,16 @@ local function scale(n)
     return Screen:scaleByDPI(n)
 end
 
--- Match the ordinary TitleBar's scaleBySize icon, independent of the
--- physical tap target. mdlight/close.svg has its ink at y=10.5/20.
-local function outline(bb, cx, cy, size)
-    local black = BB.COLOR_BLACK
-    if size then
-        cy = cy + math.floor(size * 0.525 + 0.5) - math.floor(size / 2)
-    else
-        size = scale(32)
-    end
-    local radius = math.floor(size / 3 + 0.5)
-    local half = math.floor(size * 3 / 8 + 0.5)
-    local cap = math.floor(size / 4 + 0.5)
-    local body = math.floor(size / 6 + 0.5)
-    local stroke = math.max(1, math.floor(size / 17 + 0.5))
-    local stem = math.max(2, 2 * math.floor(size / 28 + 0.5))
-    local brim = cy + math.floor(size / 12 + 0.5)
-    local shoulder = brim - radius + body
-    bb:paintRect(cx - cap, cy - half, 2 * cap, stroke, black)
-    for y = cy - half + stroke, brim - 1 do
-        local edge = body + math.max(0, y - shoulder)
-        bb:paintRect(cx - edge, y, stem, 1, black)
-        bb:paintRect(cx + edge - stem, y, stem, 1, black)
-    end
-    bb:paintRect(cx - radius, brim, 2 * radius, stroke, black)
-    bb:paintRect(cx - stem / 2, brim + stroke, stem, cy + half - brim - stroke, black)
-end
-
--- Keep the pinned panel's original filled icon and geometry.
+-- Ordinary buttons follow the scaleBySize glyph of the adjacent control.
+-- The compact toolbar uses the same DPI-based icon scale as the switch.
 function Symbols.pin(bb, cx, cy, filled, size)
-    if not filled then return outline(bb, cx, cy, size) end
-    local black = BB.COLOR_BLACK
-    local stroke = scale(2)
-    local function bar(radius, y)
-        bb:paintRect(cx - scale(radius), cy + scale(y), 2 * scale(radius), stroke, black)
-    end
-    bar(9, -12)
-    bar(11, 3)
-    bb:paintRect(cx - math.floor(stroke / 2), cy + scale(4), stroke, scale(8), black)
-    local shoulder = scale(5)
-    local body = scale(6)
-    bb:paintRect(cx - body, cy - scale(11), 2 * body, scale(11), black)
-    for i = 0, shoulder - 1 do
-        local half = body + i
-        bb:paintRect(cx - half, cy - 1 + i, 2 * half, 1, black)
-    end
+    size = size or scale(30)
+    local icon = IconWidget:new{
+        icon = filled and "hl.pinned" or "hl.pin", width = size, height = size, alpha = true,
+    }
+    local half = math.floor(size / 2)
+    icon:paintTo(bb, cx - half, cy - half)
+    icon:free()
 end
 
 function Symbols.text(bb, box, label, size, offset, bold, center)

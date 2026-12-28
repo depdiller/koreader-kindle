@@ -176,4 +176,25 @@ function Draft:icon(id, layout, group)
     end
 end
 
+function Draft:additions()
+    local result = {}
+    for _, item in ipairs(self.items) do
+        if not self:location(item.id) then result[#result + 1] = item end
+    end
+    return result
+end
+
+function Draft:groupName(group)
+    if group == "m" then return self.owner == "trans" and "Title menu" or "More" end
+    if self.selection then return group == "a" and "Icons" or "Text buttons" end
+    return group == "a" and "Bottom bar" or "Upper row"
+end
+
+function Draft:option(key, choice)
+    if type(choice) == "boolean" then choice = not self.current[key] end
+    if self.current[key] == choice then return end
+    self:change(function(value) value[key] = choice end)
+    return true
+end
+
 return Draft

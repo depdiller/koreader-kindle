@@ -1,12 +1,40 @@
 -- Run against the same dialog ownership and hooks as the lookup contract.
 -- Count live windows instead of comparing unstable Lua heap measurements.
 local checks = {}
+function checks.row(group)
+    local pencil = require("ui/geometry"):new{ x = 490, y = 224, w = 61, h = 61 }
+    group[2] = { dimen = pencil, getSize = function() return pencil end,
+        image = { dimen = { x = 502, y = 224, w = 32, h = 32 } } }
+    group[3] = { padding_right = 62,
+        getSize = function(self) return { w = self.padding_right + 40 } end }
+    group[1] = { setMaxWidth = function(self, width) self.max_width = width end }
+end
+
 function checks.header(window, bar)
-    local top
-    bar.right_button.image = { dimen = { y = 173, h = 24 } }
-    bar:paintTo({ paintRect = function(_, _, y) top = top or y end }, 0, 162)
+    local canvas = {}
+    bar.right_button.image = { dimen = { y = 173, w = 24, h = 24 } }
+    bar:paintTo(canvas, 0, 162)
+    if window.dict_frame then
+        assert(not canvas.pin_y and not window._pin_button, "Pin displaced the title")
+        local row = window.dict_frame[1][3]
+        local group = row[1]
+        local pencil = group[2].dimen
+        row:paintTo({ paintRect = function() end }, 40, 224)
+        local hit = window._pin_button
+        assert(hit.x == 428 and hit.y == 224 and hit.w == pencil.w and hit.h == pencil.h)
+        assert(group[1].max_width == 328)
+        group[3].getSize = function(self) return { w = self.padding_right + 60 } end
+        row:paintTo({ paintRect = function() end }, 40, 224)
+        assert(group[1].max_width == 308 and window._pin_button.x == hit.x)
+        pencil.x, group[2].image.dimen.x = 40, 52
+        row:paintTo({ paintRect = function() end }, 40, 224)
+        assert(window._pin_button.x == 102, "Mirrored Pin overlaps Edit")
+        pencil.x, group[2].image.dimen.x = 490, 502
+        row:paintTo({ paintRect = function() end }, 40, 224)
+        return hit
+    end
     local hit = window._pin_button
-    assert(top == 173 and hit.x == 438 and hit.y == 162 and hit.w == 61 and hit.h == 61)
+    assert(canvas.pin_y == 174 and hit.x == 438 and hit.y == 162 and hit.w == 61 and hit.h == 61)
 end
 
 local function drag(reader, session)

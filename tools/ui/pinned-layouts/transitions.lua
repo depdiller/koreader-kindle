@@ -22,6 +22,7 @@ return function(test, session, active)
             return session() and session().channel == "trans" and test.top() == session().view
         end)
         assert(session().view.text:find("A safe place.", 1, true))
+        assert(session().view.scroll_text_w.width == session().column, "Translation changed text inset")
         test.shot("translated")
         local calls, stale, resume = 0
         Manager.willRerunWhenOnline = function(_, callback)

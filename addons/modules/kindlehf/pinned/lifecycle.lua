@@ -5,6 +5,7 @@ local load = ...
 local Header = load("header")
 local Input = load("input")
 local Panel = load("panel")
+local Scroll = load("scroll")
 local Refresh = load("refresh")
 local Messages = load("messages")
 local Requests = load("requests")
@@ -88,7 +89,7 @@ end
 function Ports.bind(view, pin)
     Header.ordinary(view)
     Input.attach(view, pin)
-    if view.scroll_text_w then translation(view) end
+    if view.scroll_text_w then translation(view) elseif view.update then Scroll.bind(view) end
 
     local show, close = view.onShow, view.onCloseWidget
     function view:onShow(...)

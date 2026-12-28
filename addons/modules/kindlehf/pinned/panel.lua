@@ -32,7 +32,7 @@ local function paint(self, bb)
     end
     if self.dock then center(self.dock, bb, self.dock_area) end
     -- The native article may erase the first pixel above its own bounds.
-    Header.paint(session, bb, area, self.config)
+    Header.paint(session, bb, area, self.config, self.controls)
 end
 
 local function region(top, height)
@@ -45,6 +45,7 @@ local function remember(view)
     local left = bar and bar.left_button
     view._pin_normal = {
         root = view[1], height = scroll and scroll.height,
+        width = view.scroll_text_w and scroll.width,
         row = view.dict_frame and view.dict_frame[1][3].dimen,
         title = bar and bar.dimen, menu = left and left.dimen,
         icon = left and left.image.dimen,
@@ -56,7 +57,7 @@ end
 function Panel.restore(view)
     local normal = view._pin_normal
     view[1] = normal.root
-    view._pin_normal, view._pin_buttons = nil, nil
+    view._pin_normal, view._pin_buttons, view._pin_word_room = nil, nil, nil
     local bar = view.dict_title or view.titlebar
     bar.dimen = normal.title
     if bar.left_button then
@@ -71,7 +72,7 @@ function Panel.restore(view)
         view._vocabulary_status_hit = nil
     end
     if view.context then view.context.pinned = nil end
-    Scroll.resize(view, normal.height)
+    Scroll.resize(view, normal.height, normal.width)
     Header.ordinary(view)
     UIManager:setDirty("all", function()
         if not frame.dimen or not previous then return "ui" end
@@ -107,6 +108,7 @@ local function makePanel(session, config)
     local area = region(session.at_top and 0 or Screen:getHeight() - height, height)
     local panel = WidgetContainer:new{
         dimen = area, paintTo = paint, session = session, config = config, dock = dock,
+        controls = Header.layout(area, config),
     }
     local top = area.y + target
     local bottom = area.y + height - dock_h
@@ -120,7 +122,17 @@ local function makePanel(session, config)
     if not special then
         local body = view.definition_widget or view.textw
         local inset = view.textw and 2 * (view.text_margin + view.text_padding) or 0
-        Scroll.resize(view, math.max(1, bottom - top - inset))
+        -- Both channels share the dictionary's reading column. Retain the
+        -- native article and button widths across ordinary lookups.
+        session.column = view.content_width or session.column
+        view._pin_word_room = panel.controls.title.w - target -- leave room for a saved word
+        local width
+        if view.scroll_text_w and view._pin_normal.width then
+            width = math.min(view._pin_normal.width, session.column or area.w - 2 * target)
+        elseif view.stw_widget and bottom - top > minimum then
+            inset = math.min(Screen:scaleByDPI(12), bottom - top - minimum)
+        end
+        Scroll.resize(view, math.max(1, bottom - top - inset), width)
         panel.body, panel[#panel + 1] = body, body
         if not extra and view.original_preview then view.original_preview.dimen = nil end
     end

@@ -31,9 +31,7 @@ function Label:init()
     self.dimen = { w = self.width or math.ceil(#text * (advance or size * 0.53)),
         h = self.height or math.ceil((breaks + 1) * size * 1.3) }
 end
-for _, name in ipairs({ "textwidget", "textboxwidget", "iconwidget" }) do
-    loaded["ui/widget/" .. name] = Label
-end
+loaded["ui/widget/textwidget"], loaded["ui/widget/textboxwidget"], loaded["ui/widget/iconwidget"] = Label, Label, Label
 local Parent = { shown = true }
 local manager = { setDirty = no, unschedule = no, nextTick = function(_, fn) fn() end }
 function manager:isWidgetShown(widget) return widget.shown end
@@ -132,14 +130,16 @@ local function scenario()
     press("showPin", "cancel", "back", "cancel", "discard")
     choices[1].callback()
     assert(not api.get().showPin and not get("apply").enabled)
+    assert(current.buttontable.container[1][1][1].text == "Bottom bar" and not get("prev_dict").enabled)
     press("pinned")
+    local height = current.movable[1]:getSize().h
     assert(not get("both").enabled and not current:getButtonById("clearTap"))
     press("showPin", "text", "trans", "showPin", "showPin")
-    assert(not get("icon").enabled and not get("text").enabled)
+    assert(not get("icon").enabled and not get("text").enabled and current.movable[1]:getSize().h == height)
     press("both")
     assert(get("text").label_container[1][1].checked)
     press("done", "add", "add_word", "earlier")
-    assert(current.buttons[1][1].id == "edit_word" and current.buttons[1][1].selected)
+    assert(current.buttons[1][2].id == "edit_word" and current.buttons[1][2].selected)
     press("appearance", "gestures", "done", "preview")
     assert(get("sample_word").text == "Copy definition")
     press("sample_word")
@@ -193,7 +193,7 @@ local function scenario()
     press("draft", "edit", "edit_note", "move_m", "done", "preview", "edit", "apply")
     assert(api.custom("clip") and api.custom("article") and api.custom("book"))
     open("dict", "add", "add_find", "move_b", "done", "edit_find", "remove", "undo")
-    press("edit_find", "move_m", "done", "edit_vocab", "move_m", "done")
+    press("edit_find", "move_m", "done", "edit_find", "done", "edit_vocab", "move_m", "done")
     press("add", "add_highlight", "move_m", "done", "add", "add_word", "move_m", "done")
     current:onClose()
     press("discard")
@@ -216,11 +216,11 @@ local function scenario()
     press("draft", "apply")
     assert(store.showPin and api.custom("dict") and not Parent._kindle_layout_editor)
     open("trans", "pinned", "trans", "done", "preview")
-    assert(get("status") and not current:getButtonById("switch"))
+    assert(get("more") and not current:getButtonById("switch") and not current:getButtonById("status"))
     assert(current.buttons[3][1].label_padding == math.ceil(loaded.kindle_action_layout.target() / 4))
     press("apply")
     open("dict", "preview")
-    assert(not current:getButtonById("status"))
+    assert(not current:getButtonById("switch"))
     press("edit", "pinned", "showPin", "done", "apply")
     open("trans", "undo", "apply")
     assert(store.channels == "both" and not store.showPin and api.custom("dict"))

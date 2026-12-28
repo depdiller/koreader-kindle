@@ -52,8 +52,7 @@ local function project(page, scope, layout, trigger)
         return trigger
     end
     local width = page.width - Layout.menuFrameWidth()
-    if owner == "dict" and page.name == "preview" then
-        -- Only Preview includes the fixed arrows for a multi-result article.
+    if owner == "dict" then
         local rtl = Bidi.mirroredUILayout()
         local function arrow(id, name)
             local button = page:button(id, nil, nil, false)
@@ -119,52 +118,35 @@ local function append(page, actions)
     end
 end
 
-local function header(page, draft, value, switch, menu)
-    local owner = draft.owner
-    local enabled = value.showPin and (value.channels == "both" or value.channels == owner)
-    local row = {}
-    if menu then row[1] = menu end
-    if enabled then
-        row[#row + 1] = page:button("status", "Pinned panel", function() end, false)
-    end
-    if enabled and value.channels == "both" then
-        local target = owner == "dict" and "Translate" or "Dictionary"
-        local button = page:button("switch", target, switch)
-        if value.switchStyle == "icon" then
-            button.text = nil
-            button.icon = owner == "dict" and "hl.translate" or "hl.dict"
-            button.width = Layout.target()
-            button.hold_callback = function() explain(page, target) end
+local function bars(page, scope, rows, hint)
+    local previous
+    for i, row in ipairs(rows) do
+        local group = scope.selection and (row[1].icon and "a" or "b")
+            or (i == #rows and "a" or "b")
+        if group ~= previous then
+            local active = page.name == "detail" and scope:location(page.arg)
+            page:section(scope:groupName(group), (active == group or not active and i == 1) and hint or nil)
         end
-        row[#row + 1] = button
+        append(page, row)
+        previous = group
     end
-    if #row > 0 then table.insert(page.rows, row) end
 end
 
 local function preview(page, draft, state)
     state = state or { original = false }
     local value = state.original and draft.original or draft.current
     local scope = draft
-    local layout = value.layout
-    local title = page.session.title
+    local layout, title = value.layout, page.session.title
     if state.other then
-        local owner = draft.owner == "dict" and "trans" or "dict"
-        scope = draft.new(owner, draft.api, {})
+        scope = draft.new(draft.owner == "dict" and "trans" or "dict", draft.api, {})
         layout = scope.current.layout
-        title = owner == "dict" and "Dictionary" or "Translation"
+        title = scope.owner == "dict" and "Dictionary" or "Translation"
     end
     local function change(original, other, menu)
         page:show("preview", { original = original, other = other, menu = menu })
     end
-    local function showMenu()
-        change(state.original, state.other, true)
-    end
-    local menu = scope.owner == "trans" and "Menu" or "More"
+    local menu = scope:groupName("m")
     page.title = title .. "  ·  Preview"
-    if scope.owner == "dict" and not state.menu then
-        page.title = page.title .. "\nMultiple results, without plugin buttons"
-    end
-    if state.menu then page.title = page.title .. "  ·  " .. menu end
     local function tab(key, text, original)
         local button = page:button(key, text, function()
             if state.original ~= original then change(original, false, false) end
@@ -174,27 +156,44 @@ local function preview(page, draft, state)
         return button
     end
     page:add(tab("original", "Original", true), tab("draft", "Draft", false))
-    local trigger = page:button("more", menu, showMenu)
+    local trigger = page:button("more", menu, function() change(state.original, state.other, true) end)
     local rows, entries = project(page, scope, layout, trigger)
     if state.menu then
+        page:section(menu)
         for _, entry in ipairs(entries) do
-            page:add(sample(page, scope, layout, entry.layout_id))
+            local button = sample(page, scope, layout, entry.layout_id)
+            button.align = "left"
+            page:add(button)
         end
-    else
-        if scope.pinned then
-            local menuButton = scope.owner == "trans" and #entries > 0 and trigger
-            header(page, scope, value, function()
-                change(state.original, not state.other, false)
-            end, menuButton)
-        end
-        for _, row in ipairs(rows) do append(page, row) end
-    end
-    if state.menu then
         page:add(page:button("back", "Back", function() change(state.original, state.other, false) end))
     else
+        local dict = scope.owner == "dict"
+        local pinned = scope.pinned and value.showPin and (value.channels == "both" or value.channels == scope.owner)
+        local header = {}
+        if scope.owner == "trans" and #entries > 0 then
+            trigger.sample = "appbar.menu"
+            header[1] = trigger
+        end
+        local target = dict and "Translate" or "Dictionary"
+        if pinned and value.channels == "both" then
+            local button = page:button("switch", target, function() change(state.original, not state.other) end)
+            if value.switchStyle == "icon" then
+                button.icon, button.text = dict and "hl.translate" or "hl.dict", nil
+                button.hold_callback = function() explain(page, target) end
+            end
+            header[#header + 1] = button
+        end
+        if #header > 0 then
+            page:section(pinned and "Pinned panel" or "Header", pinned and value.channels == "both"
+                and "Switch to " .. target or nil)
+            page:add(unpack(header))
+        elseif pinned then
+            page.title = title .. "  ·  Preview  ·  Pinned"
+        end
+        bars(page, scope, rows, dict and "Multiple results" or nil)
         page:add(page:button("edit", "Edit", "overview"),
             page:button("apply", "Apply", function() page:apply() end, draft:dirty() and not state.original))
     end
 end
 
-return { preview = preview, project = project, append = append }
+return { preview = preview, project = project, append = append, bars = bars }

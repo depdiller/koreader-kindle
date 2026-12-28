@@ -1,17 +1,10 @@
 local UIManager = require("ui/uimanager")
 local Screen = require("device").screen
 local ButtonDialog = require("ui/widget/buttondialog")
-local CheckMark = require("ui/widget/checkmark")
-local RadioMark = require("ui/widget/radiomark")
-local HorizontalGroup = require("ui/widget/horizontalgroup")
-local HorizontalSpan = require("ui/widget/horizontalspan")
-local IconWidget = require("ui/widget/iconwidget")
-local Underline = require("ui/widget/container/underlinecontainer")
-local Black = require("ffi/blitbuffer").COLOR_BLACK
-local Size = require("ui/size")
 local Layout = require("kindle_action_layout")
 local Windows = require("kindle_dialog_ownership")
-local Page = {}
+local Widgets = dofile(require("datastorage"):getDataDir() .. "/patches/kindlehf/layout-editor/widgets.lua")
+local Page = { section = Widgets.section }
 Page.__index = Page
 
 function Page:active()
@@ -24,61 +17,14 @@ function Page:button(id, text, action, enabled)
         height = Layout.buttonHeight(), font_size = 18, font_bold = false,
         callback = function()
             if enabled == false or not self:active() then return end
-            if type(action) == "string" then
-                self:show(action)
-            else
-                action()
-            end
+            if type(action) == "string" then return self:show(action) end
+            action()
         end,
     }
 end
 
 function Page:add(...)
     table.insert(self.rows, { ... })
-end
-
-function Page:line(id, text, action, enabled)
-    local button = self:button(id, text, action, enabled)
-    button.menu_style = true
-    self:add(button)
-    return button
-end
-
-local function glyph(name)
-    local size = Screen:scaleBySize(32)
-    return IconWidget:new{ icon = name, width = size, height = size }
-end
-
--- Keep the mark and label in the same focus and gesture target.
-local function prefix(button, spec)
-    local first
-    if spec.mark then
-        local widget = spec.radio and RadioMark or CheckMark
-        first = widget:new{ checked = spec.checked, enabled = spec.enabled }
-    elseif spec.sample then
-        first = glyph(spec.sample)
-    else
-        return
-    end
-    local container = button.label_container
-    local group = HorizontalGroup:new{
-        first,
-        HorizontalSpan:new{ width = Size.padding.default },
-        button.label_widget,
-    }
-    if group:getSize().w <= container.dimen.w then
-        container[1] = group
-        -- Invert the whole decorated label together during tap feedback.
-        button.frame.radius = 0
-        if spec.examples then
-            local example = HorizontalGroup:new{
-                group,
-                HorizontalSpan:new{ width = Size.padding.large },
-                glyph(spec.examples[1]), glyph(spec.examples[2]),
-            }
-            if example:getSize().w <= container.dimen.w then container[1] = example end
-        end
-    end
 end
 
 function Page:close()
@@ -98,19 +44,16 @@ end
 
 function Page:apply()
     local ok, reason = self.draft:apply()
-    if ok then
-        self:close()
-    else
-        self:show("error", reason)
-    end
+    if ok then return self:close() end
+    self:show("error", reason)
 end
 
 local function watchViewport(page, dialog)
-    local w, h = Screen:getWidth(), Screen:getHeight()
-    local rotation = Screen:getRotationMode()
+    local w, h, rotation = Screen:getWidth(), Screen:getHeight(), Screen:getRotationMode()
     local function resize()
         if page:active() and (Screen:getWidth() ~= w or Screen:getHeight() ~= h
                 or Screen:getRotationMode() ~= rotation) then
+            page.session.previewTop = nil
             page:show(page.name, page.arg)
         end
     end
@@ -118,13 +61,19 @@ local function watchViewport(page, dialog)
         UIManager:unschedule(resize)
         UIManager:nextTick(resize)
     end
-    dialog.onScreenResize = changed
-    dialog.onSetRotationMode = changed
+    dialog.onScreenResize, dialog.onSetRotationMode = changed, changed
 end
 
-local function draw(page)
+local function build(session, name, arg)
+    local width, limit = Layout.editorWidth(session.draft.owner, name, arg)
+    local page = setmetatable({
+        session = session, draft = session.draft, name = name, arg = arg,
+        width = width, selection_width = limit or width,
+        rows = {}, sections = {},
+    }, Page)
+    session.pages[name](page, session.draft, arg)
     local dialog = ButtonDialog:new{
-        title = page.title, width = page.width, buttons = page.rows,
+        title = page.title, width = page.width, buttons = page.rows, use_info_style = false,
         onClose = function()
             if page:active() then page:back() end
             return true
@@ -133,37 +82,45 @@ local function draw(page)
             UIManager:setDirty(nil, function() return "ui", closing:getContentSize() end)
         end,
     }
-    for i, row in ipairs(page.rows) do
-        for j, spec in ipairs(row) do
-            local button = dialog.buttontable.buttons_layout[i][j]
-            prefix(button, spec)
-            if spec.selected then
-                local container = button.label_container
-                container[1] = Underline:new{ color = Black, padding = 0, container[1] }
-            end
-        end
-    end
+    Widgets.decorate(page, dialog)
     page.dialog = dialog
-    watchViewport(page, dialog)
-    local session = page.session
-    if not session.parent then Windows.close(session.dialog) end
-    session.dialog = dialog
-    Windows.show(session.parent, dialog, "_kindle_layout_editor")
-    Layout.refresh.shown(dialog)
-    return dialog
+    return page
+end
+
+-- The two versions can have different row counts. Centre the larger one,
+-- then reuse its top edge so the tabs stay under the reader's finger.
+local function anchorPreview(page)
+    local session, arg = page.session, page.arg or {}
+    if page.name ~= "preview" or arg.other or arg.menu then
+        session.previewTop = nil
+        return
+    end
+    if not session.previewTop then
+        local height = page.dialog.movable[1]:getSize().h
+        if page.draft:dirty() then
+            local other = build(session, "preview", { original = not arg.original })
+            height = math.max(height, other.dialog.movable[1]:getSize().h)
+            other.dialog:free()
+        end
+        session.previewTop = math.max(0, math.floor((Screen:getHeight() - height) / 2))
+    end
+    local x = math.floor((Screen:getWidth() - page.width) / 2)
+    local point = { x = x, y = session.previewTop, w = page.width, h = 0 }
+    page.dialog.movable.anchor = function() return point, true end
 end
 
 function Page:show(name, arg)
     local session = self.session
     if session.pinOnly and name == "overview" then name = "pinned" end
-    local width, limit = Layout.editorWidth(session.draft.owner, name, arg)
-    local page = setmetatable({
-        session = session, draft = session.draft, name = name, arg = arg,
-        width = width, selection_width = limit or width,
-        rows = {},
-    }, Page)
-    session.pages[name](page, session.draft, arg)
-    return draw(page)
+    local page = build(session, name, arg)
+    local dialog = page.dialog
+    anchorPreview(page)
+    watchViewport(page, dialog)
+    if not session.parent then Windows.close(session.dialog) end
+    session.dialog = dialog
+    Windows.show(session.parent, dialog, "_kindle_layout_editor")
+    Layout.refresh.shown(dialog)
+    return dialog
 end
 
 return function(Draft, pages)
@@ -181,19 +138,10 @@ return function(Draft, pages)
             page:button("discard", "Discard", function() page:close() end))
     end
 
-    function pages.error(page, draft, message)
-        page.title = message or "Could not apply changes."
-        page:add(page:button("back", "Back", "overview"))
-    end
-
     local previous = {}
     return function(api, owner, title, parent)
-        local session = {
-            parent = parent, title = title, pages = pages,
-            pinOnly = owner == "pin",
-            draft = Draft.new(owner, api, previous),
-        }
-        local start = setmetatable({ session = session }, Page)
-        return start:show("overview")
+        local session = { parent = parent, title = title, pages = pages,
+            pinOnly = owner == "pin", draft = Draft.new(owner, api, previous) }
+        return setmetatable({ session = session }, Page):show("overview")
     end
 end

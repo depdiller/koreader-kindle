@@ -1,5 +1,4 @@
 -- Exercise the late hooks, geometry, event routing and real dialog ownership.
--- Only the platform, text renderer, lookup service and EPUB host are stand-ins.
 package.path = "runtime/kindlehf-v2025.10/koreader/frontend/?.lua;" .. package.path
 local loaded = package.loaded
 local function noop() end
@@ -46,7 +45,7 @@ function ui:close(w)
 end
 loaded["ui/uimanager"] = ui
 local fake = Widget:extend{ free = noop, dimen = Geom:new{ w = 500, h = 68 } }
-function fake:paintTo() paint[self.text or ""] = true end
+function fake:paintTo(bb, x, y) paint[self.text or ""] = true; if self.icon == "hl.pin" then bb.pin_y = y end end
 for _, name in ipairs{ "textwidget", "iconwidget", "infomessage", "buttontable", "inputdialog" } do
     loaded["ui/widget/" .. name] = fake
 end
@@ -65,6 +64,7 @@ local function scroll(h)
         scrollToRatio = function(_, ratio) box.page_number = 1 + math.floor(8 * ratio) end,
     }
 end
+local checkPin = dofile("tools/ui/pinned-layouts/lifetime.lua")
 local Quick = Container:extend{}
 function Quick:init()
     self._book_selection = self.highlight and self.highlight.selected_text
@@ -80,6 +80,7 @@ function Quick:init()
         end
     end
     self.dict_title, self.dict_frame = title(), { { [3] = row } }
+    checkPin.row(row[1])
     self.definition_widget, self.movable = fake:new{}, {}
     self.button_table, self.text_widget = fake:new{}, scroll(300)
     self.lookupword, self.displayword = self.word, self.word
@@ -139,9 +140,8 @@ settings.showPin = true
 Dictionary.reply()
 local view = Dictionary.dict_window
 assert(not session() and view._pin_origin.selection == silver)
-local checkPin = dofile("tools/ui/pinned-layouts/lifetime.lua")
-checkPin.header(view, view.dict_title)
-gesture(view, 468, 185)
+local hit = checkPin.header(view, view.dict_title)
+gesture(view, hit.x + 30, hit.y + 30)
 assert(session().selection == silver and draw() == view and hooks[1] == "attach" and session().height == 276)
 for key, center in pairs{ menu = 36, switch = 357, pin = 426, size = 495, close = 564 } do
     local hit = view._pin_buttons[key]
@@ -221,7 +221,7 @@ assert(pin.toggle(view) and not session() and view.shown and hooks[2] == "detach
 assert(not view.dict_frame[1][3].dimen)
 assert(pin.toggle(view) and not loaded.kindle_button_layouts.apply(nil) and session())
 assert(loaded.kindle_button_layouts.apply({ showPin = false, channels = "both" }))
-view.dict_title:paintTo({ paintRect = noop }, 0, 20)
+view.dict_frame[1][3]:paintTo({ paintRect = noop }, 0, 20)
 assert(not session() and not view._pin_button and view.shown)
 settings.showPin = true
 assert(pin.toggle(view) and pin.lookup(reader, "dict", "absent", nil))

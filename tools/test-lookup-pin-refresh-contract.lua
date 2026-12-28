@@ -55,6 +55,43 @@ local widget = { init = fail, scroll_callback = dirty, free = function() end,
 assert(not pcall(scroll.fit, { scroll_text_w = widget, textw = {} }, 99, { ratio = 0 }))
 assert(widget.scroll_callback == dirty)
 
+-- Alternating headwords: update starts with the previous lookup_word_text.
+local loaded = package.loaded
+loaded["ui/font"] = { getFace = function() end }
+loaded["ui/widget/textwidget"] = { new = function(_, spec)
+    assert(spec.text == "begins")
+    return { free = function() end, isTruncated = function() return spec.max_width < 60 end }
+end }
+loaded["ffi/util"] = { template = function(label, word) return (label:gsub("%%1", word)) end }
+loaded.gettext = function(label) return label end
+for _, html in ipairs{ false, true } do
+    local body = html and "<p>Example</p>" or "Example"
+    local native = body .. (html and "<br/>_______<br/>" or "\n_______\n") .. "(query : begins)"
+    local view = {
+        _pin_session = {}, _pin_word_room = 100, dict_frame = {}, is_html = html,
+        results = { { definition = body }, { definition = "Other" } }, word = "begins",
+        lookup_word_text = {}, update = function(self)
+            if self.fail then fail() end
+            self.lookup_word_text.text = self.displayword
+            return self.definition
+        end,
+    }
+    scroll.bind(view)
+    local function change(i, title, source)
+        view.dict_index, view.displayword, view.definition = i, title, source
+        local shown = view:update()
+        assert(view.definition == source)
+        return shown
+    end
+    assert(change(1, "begins", native) == body and change(2, "begin", "Other") == "Other")
+    assert(change(1, "begins", native) == body and change(1, "begin", native) == native)
+    assert(change(1, "begins", native .. "!") == native .. "!")
+    view._pin_word_room = 50
+    assert(change(1, "begins", native) == native)
+    view._pin_word_room, view.fail = 100, true
+    assert(not pcall(view.update, view) and view.definition == native)
+end
+
 local before = { x = 70, y = 52, w = 36, h = 30 }
 local after = { x = 110, y = 52, w = 40, h = 30 }
 function before:combine(other) assert(other == after) return "pair" end
