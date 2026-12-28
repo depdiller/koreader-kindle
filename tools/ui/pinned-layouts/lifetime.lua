@@ -57,14 +57,18 @@ function checks.stress(reader, pin, dictionary, Quick)
         seen[session.view] = true
     end
     local accepted = h.selected_text
-    dictionary.lookup_progress_msg = { invisible = true }
+    local old = require("ui/widget/widget"):new{ invisible = true }
+    require("ui/uimanager"):show(old)
+    dictionary.lookup_progress_msg = old
     change(1001)
+    old.invisible = false
     local stale = dictionary.reply
     dictionary.lookup_progress_msg = { invisible = true }
     change(1002)
     local dismiss = dictionary.dismissLookupInfo
     dictionary.dismissLookupInfo = function() error("dismissed a newer search") end
     stale()
+    assert(not old.shown, "orphaned search dialog")
     dictionary.dismissLookupInfo, dictionary.lookup_progress_msg = dismiss, nil
     h:clear() -- ReaderDictionary cancels the last queued search.
     dictionary.done()

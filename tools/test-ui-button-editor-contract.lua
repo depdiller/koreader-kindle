@@ -89,7 +89,6 @@ local function press(...)
         assert(b.enabled and b:onTapSelectButton(), id)
     end
 end
-
 local function scenario()
     local reader, files = menu("reader"), menu("filemanager")
     loaded["apps/reader/modules/readermenu"] = reader
@@ -218,6 +217,7 @@ local function scenario()
     assert(store.showPin and api.custom("dict") and not Parent._kindle_layout_editor)
     open("trans", "pinned", "trans", "done", "preview")
     assert(get("status") and not current:getButtonById("switch"))
+    assert(current.buttons[3][1].label_padding == math.ceil(loaded.kindle_action_layout.target() / 4))
     press("apply")
     open("dict", "preview")
     assert(not current:getButtonById("status"))

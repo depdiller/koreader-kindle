@@ -24,6 +24,7 @@ local function sample(page, draft, layout, id)
     local button = page:button((preview and "sample_" or "edit_") .. id, label, onTap)
     button.selected = page.arg == id
     button.layout_id = id
+    if id == "translation" then button.label_padding = math.ceil(Layout.target() / 4) end
     button.font_bold = id == "save" or id == "vocab"
     if id == "highlight" then
         button.min_width = Layout.measure({ text = _("Unhighlight"), font_size = 18 }, Layout.target())

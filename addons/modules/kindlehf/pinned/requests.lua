@@ -5,6 +5,7 @@ local Geometry = load("geometry")
 local Refresh = load("refresh")
 local Requests = {}
 local requests = setmetatable({}, { __mode = "k" })
+local progress = setmetatable({}, { __mode = "kv" })
 
 local function marker(text, selection, current, cancel)
     -- ReaderDictionary carries the close callback through Trapper, presets
@@ -21,7 +22,7 @@ end
 -- Keep the last tap, but let Close interrupt immediately. Keep native cancel
 -- and never run two searches against the same ReaderDictionary at once.
 local function watch(message, reader, request)
-    message._kindle_lookup = request
+    progress[request] = message
     local native = message.handleEvent
     function message:handleEvent(event)
         local ges = event.handler == "onGesture" and event.args[1]
@@ -158,8 +159,10 @@ function Requests.install(pin, Dictionary, QuickLookup)
         local request = requests[done]
         if request and (not request.current() or request.selection and
                 source.ui.highlight.selected_text ~= request.selection) then
-            local message = source.lookup_progress_msg
-            if message and message._kindle_lookup == request then source:dismissLookupInfo() end
+            local message = progress[request]
+            if message and source.lookup_progress_msg == message then
+                source:dismissLookupInfo()
+            elseif Windows.isActive(message) then Windows.close(message) end
             return true
         end
     end
