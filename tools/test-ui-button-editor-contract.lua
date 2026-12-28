@@ -82,9 +82,7 @@ local source = dofile
 function dofile(path)
     return source((path:gsub("^addons/patches/kindlehf/", "addons/modules/kindlehf/")))
 end
-local function get(id)
-    return assert(current:getButtonById(id), current.title .. " missing " .. id)
-end
+local function get(id) return assert(current:getButtonById(id), current.title .. " missing " .. id) end
 local function press(...)
     for _, id in ipairs({ ... }) do
         local b = get(id)
@@ -138,7 +136,7 @@ local function scenario()
     press("pinned")
     assert(not get("both").enabled and not current:getButtonById("clearTap"))
     press("showPin", "text", "trans", "showPin", "showPin")
-    assert(not current:getButtonById("icon"))
+    assert(not get("icon").enabled and not get("text").enabled)
     press("both")
     assert(get("text").label_container[1][1].checked)
     press("done", "add", "add_word", "earlier")
@@ -185,10 +183,13 @@ local function scenario()
     press("appearance", "appearance", "done")
     assert(not get("apply").enabled)
     press("edit_lookup", "appearance", "done", "edit_note", "appearance", "done")
+    dofile("tools/ui/pinned-layouts/editor.lua")(press, get, store, function() return current end, advance)
     press("edit_copy", "appearance", "done", "preview")
-    assert(get("cancel_selection").text == "Cancel selection" and not current:getButtonById("sample_save"))
-    if advance then assert(current.buttontable.width == 580 and get("sample_copy")) end
-    press("more", "sample_save", "back", "original")
+    local native = w - screen:scaleBySize(30) - 2 * require("ui/size").padding.default
+    assert(current.buttontable.width == native and get("cancel_selection").text == "Cancel selection")
+    if w > h then assert(get("sample_save") and not current:getButtonById("more"))
+    else press("more", "sample_save", "back") end
+    press("original")
     assert(get("cancel_selection") and get("sample_save") and not current:getButtonById("more"))
     press("draft", "edit", "edit_note", "move_m", "done", "preview", "edit", "apply")
     assert(api.custom("clip") and api.custom("article") and api.custom("book"))
@@ -233,8 +234,7 @@ local function scenario()
     press("back", "cancel", "discard")
     print(("Button editor: %dx%d at %d dpi passed, tallest dialog %d px"):format(w, h, dpi, max_height))
 end
--- At 580 inner pixels and 8 px advance the four labels fit only without Cancel.
-for _, profile in ipairs({ { 600, 800, 160 }, { 628, 800, 160, 8 }, { 1272, 1696, 300 }, { 1696, 1272, 300 } }) do
+for _, profile in ipairs({ { 600, 800, 160 }, { 600, 800, 160, 10 }, { 628, 800, 160, 8 }, { 1272, 1696, 300 }, { 1696, 1272, 300 } }) do
     w, h, dpi, advance = unpack(profile)
     scenario()
 end

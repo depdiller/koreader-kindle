@@ -76,7 +76,8 @@ function Draft:apply()
     if self.api ~= package.loaded.kindle_button_layouts then
         return nil, "Settings changed. Reopen this layout."
     end
-    local config = self.api.get()
+    local config, problem = self.api.readForEdit()
+    if not config then return nil, problem end
     if not equal(snapshot(self.owner, config), self.original) then
         return nil, "Settings changed. Reopen this layout."
     end

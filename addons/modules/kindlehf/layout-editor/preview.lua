@@ -73,7 +73,7 @@ local function project(page, scope, layout, trigger)
     if scope.selection then
         -- Keep the same icon grid and label pairs as the native selection popup.
         local primary = #groups[1]
-        groups = Layout.selectionRows(groups[1], groups[2], page.width, nil, owner == "article")
+        groups = Layout.selectionRows(groups[1], groups[2], page.selection_width, nil, owner == "article")
         if flip then
             local moved = {}
             while primary > 0 do

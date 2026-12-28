@@ -161,7 +161,7 @@ end
 function Pages.pinned(page, draft)
     local value = draft.current
     page.title = "Pinned panel  ·  Dictionary and Translation\n"
-        .. "Tap words to look up. Swipe the title to move."
+        .. "Tap a word. Swipe the title up or down."
     local function option(key, text, choice, enabled)
         local checked = value[key] == choice
         local radio = type(choice) == "string"
@@ -179,11 +179,10 @@ function Pages.pinned(page, draft)
     for _, mode in ipairs({ "both", "dict", "trans" }) do
         option("channels", channels[mode], mode, value.showPin)
     end
-    if value.showPin and value.channels == "both" then
-        local icon = option("switchStyle", "Switch button as icon", "icon")
-        icon.examples = { "hl.translate", "hl.dict" }
-        option("switchStyle", "Switch button as text", "text")
-    end
+    local both = value.showPin and value.channels == "both"
+    local icon = option("switchStyle", "Switch button as icon", "icon", both)
+    if both then icon.examples = { "hl.translate", "hl.dict" } end
+    option("switchStyle", "Switch button as text", "text", both)
     if page.session.pinOnly then
         page:add(page:button("cancel", "Cancel", function() page:back() end),
             page:button("apply", "Apply", function() page:apply() end, draft:dirty()))

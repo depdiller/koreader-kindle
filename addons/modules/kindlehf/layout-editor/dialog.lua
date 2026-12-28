@@ -156,9 +156,10 @@ end
 function Page:show(name, arg)
     local session = self.session
     if session.pinOnly and name == "overview" then name = "pinned" end
+    local width, limit = Layout.editorWidth(session.draft.owner, name, arg)
     local page = setmetatable({
         session = session, draft = session.draft, name = name, arg = arg,
-        width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.94),
+        width = width, selection_width = limit or width,
         rows = {},
     }, Page)
     session.pages[name](page, session.draft, arg)

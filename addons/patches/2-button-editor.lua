@@ -15,7 +15,7 @@ local menu_id = "kindlehf_button_layouts"
 
 local function available()
     local api = package.loaded.kindle_button_layouts
-    return type(api) == "table" and api.get and api.apply and api.catalog and api.defaults
+    return type(api) == "table" and api.get and api.readForEdit and api.apply and api.catalog and api.defaults
         and package.loaded.kindle_action_layout and package.loaded.kindle_dialog_ownership
 end
 
