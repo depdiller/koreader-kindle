@@ -87,7 +87,6 @@ local source = dofile
 function dofile(path)
     return source((path:gsub("^addons/patches/kindlehf/", "addons/modules/kindlehf/")))
 end
-
 local function get(id)
     return assert(current:getButtonById(id), current.title .. " missing " .. id)
 end
@@ -122,9 +121,10 @@ local function scenario()
         press(...)
     end
     for _, target in ipairs({ reader, files }) do
-        target.tabs = { { id = "tools" } }
+        local moved = {}
+        target.tabs = { { id = "setting" }, { id = "tools", { id = "taps_and_gestures", sub_item_table = moved } } }
         target:setUpdateItemTable()
-        assert(#target.tab_item_table[1] == 0)
+        assert(#target.tab_item_table[1] == 0 and #moved == 1 and #moved[1].sub_item_table == 5)
         target.tabs = nil
         target.order["KOMenu:disabled"] = { "kindlehf_button_layouts" }
         target:setUpdateItemTable()
