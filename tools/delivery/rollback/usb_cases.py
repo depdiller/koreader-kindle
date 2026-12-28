@@ -1,9 +1,12 @@
 """Regression cases for mounted storage and calibre's MTP object interface."""
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from delivery.device.update_data import STATE, write
 from .mtp import Mtp, open_kindle
-from .package import FOLDER, digest
+from .package import FOLDER, ROOT, digest
 from .usb import PROBES, Volume, install, unpack
 from .upgrade_cases import UpgradeCases
 
@@ -55,6 +58,21 @@ class UsbCases(UpgradeCases):
     @property
     def usb_files(self):
         return unpack(self.kit, digest(self.kit))
+
+    def test_usb_check_does_not_claim_a_release_from_shared_files(self):
+        volume = self.root / "volume41"
+        for path in self.new.hashes:
+            write(volume / path, self.new.archive.read(path))
+        # Releases 40 and 41 have identical files at all four USB probe paths.
+        write(volume / STATE, f"{'f'*64}  koreader-kindlehf-v2025.10-41.zip\n".encode() + self.new.manifest)
+        kit = self.root / "kit.zip"
+        kit.write_bytes(self.kit)
+        output = subprocess.check_output([sys.executable, "-B", ROOT / "tools/install_rollback.py",
+                                          kit, "--sha256", digest(self.kit), "--volume", volume], text=True)
+        self.assertIn("USB compatibility check passed", output)
+        self.assertNotIn("KindleHF 40", output)
+        self.assertIn("Dry run", output)
+        self.assertFalse((volume / FOLDER).exists())
 
     def test_device_selection_and_storage(self):
         raw = FakeMtp(self.new)
