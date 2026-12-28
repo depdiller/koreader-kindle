@@ -190,7 +190,7 @@ return function(Draft, pages)
         local session = {
             parent = parent, title = title, pages = pages,
             pinOnly = owner == "pin",
-            draft = Draft.new(owner == "pin" and "dict" or owner, api, previous),
+            draft = Draft.new(owner, api, previous),
         }
         local start = setmetatable({ session = session }, Page)
         return start:show("overview")
