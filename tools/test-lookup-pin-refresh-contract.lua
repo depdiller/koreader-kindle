@@ -49,6 +49,25 @@ refresh.word(function()
 end, highlight, area)
 assert(ui.setDirty == dirty)
 
+local scroll = dofile("addons/modules/kindlehf/pinned/scroll.lua")
+local widget = { init = fail, scroll_callback = dirty, free = function() end,
+    text_widget = { unscheduleClearHighlightAndRedraw = function() end } }
+assert(not pcall(scroll.fit, { scroll_text_w = widget, textw = {} }, 99, { ratio = 0 }))
+assert(widget.scroll_callback == dirty)
+
+local before = { x = 70, y = 52, w = 36, h = 30 }
+local after = { x = 110, y = 52, w = 40, h = 30 }
+function before:combine(other) assert(other == after) return "pair" end
+highlight.ui = { rolling = {} }
+refresh.word(function() ui:setDirty(dialog, "ui") end, highlight, before)
+assert(select(2, seen[2]()) == before)
+highlight.is_word_selection, highlight.selected_text = true, { sboxes = { after } }
+assert(select(2, seen[2]()) == "pair")
+after.x = 140
+assert(select(2, seen[2]()) == before)
+after.x, after.y = 110, 82
+assert(select(2, seen[2]()) == before)
+
 -- The pointer is above the nominal boundary (524), yet the aligned edge
 -- (515) would obscure the entire marked line.
 local geometry = dofile("addons/modules/kindlehf/pinned/geometry.lua")

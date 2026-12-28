@@ -21,7 +21,7 @@ loaded.device = {
 loaded["ui/time"] = { now = function() return now end, ms = function(ms) return ms end }
 loaded["ui/font"] = { getFace = noop }
 loaded["ffi/blitbuffer"] = {}
-loaded.kindle_action_layout = { target = function() return 61 end }
+loaded.kindle_action_layout = { target = function() return 61 end, buttonHeight = function() return 55 end }
 loaded.kindle_button_layouts = {
     get = function() return settings end,
     apply = function(cfg)
@@ -71,10 +71,12 @@ function Quick:init()
     local row = require("ui/widget/container/centercontainer"):new{
         dimen = Geom:new{ x = 33, y = 41, w = 548, h = 70 }, fake:new{},
     }
-    if self.dict_close_callback then
-        row.dimen = nil -- unpainted override
+    do
+        if self.dict_close_callback then row.dimen = nil end -- unpainted override
+        local dialog = self
         function row:paintTo(_, x, y)
             self.dimen = Geom:new{ x = x, y = y, w = 548, h = 70 }
+            dialog._vocabulary_status_hit = self.dimen
         end
     end
     self.dict_title, self.dict_frame = title(), { { [3] = row } }
@@ -137,14 +139,8 @@ settings.showPin = true
 Dictionary.reply()
 local view = Dictionary.dict_window
 assert(not session() and view._pin_origin.selection == silver)
-local function checkPin(window, bar)
-    local top
-    bar.right_button.image = { dimen = { y = 173, h = 24 } }
-    bar:paintTo({ paintRect = function(_, _, y) top = top or y end }, 0, 162)
-    local hit = window._pin_button
-    assert(top == 173 and hit.x == 438 and hit.y == 162 and hit.w == 61 and hit.h == 61)
-end
-checkPin(view, view.dict_title)
+local checkPin = dofile("tools/ui/pinned-layouts/lifetime.lua")
+checkPin.header(view, view.dict_title)
 gesture(view, 468, 185)
 assert(session().selection == silver and draw() == view and hooks[1] == "attach" and session().height == 276)
 for key, center in pairs{ menu = 36, switch = 357, pin = 426, size = 495, close = 564 } do
@@ -161,6 +157,7 @@ view.text_widget.htmlbox_widget.page_number = 4
 view.dict_index = 2
 gesture(view, 495, 554)
 assert(draw() == view and session().expanded and session().height == 441 and #hooks == 1)
+assert(view._vocabulary_status_hit == view.dict_frame[1][3].dimen)
 local row = view.dict_frame[1][3].dimen
 assert(row.w == 548 and row.h == 70 and row.y == 420)
 gesture(view, 495, 389)
@@ -187,6 +184,7 @@ assert(queries == 0)
 gesture(view, 357, 554)
 local translated = draw()
 assert(queries == 1 and not view.shown and session().channel == "trans")
+Dictionary.highlight = nil -- Native bword:// follow-up closed before returning from Translate.
 gesture(translated, 357, 554)
 view = draw()
 assert(view.dict_index == 2 and view.text_widget.htmlbox_widget.page_number == 4)
@@ -206,6 +204,8 @@ assert(draw() ~= view and paint["No definition found."] and paint.absent and not
 assert(pin.setExpanded(reader, true))
 local missing = draw()
 assert(paint.absent and not missing[1].extra and missing[1].dock)
+missing.results[1].definition = "There are no enabled dictionaries.\nPlease check the 'Dictionary settings' menu."
+assert(draw() == missing and paint["No dictionaries enabled."])
 pin.clear(reader)
 assert(draw() == missing and session().text == "absent" and session().expanded)
 assert(pin.place(reader, true) and draw() == missing and session().area.y == 0)
@@ -232,8 +232,9 @@ assert(not Windows.lastChild(reader) and not reader.highlight.selected_text)
 -- R18: unpin keeps the current page when the original range is gone.
 reader.highlight.selected_text = silver
 translated = loaded.kindle_pin_translation.request(reader, "silver", silver)
-checkPin(translated, translated.titlebar)
+checkPin.header(translated, translated.titlebar)
 assert(pin.toggle(translated))
 reader.highlight:clear()
 assert(pin.toggle(translated) and not translated.shown and not session())
+checkPin.stress(reader, pin, Dictionary, Quick)
 print("Pinned lookup contract OK")

@@ -23,11 +23,12 @@ local function paint(self, bb)
     local session, area = self.session, self.dimen
     if not session.view then return end
     bb:paintRect(area.x, area.y, area.w, area.h, BB.COLOR_WHITE)
+    session.view._vocabulary_status_hit = nil
     if self.extra then center(self.extra, bb, self.extra_area) end
     if self.body then
         center(self.body, bb, self.body_area)
     else
-        Messages.paint(bb, self.body_area)
+        Messages.paint(bb, self.body_area, session.view)
     end
     if self.dock then center(self.dock, bb, self.dock_area) end
     -- The native article may erase the first pixel above its own bounds.

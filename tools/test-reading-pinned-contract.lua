@@ -30,9 +30,7 @@ env.dofile("addons/patches/2-highlight-compact.lua")
 env.dofile("addons/patches/29-pinned-reading.lua")
 local reading = loaded.kindle_pin_reading
 
-local function point(x)
-    return Geom:new{ x = x, y = 52, page = 1 }
-end
+local function point(x) return Geom:new{ x = x, y = 52, page = 1 } end
 local function gesture(x) return { pos = point(x) } end
 local box = Geom:new{ x = 20, y = 40, w = 40, h = 25 }
 local reads, timers, paints, erased = 0, 0, 0, 0
@@ -225,13 +223,17 @@ for _, interrupt in ipairs({
 end
 reader.rolling, reader.paging, doc.pdf = nil, {}, true
 function view:screenToPageTransform(pos)
-    return { x = pos.x, y = pos.y, page = 3, rotation = 0, zoom = 2 }
+    return { x = pos.x, y = pos.y, page = 3, rotation = 0, zoom = doc.zoom or 2 }
 end
 open()
 scheduled = timers
 tap(70)
 assert(#lookups == 6 and active.selection.pos0.page == 3 and active.selection.pos1.zoom == 2)
 assert(active.selection.pboxes[1].x == 60 and view.highlight.temp[3] == active.selection.sboxes)
+unchanged()
+doc.zoom, view.highlight.temp = 2.5, {}
+tap(70)
+assert(active.selection.pos0.zoom == 2.5 and view.highlight.temp[3] == active.selection.sboxes and #lookups == 6)
 unchanged()
 reader:onClose()
 assert(reader._kindle_pin_reading == nil and doc.resizes == 0)

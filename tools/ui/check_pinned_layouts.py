@@ -151,6 +151,9 @@ def verify(output: Path, profile: str) -> dict:
         for frame in windows["hold"].frames for update in frame.updates
     )
     require(not result["hold_updates_touching_panel"], "Hold repainted an unchanged panel")
+    for name in ("hold", "tapped"):
+        marks = [u for frame in windows[name].frames for u in frame.updates if u.rect[1] < panel_top]
+        require(len(marks) == 1, f"{name}: expected one update for adjacent words, got {marks}")
     for frame in windows["second"].frames:
         for update in frame.updates:
             require(update.rect[1] >= panel_top, f"Changing a word repainted the book: {update.rect}")

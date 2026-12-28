@@ -114,6 +114,11 @@ return function(test)
     view = active("starts", false)
     assert(#test.requests == 3, "Lookup count changed")
     panelShot("second")
+    -- A bare margin used to forward to the detached MovableContainer.
+    local margin = view[1].body_area:copy()
+    margin.w = 2
+    controls.swipe(margin, "north")
+    assert(view.shw_widget.htmlbox_widget.page_number == 1, "Margin changed the article")
 
     controls.tap(controls.header(view, "Expand"), "Expand")
     view = active("starts", true)

@@ -57,7 +57,17 @@ function Viewport.tap(highlight, state, pin, session, ges)
         -- A dry CRE hit test can clear the document's drawn range even
         -- though ReaderHighlight still owns it. Restore without refreshing.
         local old = highlight.selected_text
-        if reader.rolling and old and old.pos0 and old.pos1 then
+        if word and reader.paging and old then
+            -- ReaderView discards transient boxes on zoom. Reuse the
+            -- article and its selection identity, updating PDF coordinates.
+            local page, temp = position.page, reader.view.highlight.temp
+            if not temp[page] or old.pos0.zoom ~= position.zoom or old.pos0.rotation ~= position.rotation then
+                old.pos0, old.pos1 = point(word.pos), point(word.pos)
+                old.sboxes, old.pboxes = { word.sbox }, { word.pbox }
+                state.mark.apply(highlight, { position = position, screen = ges.pos:copy(),
+                    link = highlight.selected_link, word = true, selection = old })
+            end
+        elseif reader.rolling and old and old.pos0 and old.pos1 then
             reader.document:getTextFromXPointers(old.pos0, old.pos1, true)
         end
         return

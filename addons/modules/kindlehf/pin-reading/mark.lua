@@ -15,6 +15,10 @@ end
 
 function Mark.capture(highlight, session, state)
     if highlight.selected_text == session.selection then return snapshot(highlight, session, state) end
+    -- A queued third word can replace the second before its view exists.
+    -- The displayed article still owns the original mark in that case.
+    local ticket = session.pending
+    if ticket and highlight.selected_text == ticket.selection then return ticket.previous end
 end
 
 function Mark.restore(highlight, state, mark)
@@ -75,7 +79,7 @@ function Mark.lookup(highlight, state, pin, session, previous, tapped)
     end
     local function request()
         if tapped then apply() end
-        return pin.lookup(reader, session.channel, selection.text, selection, rollback)
+        return pin.lookup(reader, session.channel, selection.text, selection, rollback, previous)
     end
     local ok, accepted = pcall(request)
     if ok and accepted then return accepted end

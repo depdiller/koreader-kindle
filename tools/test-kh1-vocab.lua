@@ -81,7 +81,6 @@ local function replacement()
     assert(closed == "panel" and notice == "conflict")
     assert(original.note == "old" and not original.definition_kind and not comparison.entry.id)
 end
-
 local function navigation()
     local first, second = { id = 1 }, { id = 2 }
     local cards = { first, second }
@@ -106,19 +105,20 @@ local function navigation()
             return true
         end,
     }
+    ports.active = function(viewer) return viewer == shown end
     local session = core("card-session")(ports)
     assert(session.open("word", {}) and shown.item == first)
+    local previous = shown.nav
     shown.offset = 37
     shown.nav.show(1)
+    assert(not previous.show(1))
     assert(shown.nav.new_definition_position == 37 and shown.item == second)
     shown.actions.delete(shown)
     assert(closed == 0 and shown.item == second)
     permit = true
     shown.actions.delete(shown)
     assert(deleted == 2 and closed == 1 and shown.item == first and shown.nav.count == 1)
-
-    local edited, editorClosed, save
-    local reads, writes = 0, 0
+    local reads, writes, edited, editorClosed, save = 0, 0
     ports.notes = function() return { getCardById = function() return edited or first end } end
     ports.active = function(dialog) return dialog == "editor" end
     ports.input = function()

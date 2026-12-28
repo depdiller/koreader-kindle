@@ -122,7 +122,6 @@ function Header.paint(session, bb, area, config)
     local text = config.switchStyle == "text"
     local hit = Geometry.header(area.w, area.y, side, gap, config.channels == "both", text)
     view._pin_buttons = hit
-    view._vocabulary_status_hit = nil
     local border = Screen:scaleByDPI(1)
     local edge = session.at_top and area.y + area.h - border or area.y
     bb:paintRect(0, edge, area.w, border, BB.COLOR_BLACK)

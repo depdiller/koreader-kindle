@@ -21,6 +21,7 @@ end
 -- Keep the last tap, but let Close interrupt immediately. Keep native cancel
 -- and never run two searches against the same ReaderDictionary at once.
 local function watch(message, reader, request)
+    message._kindle_lookup = request
     local native = message.handleEvent
     function message:handleEvent(event)
         local ges = event.handler == "onGesture" and event.args[1]
@@ -43,6 +44,19 @@ local function watch(message, reader, request)
     end
 end
 
+local function screenBoxes(reader, selection)
+    local highlight = reader.highlight
+    local boxes = selection and selection.sboxes
+    if boxes and highlight.hold_pos and reader.view and reader.view.pageToScreenTransform then
+        local screen = {}
+        for i, box in ipairs(boxes) do
+            screen[i] = reader.view:pageToScreenTransform(highlight.hold_pos.page, box)
+        end
+        boxes = screen
+    end
+    return boxes
+end
+
 function Requests.request(reader, channel, text, selection, current)
     if channel == "trans" then
         local bridge = package.loaded.kindle_pin_translation
@@ -58,14 +72,7 @@ function Requests.request(reader, channel, text, selection, current)
     local pin = package.loaded.kindle_pin
     local ticket = current and pin.current(reader).pending
     local done = current and marker(text, selection, current, function() pin.cancel(reader, ticket) end)
-    local boxes = selection and selection.sboxes
-    if boxes and highlight.hold_pos and reader.view and reader.view.pageToScreenTransform then
-        local screen = {}
-        for i, box in ipairs(boxes) do
-            screen[i] = reader.view:pageToScreenTransform(highlight.hold_pos.page, box)
-        end
-        boxes = screen
-    end
+    local boxes = screenBoxes(reader, selection)
     local accepted = dictionary:onLookupWord(text, not selection, boxes, highlight, nil, done)
     local message = dictionary.lookup_progress_msg
     if accepted and message and message.invisible and requests[done] and current() then
@@ -96,7 +103,8 @@ function Requests.reopen(reader, entry, text, selection)
     local view
     if entry.results then
         local source = reader.dictionary
-        if not source or source.highlight ~= (selection and reader.highlight) then return false end
+        if not source or selection and reader.highlight.selected_text ~= selection then return false end
+        local boxes = screenBoxes(reader, selection)
         local token = pin.current(reader).pending
         local done = marker(text, selection, function()
             local session = pin.current(reader)
@@ -104,12 +112,17 @@ function Requests.reopen(reader, entry, text, selection)
         end)
         -- Cached data goes through the actual showDict path. This recreates
         -- every callback and the parent/child relationship of the new dialog.
-        local start = source._lookup_start_time
-        source._lookup_start_time = nil
+        -- A nested bword:// lookup clears the dictionary's highlight.
+        -- Rebind only the live book range while rebuilding this article.
+        local start, old = source._lookup_start_time, source.highlight
+        source._lookup_start_time, source.highlight = nil, selection and reader.highlight
         local ok, err = pcall(source.showDict, source, entry.word, entry.results,
-            selection and selection.sboxes, nil, done, entry.lookup)
+            boxes, nil, done, entry.lookup)
         source._lookup_start_time = start
-        if not ok then error(err, 0) end
+        if not ok then
+            source.highlight = old
+            error(err, 0)
+        end
         view = source.dict_window
         if not view or not view._pin_session then return false end
         if view.dict_index ~= entry.index then view:changeDictionary(entry.index) end
@@ -145,7 +158,8 @@ function Requests.install(pin, Dictionary, QuickLookup)
         local request = requests[done]
         if request and (not request.current() or request.selection and
                 source.ui.highlight.selected_text ~= request.selection) then
-            source:dismissLookupInfo()
+            local message = source.lookup_progress_msg
+            if message and message._kindle_lookup == request then source:dismissLookupInfo() end
             return true
         end
     end

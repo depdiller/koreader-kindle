@@ -20,6 +20,9 @@ return function(ports)
         elseif old and session.channel ~= channel then
             session.cache[session.channel] = ports.capture(old)
         end
+        -- A native window keeps its close callback and therefore its ticket
+        -- until dismissal. Drop the rollback pointing at the retired view now.
+        if session.pending then session.pending.rollback, session.pending.previous = nil, nil end
         session.pending = nil
         session.view, session.channel = view, channel
         session.text, session.selection = text, selection
@@ -117,7 +120,7 @@ return function(ports)
     -- article stays readable, but no longer owns a selection on the new page.
     function Pin.clear(reader)
         local session = active[reader]
-        if session then session.pending = nil end
+        if session then session.pending, session.guard = nil, nil end
     end
 
     function Pin.place(reader, at_top)
@@ -135,7 +138,7 @@ return function(ports)
         if ticket.rollback then ticket.rollback() end
     end
 
-    function Pin.lookup(reader, channel, text, selection, rollback)
+    function Pin.lookup(reader, channel, text, selection, rollback, previous)
         local session = active[reader]
         if not text or text == "" or not session then return end
         if selection and selection ~= reader.highlight.selected_text then return end
@@ -145,7 +148,10 @@ return function(ports)
             session.pending = nil
             return true
         end
-        local ticket = { channel = channel, text = text, selection = selection, rollback = rollback }
+        local ticket = {
+            channel = channel, text = text, selection = selection,
+            rollback = rollback, previous = previous,
+        }
         session.pending = ticket
         local cached = same and session.cache[channel]
         if cached and ports.reopen(reader, cached, text, selection) then return true end

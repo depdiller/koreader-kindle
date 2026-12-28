@@ -42,13 +42,16 @@ end
 
 function Ports.retire(view, preserve)
     if not UIManager:isWidgetShown(view) or Windows.isClosing(view) then return end
-    Windows.closeChildren(view)
+    -- Still retire the parent if a child failed. The ownership hook
+    -- retries any remaining children when the native window is closed.
+    local ok, err = pcall(Windows.closeChildren, view)
     if view.dict_frame then
-        return Refresh.close(view.onClose, view, preserve)
+        Refresh.close(view.onClose, view, preserve)
     else
         if not preserve then clearOwned(view) end
         Windows.close(view)
     end
+    if not ok then error(err, 0) end
 end
 
 local function refresh(view)

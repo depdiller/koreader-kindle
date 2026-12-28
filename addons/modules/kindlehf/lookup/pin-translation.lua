@@ -159,10 +159,17 @@ end
 -- ReaderDictionary registers its lookup as a reader child. Keep an unrelated
 -- ordinary dictionary open, even when it happens to contain the same word.
 local function closeLookup(view, reader, windows)
-    local lookup = reader.dictionary and reader.dictionary.dict_window
-    local source = lookup and lookup.vocabulary_lookup_context
-    if source and source.parent == view and windows.ownerOf(lookup) == reader then
-        windows.close(lookup)
+    -- Closing a second lookup can clear dict_window while the first one
+    -- remains a reader child. Snapshot because close mutates the registry.
+    local children = reader._kindle_dialog_children or {}
+    local owned = {}
+    for i = #children, 1, -1 do
+        local child = children[i]
+        local source = child.vocabulary_lookup_context
+        if source and source.parent == view then owned[#owned + 1] = child end
+    end
+    for _, child in ipairs(owned) do
+        if windows.ownerOf(child) == reader then windows.close(child) end
     end
 end
 

@@ -43,6 +43,14 @@ end
 
 local function route(pin, session, view, event, gesture, native)
     local kind, point = gesture.ges, gesture.pos
+    -- Route the entire drag by its origin, even across a panel edge.
+    if kind == "pan" or kind == "pan_release" then
+        point = gesture.start_pos or session.pan or point
+        session.pan = kind == "pan" and point or nil
+    else
+        session.pan = nil
+    end
+    if kind == "swipe" or kind == "pan" or kind == "hold" then session.guard = nil end
     if kind == "tap" and session.guard then
         local guard = session.guard
         session.guard = nil
@@ -111,6 +119,20 @@ function Input.attach(view, pin)
             end
         end
         return native(self, event)
+    end
+    -- Article children already handled vertical scrolling. The stock
+    -- fallback moves the (detached) window or flashes the entire screen.
+    local swipe = view.onSwipe
+    if swipe then
+        function view:onSwipe(arg, gesture)
+            if self._pin_session then
+                local body = self.definition_widget or self.textw
+                local direction = gesture.direction
+                if direction ~= "east" and direction ~= "west"
+                        or not body or not contains(body.dimen, gesture.pos) then return true end
+            end
+            return swipe(self, arg, gesture)
+        end
     end
     -- Native dialogs are movable. Only detach their drag forwarding while
     -- pinned; children still receive all ordinary text/selection gestures.

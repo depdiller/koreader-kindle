@@ -49,9 +49,12 @@ function Scroll.fit(view, height, anchor)
         widget.scroll_callback = nil
         widget.height = height
         widget.highlight_text_selection = true
-        widget:init()
-        Scroll.seek(view, keep)
+        local ok, err = pcall(function()
+            widget:init()
+            Scroll.seek(view, keep)
+        end)
         widget.scroll_callback = callback
+        if not ok then error(err, 0) end
         return
     else
         view.definition_height = height

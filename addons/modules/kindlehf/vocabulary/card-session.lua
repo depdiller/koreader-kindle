@@ -82,6 +82,9 @@ return function(ports)
             local navigation = {
                 index = index, count = #cards, new_definition_position = position,
                 show = function(direction)
+                    -- An old comparison can outlive the source article.
+                    -- Step zero is the internal reload after an edit or deletion.
+                    if direction ~= 0 and not ports.active(viewer) then return end
                     return showAt(id, index, direction, ports.scrollPosition(viewer))
                 end,
             }

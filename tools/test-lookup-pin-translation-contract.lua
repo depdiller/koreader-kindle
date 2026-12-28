@@ -226,6 +226,7 @@ local latest = session.view
 latest.selected_translation = "faro"
 icons, labels = latest:selectionActions()
 assert(icons[2].id == "book_note" and labels[1].id == "cancel_selection")
+live.dictionary.dict_window = nil -- A second nested dictionary was just closed.
 ui:close(view)
 assert(not nested.shown)
 ui:close(latest)

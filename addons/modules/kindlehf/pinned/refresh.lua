@@ -16,8 +16,24 @@ local function scoped(adjust, native, ...)
 end
 
 function Refresh.word(native, highlight, box, ...)
+    -- At paint time the replacement mark is known. Join neighbouring
+    -- words on the same line across a thin whitespace gap only. KOReader
+    -- merges this with the overlapping update for the new selection.
+    local function previous()
+        local next_word = highlight.is_word_selection and highlight.selected_text
+        local boxes = next_word and next_word.sboxes
+        local other = boxes and #boxes == 1 and boxes[1]
+        if other and box.y == other.y and box.h == other.h then
+            local gap = math.max(box.x - other.x - other.w, other.x - box.x - box.w)
+            if gap > 0 and gap <= box.h / 3 then return "ui", box:combine(other) end
+        end
+        return "ui", box
+    end
     local function limit(widget, mode, region)
-        if widget == highlight.dialog and mode == "ui" and not region then return mode, box end
+        if widget == highlight.dialog and mode == "ui" and not region then
+            if highlight.ui and highlight.ui.rolling then return previous end
+            return mode, box
+        end
         return mode, region
     end
     return scoped(limit, native, highlight, ...)
