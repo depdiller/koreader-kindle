@@ -1,18 +1,43 @@
-local Pages = {}
+local base = require("datastorage"):getDataDir() .. "/patches/kindlehf/layout-editor/"
+local View = dofile(base .. "preview.lua")
+local Pages = { preview = View.preview }
 local channels = { both = "Dictionary + Translate", dict = "Dictionary only", trans = "Translate only" }
 
 local function groupName(draft, group)
-    if group == "m" then return draft.owner == "trans" and "Menu" or "More" end
+    if group == "m" then return draft.owner == "trans" and "Title menu" or "More" end
     if draft.selection then return group == "a" and "Icons" or "Text buttons" end
-    if draft.owner == "dict" then return group == "a" and "Toolbar" or "Extra row" end
-    return "Buttons"
+    return group == "a" and "Bottom bar" or "Upper row"
 end
 
-local function command(page, draft, group, index, id)
-    local layout = draft.current.layout
-    local text = groupName(draft, group) .. " " .. index .. "   ·   " .. draft:label(id, layout)
-    local row = page:line("edit_" .. id, text, function() page:show("detail", id) end)
-    row.sample = draft:icon(id, layout, group)
+-- Both editing screens use the preview's width budget and actual overflow.
+local function buttons(page, draft, selected)
+    local label = groupName(draft, "m")
+    local trigger = page:button("more", label, "overflow")
+    local rows, menu = View.project(page, draft, draft.current.layout, trigger)
+    local inMenu = false
+    for _, item in ipairs(menu) do
+        if item.selected then inMenu = true end
+    end
+    if page.name == "overflow" or inMenu then
+        for _, item in ipairs(menu) do
+            item.menu_style = true
+            item.height = trigger.height
+            page:add(item)
+        end
+        return inMenu and draft:location(selected) ~= "m"
+    end
+    if draft.owner == "trans" and #menu > 0 then
+        trigger.text = "Title menu (" .. #menu .. ")"
+        trigger.sample = "appbar.menu"
+        page:add(trigger)
+    end
+    for _, row in ipairs(rows) do View.append(page, row) end
+end
+
+function Pages.overflow(page, draft)
+    page.title = groupName(draft, "m") .. "  ·  Tap a button to edit it"
+    buttons(page, draft)
+    page:add(page:button("back", "Back", "overview"))
 end
 
 local function additions(draft)
@@ -27,15 +52,14 @@ function Pages.overview(page, draft)
     local current = draft.current
     local layout = current.layout
     local dirty = draft:dirty()
-    page.title = page.session.title .. (dirty and "  ·  Unsaved" or "")
+    local title = page.session.title
+    if draft.owner == "dict" then title = title .. "  ·  Bottom buttons" end
+    page.title = title .. (dirty and "  ·  Unsaved" or "")
+    page.title = page.title .. "\nTap to edit a button. Hold to see its name."
+    buttons(page, draft)
     if draft.pinned then
         local state = current.showPin and channels[current.channels] or "Off"
         page:line("pinned", "Pinned panel   ·   " .. state, "pinned")
-    end
-    local reverse = draft.owner == "dict" or draft.selection and layout.flip
-    local groups = reverse and { "b", "a", "m" } or { "a", "b", "m" }
-    for _, group in ipairs(groups) do
-        for i, id in ipairs(layout[group]) do command(page, draft, group, i, id) end
     end
     local tools = {}
     if #additions(draft) > 0 then
@@ -74,60 +98,70 @@ function Pages.add(page, draft)
     page:add(page:button("back", "Back", "overview"))
 end
 
-local function moveOption(page, draft, id, group)
-    if not draft:canMove(id, group) then return end
-    page:line("move_" .. group, "Move to " .. groupName(draft, group), function()
-        draft:move(id, group)
-        page:show("detail", id)
-    end)
+local function placement(page, draft, id)
+    local moves = {}
+    for _, target in ipairs({ "a", "b", "m" }) do
+        if draft:canMove(id, target) then
+            local label = target == "b" and not draft.selection and "Move to upper row"
+                or "Move to " .. groupName(draft, target)
+            moves[#moves + 1] = page:button("move_" .. target, label, function()
+                draft:move(id, target)
+                page:show("detail", id)
+            end)
+        end
+    end
+    if #moves > 0 then page:add(unpack(moves)) end
 end
 
 function Pages.detail(page, draft, id)
     local layout = draft.current.layout
     local group, i = draft:location(id)
     local count = #layout[group]
-    local place = groupName(draft, group) .. " " .. i .. " of " .. count
-    page.title = draft:label(id, layout) .. "  ·  " .. place
-    if id == "lookup" or id == "translation" then
-        page.title = page.title .. "\nThis button stays visible."
-    end
+    local auto = buttons(page, draft, id)
+    local place = groupName(draft, group) .. "  ·  " .. i .. " of " .. count
+    if auto then place = place .. "  ·  In More at this width" end
+    if id == "lookup" or id == "translation" then place = place .. "  ·  Always visible" end
+    page.title = draft:label(id, layout) .. "\n" .. place
     local function step(delta)
         draft:step(id, delta)
         page:show("detail", id)
     end
     if count > 1 then
-        page:add(page:button("earlier", "Earlier", function() step(-1) end, i > 1),
-            page:button("later", "Later", function() step(1) end, i < count))
+        local vertical = group == "m"
+        page:add(page:button("earlier", vertical and "Move up" or "Move earlier", function() step(-1) end, i > 1),
+            page:button("later", vertical and "Move down" or "Move later", function() step(1) end, i < count))
     end
-    for _, destination in ipairs({ "a", "b", "m" }) do moveOption(page, draft, id, destination) end
+    placement(page, draft, id)
+    local options = {}
     if not draft.selection and group ~= "m" and draft.commands[id].icon then
         local label = draft:icon(id, layout, group) and "Show as text" or "Show as icon"
-        local row = page:line("appearance", label, function()
+        options[1] = page:button("appearance", label, function()
             draft:toggleIcon(id)
             page:show("detail", id)
         end)
-        row.sample = draft.commands[id].icon
+        options[1].sample = draft.commands[id].icon
     end
     if id == "word" then
         local hold = layout.definition and "Copy word" or "Copy definition"
         page.title = "Tap: " .. draft:label(id, layout) .. "   ·   Hold: " .. hold .. "\n" .. place
-        page:line("gestures", "Swap tap and hold", function()
+        options[#options + 1] = page:button("gestures", "Swap tap and hold", function()
             draft:change(function(_, value) value.definition = not value.definition end)
             page:show("detail", id)
         end)
     end
-    if draft:canMove(id, nil) then
-        page:add(page:button("remove", "Remove button", function()
-            draft:move(id)
-            page:show("overview")
-        end))
-    end
-    page:add(page:button("done", "Done", "overview"))
+    if #options > 0 then page:add(unpack(options)) end
+    local done = page:button("done", "Done", "overview")
+    if not draft:canMove(id, nil) then return page:add(done) end
+    page:add(page:button("remove", "Remove button", function()
+        draft:move(id)
+        page:show("overview")
+    end), done)
 end
 
 function Pages.pinned(page, draft)
     local value = draft.current
-    page.title = "Pinned panel  ·  Dictionary and Translation"
+    page.title = "Pinned panel  ·  Dictionary and Translation\n"
+        .. "Tap words to look up. Swipe the title to move."
     local function option(key, text, choice, enabled)
         local checked = value[key] == choice
         local radio = type(choice) == "string"
@@ -150,27 +184,12 @@ function Pages.pinned(page, draft)
         icon.examples = { "hl.translate", "hl.dict" }
         option("switchStyle", "Switch button as text", "text")
     end
-    option("clearTap", "Tap text to clear", true, value.showPin)
-    page:add(page:button("done", "Done", "overview"))
-end
-
-function Pages.reset(page, draft)
-    page.title = draft.pinned and "Reset buttons and shared pin settings?" or "Reset this layout?"
-    page:add(page:button("back", "Cancel", "overview"), page:button("confirm", "Reset", function()
-        draft:restore(draft.defaults)
-        page:show("overview")
-    end))
-end
-
-function Pages.discard(page)
-    page.title = "Discard unsaved changes?"
-    page:add(page:button("back", "Keep editing", "overview"),
-        page:button("discard", "Discard", function() page:close() end))
-end
-
-function Pages.error(page, draft, message)
-    page.title = message or "Could not apply changes."
-    page:add(page:button("back", "Back to layout", "overview"))
+    if page.session.pinOnly then
+        page:add(page:button("cancel", "Cancel", function() page:back() end),
+            page:button("apply", "Apply", function() page:apply() end, draft:dirty()))
+    else
+        page:add(page:button("done", "Done", "overview"))
+    end
 end
 
 return Pages

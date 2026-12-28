@@ -2,6 +2,7 @@ local UIManager = require("ui/uimanager")
 local Notification = require("ui/widget/notification")
 local Layout = require("kindle_action_layout")
 local _ = require("gettext")
+local Bidi = require("ui/bidi")
 local base = require("datastorage"):getDataDir() .. "/patches/kindlehf/"
 local arrange = dofile(base .. "layout-actions/rows.lua")
 local equal = dofile(base .. "layouts/model.lua").equal
@@ -10,16 +11,25 @@ local equal = dofile(base .. "layouts/model.lua").equal
 -- clipboard, save callback or live lookup widget in the preview.
 local function explain(page, label)
     if not page:active() then return end
-    UIManager:show(Notification:new{ text = "Preview · " .. label })
+    UIManager:show(Notification:new{ text = page.name == "preview" and "Preview · " .. label or label })
 end
 
 local function sample(page, draft, layout, id)
     local label = draft:label(id, layout)
-    local button = page:button("sample_" .. id, label, function() explain(page, label) end)
+    local preview = page.name == "preview"
+    local function onTap()
+        if preview then return explain(page, label) end
+        if page.arg ~= id then page:show("detail", id) end
+    end
+    local button = page:button((preview and "sample_" or "edit_") .. id, label, onTap)
+    button.selected = page.arg == id
     button.layout_id = id
-    button.font_bold = draft.owner == "clip" and id == "save"
+    button.font_bold = id == "save" or id == "vocab"
+    if id == "highlight" then
+        button.min_width = Layout.measure({ text = _("Unhighlight"), font_size = 18 }, Layout.target())
+    end
     local hold = label
-    if id == "word" then hold = layout.definition and "Copy word" or "Copy definition" end
+    if preview and id == "word" then hold = layout.definition and "Copy word" or "Copy definition" end
     button.hold_callback = function() explain(page, hold) end
     return button
 end
@@ -41,15 +51,39 @@ local function project(page, scope, layout, trigger)
         return trigger
     end
     local width = page.width - Layout.menuFrameWidth()
-    if owner == "clip" then
+    if owner == "dict" and page.name == "preview" then
+        -- Only Preview includes the fixed arrows for a multi-result article.
+        local rtl = Bidi.mirroredUILayout()
+        local function arrow(id, name)
+            local button = page:button(id, nil, nil, false)
+            button.icon = "chevron." .. name
+            samples[#samples + 1] = button
+        end
+        arrow("prev_dict", rtl and "right" or "left")
+        arrow("next_dict", rtl and "left" or "right")
+    elseif owner == "clip" then
         -- The translation dock always reserves its last slot for dismissal.
         local label = _("Cancel selection")
-        samples[#samples + 1] = page:button("cancel_selection", label, function() explain(page, label) end)
+        samples[#samples + 1] = page:button("cancel_selection", label,
+            function() explain(page, label) end, page.name == "preview")
         -- Stock uses row wrapping only. Only a custom layout spills into More.
         if equal(layout, scope.defaults.layout) then width = nil end
     end
     local groups, flip = arrange(owner, { samples }, nil, source, more, width)
-    if scope.selection and flip then groups[1], groups[2] = groups[2], groups[1] end
+    if scope.selection then
+        -- Keep the same icon grid and label pairs as the native selection popup.
+        local primary = #groups[1]
+        groups = Layout.selectionRows(groups[1], groups[2], page.width, nil, owner == "article")
+        if flip then
+            local moved = {}
+            while primary > 0 do
+                local row = table.remove(groups, 1)
+                primary = primary - #row
+                moved[#moved + 1] = row
+            end
+            for _, row in ipairs(moved) do groups[#groups + 1] = row end
+        end
+    end
     return groups, menu
 end
 
@@ -126,6 +160,9 @@ local function preview(page, draft, state)
     end
     local menu = scope.owner == "trans" and "Menu" or "More"
     page.title = title .. "  ·  Preview"
+    if scope.owner == "dict" and not state.menu then
+        page.title = page.title .. "\nMultiple results, without plugin buttons"
+    end
     if state.menu then page.title = page.title .. "  ·  " .. menu end
     local function tab(key, text, original)
         local button = page:button(key, text, function()
@@ -159,4 +196,4 @@ local function preview(page, draft, state)
     end
 end
 
-return preview
+return { preview = preview, project = project, append = append }

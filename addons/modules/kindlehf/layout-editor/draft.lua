@@ -6,7 +6,8 @@ local equal = dofile(base .. "layouts/model.lua").equal
 local Draft = {}
 Draft.__index = Draft
 
-local fields = { "showPin", "channels", "clearTap", "switchStyle" }
+-- The legacy clearTap field stays in storage, outside editing, Reset and Undo.
+local fields = { "showPin", "channels", "switchStyle" }
 local groups = { "a", "b", "m" }
 
 local function locate(layout, id)

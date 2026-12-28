@@ -3,11 +3,12 @@ local MenuSorter = require("ui/menusorter")
 local UIManager = require("ui/uimanager")
 local Editor = {}
 local windows = {
-    { "dict", "Dictionary" },
-    { "book", "Book selection" },
-    { "article", "Dictionary selection" },
-    { "trans", "Translation" },
-    { "clip", "Translation selection" },
+    { "dict", "Dictionary", "Bottom buttons" },
+    { "book", "Book selection", "Text in the book" },
+    { "article", "Dictionary selection", "Text in an entry" },
+    { "trans", "Translation", "Bottom buttons and menu" },
+    { "clip", "Translation selection", "Translated text" },
+    { "pin", "Pinned panel", "Dictionary and Translation" },
 }
 local present
 local menu_id = "kindlehf_button_layouts"
@@ -25,7 +26,6 @@ function Editor.open(owner, parent)
             if not present then
                 local Draft = dofile(root .. "draft.lua")
                 local pages = dofile(root .. "pages.lua")
-                pages.preview = dofile(root .. "preview.lua")
                 present = dofile(root .. "dialog.lua")(Draft, pages)
             end
             return present(package.loaded.kindle_button_layouts, owner, window[2], parent)
@@ -36,9 +36,12 @@ end
 local function entry(parent)
     local choices = {}
     for _, window in ipairs(windows) do
-        local owner = window[1]
+        local owner, title, context = unpack(window)
         table.insert(choices, {
-            text = window[2],
+            id = menu_id .. "_" .. owner,
+            text = title,
+            text_func = function() return title .. "  ·  " .. context end,
+            separator = owner == "clip",
             callback = function()
                 if UIManager:isWidgetShown(parent) then Editor.open(owner, parent) end
             end,

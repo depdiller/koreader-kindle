@@ -6,6 +6,8 @@ local RadioMark = require("ui/widget/radiomark")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
 local IconWidget = require("ui/widget/iconwidget")
+local Underline = require("ui/widget/container/underlinecontainer")
+local Black = require("ffi/blitbuffer").COLOR_BLACK
 local Size = require("ui/size")
 local Layout = require("kindle_action_layout")
 local Windows = require("kindle_dialog_ownership")
@@ -85,7 +87,7 @@ function Page:close()
 end
 
 function Page:back()
-    if self.name == "overview" then
+    if self.name == "overview" or self.name == "pinned" and self.session.pinOnly then
         if self.draft:dirty() then self:show("discard") else self:close() end
     elseif self.name == "preview" and self.arg and self.arg.menu then
         self:show("preview", { original = self.arg.original, other = self.arg.other })
@@ -133,7 +135,12 @@ local function draw(page)
     }
     for i, row in ipairs(page.rows) do
         for j, spec in ipairs(row) do
-            prefix(dialog.buttontable.buttons_layout[i][j], spec)
+            local button = dialog.buttontable.buttons_layout[i][j]
+            prefix(button, spec)
+            if spec.selected then
+                local container = button.label_container
+                container[1] = Underline:new{ color = Black, padding = 0, container[1] }
+            end
         end
     end
     page.dialog = dialog
@@ -148,6 +155,7 @@ end
 
 function Page:show(name, arg)
     local session = self.session
+    if session.pinOnly and name == "overview" then name = "pinned" end
     local page = setmetatable({
         session = session, draft = session.draft, name = name, arg = arg,
         width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.94),
@@ -158,11 +166,31 @@ function Page:show(name, arg)
 end
 
 return function(Draft, pages)
+    function pages.reset(page, draft)
+        page.title = draft.pinned and "Reset buttons and shared pin settings?" or "Reset this layout?"
+        page:add(page:button("back", "Cancel", "overview"), page:button("confirm", "Reset", function()
+            draft:restore(draft.defaults)
+            page:show("overview")
+        end))
+    end
+
+    function pages.discard(page)
+        page.title = "Discard unsaved changes?"
+        page:add(page:button("back", "Keep editing", "overview"),
+            page:button("discard", "Discard", function() page:close() end))
+    end
+
+    function pages.error(page, draft, message)
+        page.title = message or "Could not apply changes."
+        page:add(page:button("back", "Back", "overview"))
+    end
+
     local previous = {}
     return function(api, owner, title, parent)
         local session = {
             parent = parent, title = title, pages = pages,
-            draft = Draft.new(owner, api, previous),
+            pinOnly = owner == "pin",
+            draft = Draft.new(owner == "pin" and "dict" or owner, api, previous),
         }
         local start = setmetatable({ session = session }, Page)
         return start:show("overview")
