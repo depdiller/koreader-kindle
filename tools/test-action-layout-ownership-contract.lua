@@ -15,6 +15,7 @@ local ui = {
     isWidgetShown = function(_, w) return w.shown end,
 }
 local copies, writes, opened, highlights, translated = 0, 0, 0, 0, {}
+local expected_source = "original"
 local p = {
     datastorage = { getDataDir = function() return "addons" end },
     device = {
@@ -37,7 +38,7 @@ local p = {
         openCard = function() opened = opened + 1 end,
     },
     vocab_selection = function(word, text, _, _, options)
-        assert(word == "silver" and text == "metal" and options.entry.source == "original")
+        assert(word == "silver" and text == "metal" and options.entry.source == expected_source)
         writes = writes + 1
     end,
 }
@@ -62,7 +63,7 @@ config.layouts.book.a = { "lookup", "find", "highlight", "note", "copy" }
 config.layouts.book.m = { "translate" }
 config.layouts.trans.m = { "details", "both", "note", "original" }
 
-local function pdf()
+local function pdf(source)
     local selection = { text = "silver", pos0 = { page = 1, x = 10, y = 8 }, pos1 = { page = 1, x = 40, y = 8 } }
     local book = { selected_text = selection }
     function book:saveHighlight()
@@ -73,7 +74,7 @@ local function pdf()
         shown = true, word = "silver", results = { { definition = "metal" } }, dict_index = 1,
         ui = { document = {}, highlight = book }, highlight = book, _book_selection = selection,
         button_table = { getButtonById = noop }, updateVocabularyStatus = noop,
-        vocabulary_lookup_context = { entry = { word = "silver", source = "original" } },
+        vocabulary_lookup_context = { entry = { word = "silver", source = source } },
     }
     view._pin_session = { view = view }
     local raw = { { { id = "highlight", callback = function() view.save_highlight = true end } } }
@@ -83,10 +84,10 @@ local function pdf()
     row[2].callback()
     return view, row[1], selection
 end
-local function testPDF()
+local function movedRange(source)
     for _, pos in ipairs{ "pos0", "pos1" } do
         for _, field in ipairs{ "page", "x", "y" } do
-            local view, button, range = pdf()
+            local view, button, range = pdf(source)
             range[pos][field] = 25
             button.callback()
             button.hold_callback()
@@ -96,7 +97,26 @@ local function testPDF()
             assert(writes == 0 and opened == 0 and highlights == 0 and not view.save_highlight)
         end
     end
-    local view, button = pdf()
+    local view, button = pdf(source)
+    view.word = "key"
+    view.results = { { definition = "unlock" } }
+    view:_layout_sync()
+    button.callback()
+    button.hold_callback()
+    assert(writes == 0 and opened == 0)
+end
+
+local function testPDF()
+    movedRange("original")
+    movedRange(nil) -- No fingerprint available for this document.
+    expected_source = nil
+    local plain, save = pdf(nil)
+    plain.results = { { definition = "metal" } }
+    plain:_layout_sync()
+    save.callback()
+    assert(writes == 1)
+    writes, expected_source = 0, "original"
+    local view, button = pdf("original")
     view.highlight.selected_text = nil
     button.callback()
     button.hold_callback()

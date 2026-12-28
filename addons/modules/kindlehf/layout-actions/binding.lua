@@ -19,10 +19,11 @@ local function identity(view)
         if view.ui ~= reader or reader and reader.document ~= document then return false end
         local current = view.vocabulary_lookup_context
         local candidate = current and current.entry
-        if not source or not candidate or candidate.source ~= source then return true end
-        -- A new query can arrive before its capture. Never reconnect the
-        -- previous source to another word or to another range in the book.
-        if word ~= view.word or candidate.word ~= original then return false end
+        if not candidate then return true end
+        -- A book without a fingerprint has no encoded source. Reusing the
+        -- same entry must still validate its original word and coordinates.
+        if candidate ~= entry and (not source or candidate.source ~= source) then return true end
+        if word ~= view.word or candidate.word ~= original or candidate.source ~= source then return false end
         local range = view._book_selection or view.highlight and view.highlight.selected_text
         if not range or not selection then return range == selection end
         return intact(range)
