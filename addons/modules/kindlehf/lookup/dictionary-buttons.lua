@@ -102,6 +102,12 @@ function Buttons.rows(Toolbar, dict, buttons, width)
     local height = Layout.buttonHeight()
     local assistant, direct_pair = assistantButton(dict, groups.actions, navigable, width, target)
     if vocab then vocab.font_bold = true end
+    local custom = package.loaded.kindle_layout_actions
+    if custom and custom.custom("dict") then
+        if navigable then navigation(prev, next, target) end
+        return custom.dictionary(dict, buttons, groups, assistant, width)
+    end
+    if custom then custom.protect(dict, vocab) end
     local plan = Toolbar.fit(width, target, Size.line.medium, navigable,
         vocab and vocabularyWidth(target), assistant and assistant.width, direct_pair)
 
@@ -138,8 +144,12 @@ function Buttons.rows(Toolbar, dict, buttons, width)
 end
 
 function Buttons.definition(dict, text_widget, hold_pos, icons, labels)
+    local custom = package.loaded.kindle_layout_actions
     local frame = dict.dict_frame.dimen
-    local rows, width = Layout.selectionRows(icons, labels, menuWidth(frame), nil, true)
+    local groups, flip = { icons, labels }
+    if custom then groups, flip = custom.rows("article", groups, dict) end
+    local rows, width = Layout.selectionRows(groups[1], groups[2], menuWidth(frame), nil, true)
+    if flip then rows = custom.flip(rows, #groups[1]) end
     local popup = ButtonDialog:new{
         width = width,
         buttons = rows,
@@ -172,7 +182,6 @@ function Buttons.bindDefinition(self, hold_release, showDefinition)
         if not ok then error(handled, 0) end
         return handled
     end
-
     hold_release.args = function(text, hold_duration)
         local hold_pos = self._last_hold_pos
         self._last_hold_pos = nil
