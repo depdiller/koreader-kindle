@@ -16,10 +16,20 @@ for number in io.lines(choices) do
 end
 assert(current, "missing current release")
 
+local dates = {}
+local labels = io.open(choices .. ".dates", "r")
+if labels then
+    for line in labels:lines() do
+        local id, date = line:match("^(%d+) (%d%d? %a%a%a %d%d%d%d)$")
+        if id then dates[id] = date end
+    end
+    labels:close()
+end
+
 require("setupkoenv")
 G_defaults = require("luadefaults"):open()
-G_reader_settings = require("luasettings"):wrap({ language = "ru" })
-require("gettext").changeLang("ru")
+G_reader_settings = require("luasettings"):wrap({ language = "en", flash_ui = false, avoid_flashing_ui = true })
+require("gettext").changeLang("en")
 local bb = require("ffi/blitbuffer")
 bb:setUseCBB(true)
 bb:enableCBB(true)
@@ -27,9 +37,9 @@ bb:enableCBB(true)
 local Device = require("device")
 local ok, selected = xpcall(function()
     require("document/canvascontext"):init(Device)
-    require("ui/bidi").setup("ru")
-    local choose = dofile(bin .. "/dialog.lua")
-    return choose(current, targets)
+    require("ui/bidi").setup("en")
+    local choose = dofile(bin .. "/dialog-v4.lua")
+    return choose(current, targets, dates)
 end, debug.traceback)
 Device:exit()
 assert(ok, selected)

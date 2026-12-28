@@ -20,6 +20,9 @@ def verify_feed():
         base = Path(tmp)
         (base / "index").write_text("".join(f"{n} ab cd {sha}\n" for n, sha in RELEASES.items()))
         normal = [index_row(n) for n in RELEASES]
+        normal[0]["published_at"] = "2026-12-14T10:14:29Z"
+        normal[1]["published_at"] = "not a date"
+        normal[2]["published_at"] = "2026-13-01T10:14:29Z"
         future = [index_row(str(n), "f"*64) for n in (41, 42, 43)]
         cases = [
             ("40", "offline", [39, 38, 37, 36]),
@@ -36,6 +39,8 @@ def verify_feed():
                            cwd=ROOT / "runtime/kindlehf-v2025.10/koreader", check=True)
             actual = (base / "choices").read_text().splitlines()
             assert actual == [n, *map(str, expected)], (actual, expected)
+            dates = (base / "choices.dates").read_text().splitlines()
+            assert dates == (["36 14 Dec 2026"] if rows != "offline" and 36 in expected else []), dates
         print("Dynamic release list, offline, withdrawals, bad assets and later releases verified", flush=True)
 
 
@@ -76,7 +81,7 @@ def select(device, current, options, choice=None, invalid=False):
     else:
         answer.unlink(missing_ok=True)
     (device.base / "shown").unlink(missing_ok=True)
-    message = "Release not available" if invalid else ("Installed " + choice if choice else "Picker opened")
+    message = "Release not available" if invalid else ("Installed v2025.10-" + choice if choice else "Picker opened")
     device.click("open", message, error=invalid)
     actual = (device.base / "shown").read_text().splitlines()
     assert actual == [current, *options], actual
@@ -112,7 +117,7 @@ def history_cycle(root, stock, new, history, kit, sync, suites):
         suites(d, stock, n)
     select(d, options[-1], [])
     d.click("choose 40", "Confirm 40")
-    d.click("confirm 40", "Installed 40")
+    d.click("confirm 40", "Installed v2025.10-40")
     d.verify(new, stock)
     # Share one sync lineage across every transition, including the oldest UI.
     originals = {name: name.read_bytes() for name in (d.db, d.cache)}
@@ -122,7 +127,7 @@ def history_cycle(root, stock, new, history, kit, sync, suites):
         d.verify(profiles[n], new)
         sync(d, "rollback")
         d.click("choose 40", "Confirm 40")
-        d.click("confirm 40", "Installed 40")
+        d.click("confirm 40", "Installed v2025.10-40")
         sync(d, "return")
         d.verify(new, profiles[n])
         # Each seed starts with the same database contents and review fields.

@@ -18,8 +18,8 @@ from delivery.rollback.package import FOLDER, Release
 DISPATCH = r'''#!/bin/sh
 set -eu
 case "$1" in
-    */catalog.lua) exec /usr/bin/luajit "$@" ;;
-    */picker.lua)
+    */catalog-v4.lua) exec /usr/bin/luajit "$@" ;;
+    */picker-v4.lua)
         [ "$KOREADER_PROJECT_LOCKED" = 1 ]
         [ "$KO_HOME" = /mnt/us/.koreader-project-staging-v1/home ]
         [ "$3" = /mnt/us/.koreader-project-staging-v1/choice ]

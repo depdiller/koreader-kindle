@@ -71,6 +71,7 @@ class UsbCases(UpgradeCases):
                                           kit, "--sha256", digest(self.kit), "--volume", volume], text=True)
         self.assertIn("USB compatibility check passed", output)
         self.assertNotIn("KindleHF 40", output)
+        self.assertIn("Rollback v4", output)
         self.assertIn("Dry run", output)
         self.assertFalse((volume / FOLDER).exists())
 

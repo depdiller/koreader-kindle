@@ -14,27 +14,30 @@ def main():
     parser.add_argument("kit", type=Path)
     parser.add_argument("--sha256", required=True, help="Verified SHA-256 from the acceptance run")
     parser.add_argument("--volume", type=Path, help="Mounted Kindle root, default MTP via calibre-debug")
-    parser.add_argument("--previous", type=Path, help="Verified v2 ZIP for upgrading an installed v2 menu")
-    parser.add_argument("--restore-previous", action="store_true", help="Restore only the verified v2 KUAL menu")
+    parser.add_argument("--previous", type=Path, help="Verified v2 or v3 ZIP matching the installed menu")
+    parser.add_argument("--restore-previous", action="store_true", help="Restore only the KUAL menu from --previous")
     parser.add_argument("--apply", action="store_true", help="Publish the selected extension after all checks")
     args = parser.parse_args()
     if args.restore_previous and not args.previous:
         parser.error("--restore-previous requires --previous")
     previous = args.previous.read_bytes() if args.previous else None
+    version = "v4"
     if previous is not None:
-        usb.previous_files(previous)
+        prior_version, _ = usb.previous_kit(previous)
+        if args.restore_previous:
+            version = prior_version
     payload = args.kit.read_bytes()
     usb.unpack(payload, args.sha256)
     storage = usb.Volume(args.volume) if args.volume else mtp.connect()
     _, count = usb.install(storage, payload, args.sha256, args.apply, previous, args.restore_previous)
-    version = "v2" if args.restore_previous else "v3"
     print(f"KindleHF USB compatibility check passed. Rollback {version}.", end=" ")
+    unit = "file" if count == 1 else "files"
     if not count:
         print("Rollback already installed and verified.")
     elif args.apply:
-        print(f"Installed and read back {count} files. Rollback verified.")
+        print(f"Installed and read back {count} {unit}. Rollback verified.")
     else:
-        print(f"Dry run, {count} files to install.")
+        print(f"Dry run, {count} {unit} to install.")
 
 
 if __name__ == "__main__":

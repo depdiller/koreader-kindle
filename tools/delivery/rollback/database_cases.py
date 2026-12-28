@@ -70,7 +70,7 @@ class DatabaseCases:
         for file in (d.cache, d.db, Path(str(d.db) + "-wal"), Path(str(d.db) + "-shm")):
             d.personal[file.relative_to(d.storage)] = file.read_bytes()
         d.click("choose 39", "Confirm 39")
-        d.click("confirm 39", "Installed 39")
+        d.click("confirm 39", "Installed v2025.10-39")
         d.verify(self.old, self.new)
         backup, = (d.storage / ".kindlehf-rollback-backups").iterdir()
         for name, data in d.personal.items():

@@ -65,16 +65,12 @@ switch_release() {
     old_hash=$(digest "$stage/source.state") && new_hash=$(digest "$stage/target.state") &&
         record_change "$old_hash" "$new_hash" "$state" || stop 'Cannot journal release state.'
     reader_idle
-    say "Switching to $target. Keep Kindle awake."
+    say "Switching to v2025.10-$target. Keep Kindle awake."
     sync && mv "$stage" "$pending" && sync || stop 'Cannot publish recovery journal.'
     apply_update &&
         (cd "$storage" && sha256sum -c "$pending/after" >/dev/null) &&
         cmp -s "$pending/target.state" "$storage/$state" ||
         stop 'Switch failed. Restoring previous release.'
     settle || stop 'Could not close recovery journal.'
-    if [ "$target" -lt 40 ]; then
-        say "Installed $target + Sync. Start KOReader."
-    else
-        say "Installed $target. Start KOReader."
-    fi
+    say "Installed v2025.10-$target. Start KOReader in KUAL."
 }
