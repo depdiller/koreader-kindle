@@ -55,6 +55,11 @@ runs:
       env:
         KINDLEHF_VOCAB_V2_PEER_ZIP: ${{ runner.temp }}/main-reference/kindle.zip
       run: bash tools/check.sh --output "$RUNNER_TEMP/checked-package"
+    - name: Verify USB rollback and Vocabulary sync across KUAL transitions
+      shell: bash
+      run: |
+        python3 -B tools/check-rollback.py --output "$RUNNER_TEMP/rollback-kit.zip" "$RUNNER_TEMP/main-reference/kindle.zip" \
+          "$RUNNER_TEMP/checked-package/kindle.zip"
     - name: Verify native PDF rollback and retry from the checked ARM archive
       shell: bash
       run: |
@@ -63,7 +68,13 @@ runs:
     - name: Check both Kindle launch modes and OTA offline
       shell: bash
       run: |
+        trap 'rm -f "$RUNNER_TEMP/rollback-kit.zip"' EXIT
         docker build -t kindlehf-verify tools/ui
+        docker run --rm --network none \
+          -v "$PWD/tools:/tools:ro" \
+          -v "$RUNNER_TEMP/main-reference/kindle.zip:/stock.zip:ro" \
+          -v "$RUNNER_TEMP/rollback-kit.zip:/kit.zip:ro" \
+          kindlehf-verify python3 -B /tools/test-rollback-launcher.py /stock.zip /kit.zip
         docker run --rm --network none \
           -v "$PWD/tools:/tools:ro" \
           -v "$RUNNER_TEMP/checked-package:/package:ro" \

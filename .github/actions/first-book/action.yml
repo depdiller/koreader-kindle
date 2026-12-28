@@ -7,6 +7,11 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Verify the rollback picker and explicit confirmation
+      shell: bash
+      run: |
+        python3 -B tools/test-rollback-picker.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
+          --profile "${{ inputs.profile }}" --output builds/ui-ci/rollback-picker
     - name: Check fresh reading, update and rollback on both archived revisions
       if: ${{ !cancelled() }}
       env:

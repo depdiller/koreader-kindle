@@ -32,6 +32,7 @@ cmp "$temp/first/kindle.zip" "$temp/second/kindle.zip"
 (cd "$temp/first" && shasum -a 256 -c SHA256SUMS && unzip -tq kindle.zip)
 unzip -q "$temp/first/kindle.zip" -d "$temp/install"
 python3 tools/test-kual-update.py "$temp/first/kindle.zip"
+python3 -B tools/test-rollback.py
 
 {
     find "$temp/install/koreader/patches" "$temp/install/koreader/plugins/koassistant.koplugin" \
