@@ -13,7 +13,8 @@ target=$storage/$folder
 v2=e4eaf6cfea3ccee17bdac2c8ce86a115603bc37774be8681e1b6b9a58de6f32a
 v3=ffd1f0a3bcfb54aacb7089167237b7f607fce86a8d226be6e423e6f9938c609e
 v4=4d450e07984c2ba9ab6391a8bd021b9eda31c95cd5a0fc01fa0b7eeca59ffa7f
-files="bin/schema.lua bin/rollback-v4.sh bin/catalog-v4.lua bin/picker-v4.lua bin/dialog-v4.lua"
+v5=691ad96d04eabac4f7e79fdeb9652d0932b567e3cf03bad725351c1264383823
+files="bin/schema.lua bin/rollback-v5.sh bin/catalog-v4.lua bin/picker-v4.lua bin/dialog-v4.lua"
 files="$files bin/v3-36.zip bin/v3-37.zip bin/v3-38.zip bin/v3-39.zip bin/v3-40.zip config.xml"
 
 regular() {
@@ -31,7 +32,7 @@ digest() {
 
 installed_files_present() {
     for name in $files; do [ -s "$target/$name" ] || return 1; done
-    [ -x "$target/bin/rollback-v4.sh" ]
+    [ -x "$target/bin/rollback-v5.sh" ]
 }
 
 check_paths() {
@@ -73,8 +74,8 @@ absent "$storage/.koreader-project-pending-v1" || exit 1
 check_paths || exit 1
 old=$(menu_version)
 case "$old" in
-    "$v4") if installed_files_present; then exit 0; fi ;;
-    "$v2"|"$v3"|none) ;;
+    "$v5") if installed_files_present; then exit 0; fi ;;
+    "$v2"|"$v3"|"$v4"|none) ;;
     *) exit 1 ;;
 esac
 
@@ -104,10 +105,10 @@ awk -v folder="$folder/" -v names="$files menu.json" '
 unzip -oq "$kit/kit.zip" -d "$work"
 source=$work/$folder
 for name in $files menu.json; do regular "$source/$name" || exit 1; done
-[ "$(digest "$source/menu.json")" = "$v4" ] || exit 1
+[ "$(digest "$source/menu.json")" = "$v5" ] || exit 1
 
 # Refuse conflicts before the first write, including the shared v2/v3
-# configuration, schema and the v3 offline profiles.
+# configuration, schema, v3 offline profiles and v4 Lua modules.
 for name in $files; do
     absent "$target/$name" || cmp -s "$source/$name" "$target/$name" || exit 1
 done
@@ -124,7 +125,7 @@ stage_file() {
 for name in $files; do
     if absent "$target/$name"; then
         stage_file "$name" || exit 1
-        if [ "$name" = bin/rollback-v4.sh ] && [ ! -x "$part" ]; then
+        if [ "$name" = bin/rollback-v5.sh ] && [ ! -x "$part" ]; then
             chmod 755 "$part"
         fi
         absent "$target/$name" || exit 1
@@ -132,24 +133,24 @@ for name in $files; do
     fi
 done
 
-if [ "$old" != "$v4" ]; then stage_file menu.json || exit 1; fi
+if [ "$old" != "$v5" ]; then stage_file menu.json || exit 1; fi
 sync
 check_paths || exit 1
 for name in $files; do
     regular "$target/$name" && cmp -s "$source/$name" "$target/$name" || exit 1
 done
 # Also repair an otherwise identical script copied without execute permission.
-if [ ! -x "$target/bin/rollback-v4.sh" ]; then
-    chmod u+x "$target/bin/rollback-v4.sh"
+if [ ! -x "$target/bin/rollback-v5.sh" ]; then
+    chmod u+x "$target/bin/rollback-v5.sh"
     sync
 fi
 installed_files_present || exit 1
-if [ "$old" = "$v4" ]; then
-    [ "$(menu_version)" = "$v4" ]
+if [ "$old" = "$v5" ]; then
+    [ "$(menu_version)" = "$v5" ]
     exit 0
 fi
-regular "$part" && [ "$(digest "$part")" = "$v4" ] || exit 1
+regular "$part" && [ "$(digest "$part")" = "$v5" ] || exit 1
 [ "$(menu_version)" = "$old" ] || exit 1
 mv -f "$part" "$target/menu.json"
 sync
-[ "$(menu_version)" = "$v4" ]
+[ "$(menu_version)" = "$v5" ]

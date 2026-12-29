@@ -14,14 +14,14 @@ def main():
     parser.add_argument("kit", type=Path)
     parser.add_argument("--sha256", required=True, help="Verified SHA-256 from the acceptance run")
     parser.add_argument("--volume", type=Path, help="Mounted Kindle root, default MTP via calibre-debug")
-    parser.add_argument("--previous", type=Path, help="Verified v2 or v3 ZIP matching the installed menu")
+    parser.add_argument("--previous", type=Path, help="Verified v2, v3 or v4 ZIP matching the installed menu")
     parser.add_argument("--restore-previous", action="store_true", help="Restore only the KUAL menu from --previous")
     parser.add_argument("--apply", action="store_true", help="Publish the selected extension after all checks")
     args = parser.parse_args()
     if args.restore_previous and not args.previous:
         parser.error("--restore-previous requires --previous")
     previous = args.previous.read_bytes() if args.previous else None
-    version = "v4"
+    version = "v5"
     if previous is not None:
         prior_version, _ = usb.previous_kit(previous)
         if args.restore_previous:

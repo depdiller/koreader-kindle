@@ -132,7 +132,12 @@ def transition(sources, target, stock):
     return pack(files, executable)
 
 
-def menu():
+def menu(source=SOURCE):
+    return (source / "menu.json").read_bytes()
+
+
+def legacy_menu():
+    """Reproduce the exact published v4 kit when building historical revisions."""
     entry = {"name": "Roll Back KOReader…", "action": "./bin/rollback-v4.sh",
              "params": "open", "status": False, "exitmenu": True}
     return json.dumps({"items": [entry]}, ensure_ascii=False, indent=2).encode()
@@ -142,7 +147,10 @@ def assemble(stock, newer, history=(), *, source=SOURCE, kual=KUAL):
     profiles = [newer, compatible(stock, newer)] + [compatible(s, newer) for s in history]
     if len({s.number for s in profiles}) != len(profiles):
         raise ValueError("Duplicate rollback profile")
-    files = {"config.xml": (source / "config.xml").read_bytes(), "menu.json": menu()}
+    integrated = (source / "menu.json").is_file()
+    entry = "bin/rollback-v5.sh" if integrated else "bin/rollback-v4.sh"
+    files = {"config.xml": (source / "config.xml").read_bytes(),
+             "menu.json": menu(source) if integrated else legacy_menu()}
     script = ["#!/bin/sh", "# Includes KOReader KUAL updater modules (AGPL-3.0).", "umask 077"]
     for module in ("schema", "dialog", "picker", "catalog"):
         name = "bin/schema.lua" if module == "schema" else f"bin/{module}-v4.lua"
@@ -151,6 +159,9 @@ def assemble(stock, newer, history=(), *, source=SOURCE, kual=KUAL):
     for key, path in (("helper", "extensions/koreader/bin/libkohelper.sh"),
                       ("launcher", "koreader/koreader.sh")):
         script.append(f"{key}_hash={newer.hashes.get(path, '-')}")
+    if integrated:
+        script.extend([f"original_menu={newer.hashes.get('extensions/koreader/menu.json', '-')}",
+                       f"integrated_menu={digest((kual / 'menu.json').read_bytes())}"])
     script.extend(["write_index() {", "cat <<'PROFILES'",
                    f"stock {digest(stock.state)} - {RELEASES['39']}"])
     for target in profiles:
@@ -167,5 +178,5 @@ def assemble(stock, newer, history=(), *, source=SOURCE, kual=KUAL):
     for folder, modules in ((kual, ("status", "payload", "installed", "transaction")),
                             (source, ("backup", "catalog", "remote", "switch", "main"))):
         script.extend((folder / f"{module}.sh").read_text() for module in modules)
-    files["bin/rollback-v4.sh"] = ("\n".join(script) + "\n").encode()
-    return pack({f"{FOLDER}/{name}": data for name, data in files.items()}, {f"{FOLDER}/bin/rollback-v4.sh"})
+    files[entry] = ("\n".join(script) + "\n").encode()
+    return pack({f"{FOLDER}/{name}": data for name, data in files.items()}, {f"{FOLDER}/{entry}"})
