@@ -9,6 +9,24 @@ from stage_regression_replay import require_combined_rows
 
 
 class SurfaceChecks(RegistryChecks):
+    def test_kual_receipt_identifies_both_menus_in_the_final_report(self):
+        import check_acceptance as windows
+
+        original = {"menu": "KOReader", "rollback": None}
+        current = {**original, "rollback": windows.ROLLBACK}
+        menus = {"base": original, "candidate": current}
+        registered = {windows.KUAL: {"evidence": [{"route": "acceptance-kual", "checks": ["input"]}]}}
+        capture = ({"appimage_sha256": "renderer"}, {}, {})
+        # Isolate report assembly from the unrelated reader and display scenarios.
+        with (mock.patch.object(windows, "read_json", return_value={}),
+              mock.patch.object(windows.run_acceptance, "GROUPS", ()),
+              mock.patch.object(windows.check_main_parity, "capture", return_value=capture),
+              mock.patch.object(windows.check_kual_commands, "verify", side_effect=[original, current])):
+            extra, _, details = windows.verify(self.root, "compact", menus, {}, menus, registered, "renderer")
+        report = json.loads(json.dumps(details))
+        self.assertEqual(report["kual"], menus)
+        self.assertEqual(extra[windows.KUAL]["receipts"]["acceptance-kual"], windows.fingerprint(report["kual"]))
+
     def test_equal_but_incomplete_windows_cannot_close_state_coverage(self):
         import check_acceptance as windows
 
