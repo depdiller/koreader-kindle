@@ -753,6 +753,7 @@
   "distribution": [
     "KOReader-UPDATE.sha256",
     "README-KINDLE.md",
+    "extensions/koreader/menu.json",
     "koreader/MUPDF-NOTICES.txt",
     "koreader/ffi/util.lua",
     "koreader/frontend/apps/cloudstorage/cloudstorage.lua",
