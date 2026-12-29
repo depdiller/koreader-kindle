@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 from delivery.device.update_data import STATE, write
 from .mtp import Mtp, open_kindle
-from .package import FOLDER, ROOT, digest
+from .package import FOLDER, ROOT, digest, pack
 from .usb import PROBES, Volume, install, unpack
 from .upgrade_cases import UpgradeCases
 
@@ -71,9 +71,19 @@ class UsbCases(UpgradeCases):
                                           kit, "--sha256", digest(self.kit), "--volume", volume], text=True)
         self.assertIn("USB compatibility check passed", output)
         self.assertNotIn("KindleHF 40", output)
-        self.assertIn("Rollback v4", output)
+        self.assertIn("Rollback v5", output)
         self.assertIn("Dry run", output)
         self.assertFalse((volume / FOLDER).exists())
+
+    def test_upgrade_rejects_unexpected_zip_paths(self):
+        files = {FOLDER + "/" + name: data for name, data in self.usb_files.items()}
+        for name in ("bin/../menu.json", "bin/v3-41.zip", "bin/v3-01.zip", "bin/v3-1.zip", "bin/unknown.lua"):
+            blob = pack({**files, FOLDER + "/" + name: b"extra"})
+            with self.assertRaisesRegex(ValueError, "Unexpected kit"):
+                unpack(blob, digest(blob))
+        files[FOLDER + "/bin/v3-38.zip"] = self.usb_files["bin/v3-39.zip"]
+        blob = pack(files)
+        self.assertEqual(len(unpack(blob, digest(blob))), len(files))
 
     def test_device_selection_and_storage(self):
         raw = FakeMtp(self.new)

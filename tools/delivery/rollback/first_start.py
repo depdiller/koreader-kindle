@@ -9,7 +9,7 @@ from zipfile import ZipFile
 from delivery.archive.distribution import install_updater
 from delivery.device.update_data import LAUNCHER, MANIFEST, MENU, SCRIPT, lines, write
 from delivery.device.update_fixture import Fixture
-from .package import FOLDER, KUAL, ROOT, SOURCE, digest, menu, pack
+from .package import FOLDER, KUAL, ROOT, SOURCE, digest, legacy_menu, menu, pack
 
 BUNDLE = "koreader/kindlehf-rollback/"
 PATCH = "koreader/patches/1-rollback-menu.lua"
@@ -23,6 +23,12 @@ SHARED = {
     "bin/v3-38.zip": "7d3d9239b32823ed5ad33e95e4bd0027c8c1b254b8c9ba7d4db2798f0caf3256",
     "bin/v3-39.zip": "d0671f9fdff36d2242e774cadac5880e0be8125f522039148e6456aa7b839f99",
     "bin/v3-40.zip": "ae0d3a1be2f160942d1bd5dddc7f3743924350129c57944fd057212ab590430e",
+}
+# Shared by v4 (KindleHF 2025.10-44) and v5. A changed module needs a new filename.
+V4_SHARED = {
+    "bin/catalog-v4.lua": "96b8b2f88f64933e2d34ca0cda08280c1fd430f2f80c6b6f9035532d97a1c87f",
+    "bin/dialog-v4.lua": "6c69385b9b57705df0d7dc8aeaad90791ae03cdacd2ae8fef4101cd70e391ca7",
+    "bin/picker-v4.lua": "45ddb86e7144dc4a9d01a4d9f84cde2c64ef08cc995913506530d27e2898b38b",
 }
 LAUNCH = b"""#!/bin/sh
 cd "$TEST_ROOT/storage/koreader" || exit 1
@@ -52,8 +58,10 @@ print("Reader started")
 
 
 def previous_menu(version):
+    if version == "v4":
+        return legacy_menu()
     if version == "v3":
-        entry, = json.loads(menu())["items"]
+        entry, = json.loads(legacy_menu())["items"]
         entry.update(name="Откатить KOReader…", action="./bin/rollback.sh")
     else:
         actions = (("Check installation / recover", "status"), ("1. Prepare 39 + Sync", "choose 39"),
@@ -77,15 +85,15 @@ def distribution(archive, temporary):
             assert payload[PATCH] == (ROOT / "addons/patches" / Path(PATCH).name).read_bytes()
             assert payload[BUNDLE + "install.sh"] == (SOURCE / "install.sh").read_bytes()
             with ZipFile(BytesIO(payload[BUNDLE + "kit.zip"])) as kit:
-                for name, expected in SHARED.items():
+                for name, expected in (SHARED | V4_SHARED).items():
                     if digest(kit.read(FOLDER + "/" + name)) != expected:
-                        raise AssertionError(f"Changed shared v3 file: {name}")
+                        raise AssertionError(f"Changed shared rollback file: {name}")
             return payload
     updater = temporary / "update"
     install_updater(KUAL / "koreader-ext.sh", updater)
     files = {"config.xml": (SOURCE / "config.xml").read_bytes(), "menu.json": menu(),
              "bin/schema.lua": (SOURCE / "schema.lua").read_bytes(),
-             "bin/rollback-v4.sh": b'#!/bin/sh\ntouch "$TEST_ROOT/action"\n'}
+             "bin/rollback-v5.sh": b'#!/bin/sh\ntouch "$TEST_ROOT/action"\n'}
     for module in ("catalog", "dialog", "picker"):
         files[f"bin/{module}-v4.lua"] = (SOURCE / f"{module}.lua").read_bytes()
     for version in range(36, 41):
@@ -141,7 +149,7 @@ esac
 """)
         self.tool("cat", r"""
 case "$FAULT:$1" in
-    full:*/bin/rollback-v4.sh) echo partial; exit 1 ;;
+    full:*/bin/rollback-v5.sh) echo partial; exit 1 ;;
 esac
 exec /bin/cat "$@"
 """)
@@ -150,11 +158,14 @@ exec /bin/cat "$@"
         self.tool("unzip", f'echo unzip >> "$TEST_ROOT/events"; exec {shutil.which("unzip")} "$@"')
 
     def legacy(self, version):
-        for name in self.files:
-            if name in ("config.xml", "bin/schema.lua") or (version == "v3" and name.endswith(".zip")):
-                write(self.root / name, self.files[name])
+        shared = {"config.xml", "bin/schema.lua"} if version == "v2" else set(SHARED)
+        if version == "v4":
+            shared.update(V4_SHARED)
+        for name in shared:
+            write(self.root / name, self.files[name])
         write(self.root / "menu.json", previous_menu(version))
-        write(self.root / ("bin/switch.sh" if version == "v2" else "bin/rollback.sh"), b"legacy")
+        program = {"v2": "switch.sh", "v3": "rollback.sh", "v4": "rollback-v4.sh"}[version]
+        write(self.root / "bin" / program, b"legacy")
         write(self.root / "notes.txt", b"private")
 
     def install(self):

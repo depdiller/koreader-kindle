@@ -1,6 +1,8 @@
 """Install a checksummed launcher and check exact framework commands."""
 
 import hashlib
+from io import BytesIO
+import json
 from pathlib import Path
 import time
 from zipfile import ZipFile
@@ -14,6 +16,12 @@ LAUNCHER = "koreader/koreader.sh"
 OTA = "koreader/frontend/ui/otamanager.lua"
 MENU = "extensions/koreader/menu.json"
 HELPER = "extensions/koreader/bin/koreader-ext.sh"
+ACTION = "./bin/koreader-ext.sh"
+ROLLBACK = {
+    "name": "Roll Back KOReader…", "priority": 8, "action": "../kindlehf-rollback/bin/rollback-v5.sh",
+    "params": "open", "exitmenu": True, "status": False,
+    "if": '"/mnt/us/extensions/kindlehf-rollback/menu.json" "rollback-v5" -gg',
+}
 ARCHIVE_FILES = (
     LAUNCHER, OTA, MENU, HELPER, "koreader/libkohelper.sh",
     "extensions/koreader/bin/libkohelper.sh", "koreader/data/ca-bundle.crt",
@@ -55,19 +63,61 @@ def install_archive(archive, checksum_file):
     return digest
 
 
-def verify_menu(document):
-    menu = document["items"][0]
-    assert menu["name"] == "KOReader"
-    stock, voyage, no_framework, update = menu["items"]
-    assert stock["name"] == voyage["name"] == "Start KOReader"
-    assert stock["if"] == '"KindleVoyage" -m!' and voyage["if"] == '"KindleVoyage" -m'
-    assert stock["params"] == voyage["params"] == "start_koreader --kual"
-    assert stock.get("exitmenu", True) is True and voyage["exitmenu"] is False
-    assert no_framework["name"] == "Start without Kindle framework"
-    assert no_framework["params"] == "start_koreader --kual --framework_stop"
-    assert update["name"] == "Update KOReader…" and update["params"] == "update_koreader"
-    assert {item["action"] for item in menu["items"]} == {"./bin/koreader-ext.sh"}
-    return stock, voyage, no_framework, update
+def unique(pairs):
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError("duplicate KUAL menu field")
+    return dict(pairs)
+
+
+def verify_menu(document, *, require_rollback=False):
+    """Return the four original registrations used by the launch simulator."""
+    root, = document["items"]
+    items = root["items"]
+    if (set(document) != {"items"} or set(root) != {"items", "name", "priority"}
+            or root["name"] != "KOReader" or type(root["priority"]) is not int
+            or root["priority"] != 0 or len(items) not in (4, 5)):
+        raise ValueError("unexpected KUAL menu structure")
+    if require_rollback and len(items) != 5:
+        raise ValueError("missing KUAL rollback command")
+    start = dict(name="Start KOReader", priority=2, params="start_koreader --kual", action=ACTION,
+                 status=False, internal="status Start KOReader")
+    expected = [
+        {**start, "if": '"KindleVoyage" -m!'},
+        {**start, "if": '"KindleVoyage" -m', "exitmenu": False},
+        dict(name="Start without Kindle framework", priority=4, params="start_koreader --kual --framework_stop",
+             action=ACTION, status=False, internal="status Stop the Kindle framework and start KOReader"),
+        dict(name="Update KOReader…", priority=7, params="update_koreader", action=ACTION,
+             exitmenu=False, status=False, internal="status Checking for KOReader updates"),
+        ROLLBACK,
+    ]
+    for item, command in zip(items, expected):
+        if item != command or any(type(item[k]) is not type(v) for k, v in command.items()):
+            raise ValueError(f"incorrect KUAL action {command['name']}")
+    return tuple(items[:4])
+
+
+def package_menu(bundle, *, require_rollback=False):
+    """Match the v5 action to the executable and visibility marker shipped for first Start."""
+    kit = "koreader/kindlehf-rollback/kit.zip"
+    names = bundle.namelist()
+    if names.count(MENU) != 1 or names.count(kit) > 1:
+        raise ValueError("ambiguous KUAL menu or kit")
+    document = json.loads(bundle.read(MENU).decode("utf-8"), object_pairs_hook=unique)
+    original = verify_menu(document, require_rollback=require_rollback)
+    added = document["items"][0]["items"][4:]
+    script = "extensions/kindlehf-rollback/bin/rollback-v5.sh"
+    if kit in names:
+        with ZipFile(BytesIO(bundle.read(kit))) as files:
+            if script in files.namelist():
+                if (not added or files.namelist().count(script) != 1
+                        or files.getinfo(script).external_attr >> 16 != 0o100755
+                        or not files.getinfo(script).file_size
+                        or b"rollback-v5" not in files.read("extensions/kindlehf-rollback/menu.json")):
+                    raise ValueError("inconsistent KUAL rollback dispatch")
+                return original, added[0]
+    if added:
+        raise ValueError("missing KUAL rollback executable")
+    return original, None
 
 
 FRAMEWORK_COMMANDS = {"iptables", "lipc-set-prop", "killall", "start", "stop", "reader", "gnutar", "curl", "wget"}

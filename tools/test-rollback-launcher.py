@@ -67,7 +67,8 @@ def main(archive, kit):
     with ZipFile(kit) as extension_zip:
         extension_zip.extractall(STORAGE)
     extension = STORAGE / FOLDER
-    entry, = json.loads((extension / "menu.json").read_text())["items"]
+    submenu, = json.loads((extension / "menu.json").read_text())["items"]
+    entry, = submenu["items"]
     (extension / entry["action"]).chmod(0o755)
     with tempfile.TemporaryDirectory() as work:
         fixture = Fixture(Path(work))

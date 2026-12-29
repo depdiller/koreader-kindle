@@ -67,7 +67,7 @@ class Device(Fixture):
             return  # Standard Update must supply the entire extension.
         with ZipFile(BytesIO(kit)) as extension:
             assert all(p.startswith(FOLDER + "/") for p in extension.namelist())
-            script = FOLDER + "/bin/rollback-v4.sh"
+            script = FOLDER + "/bin/rollback-v5.sh"
             assert (extension.getinfo(script).external_attr >> 16) & 0o111
         label, writes = install(Volume(self.storage), kit, digest(kit), apply=True)
         assert label.startswith(current.number) and writes == len(unpack(kit, digest(kit)))
@@ -78,9 +78,13 @@ class Device(Fixture):
         self.root = root
         xml = ET.parse(self.root / "config.xml")
         menu = json.loads((self.root / xml.findtext("menus/menu")).read_text())
-        self.entry, = menu["items"]
+        submenu, = menu["items"]
+        assert submenu["name"] == "KOReader" and submenu["priority"] == 0
+        assert submenu["if"] == '"/mnt/us/extensions/koreader/menu.json" "rollback-v5" -gg!'
+        self.entry, = submenu["items"]
+        assert self.entry["priority"] == 8
         assert self.entry["name"] == "Roll Back KOReader…" and self.entry["params"] == "open"
-        assert self.entry["action"] == "./bin/rollback-v4.sh" and self.entry["exitmenu"]
+        assert self.entry["action"] == "./bin/rollback-v5.sh" and self.entry["exitmenu"]
         self.driver = root / self.entry["action"]
         program = self.driver.read_text()
         # Run the same Lua probe against host SQLite. ARM builds in CI use the
