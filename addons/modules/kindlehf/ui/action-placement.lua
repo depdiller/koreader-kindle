@@ -61,30 +61,6 @@ function Placement.frameClearance()
     return Size.border.window + math.max(Size.padding.button, Screen:scaleBySize(3))
 end
 
--- Match the available space in the actual reader. A generic portrait
--- dialog width can change which button wraps or ends up in More.
-function Placement.editorWidth(owner, page, arg)
-    local full = Screen:getWidth()
-    local standard = math.floor(math.min(full, Screen:getHeight()) * 0.94)
-    if page == "preview" and arg and arg.other then owner = owner == "dict" and "trans" or "dict" end
-    if owner == "dict" or owner == "article" then
-        local large = G_reader_settings.isTrue and G_reader_settings:isTrue("dict_largewindow")
-        local frame = full - (large and 2 * Size.margin.default or Screen:scaleBySize(80))
-        if owner == "article" then
-            local limit = math.min(Screen:scaleBySize(356), frame - 2 * Placement.frameClearance())
-            return standard, limit
-        end
-        local buttons = frame - 2 * (Size.border.window + Size.padding.default)
-        return buttons + Placement.menuFrameWidth()
-    elseif owner == "trans" or owner == "clip" then
-        local buttons = full - Screen:scaleBySize(30) - 2 * Size.padding.default
-        return buttons + Placement.menuFrameWidth()
-    elseif owner == "book" then
-        return full - 2 * Placement.selectionSideMargin()
-    end
-    return standard
-end
-
 function Placement.anchor(box, trigger, options)
     options = options or {}
     local viewport = options.viewport or { x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }

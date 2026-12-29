@@ -12,17 +12,14 @@ function Commands.menu(context, ports, _)
         }
     end
     if ports.copy then
+        actions[#actions + 1] = { text = _("Copy original"), callback = function() ports.copy(context.original) end }
         actions[#actions + 1] = {
-            layout_id = "original", text = _("Copy original"),
-            callback = function() ports.copy(context.original) end,
-        }
-        actions[#actions + 1] = {
-            layout_id = "both", text = _("Copy original and translation"),
+            text = _("Copy original and translation"),
             callback = function() ports.copy(context.original .. "\n\n" .. context.translation) end,
         }
         if context.details ~= "" then
             actions[#actions + 1] = {
-                layout_id = "details", text = _("Copy all with details"),
+                text = _("Copy all with details"),
                 callback = function() ports.copy(context.original .. "\n\n" .. ports.full_text()) end,
             }
         end

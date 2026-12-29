@@ -1,23 +1,5 @@
 local Source = {}
 
--- A PDF selection can move in place. Keep scalar coordinates as well as
--- the native position identity. EPUB positions are immutable XPointers.
-local function endpoint(pos)
-    if type(pos) ~= "table" then return function(value) return value == pos end end
-    local page, x, y = pos.page, pos.x, pos.y
-    return function(value)
-        return value == pos and pos.page == page and pos.x == x and pos.y == y
-    end
-end
-
-function Source.snapshot(selection)
-    local first, last = endpoint(selection.pos0), endpoint(selection.pos1)
-    local text = selection.text
-    return function(range)
-        return range and text == range.text and first(range.pos0) and last(range.pos1)
-    end
-end
-
 function Source.dictionaryWord(query, selected_text)
     if selected_text then
         local word = selected_text:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
