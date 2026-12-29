@@ -2315,6 +2315,10 @@
       "owner": "build/KUAL",
       "sources": [
         "addons/kual/menu.json",
+        "addons/rollback/menu.json",
+        "addons/rollback/install.sh",
+        "addons/rollback/catalog.sh",
+        "addons/rollback/remote.sh",
         "addons/patches/1-rollback-menu.lua",
         "addons/kual/project-launch.patch",
         "addons/kual/koreader-ext.sh",
@@ -2331,7 +2335,7 @@
             {
               "route": "acceptance-kual",
               "checks": ["input", "semantic"],
-              "assertion": "Структура меню, команды запуска и обновления, условия Voyage и обработчики внутри ZIP.",
+              "assertion": "Один раздел KOReader, команды запуска для обеих веток Voyage и Update. За Update следует Roll Back с условием видимости и исполняемым обработчиком в комплекте первого запуска.",
               "artifacts": ["kindle.zip"]
             }
           ],

@@ -9,6 +9,7 @@ import zlib
 import check_display
 import check_kual_commands
 import check_main_parity
+from delivery.device.launcher import ROLLBACK
 from regression_evidence import read_json
 import run_acceptance
 
@@ -116,10 +117,13 @@ def verify(directory, profile, refs, digests, archives, registered, renderer):
     receipts = defaultdict(dict)
     repairs, display = {}, {}
     files = {side: [] for side in SIDES}
-    menus = [check_kual_commands.verify(archives[side]) for side in SIDES]
-    if menus[0] != menus[1]:
+    base = check_kual_commands.verify(archives["base"])
+    candidate = check_kual_commands.verify(archives["candidate"], require_rollback=True)
+    # The reviewed rollback action is the only permitted addition to the stock dispatch.
+    if candidate != {**base, "rollback": ROLLBACK}:
         raise ValueError("KUAL menu or handlers differ")
-    receipts[KUAL]["acceptance-kual"] = fingerprint(menus[0])
+    menus = {"base": base, "candidate": candidate}
+    receipts[KUAL]["acceptance-kual"] = fingerprint(menus)
 
     for group in run_acceptance.GROUPS:
         pair = directory / group
@@ -161,4 +165,4 @@ def verify(directory, profile, refs, digests, archives, registered, renderer):
         raise ValueError(f"{profile}: released Vocabulary capture differs")
     extra = {state: {"receipts": items, "checks": sorted({c for route in items for c in proofs[state, route]})}
              for state, items in receipts.items()}
-    return extra, files, {"vocabulary_capture": fingerprint(captures[0]), "kual": menus[0], "repairs": repairs, "display": display}
+    return extra, files, {"vocabulary_capture": fingerprint(captures[0]), "kual": menus, "repairs": repairs, "display": display}

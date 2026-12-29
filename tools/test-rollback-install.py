@@ -81,7 +81,7 @@ class Install(unittest.TestCase):
         self.verify_install(d)
 
     def test_migrations_and_newer_manual_record(self):
-        for version in ("v2", "v3"):
+        for version in ("v2", "v3", "v4"):
             with self.subTest(version=version):
                 d = self.device()
                 d.legacy(version)
@@ -107,17 +107,17 @@ class Install(unittest.TestCase):
         self.assertFalse(d.root.exists())
         self.verify_install(d)
 
-    def test_restore_incomplete_v4_without_replacing_active_menu(self):
+    def test_restore_incomplete_v5_without_replacing_active_menu(self):
         d = self.device()
         self.start(d)
         before = self.snapshot(d.root)
-        for key in ("config.xml", "bin/rollback-v4.sh", "bin/v3-37.zip"):
+        for key in ("config.xml", "bin/rollback-v5.sh", "bin/v3-37.zip"):
             (d.root / key).unlink()
         self.start(d)
         repaired = self.snapshot(d.root)
         self.assertEqual({name: row[0] for name, row in repaired.items()}, d.files)
         self.assertEqual(before["menu.json"], repaired["menu.json"])
-        script = d.root / "bin/rollback-v4.sh"
+        script = d.root / "bin/rollback-v5.sh"
         script.chmod(0o644)
         self.start(d)
         self.assertTrue(os.access(script, os.X_OK))
@@ -158,10 +158,11 @@ class Install(unittest.TestCase):
             self.assertFalse(d.root.exists())
 
     def test_foreign_content_preserved_before_any_publication(self):
-        for key in ("menu.json", "config.xml", "bin/rollback-v4.sh", "bin/schema.lua", "bin/v3-40.zip"):
+        for key in ("menu.json", "config.xml", "bin/rollback-v5.sh", "bin/schema.lua",
+                    "bin/v3-40.zip", "bin/picker-v4.lua"):
             with self.subTest(file=key):
                 d = self.device()
-                d.legacy("v3")
+                d.legacy("v4")
                 write(d.root / key, b"private")
                 before = self.snapshot(d.root)
                 self.start(d, deferred=True)
@@ -183,14 +184,17 @@ class Install(unittest.TestCase):
                 self.assertFalse((d.root / "menu.json").is_file())
 
     def test_partial_write_interruption_and_replay(self):
-        for fault in ("full", "replace", "cut"):
-            with self.subTest(fault=fault):
-                d = self.device()
-                d.legacy("v3")
-                self.start(d, fault, deferred=True)
-                self.assertEqual((d.root / "menu.json").read_bytes(), previous_menu("v3"))
-                d.events.write_text("")
-                self.verify_install(d)
+        for version in ("v3", "v4"):
+            for fault in ("full", "replace", "cut"):
+                with self.subTest(version=version, fault=fault):
+                    d = self.device()
+                    d.legacy(version)
+                    before = self.snapshot(d.root)
+                    self.start(d, fault, deferred=True)
+                    after = self.snapshot(d.root)
+                    self.assertEqual({name: after[name] for name in before}, before)
+                    d.events.write_text("")
+                    self.verify_install(d)
 
     def test_reread_all_files_and_menu_before_publication(self):
         for fault in ("corrupt", "edit", "staged"):

@@ -6,7 +6,10 @@ resolve_source() {
     read_install_state || stop 'Cannot read installed release records.'
     if [ -n "$installed_record" ]; then
         select_record || return 1
-        selected=$(digest "$stage/selected") || return 1
+        # Identify retained-menu profiles against the original offline index.
+        # The actual record remains unchanged for verification and recovery.
+        map_menu "$stage/selected" "$integrated_menu" "$original_menu" > "$stage/identity" || return 1
+        selected=$(digest "$stage/identity") || return 1
         profile=$(awk -v h="$selected" '$2==h {print $1}' "$stage/index")
         if [ -z "$profile" ]; then
             profile=$(printf '%s\n' "$previous_package" | sed -n 's/^koreader-kindlehf-v2025\.10-\([1-9][0-9]*\)\.zip$/\1/p')

@@ -1,0 +1,19 @@
+{
+    "items": [
+        {
+            "name": "KOReader",
+            "priority": 0,
+            "if": "\"/mnt/us/extensions/koreader/menu.json\" \"rollback-v5\" -gg!",
+            "items": [
+                {
+                    "name": "Roll Back KOReader…",
+                    "priority": 8,
+                    "action": "./bin/rollback-v5.sh",
+                    "params": "open",
+                    "exitmenu": true,
+                    "status": false
+                }
+            ]
+        }
+    ]
+}

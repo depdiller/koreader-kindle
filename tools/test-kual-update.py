@@ -3,7 +3,6 @@
 
 from functools import partial
 from hashlib import sha256
-import json
 from pathlib import Path
 import stat
 import sys
@@ -11,6 +10,7 @@ import tempfile
 from zipfile import ZipFile
 
 from delivery.device import recovery, upgrade
+from delivery.device.launcher import package_menu
 from delivery.device.update_fixture import Fixture
 from delivery.device.update_data import MENU, SCRIPT, LAUNCHER, MANIFEST, FIRST, SECOND, ADDED, RETIRED, LAUNCH_STUB, write, expect
 
@@ -53,20 +53,7 @@ def verify(work, distribution):
         write(full.storage / "koreader/data/ca-bundle.crt", bundle.read("koreader/data/ca-bundle.crt"))
         assert all(stat.S_ISREG(entry.external_attr >> 16) for entry in bundle.infolist())
         manifest = bundle.read(MANIFEST).decode()
-        menu = json.loads(bundle.read(MENU))["items"][0]["items"]
-        assert len(menu) == 4, "KUAL must offer both launch modes and the updater"
-        start, start_voyage, start_without_framework, update = menu
-        assert start["name"] == start_voyage["name"] == "Start KOReader"
-        assert start_without_framework["name"] == "Start without Kindle framework"
-        assert "if" not in start_without_framework
-        assert start["priority"] == start_voyage["priority"]
-        assert start["priority"] < start_without_framework["priority"] < update["priority"]
-        assert update["params"] == "update_koreader"
-        assert start_without_framework.get("exitmenu", True) is True
-        assert start["if"] == '"KindleVoyage" -m!'
-        assert start_voyage["if"] == '"KindleVoyage" -m' and start_voyage["exitmenu"] is False
-        assert all(item["action"] == "./bin/koreader-ext.sh" for item in menu)
-        assert update["name"] == "Update KOReader…" and update["exitmenu"] is False
+        (start, start_voyage, start_without_framework, _), _ = package_menu(bundle)
         assert b"ko_update_check" not in bundle.read(LAUNCHER)
     full.serve(reference=distribution)
     expect(full.run(), 0, "installed. Start KOReader")

@@ -83,12 +83,20 @@ def install_candidate(archive):
 
 def installed_menu():
     root = STORAGE / FOLDER
-    required = {"menu.json", "config.xml", "bin/schema.lua", "bin/rollback-v4.sh",
+    required = {"menu.json", "config.xml", "bin/schema.lua", "bin/rollback-v5.sh",
                 "bin/catalog-v4.lua", "bin/dialog-v4.lua", "bin/picker-v4.lua",
                 *(f"bin/v3-{number}.zip" for number in RELEASES)}
-    action, = json.loads((root / "menu.json").read_text())["items"]
-    assert action["action"] == "./bin/rollback-v4.sh" and action["params"] == "open", action
+    fallback, = json.loads((root / "menu.json").read_text())["items"]
+    assert fallback["name"] == "KOReader" and fallback["if"] == f'"{STORAGE / MENU}" "rollback-v5" -gg!'
+    action, = fallback["items"]
+    assert action["action"] == "./bin/rollback-v5.sh" and action["params"] == "open", action
     assert action["exitmenu"] is True and os.access(root / action["action"], os.X_OK), action
+    native, = json.loads((STORAGE / MENU).read_text())["items"]
+    update, rollback = native["items"][-2:]
+    assert update["params"] == "update_koreader" and update["priority"] < rollback["priority"]
+    assert rollback["if"] == f'"{root / "menu.json"}" "rollback-v5" -gg'
+    assert rollback == {**action, "action": "../kindlehf-rollback/bin/rollback-v5.sh", "if": rollback["if"]}
+    assert (STORAGE / MENU).parent.joinpath(rollback["action"]).samefile(root / action["action"])
     actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
     assert actual == required, actual ^ required
     snapshot = {}
@@ -146,7 +154,7 @@ def main():
         second, hashes = start(fixture, item, record)
         assert "kindlehf-rollback/kit.zip" not in hashes, hashes
         assert first == second, "Repeat Start rewrote installed files"
-        print(f"ZIP {checksum}: KUAL Start inherited fd 9, installed {len(first)} v4 files and reused them")
+        print(f"ZIP {checksum}: KUAL Start inherited fd 9, installed {len(first)} v5 files and reused them")
 
 
 if __name__ == "__main__":

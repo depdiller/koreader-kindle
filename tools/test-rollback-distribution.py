@@ -92,7 +92,7 @@ class Distribution(unittest.TestCase):
                             [self.releases[n] for n in ("36", "37", "38")],
                             source=self.source, kual=self.kual)
         with ZipFile(BytesIO(expected)) as kit:
-            script = kit.read(FOLDER + "/bin/rollback-v4.sh")
+            script = kit.read(FOLDER + "/bin/rollback-v5.sh")
             self.assertIn(b"# rollback from selected revision", script)
             self.assertIn(b"# KUAL from selected revision", script)
         current = self.build("current")

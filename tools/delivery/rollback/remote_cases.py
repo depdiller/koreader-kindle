@@ -1,9 +1,9 @@
 """Exercise a later compatible release via the real catalog and downloader."""
 import json
 
-from delivery.device.update_data import FIRST, write
+from delivery.device.update_data import FIRST, MENU, write
 from .catalog_cases import bridge, index_row, select
-from .package import DB, ROOT, digest
+from .package import DB, KUAL, ROOT, digest
 
 
 class RemoteCases:
@@ -37,3 +37,40 @@ class RemoteCases:
         self.assertEqual(d.state.read_bytes(), record)
         self.assertEqual((d.storage / FIRST).read_bytes(), self.new.archive.read(FIRST))
         self.assertFalse((d.storage / ".kindlehf-rollback-backups").exists())
+
+    def test_unknown_remote_menu_cannot_replace_the_local_action(self):
+        d = self.future_device(**{MENU: b"unreviewed"})
+        record = d.state.read_bytes()
+        (d.base / "answer").write_text("41\n")
+        d.click("open", "Cannot verify the release", True)
+        self.assertEqual(d.state.read_bytes(), record)
+        self.assertEqual((d.storage / MENU).read_bytes(), self.new.archive.read(MENU))
+        self.assertFalse((d.storage / ".kindlehf-rollback-backups").exists())
+
+    def test_edited_local_menu_blocks_switch_before_writes(self):
+        d = self.future_device()
+        record = d.state.read_bytes()
+        write(d.storage / MENU, b"local")
+        (d.base / "answer").write_text("41\n")
+        d.click("open", "Installed files changed", True)
+        self.assertEqual(d.state.read_bytes(), record)
+        self.assertEqual((d.storage / MENU).read_bytes(), b"local")
+        self.assertFalse((d.storage / ".kindlehf-rollback-backups").exists())
+
+    def test_retained_menu_survives_consecutive_offline_switches(self):
+        d = self.device
+        menu = (KUAL / "menu.json").read_bytes()
+        write(d.storage / MENU, menu)
+
+        def state(version):
+            old = (version.hashes[MENU] + "  " + MENU).encode()
+            self.assertEqual(version.state.count(old), 1)
+            return version.state.replace(old, (digest(menu) + "  " + MENU).encode())
+
+        d.state.write_bytes(state(self.new))
+        for target in (self.old, self.new):
+            d.click("choose " + target.number, "Confirm " + target.number)
+            d.click("confirm " + target.number, "Installed v2025.10-" + target.number)
+            self.assertEqual(d.state.read_bytes(), state(target))
+            self.assertEqual((d.storage / MENU).read_bytes(), menu)
+            d.click("status", "Verified KOReader")

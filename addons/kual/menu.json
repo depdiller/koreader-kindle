@@ -39,6 +39,15 @@
                     "exitmenu": false,
                     "status": false,
                     "internal": "status Checking for KOReader updates"
+                },
+                {
+                    "name": "Roll Back KOReader…",
+                    "priority": 8,
+                    "action": "../kindlehf-rollback/bin/rollback-v5.sh",
+                    "params": "open",
+                    "exitmenu": true,
+                    "status": false,
+                    "if": "\"/mnt/us/extensions/kindlehf-rollback/menu.json\" \"rollback-v5\" -gg"
                 }
             ]
         }

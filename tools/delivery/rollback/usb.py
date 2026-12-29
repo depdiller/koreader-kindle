@@ -11,15 +11,18 @@ from .package import DB, FOLDER, RELEASES, digest
 PREVIOUS_SHA256 = {
     "ab1be5a0caf63e6da71c23dfcb86c18c7df1b54e4eba677ba91dc86ecf881a27": "v2",
     "094afde38c384d7c434f83f2fcfb0cb63a244d0f924c963ec550c60d8991bf55": "v3",
+    "fe9b6caef44f74021a3f76404a99faebb0865d60f61f83cae405571222e2180b": "v4",
 }
+V3_PROFILES = ("bin/v3-36.zip", "bin/v3-37.zip", "bin/v3-38.zip", "bin/v3-39.zip", "bin/v3-40.zip")
+V4_MODULES = ("bin/catalog-v4.lua", "bin/picker-v4.lua", "bin/dialog-v4.lua")
 PREVIOUS_FILES = {
     "v2": ("bin/schema.lua", "bin/switch.sh", "bin/to-39.zip", "bin/to-40.zip",
            "bin/to-stock.zip", "menu.json", "config.xml"),
     "v3": ("bin/schema.lua", "bin/rollback.sh", "bin/catalog.lua", "bin/picker.lua", "bin/dialog.lua",
-           "bin/v3-36.zip", "bin/v3-37.zip", "bin/v3-38.zip", "bin/v3-39.zip", "bin/v3-40.zip",
-           "menu.json", "config.xml"),
+           *V3_PROFILES, "menu.json", "config.xml"),
+    "v4": ("bin/schema.lua", "bin/rollback-v4.sh", *V4_MODULES, *V3_PROFILES, "menu.json", "config.xml"),
 }
-FILES = ("bin/schema.lua", "bin/rollback-v4.sh", "bin/catalog-v4.lua", "bin/picker-v4.lua", "bin/dialog-v4.lua",
+FILES = ("bin/schema.lua", "bin/rollback-v5.sh", *V4_MODULES,
          "bin/v3-39.zip", "bin/v3-40.zip", "menu.json", "config.xml")
 # Only read program files. The on-device command verifies every managed file
 # before switching, including the rest of the selected profile.
@@ -47,7 +50,7 @@ def unpack(blob, expected):
 def previous_kit(blob):
     version = PREVIOUS_SHA256.get(digest(blob))
     if version is None:
-        raise ValueError("Expected the verified v2 or v3 ZIP for --previous")
+        raise ValueError("Expected the verified v2, v3 or v4 ZIP for --previous")
     with ZipFile(BytesIO(blob)) as archive:
         return version, contents(archive, PREVIOUS_FILES[version])
 
@@ -91,7 +94,7 @@ def plan(files, old, found, restore):
             raise ValueError(f"Existing file differs, left untouched: {name}")
 
     if menu not in (None, files["menu.json"], old.get("menu.json")):
-        raise ValueError("Unknown menu.json, left untouched. Upgrading v2 or v3 requires --previous")
+        raise ValueError("Unknown menu.json, left untouched. Upgrading v2, v3 or v4 requires --previous")
     # calibre MTP cannot rename. A missing active menu is recoverable only
     # after *both* payloads have been completely verified.
     upgrading = bool(old) and menu == old["menu.json"]

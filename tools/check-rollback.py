@@ -18,6 +18,7 @@ def run(script, *args):
 
 
 def check(tmp, inputs, distribution=None):
+    os.environ.setdefault("KINDLEHF_ROLLBACK_CACHE", str(tmp))
     releases = release_paths(tmp, inputs)
     kit = tmp / "KindleHF-Rollback-USB.zip"
     history = [n for n in releases if int(n) < 39]
