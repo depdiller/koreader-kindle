@@ -12,6 +12,53 @@ local Windows = require("kindle_dialog_ownership")
 
 local TranslationView = TextViewer:extend{ note_editor_owner = true, frame_refresh_mode = "ui" }
 
+function TranslationView.create(context, title, text, display_text)
+    return TranslationView:new{
+        title = title,
+        title_multilines = true,
+        text = text,
+        display_text = display_text,
+        text_type = "lookup",
+        height = math.floor(Screen:getHeight() * 0.9),
+        context = context,
+        add_default_buttons = false,
+    }
+end
+
+-- Menus and custom rows may retain a callback after their layout has been
+-- replaced. A page turn leaves this view active for reading and copying.
+function TranslationView:guardCallbacks(rows, slot)
+    if not self.context.live_range then return end
+    local token = {}
+    self[slot] = token
+    for _, row in ipairs(rows) do
+        for _, item in ipairs(row) do
+            for _, key in ipairs{ "callback", "hold_callback" } do
+                local action = item[key]
+                if action then
+                    item[key] = function(...)
+                        if self[slot] == token and self:currentSource() then return action(...) end
+                    end
+                end
+            end
+        end
+    end
+end
+
+function TranslationView:onCloseWidget()
+    self._selection_token = nil
+    self:closeChild()
+    self:releaseSource()
+    return TextViewer.onCloseWidget(self)
+end
+
+function TranslationView:refreshVocabularyAction()
+    local notes = package.loaded.vocab_notes
+    local saved = notes and self.context.word and notes.hasWord(self.context.word)
+    if saved == nil then return end
+    self.vocabulary_saved = saved
+end
+
 function TranslationView:closeChild()
     Windows.close(self.child)
 end
@@ -107,6 +154,10 @@ local function bindSelection(self)
 end
 
 function TranslationView:init(reinit)
+    self._menu_token = nil
+    -- Font and height changes invalidate selection geometry, including when
+    -- the panel controller rebuilds the view directly.
+    if reinit then self.selected_translation = nil end
     if not reinit and self.context.word then
         self:refreshVocabularyAction()
     end
@@ -131,8 +182,6 @@ end
 
 function TranslationView:reinit()
     self:closeChild()
-    -- Font changes rebuild the text widget; an obsolete selection has no geometry.
-    self.selected_translation = nil
     return TextViewer.reinit(self)
 end
 

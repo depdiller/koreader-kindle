@@ -2394,6 +2394,78 @@
   ],
   "sharedImpact": [
     {
+      "id": "button-layouts",
+      "sources": [
+        "addons/modules/kindlehf/layout-actions/binding.lua",
+        "addons/modules/kindlehf/layout-actions/dictionary.lua",
+        "addons/modules/kindlehf/layout-actions/menu.lua",
+        "addons/modules/kindlehf/layout-actions/rows.lua",
+        "addons/modules/kindlehf/layout-actions/translation.lua",
+        "addons/modules/kindlehf/layout-editor/dialog.lua",
+        "addons/modules/kindlehf/layout-editor/draft.lua",
+        "addons/modules/kindlehf/layout-editor/pages.lua",
+        "addons/modules/kindlehf/layout-editor/preview.lua",
+        "addons/modules/kindlehf/layout-editor/widgets.lua",
+        "addons/modules/kindlehf/lookup/source.lua",
+        "addons/modules/kindlehf/layouts/model.lua",
+        "addons/modules/kindlehf/layouts/settings.lua",
+        "addons/patches/2-button-editor.lua",
+        "addons/patches/2-button-layouts.lua",
+        "addons/patches/2-layout-actions.lua"
+      ],
+      "consumers": [
+        "reader.selection",
+        "reader.saved-highlight",
+        "reader.pdf-range",
+        "lookup.dictionary",
+        "lookup.translation",
+        "vocabulary.capture",
+        "vocabulary.card",
+        "notes.editor",
+        "reader.library",
+        "assistant.popup",
+        "native.button-controls"
+      ]
+    },
+    {
+      "id": "pinned-lookup",
+      "sources": [
+        "addons/icons/hl.pin.svg",
+        "addons/icons/hl.pinned.svg",
+        "addons/modules/kindlehf/lookup/pin-translation.lua",
+        "addons/modules/kindlehf/lookup/source.lua",
+        "addons/modules/kindlehf/pin-reading/gestures.lua",
+        "addons/modules/kindlehf/pin-reading/mark.lua",
+        "addons/modules/kindlehf/pin-reading/viewport.lua",
+        "addons/modules/kindlehf/pinned/geometry.lua",
+        "addons/modules/kindlehf/pinned/header.lua",
+        "addons/modules/kindlehf/pinned/input.lua",
+        "addons/modules/kindlehf/pinned/lifecycle.lua",
+        "addons/modules/kindlehf/pinned/messages.lua",
+        "addons/modules/kindlehf/pinned/panel.lua",
+        "addons/modules/kindlehf/pinned/refresh.lua",
+        "addons/modules/kindlehf/pinned/requests.lua",
+        "addons/modules/kindlehf/pinned/scroll.lua",
+        "addons/modules/kindlehf/pinned/session.lua",
+        "addons/modules/kindlehf/pinned/symbols.lua",
+        "addons/patches/29-pinned-reading.lua",
+        "addons/patches/290-pinned-lookup.lua"
+      ],
+      "consumers": [
+        "reader.selection",
+        "reader.saved-highlight",
+        "reader.pdf-range",
+        "lookup.dictionary",
+        "lookup.translation",
+        "vocabulary.capture",
+        "vocabulary.card",
+        "notes.editor",
+        "reader.input-and-wake",
+        "reader.locked-pdf",
+        "assistant.popup"
+      ]
+    },
+    {
       "id": "assistant-package-app",
       "sources": [
         "addons/plugins/koassistant.koplugin/koassistant/app",

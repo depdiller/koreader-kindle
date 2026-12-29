@@ -11,6 +11,10 @@ local Screen = Device.screen
 local Dock = {}
 
 function Dock.showActions(self, actions)
+    local layouts = package.loaded.kindle_layout_actions
+    local custom = layouts and layouts.custom("trans")
+    local windows = custom and require("kindle_dialog_ownership")
+    if custom then actions = layouts.translationMenu(self, actions) end
     local menu
     local rows = {}
     local gap = Size.margin.default
@@ -22,6 +26,9 @@ function Dock.showActions(self, actions)
         local item = {
             id = action.id, text = action.text, align = "left", font_size = 18, font_bold = false,
             callback = function()
+                if custom and (self.child ~= menu or not windows.isActive(menu) or not windows.isActive(self)) then
+                    return
+                end
                 UIManager:close(menu)
                 action.callback()
             end,
@@ -73,6 +80,12 @@ function Dock.rows(self, Commands, copy)
         if not self.selected_translation then action.label_padding = math.ceil(Layout.target() / 4) end
     end
     local width = self.width - 2 * self.button_padding
+    local layouts = package.loaded.kindle_layout_actions
+    if layouts and layouts.custom(self.selected_translation and "clip" or "trans") then
+        local rows = layouts.translationRows(self, actions, width, copy)
+        if self.selected_translation then return fitRows(rows[1], width, true) end
+        return Layout.toolbarRows(rows[1], width)
+    end
     return fitRows(actions, width, self.selected_translation ~= nil)
 end
 
