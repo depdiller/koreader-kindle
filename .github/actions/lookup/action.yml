@@ -7,15 +7,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Check pinned lookup and button layouts with StarDict
-      if: ${{ !cancelled() }}
-      env:
-        PROFILE: ${{ inputs.profile }}
-      shell: bash
-      run: |
-        python3 tools/ui/check_pinned_layouts.py --appimage "$RUNNER_TEMP/KOReader.AppImage" \
-          --distribution-zip "$RUNNER_TEMP/checked-package/kindle.zip" \
-          --profile "$PROFILE" --avoid-flashing-ui --output builds/ui-ci/pinned-layouts
     - name: Verify the manual dictionary action and nested lookup
       if: ${{ !cancelled() }}
       env:

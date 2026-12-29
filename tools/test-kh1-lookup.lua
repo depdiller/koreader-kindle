@@ -91,6 +91,8 @@ local function translate(mode)
         reader = function(snapshot) return Source.liveReader(snapshot, reader) end,
         defer = function(run)
             if mode == "sync" then run() return true end
+            if mode == "twice" then run() run() return true end
+            if mode == "offline" then reader.document = {} return true end
             if mode == "wifi" then resume = run return true end
             return false
         end,
@@ -98,8 +100,14 @@ local function translate(mode)
             assert(Source.activeHighlight(snapshot, live))
             emit(detach and "detach" or "clear")
         end,
-        hideMenu = function() emit("hide") end,
-        wrap = function(run) run() end,
+        hideMenu = function()
+            emit("hide")
+            if mode == "closed_menu" then reader.document = {} end
+        end,
+        wrap = function(run)
+            if mode == "closed" then reader.document = {} end
+            run()
+        end,
         query = function(text)
             assert(text == "Run")
             emit("query")
@@ -185,6 +193,10 @@ definition()
 formatting()
 nestedLookup()
 assert(translate("sync") == "hide query en-fr")
+assert(translate("twice") == "hide query en-fr")
+assert(translate("offline") == "")
+assert(translate("closed") == "")
+assert(translate("closed_menu") == "hide")
 assert(translate("wifi") == "detach")
 assert(translate("late") == "hide query")
 assert(translate("error") == "hide query clear failed")
